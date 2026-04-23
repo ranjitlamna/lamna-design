@@ -1,0 +1,63 @@
+{
+  "name": "Lamna Design - design.create -> HubSpot lead",
+  "nodes": [
+    {
+      "parameters": { "rule": { "interval": [{ "field": "minutes", "minutesInterval": 5 }] } },
+      "id": "trigger",
+      "name": "Every 5 min",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{$env.LAMNA_API_URL}}/admin/audit",
+        "qs": { "parameters": [{ "name": "action", "value": "design.create" }, { "name": "limit", "value": "50" }] },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "fetch-audit",
+      "name": "Fetch audit (design.create)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [480, 300],
+      "credentials": { "httpHeaderAuth": { "id": "lamna-service-jwt", "name": "Lamna service JWT" } }
+    },
+    {
+      "parameters": {
+        "functionCode": "const cutoff = $workflow.lastRunAt ? new Date($workflow.lastRunAt).getTime() : Date.now() - 5*60*1000;\nreturn $input.first().json.items.filter(i => new Date(i.createdAt).getTime() > cutoff).map(i => ({ json: i }));"
+      },
+      "id": "filter-new",
+      "name": "Filter to new only",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 2,
+      "position": [720, 300]
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "additionalFields": {
+          "propertiesUi": {
+            "propertyValues": [
+              { "property": "lamna_design_id", "value": "={{$json.subjectId}}" },
+              { "property": "lifecyclestage", "value": "lead" },
+              { "property": "source", "value": "Lamna Design" }
+            ]
+          }
+        }
+      },
+      "id": "hubspot-create",
+      "name": "HubSpot - Create Contact",
+      "type": "n8n-nodes-base.hubspot",
+      "typeVersion": 2,
+      "position": [960, 300],
+      "credentials": { "hubspotApi": { "id": "hubspot-prod", "name": "HubSpot prod" } }
+    }
+  ],
+  "connections": {
+    "Every 5 min": { "main": [[{ "node": "Fetch audit (design.create)", "type": "main", "index": 0 }]] },
+    "Fetch audit (design.create)": { "main": [[{ "node": "Filter to new only", "type": "main", "index": 0 }]] },
+    "Filter to new only": { "main": [[{ "node": "HubSpot - Create Contact", "type": "main", "index": 0 }]] }
+  }
+}

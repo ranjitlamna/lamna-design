@@ -1,0 +1,183 @@
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import QRCode from 'qrcode';
+import type { CutlistRow } from '@lamna/types';
+import { rowsToLabels, sawingCutSequence, type PanelLabel } from '@lamna/parametric';
+import type { DisplayLengthUnit } from '../lib/lengthDisplay';
+import { formatLengthMmCompact } from '../lib/lengthDisplay';
+
+/**
+ * Render a multi-page A4 PDF of panel labels (4 per page). Each label shows
+ * the panel name, dimensions, material, edge spec, and a QR code carrying
+ * the row metadata so a CNC operator can scan to recall the program.
+ *
+ * Returns a Blob suitable for `URL.createObjectURL` + `<a download>`.
+ */
+export async function generateLabelsPdf(
+  rows: CutlistRow[],
+  options: { project?: string; title?: string; displayUnit?: DisplayLengthUnit } = {}
+): Promise<Blob> {
+  const labels = rowsToLabels(rows, options.project ?? 'lamna');
+  const displayUnit = options.displayUnit ?? 'mm';
+  const pdf = await PDFDocument.create();
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  const fontBold = await pdf.embedFont(StandardFonts.HelveticaBold);
+
+  const A4 = { w: 595, h: 842 }; // points
+  const cols = 2;
+  const rowsPerPage = 2;
+  const cellW = (A4.w - 60) / cols;
+  const cellH = (A4.h - 60) / rowsPerPage;
+
+  let page = pdf.addPage([A4.w, A4.h]);
+  let i = 0;
+
+  for (const label of labels) {
+    const idx = i % (cols * rowsPerPage);
+    if (idx === 0 && i > 0) page = pdf.addPage([A4.w, A4.h]);
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    const x = 30 + col * cellW;
+    const y = A4.h - 30 - (row + 1) * cellH;
+
+    // Card outline
+    page.drawRectangle({
+      x,
+      y,
+      width: cellW - 10,
+      height: cellH - 10,
+      borderColor: rgb(0.7, 0.7, 0.72),
+      borderWidth: 0.5,
+    });
+
+    // QR code
+    const qrPng = await QRCode.toBuffer(label.qrPayload, {
+      type: 'png',
+      width: 220,
+      margin: 1,
+    });
+    const qrImage = await pdf.embedPng(qrPng);
+    const qrSize = 110;
+    page.drawImage(qrImage, {
+      x: x + cellW - 10 - qrSize - 12,
+      y: y + cellH - 10 - qrSize - 12,
+      width: qrSize,
+      height: qrSize,
+    });
+
+    drawLabelText(page, label, font, fontBold, x + 14, y + cellH - 30, displayUnit);
+    i++;
+  }
+
+  // WS-P2-19 — appendix sheet: deterministic saw / cut sequence for shop floor.
+  const seq = sawingCutSequence(rows);
+  if (seq.length > 0) {
+    let ap = pdf.addPage([A4.w, A4.h]);
+    ap.drawText('Sawing order (appendix)', {
+      x: 40,
+      y: A4.h - 48,
+      size: 14,
+      font: fontBold,
+      color: rgb(0.06, 0.09, 0.16),
+    });
+    let ly = A4.h - 72;
+    for (const line of seq) {
+      if (ly < 56) {
+        ap = pdf.addPage([A4.w, A4.h]);
+        ly = A4.h - 48;
+      }
+      ap.drawText(line, { x: 40, y: ly, size: 9, font, color: rgb(0.12, 0.16, 0.22) });
+      ly -= 12;
+    }
+  }
+
+  if (options.title) {
+    pdf.setTitle(options.title);
+  }
+  pdf.setProducer('Lamna Design');
+  pdf.setCreator('Lamna Design');
+
+  const bytes = await pdf.save();
+  // Wrap in a typed view to satisfy DOM lib BlobPart typing on TS 5.9.
+  return new Blob([new Uint8Array(bytes)], { type: 'application/pdf' });
+}
+
+function drawLabelText(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  page: any,
+  label: PanelLabel,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  font: any,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  fontBold: any,
+  x: number,
+  yTop: number,
+  displayUnit: DisplayLengthUnit
+) {
+  let y = yTop;
+  page.drawText(label.panel, {
+    x,
+    y,
+    size: 14,
+    font: fontBold,
+    color: rgb(0.06, 0.09, 0.16),
+  });
+  y -= 20;
+  page.drawText(`#${label.copyIndex}`, {
+    x,
+    y,
+    size: 10,
+    font,
+    color: rgb(0.45, 0.5, 0.6),
+  });
+  y -= 18;
+  if (displayUnit === 'mm') {
+    page.drawText(`${label.length} × ${label.width} × ${label.thick} mm`, {
+      x,
+      y,
+      size: 11,
+      font: fontBold,
+    });
+    y -= 16;
+  } else {
+    page.drawText(
+      `${formatLengthMmCompact(label.length, displayUnit)} × ${formatLengthMmCompact(label.width, displayUnit)} × ${formatLengthMmCompact(label.thick, displayUnit)}`,
+      { x, y, size: 10, font: fontBold, color: rgb(0.06, 0.09, 0.16) }
+    );
+    y -= 14;
+    page.drawText(`Model: ${label.length}×${label.width}×${label.thick} mm`, {
+      x,
+      y,
+      size: 8,
+      font,
+      color: rgb(0.45, 0.5, 0.6),
+    });
+    y -= 14;
+  }
+  page.drawText(label.material, { x, y, size: 10, font });
+  y -= 14;
+  const e = label.edges;
+  page.drawText(`Edge: F=${e.f} B=${e.b} L=${e.l} R=${e.r}`, {
+    x,
+    y,
+    size: 9,
+    font,
+    color: rgb(0.4, 0.45, 0.55),
+  });
+}
+
+/**
+ * Browser helper: trigger a download of the labels PDF.
+ */
+export async function downloadLabelsPdf(
+  rows: CutlistRow[],
+  filename = `labels-${Date.now()}.pdf`,
+  options: { project?: string; title?: string; displayUnit?: DisplayLengthUnit } = {}
+): Promise<void> {
+  const blob = await generateLabelsPdf(rows, options);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}

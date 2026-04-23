@@ -1,0 +1,92 @@
+import type { LightFixture } from '@lamna/types';
+
+/**
+ * IES preset → default beam angle (deg, half-angle) and lumen output.
+ * Mirrors the server-side `IES_PRESETS` map so editor-side previews match
+ * what the Blender worker will render.
+ */
+export const LIGHT_DEFAULTS: Record<
+  NonNullable<LightFixture['iesPreset']>,
+  { beamDeg: number; lumens: number; kelvin: number }
+> = {
+  'recessed-narrow': { beamDeg: 18, lumens: 800, kelvin: 3000 },
+  'recessed-wide': { beamDeg: 38, lumens: 1100, kelvin: 3000 },
+  'wall-wash': { beamDeg: 60, lumens: 900, kelvin: 3000 },
+  'spot-track': { beamDeg: 14, lumens: 600, kelvin: 3500 },
+  'cove-strip': { beamDeg: 90, lumens: 400, kelvin: 2700 },
+  pendant: { beamDeg: 80, lumens: 700, kelvin: 2700 },
+};
+
+/** Construct a fixture with sensible defaults for its preset. */
+export function makeFixture(
+  partial: Partial<LightFixture> & Pick<LightFixture, 'id' | 'kind' | 'x' | 'y'>
+): LightFixture {
+  const preset = inferPreset(partial.kind);
+  const def = LIGHT_DEFAULTS[preset] ?? { beamDeg: 60, lumens: 800, kelvin: 3000 };
+  return {
+    z: 2700,
+    iesPreset: preset,
+    beamDeg: def.beamDeg,
+    lumens: def.lumens,
+    kelvin: def.kelvin,
+    on: true,
+    ...partial,
+  };
+}
+
+function inferPreset(kind: LightFixture['kind']): NonNullable<LightFixture['iesPreset']> {
+  switch (kind) {
+    case 'recessed':
+      return 'recessed-wide';
+    case 'spot':
+      return 'spot-track';
+    case 'track':
+      return 'spot-track';
+    case 'cove':
+      return 'cove-strip';
+    case 'strip':
+      return 'cove-strip';
+    case 'wall-wash':
+      return 'wall-wash';
+    case 'pendant':
+      return 'pendant';
+  }
+}
+
+/**
+ * Convert a list of design-time `LightFixture` records to the schema the
+ * Blender worker consumes. The server adds the IES profile lookup; we just
+ * normalise positions and pass the preset slug through.
+ */
+export interface BlenderLight {
+  position: [number, number, number]; // metres, x/z plan / y up
+  ies: string | undefined;
+  /** Custom IES URL or `data:` URI; takes precedence over `ies` preset. */
+  iesUrl?: string;
+  beamDeg: number;
+  lumens: number;
+  kelvin: number;
+  on: boolean;
+}
+
+const M = 0.001;
+export function toBlenderLights(fixtures: LightFixture[]): BlenderLight[] {
+  return fixtures
+    .filter((f) => f.on !== false)
+    .map((f) => {
+      const def = (f.iesPreset ? LIGHT_DEFAULTS[f.iesPreset] : undefined) ?? {
+        beamDeg: 60,
+        lumens: 800,
+        kelvin: 3000,
+      };
+      return {
+        position: [f.x * M, f.z * M, f.y * M] as [number, number, number],
+        ies: f.iesPreset,
+        iesUrl: f.iesUrl,
+        beamDeg: f.beamDeg ?? def.beamDeg,
+        lumens: f.lumens ?? def.lumens,
+        kelvin: f.kelvin ?? def.kelvin,
+        on: f.on !== false,
+      };
+    });
+}

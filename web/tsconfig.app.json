@@ -1,0 +1,33 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "noFallthroughCasesInSwitch": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "useDefineForClassFields": true,
+    "forceConsistentCasingInFileNames": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": false,
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["src/*"],
+      "@lamna/types": ["../packages/types/src/index.ts"],
+      "@lamna/types/*": ["../packages/types/src/*"],
+      "@lamna/parametric": ["../packages/parametric/src/index.ts"],
+      "@lamna/parametric/*": ["../packages/parametric/src/*"]
+    },
+    "types": ["vite/client", "node"]
+  },
+  "include": ["src", "../packages/types/src", "../packages/parametric/src"]
+}

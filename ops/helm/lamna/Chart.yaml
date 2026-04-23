@@ -1,0 +1,6 @@
+apiVersion: v2
+name: lamna-design
+description: Lamna Design API + web (skeleton chart — WS-D-27)
+type: application
+version: 0.1.0
+appVersion: '0.1.0'

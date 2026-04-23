@@ -1,0 +1,13 @@
+{
+  "id": "golden-c1",
+  "type": "corner",
+  "x": 0,
+  "y": 0,
+  "width": 900,
+  "height": 720,
+  "depth": 580,
+  "thick": 18,
+  "shelves": 1,
+  "drawers": 1,
+  "material": "Walnut Veneer"
+}

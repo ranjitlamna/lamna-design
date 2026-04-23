@@ -1,0 +1,12 @@
+{
+  "description": "CI / manual perf gates (Phase 5 hardening). Values are indicative — tune per deployment.",
+  "apiP95Ms": {
+    "GET /api/v1/designs": 800,
+    "GET /api/v1/catalog": 1200,
+    "POST /api/v1/nesting": 5000
+  },
+  "lighthouse": {
+    "performance": 0.45,
+    "accessibility": 0.85
+  }
+}

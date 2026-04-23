@@ -1,0 +1,57 @@
+# Build outputs
+/dist
+**/dist
+**/build
+**/.next
+**/out-tsc
+**/.tsbuildinfo
+**/*.tsbuildinfo
+/.turbo
+
+# Node
+**/node_modules
+npm-debug.log
+yarn-error.log
+pnpm-debug.log
+
+# IDE / editors
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+.history/
+
+# Env files (keep .env.example only)
+.env
+.env.local
+.env.*.local
+**/.env
+**/.env.local
+**/.env.*.local
+!**/.env.example
+
+# Test artifacts
+/coverage
+**/coverage
+/test-results
+/playwright-report
+__screenshots__/
+
+# Server runtime files
+/server/dev.db
+/server/dev.db-journal
+/server/test.db
+/server/test.db-journal
+/server/prisma/dev.db
+/server/prisma/dev.db-journal
+/server/prisma/test.db
+/server/prisma/test.db-journal
+/server/prisma/schema.test.prisma
+/server/uploads
+/server/logs
+
+# OS
+.DS_Store
+Thumbs.db

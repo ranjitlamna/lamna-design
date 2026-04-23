@@ -1,0 +1,24 @@
+{
+  "vendor": "Ozone",
+  "updated": "2026-05-07",
+  "items": [
+    { "sku": "OZ-OHG-110-FO", "name": "OHG-110 concealed hinge, full-overlay, soft-close clip-on", "category": "Hinge", "subCategory": "Concealed 110°", "overlay": "full", "softClose": true, "finish": "Nickel", "priceInr": 175 },
+    { "sku": "OZ-OHG-110-HO", "name": "OHG-110 concealed hinge, half-overlay, soft-close clip-on", "category": "Hinge", "subCategory": "Concealed 110°", "overlay": "half", "softClose": true, "finish": "Nickel", "priceInr": 185 },
+    { "sku": "OZ-OHG-110-IN", "name": "OHG-110 concealed hinge, inset, soft-close clip-on", "category": "Hinge", "subCategory": "Concealed 110°", "overlay": "inset", "softClose": true, "finish": "Nickel", "priceInr": 195 },
+    { "sku": "OZ-OHG-165", "name": "OHG-165 wide-angle hinge, full overlay", "category": "Hinge", "subCategory": "Wide-angle 165°", "overlay": "full", "softClose": false, "finish": "Nickel", "priceInr": 320 },
+    { "sku": "OZ-OBR-350", "name": "Ozone ball-bearing runner 350mm, soft-close", "category": "Runner", "subCategory": "Side-mount full extension", "loadKgPair": 35, "lengthMm": 350, "softClose": true, "priceInr": 460 },
+    { "sku": "OZ-OBR-450", "name": "Ozone ball-bearing runner 450mm, soft-close", "category": "Runner", "subCategory": "Side-mount full extension", "loadKgPair": 35, "lengthMm": 450, "softClose": true, "priceInr": 520 },
+    { "sku": "OZ-OBR-500", "name": "Ozone ball-bearing runner 500mm, soft-close", "category": "Runner", "subCategory": "Side-mount full extension", "loadKgPair": 35, "lengthMm": 500, "softClose": true, "priceInr": 560 },
+    { "sku": "OZ-TBOX-450", "name": "Tandembox-equiv drawer system 450mm, white sides 187mm", "category": "Drawer", "subCategory": "Drawer side", "heightMm": 187, "lengthMm": 450, "finish": "White", "priceInr": 1850 },
+    { "sku": "OZ-TBOX-500", "name": "Tandembox-equiv drawer system 500mm, white sides 187mm", "category": "Drawer", "subCategory": "Drawer side", "heightMm": 187, "lengthMm": 500, "finish": "White", "priceInr": 1950 },
+    { "sku": "OZ-WSL-60", "name": "Sliding wardrobe fitting, 60kg per panel, 2-door", "category": "Slider", "subCategory": "Sliding wardrobe", "loadKgPair": 60, "priceInr": 3950 },
+    { "sku": "OZ-WSL-80", "name": "Sliding wardrobe fitting, 80kg per panel, 2-door", "category": "Slider", "subCategory": "Sliding wardrobe", "loadKgPair": 80, "priceInr": 5400 },
+    { "sku": "OZ-LIFT-AVT", "name": "Lift-up flap fitting, 2-stage, soft-close", "category": "Lift", "subCategory": "Flap lift", "priceInr": 2650 },
+    { "sku": "OZ-PTO-PUSH", "name": "Push-to-open mechanical latch", "category": "Misc", "subCategory": "Push-to-open", "priceInr": 75 },
+    { "sku": "OZ-DLOC", "name": "Cabinet bolt lock, brass-plated", "category": "Lock", "subCategory": "Cabinet lock", "finish": "Brass", "priceInr": 130 },
+    { "sku": "OZ-HBR-128", "name": "Bar handle 128 CC, satin nickel", "category": "Handle", "subCategory": "Bar handle", "lengthMm": 160, "centresMm": 128, "finish": "Satin nickel", "priceInr": 145 },
+    { "sku": "OZ-HBR-192", "name": "Bar handle 192 CC, satin nickel", "category": "Handle", "subCategory": "Bar handle", "lengthMm": 224, "centresMm": 192, "finish": "Satin nickel", "priceInr": 175 },
+    { "sku": "OZ-HBR-256", "name": "Bar handle 256 CC, satin nickel", "category": "Handle", "subCategory": "Bar handle", "lengthMm": 288, "centresMm": 256, "finish": "Satin nickel", "priceInr": 215 },
+    { "sku": "OZ-KNB-30", "name": "Round knob 30mm, brushed brass", "category": "Knob", "subCategory": "Round knob", "diameterMm": 30, "finish": "Brushed brass", "priceInr": 95 }
+  ]
+}

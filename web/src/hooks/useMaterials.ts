@@ -1,0 +1,100 @@
+import { useQuery } from '@tanstack/react-query';
+import { designApi } from '../lib/api';
+import type { Material } from '@lamna/types';
+import { useLpDesignLinks, useLpMaterials, type LpMaterial } from './useLamnaPlus';
+
+const FALLBACK: Material[] = [
+  { id: 'm-default-1', name: 'White Laminate', edgebandingNotation: 'C1' },
+  { id: 'm-default-2', name: 'Walnut Veneer', edgebandingNotation: 'C2' },
+  { id: 'm-default-3', name: 'Grey Melamine', edgebandingNotation: 'C3' },
+];
+
+/**
+ * DEPRECATED in the new LP-first model — kept so legacy code paths
+ * (manufacturing route etc.) keep rendering. New surfaces should call
+ * {@link useDesignMaterials} which pulls from LamnaPlus.
+ */
+export function useMaterials() {
+  return useQuery({
+    queryKey: ['materials'],
+    staleTime: 5 * 60_000,
+    queryFn: async () => {
+      try {
+        const res = await designApi.get<{ items: Material[] }>('/materials');
+        return res.data.items.length > 0 ? res.data.items : FALLBACK;
+      } catch {
+        return FALLBACK;
+      }
+    },
+  });
+}
+
+/**
+ * LP-first materials hook. When the design is linked to a LamnaPlus project,
+ * returns the live LP material list (renames/creates appear immediately for
+ * everyone on the same project). When no project is linked, falls back to the
+ * legacy local Material table so the panel never goes empty.
+ */
+export interface DesignMaterial {
+  /** Stable id used as React key. For LP materials this is `lp-<lpId>`; for
+   * local materials the cuid. The `name` is what gets stamped on
+   * `module.material` regardless. */
+  id: string;
+  name: string;
+  /** Present only for LP-sourced materials. */
+  lpMaterialId?: number;
+  thickness?: number | null;
+  edgeBandingMasterId?: number | null;
+  pricePerSqm?: number;
+  source: 'lamnaplus' | 'local';
+}
+
+export function useDesignMaterials(designId: string | null): {
+  data: DesignMaterial[] | undefined;
+  isLoading: boolean;
+  source: 'lamnaplus' | 'local' | 'none';
+  lamnaPlusProjectId: number | null;
+} {
+  const linksQ = useLpDesignLinks(designId);
+  const lpProjectId = linksQ.data?.design?.lamnaPlusProjectId
+    ? Number(linksQ.data.design.lamnaPlusProjectId)
+    : null;
+  const lpMatsQ = useLpMaterials(lpProjectId);
+  const localQ = useMaterials();
+
+  if (lpProjectId) {
+    const items: DesignMaterial[] | undefined = lpMatsQ.data?.map(toDesignMaterial);
+    return {
+      data: items,
+      isLoading: linksQ.isLoading || lpMatsQ.isLoading,
+      source: 'lamnaplus',
+      lamnaPlusProjectId: lpProjectId,
+    };
+  }
+  return {
+    data: localQ.data?.map(localToDesignMaterial),
+    isLoading: localQ.isLoading,
+    source: localQ.data ? 'local' : 'none',
+    lamnaPlusProjectId: null,
+  };
+}
+
+function toDesignMaterial(m: LpMaterial): DesignMaterial {
+  return {
+    id: `lp-${m.id}`,
+    name: m.name,
+    lpMaterialId: m.id,
+    thickness: m.thickness ?? undefined,
+    edgeBandingMasterId: m.edgeBandingMasterId ?? undefined,
+    source: 'lamnaplus',
+  };
+}
+
+function localToDesignMaterial(m: Material): DesignMaterial {
+  return {
+    id: m.id,
+    name: m.name,
+    pricePerSqm: m.pricePerSqm,
+    source: 'local',
+  };
+}

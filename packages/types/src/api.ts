@@ -1,0 +1,132 @@
+import { z } from 'zod';
+import {
+  CustomModuleParameterSchema,
+  CustomModuleSchema,
+  DesignStateSchema,
+  MaterialSchema,
+  PanelDefinitionSchema,
+  SpaceSchema,
+} from './design.js';
+
+// Generic envelopes
+export const ErrorBodySchema = z.object({
+  error: z.object({
+    code: z.string(),
+    message: z.string(),
+    details: z.unknown().optional(),
+    requestId: z.string().optional(),
+  }),
+});
+export type ErrorBody = z.infer<typeof ErrorBodySchema>;
+
+export const PaginationSchema = z.object({
+  cursor: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+export type Pagination = z.infer<typeof PaginationSchema>;
+
+// Projects
+export const ProjectSchema = z.object({
+  id: z.string(),
+  orgId: z.string(),
+  name: z.string().min(1).max(200),
+  createdAt: z.string(),
+  updatedAt: z.string().optional(),
+});
+export type Project = z.infer<typeof ProjectSchema>;
+
+export const CreateProjectRequestSchema = z.object({
+  name: z.string().min(1).max(200),
+});
+export type CreateProjectRequest = z.infer<typeof CreateProjectRequestSchema>;
+
+export const ListProjectsResponseSchema = z.object({
+  items: z.array(ProjectSchema),
+  nextCursor: z.string().optional(),
+});
+
+// Designs
+export const DesignSummarySchema = z.object({
+  id: z.string(),
+  projectId: z.string().optional(),
+  orgId: z.string(),
+  name: z.string(),
+  currentRevision: z.number().int().nonnegative(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type DesignSummary = z.infer<typeof DesignSummarySchema>;
+
+export const DesignDetailSchema = DesignSummarySchema.extend({
+  state: DesignStateSchema,
+});
+export type DesignDetail = z.infer<typeof DesignDetailSchema>;
+
+export const CreateDesignRequestSchema = z.object({
+  name: z.string().min(1).max(200),
+  projectId: z.string().optional(),
+  // Optional friendly name for the upstream LamnaPlus project; lets the server
+  // mirror it as a shadow Project row without an extra round-trip.
+  projectName: z.string().min(1).max(200).optional(),
+  state: DesignStateSchema.optional(),
+});
+export type CreateDesignRequest = z.infer<typeof CreateDesignRequestSchema>;
+
+export const UpdateDesignRequestSchema = z.object({
+  name: z.string().min(1).max(200).optional(),
+  state: DesignStateSchema,
+  /** Optional note stored on the new revision (T-W8a). */
+  message: z.string().max(2000).optional(),
+  /** Named version label shown in history (T-W8a). */
+  versionLabel: z.string().min(1).max(120).optional(),
+});
+export type UpdateDesignRequest = z.infer<typeof UpdateDesignRequestSchema>;
+
+export const DesignVersionSummarySchema = z.object({
+  id: z.string(),
+  revision: z.number().int().nonnegative(),
+  authorId: z.string(),
+  createdAt: z.string(),
+  versionLabel: z.string().optional(),
+  message: z.string().optional(),
+});
+
+export const DesignVersionDiffResponseSchema = z.object({
+  modulesAdded: z.array(z.string()),
+  modulesRemoved: z.array(z.string()),
+  modulesChanged: z.array(z.string()),
+  cutlistRowsAdded: z.number().int(),
+  cutlistRowsRemoved: z.number().int(),
+  quoteTotalA: z.number(),
+  quoteTotalB: z.number(),
+  quoteTotalDelta: z.number(),
+  summary: z.string().max(2000),
+});
+export type DesignVersionDiffResponse = z.infer<typeof DesignVersionDiffResponseSchema>;
+
+export const ListDesignVersionsResponseSchema = z.object({
+  items: z.array(DesignVersionSummarySchema),
+});
+
+// Custom modules
+export const CreateCustomModuleRequestSchema = z.object({
+  name: z.string().min(1).max(200),
+  panels: z.array(PanelDefinitionSchema).min(1).max(500),
+  defaultWidth: z.number().positive().max(100_000),
+  defaultHeight: z.number().positive().max(100_000),
+  defaultDepth: z.number().positive().max(100_000),
+  parameters: z.array(CustomModuleParameterSchema).max(40).optional(),
+});
+export type CreateCustomModuleRequest = z.infer<typeof CreateCustomModuleRequestSchema>;
+
+export const ListCustomModulesResponseSchema = z.object({
+  items: z.array(CustomModuleSchema),
+});
+
+// Materials
+export const ListMaterialsResponseSchema = z.object({
+  items: z.array(MaterialSchema),
+});
+
+// Re-export commonly used child schemas (so server validators can reach them)
+export { SpaceSchema };

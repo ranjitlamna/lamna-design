@@ -1,0 +1,411 @@
+/**
+ * Blender headless renderer.
+ *
+ * Resolves the latest DesignVersion for a render job, projects it down to a
+ * tiny scene-graph JSON understood by `scripts/blender-render.py`, then spawns
+ * `blender --background --python …` to produce a PNG (or 4K equirectangular
+ * for `panorama_360`). The output is written under `UPLOAD_DIR/renders/` and
+ * the RenderJob row is updated to `done` with the public URL.
+ *
+ * If `BLENDER_PATH` is not configured, callers should fall back to the
+ * placeholder in-memory queue.
+ */
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+import { blenderSunFromDesignState } from '@lamna/parametric';
+import { prisma } from '../db.js';
+import { env } from '../config/env.js';
+import { logger } from '../logger.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+interface BlenderModule {
+  x: number;
+  z: number;
+  width: number;
+  height: number;
+  depth: number;
+  rotation?: number;
+  color?: string;
+}
+
+interface BlenderWall {
+  x: number;
+  z: number;
+  length: number;
+  angleDeg: number;
+  thickness: number;
+}
+
+interface BlenderLight {
+  x: number;
+  z: number;
+  y: number;
+  power: number;
+  size: number;
+  color?: string;
+  /** Phase 11 (q6) — IES profile preset key (see {@link IES_PRESETS}). */
+  ies?: string;
+  /** Optional aim direction; defaults to straight down. */
+  aim?: { x: number; y: number; z: number };
+}
+
+/**
+ * Phase 11 (q6) — Reflection probe placeholders. Each room gets at least one
+ * cubic probe at the centre at eye level; the Blender script uses these to
+ * spawn EEVEE Reflection Cubemaps, dramatically improving glossy material
+ * fidelity without requiring per-frame ray tracing.
+ */
+interface BlenderReflectionProbe {
+  x: number;
+  y: number;
+  z: number;
+  /** Half-extent in mm; defines the world influence volume. */
+  size: number;
+  intensity: number;
+}
+
+interface BlenderRoom {
+  width: number;
+  depth: number;
+  height: number;
+  walls: BlenderWall[];
+  modules: BlenderModule[];
+  lights: BlenderLight[];
+  /** Phase 11 (q6) — reflection probes for EEVEE/Cycles glossy fidelity. */
+  reflectionProbes?: BlenderReflectionProbe[];
+}
+
+/**
+ * Phase 11 (q6) — IES profile presets. The Blender script maps these names
+ * to bundled .ies files in `scripts/ies/`. Authors don't need to memorise
+ * file names; downstream we can ship more without touching the API.
+ *
+ * NB: even when the .ies file is missing, the renderer falls back to a plain
+ * spot light with the preset's beam angle so renders never abort because of
+ * a missing profile.
+ */
+export const IES_PRESETS = {
+  none: { file: null as string | null, beamDeg: 110, label: 'No IES (omni)' },
+  'recessed-narrow': { file: 'recessed-narrow.ies', beamDeg: 24, label: 'Recessed downlight (narrow)' },
+  'recessed-wide': { file: 'recessed-wide.ies', beamDeg: 60, label: 'Recessed downlight (wide)' },
+  'wall-wash': { file: 'wall-wash.ies', beamDeg: 90, label: 'Wall-wash' },
+  'spot-track': { file: 'spot-track.ies', beamDeg: 18, label: 'Track spot' },
+  'cove-strip': { file: 'cove-strip.ies', beamDeg: 140, label: 'Cove strip' },
+  pendant: { file: 'pendant.ies', beamDeg: 70, label: 'Pendant' },
+} as const satisfies Record<string, { file: string | null; beamDeg: number; label: string }>;
+
+export type IesPresetKey = keyof typeof IES_PRESETS;
+export const IES_PRESET_KEYS = Object.keys(IES_PRESETS) as IesPresetKey[];
+
+interface BlenderLighting {
+  hdri?: string;
+  hdriStrength?: number;
+  exposure?: number;
+  timeOfDay?: 'dawn' | 'noon' | 'dusk' | 'night';
+  sun?: {
+    azimuthDeg: number;
+    elevationDeg: number;
+    strength: number;
+    color?: string;
+  };
+}
+
+interface BlenderScene {
+  rooms: BlenderRoom[];
+  lighting?: BlenderLighting;
+}
+
+function projectStateToScene(stateJson: string): BlenderScene {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stateJson);
+  } catch {
+    return { rooms: [] };
+  }
+  const rooms: BlenderRoom[] = [];
+  const stateRooms = (parsed as { rooms?: unknown[] })?.rooms;
+  if (!Array.isArray(stateRooms)) return { rooms };
+  for (const r of stateRooms as Array<Record<string, unknown>>) {
+    const walls = Array.isArray(r.walls)
+      ? (r.walls as Array<Record<string, unknown>>).map((w) => ({
+          x: Number((w.start as { x?: number } | undefined)?.x ?? w.x ?? 0),
+          z: Number((w.start as { y?: number } | undefined)?.y ?? w.z ?? 0),
+          length: Number(w.length ?? 1000),
+          angleDeg: Number(w.angleDeg ?? 0),
+          thickness: Number(w.thickness ?? 120),
+        }))
+      : [];
+    const modules = Array.isArray(r.modules)
+      ? (r.modules as Array<Record<string, unknown>>).map((m) => ({
+          x: Number(m.x ?? 0),
+          z: Number(m.y ?? m.z ?? 0),
+          width: Number(m.width ?? 600),
+          height: Number(m.height ?? 720),
+          depth: Number(m.depth ?? 580),
+          rotation: Number(m.rotation ?? 0),
+          color: typeof m.color === 'string' ? m.color : undefined,
+        }))
+      : [];
+    const lights = Array.isArray(r.lights)
+      ? (r.lights as Array<Record<string, unknown>>).map((l) => {
+          const iesRaw = typeof l.ies === 'string' ? l.ies : undefined;
+          const ies = iesRaw && (IES_PRESET_KEYS as string[]).includes(iesRaw) ? iesRaw : undefined;
+          const out: BlenderLight = {
+            x: Number(l.x ?? 0),
+            z: Number(l.y ?? l.z ?? 0),
+            y: Number(l.height ?? l.y ?? 2400),
+            power: Number(l.power ?? 600),
+            size: Number(l.size ?? 1.5),
+            color: typeof l.color === 'string' ? l.color : undefined,
+          };
+          if (ies !== undefined) out.ies = ies;
+          if (l.aim && typeof l.aim === 'object') {
+            const a = l.aim as Record<string, unknown>;
+            out.aim = { x: Number(a.x ?? 0), y: Number(a.y ?? -1), z: Number(a.z ?? 0) };
+          }
+          return out;
+        })
+      : [];
+
+    const width = Number(r.width ?? 4000);
+    const depth = Number(r.depth ?? 3500);
+    const height = Number(r.height ?? 2700);
+
+    // Default reflection probes: one centred at eye level, plus extras at
+    // 1/4 and 3/4 along the longest axis if the room is bigger than 6m.
+    const reflectionProbes: BlenderReflectionProbe[] = Array.isArray(r.reflectionProbes)
+      ? (r.reflectionProbes as Array<Record<string, unknown>>).map((p) => ({
+          x: Number(p.x ?? width / 2),
+          y: Number(p.y ?? 1500),
+          z: Number(p.z ?? depth / 2),
+          size: Number(p.size ?? Math.max(width, depth) / 2),
+          intensity: Number(p.intensity ?? 1),
+        }))
+      : defaultProbes(width, depth, height);
+
+    rooms.push({
+      width,
+      depth,
+      height,
+      walls,
+      modules,
+      lights,
+      reflectionProbes,
+    });
+  }
+  const legacyLighting = (parsed as { lighting?: BlenderLighting }).lighting;
+  const designSun = blenderSunFromDesignState(parsed);
+  const lighting: BlenderLighting | undefined =
+    designSun || legacyLighting
+      ? {
+          ...legacyLighting,
+          ...(designSun ? { sun: designSun } : {}),
+        }
+      : undefined;
+  return { rooms, lighting };
+}
+
+function defaultProbes(width: number, depth: number, height: number): BlenderReflectionProbe[] {
+  const probes: BlenderReflectionProbe[] = [
+    {
+      x: width / 2,
+      y: Math.min(1500, height * 0.55),
+      z: depth / 2,
+      size: Math.max(width, depth),
+      intensity: 1,
+    },
+  ];
+  const longest = Math.max(width, depth);
+  if (longest > 6000) {
+    if (width >= depth) {
+      probes.push({ x: width * 0.25, y: 1500, z: depth / 2, size: longest / 2, intensity: 0.85 });
+      probes.push({ x: width * 0.75, y: 1500, z: depth / 2, size: longest / 2, intensity: 0.85 });
+    } else {
+      probes.push({ x: width / 2, y: 1500, z: depth * 0.25, size: longest / 2, intensity: 0.85 });
+      probes.push({ x: width / 2, y: 1500, z: depth * 0.75, size: longest / 2, intensity: 0.85 });
+    }
+  }
+  return probes;
+}
+
+async function loadLatestState(designId: string): Promise<string | null> {
+  const v = await prisma.designVersion.findFirst({
+    where: { designId },
+    orderBy: { createdAt: 'desc' },
+    select: { state: true },
+  });
+  return v?.state ?? null;
+}
+
+function runBlender(
+  args: string[],
+  cwd: string,
+  extraEnv?: Record<string, string>
+): Promise<{ code: number; stderr: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(env.BLENDER_PATH || 'blender', args, {
+      cwd,
+      env: { ...process.env, ...(extraEnv || {}) },
+    });
+    let stderr = '';
+    let killed = false;
+    const timer = setTimeout(() => {
+      killed = true;
+      child.kill('SIGKILL');
+    }, env.BLENDER_TIMEOUT_MS);
+    child.stderr?.on('data', (chunk) => {
+      stderr += chunk.toString();
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ code: killed ? -1 : code ?? -1, stderr });
+    });
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      resolve({ code: -1, stderr: stderr + String(err) });
+    });
+  });
+}
+
+export type RenderEngine = 'eevee' | 'cycles-cpu' | 'cycles-gpu';
+
+/** Equirectangular horizontal tier for `panorama_360` (2:1 aspect in Blender). */
+export type PanoResolutionTier = '4k' | '6k' | '8k';
+
+export async function renderWithBlender(params: {
+  jobId: string;
+  designId: string;
+  kind: 'still_4k' | 'panorama_360';
+  lighting?: BlenderLighting;
+  /** Phase 12 — picks the Blender render engine. Defaults to `eevee` for
+   *  stills (panoramas always use Cycles regardless). `cycles-gpu` enables
+   *  CUDA/OPTIX/HIP/METAL device discovery inside the Python script. */
+  engine?: RenderEngine;
+  panoResolution?: PanoResolutionTier;
+}): Promise<{ outputUrl: string }> {
+  const state = await loadLatestState(params.designId);
+  if (!state) throw new Error(`No DesignVersion for design ${params.designId}`);
+  const scene = projectStateToScene(state);
+  // Caller-supplied lighting wins; otherwise inherit whatever the design has;
+  // otherwise pick "noon" with the configured default HDRI.
+  scene.lighting = {
+    timeOfDay: 'noon',
+    hdri: env.DEFAULT_HDRI || undefined,
+    ...(scene.lighting || {}),
+    ...(params.lighting ?? {}),
+  };
+
+  const uploadDir = path.resolve(env.UPLOAD_DIR);
+  const renderDir = path.join(uploadDir, 'renders');
+  await fs.mkdir(renderDir, { recursive: true });
+
+  const scenePath = path.join(renderDir, `${params.jobId}.scene.json`);
+  const outputPath = path.join(renderDir, `${params.jobId}.png`);
+  await fs.writeFile(scenePath, JSON.stringify(scene), 'utf8');
+
+  const scriptPath = path.resolve(__dirname, '../../scripts/blender-render.py');
+
+  logger.info({ jobId: params.jobId, kind: params.kind }, 'spawning blender');
+  const panoRes = params.kind === 'panorama_360' ? (params.panoResolution ?? '4k') : '4k';
+  const blenderArgs = [
+    '--background',
+    '--python',
+    scriptPath,
+    '--',
+    '--scene',
+    scenePath,
+    '--output',
+    outputPath,
+    '--kind',
+    params.kind,
+  ];
+  if (params.kind === 'panorama_360') {
+    blenderArgs.push('--pano-resolution', panoRes);
+  }
+
+  const { code, stderr } = await runBlender(
+    blenderArgs,
+    path.dirname(scriptPath),
+    {
+      ...(env.HDRI_DIR ? { HDRI_DIR: env.HDRI_DIR } : {}),
+      ...(params.engine === 'cycles-cpu' ? { BLENDER_USE_CYCLES: '1' } : {}),
+      ...(params.engine === 'cycles-gpu'
+        ? { BLENDER_USE_CYCLES: '1', BLENDER_CYCLES_DEVICE: 'GPU' }
+        : {}),
+    }
+  );
+  await fs.unlink(scenePath).catch(() => undefined);
+  if (code !== 0) {
+    logger.error({ jobId: params.jobId, code, stderr: stderr.slice(-2000) }, 'blender render failed');
+    throw new Error(`Blender exited with code ${code}`);
+  }
+
+  const publicUrl = `/uploads/renders/${params.jobId}.png`;
+  return { outputUrl: publicUrl };
+}
+
+export const blenderEnabled = (): boolean => Boolean(env.BLENDER_PATH);
+
+/**
+ * Build a `.blend` snapshot of a design. Reuses the same scene-projection
+ * pipeline the renderer uses, then asks Blender to save the in-memory
+ * scene as a `.blend` file (compressed) instead of rendering it.
+ *
+ * Returns the on-disk path so the caller can stream the file back to the
+ * browser as a download.
+ */
+export async function exportDesignBlend(params: {
+  designId: string;
+  designName: string;
+}): Promise<{ outputPath: string }> {
+  if (!env.BLENDER_PATH) {
+    throw new Error('BLENDER_PATH not configured — .blend export unavailable');
+  }
+  const state = await loadLatestState(params.designId);
+  if (!state) throw new Error(`No DesignVersion for design ${params.designId}`);
+  const scene = projectStateToScene(state);
+  scene.lighting = {
+    timeOfDay: 'noon',
+    hdri: env.DEFAULT_HDRI || undefined,
+    ...(scene.lighting || {}),
+  };
+
+  const exportDir = path.join(path.resolve(env.UPLOAD_DIR), 'exports');
+  await fs.mkdir(exportDir, { recursive: true });
+
+  const safeName = params.designName.replace(/[^\w.-]+/g, '_');
+  const ts = Date.now();
+  const scenePath = path.join(exportDir, `${params.designId}-${ts}.scene.json`);
+  const outputPath = path.join(exportDir, `${safeName}-${ts}.blend`);
+  await fs.writeFile(scenePath, JSON.stringify(scene), 'utf8');
+
+  const scriptPath = path.resolve(__dirname, '../../scripts/blender-render.py');
+  logger.info({ designId: params.designId, outputPath }, 'spawning blender (export .blend)');
+  const { code, stderr } = await runBlender(
+    [
+      '--background',
+      '--python',
+      scriptPath,
+      '--',
+      '--scene',
+      scenePath,
+      '--output',
+      outputPath,
+      '--kind',
+      'still_4k',
+      '--save-blend',
+    ],
+    path.dirname(scriptPath),
+    env.HDRI_DIR ? { HDRI_DIR: env.HDRI_DIR } : undefined
+  );
+  await fs.unlink(scenePath).catch(() => undefined);
+  if (code !== 0) {
+    logger.error({ code, stderr: stderr.slice(-2000) }, 'blender .blend export failed');
+    throw new Error(`Blender exited with code ${code}`);
+  }
+  return { outputPath };
+}

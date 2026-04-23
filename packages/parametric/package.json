@@ -1,0 +1,63 @@
+{
+  "name": "@lamna/parametric",
+  "version": "0.1.0",
+  "description": "Lamna's headless parametric kernel: cabinet/wardrobe modules, joinery, cutlist generation, CNC formats (PGMX/MachineCAM CSV), nesting, packing, auto-dimensioning and a default cabinet library. Designed to be used standalone, without the Lamna server or UI.",
+  "license": "Apache-2.0",
+  "author": "Lamna",
+  "homepage": "https://github.com/lamna-design/lamna",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lamna-design/lamna.git",
+    "directory": "packages/parametric"
+  },
+  "keywords": [
+    "parametric",
+    "cad",
+    "cabinet",
+    "wardrobe",
+    "cutlist",
+    "cnc",
+    "pgmx",
+    "machinecam",
+    "nesting",
+    "interior-design",
+    "lamna",
+    "infurnia"
+  ],
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc -p tsconfig.json --watch",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "@lamna/types": "0.1.0"
+  },
+  "devDependencies": {
+    "typescript": "~5.9.2",
+    "vitest": "^2.1.0"
+  }
+}

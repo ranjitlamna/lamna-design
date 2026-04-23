@@ -1,0 +1,19 @@
+{
+  "vendor": "Kessebohmer",
+  "updated": "2026-05-07",
+  "items": [
+    { "sku": "KSB-DSPACE-450", "name": "Dispensa pull-out larder unit, 450mm wide, 5 baskets, soft-close", "category": "Misc", "subCategory": "Pull-out larder", "lengthMm": 450, "loadKgPair": 80, "softClose": true, "priceInr": 36500 },
+    { "sku": "KSB-DSPACE-600", "name": "Dispensa pull-out larder unit, 600mm wide, 5 baskets, soft-close", "category": "Misc", "subCategory": "Pull-out larder", "lengthMm": 600, "loadKgPair": 80, "softClose": true, "priceInr": 41200 },
+    { "sku": "KSB-MAGCN-450", "name": "Magic Corner Standard, 900mm carcass, left/right hand", "category": "Misc", "subCategory": "Corner unit", "lengthMm": 900, "softClose": true, "priceInr": 28400 },
+    { "sku": "KSB-MAGCN-600", "name": "Magic Corner Comfort, 1000mm carcass, left/right hand", "category": "Misc", "subCategory": "Corner unit", "lengthMm": 1000, "softClose": true, "priceInr": 32800 },
+    { "sku": "KSB-LMSCNR", "name": "LeMans II swing-out corner unit, 900mm cabinet, chrome trays", "category": "Misc", "subCategory": "Corner unit", "lengthMm": 900, "softClose": true, "finish": "Chrome", "priceInr": 24650 },
+    { "sku": "KSB-WBPO-300", "name": "WingLine bottle pull-out, 300mm, 4 baskets", "category": "Misc", "subCategory": "Bottle pull-out", "lengthMm": 300, "softClose": true, "priceInr": 9650 },
+    { "sku": "KSB-FREEFOLD", "name": "Free Fold lift-up flap fitting, large, 2-leaf", "category": "Lift", "subCategory": "Flap lift", "priceInr": 8400 },
+    { "sku": "KSB-FREEUP", "name": "Free Up lift-up flap fitting, single leaf", "category": "Lift", "subCategory": "Flap lift", "priceInr": 6200 },
+    { "sku": "KSB-WPLAUS", "name": "Plate / pan organiser insert, 600mm wide", "category": "Misc", "subCategory": "Drawer organiser", "lengthMm": 600, "priceInr": 4200 },
+    { "sku": "KSB-CONVOY", "name": "Convoy Lavido pull-out larder, 600mm, soft-close, 6 trays", "category": "Misc", "subCategory": "Pull-out larder", "lengthMm": 600, "loadKgPair": 100, "softClose": true, "priceInr": 48600 },
+    { "sku": "KSB-WALL-LIFT", "name": "Wall cabinet vertical pull-down basket", "category": "Misc", "subCategory": "Pull-down basket", "softClose": true, "priceInr": 11800 },
+    { "sku": "KSB-ARENA-450", "name": "Arena Style basket set, 450mm, chrome with anti-slip mat", "category": "Misc", "subCategory": "Wire basket", "lengthMm": 450, "finish": "Chrome", "priceInr": 3850 },
+    { "sku": "KSB-ARENA-600", "name": "Arena Style basket set, 600mm, chrome with anti-slip mat", "category": "Misc", "subCategory": "Wire basket", "lengthMm": 600, "finish": "Chrome", "priceInr": 4650 }
+  ]
+}

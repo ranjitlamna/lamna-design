@@ -1,0 +1,10 @@
+src/**/*.test.ts
+src/**/*.spec.ts
+src/fixtures/**
+tsconfig.json
+tsconfig.tsbuildinfo
+vitest.config.ts
+.turbo
+node_modules
+coverage
+*.log

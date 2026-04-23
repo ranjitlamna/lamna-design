@@ -1,0 +1,603 @@
+/**
+ * Lightweight IFC 4 STEP exporter.
+ *
+ * We don't ship a full IFC schema (that's why `web-ifc` exists) — what we
+ * want is a *minimum-viable* IFC file that opens cleanly in Revit, ArchiCAD
+ * and Solibri so an architect can sanity-check the building shell without
+ * leaving the BIM stack. The exporter writes:
+ *
+ *  - IfcProject + IfcSite + IfcBuilding + IfcBuildingStorey
+ *  - One IfcWallStandardCase per straight wall (extruded rectangle)
+ *  - One IfcSlab per floor (rectangular footprint from the room AABB)
+ *  - One IfcDoor / IfcWindow per opening on a wall
+ *
+ * Curved walls, modules, and lighting fall outside the v1 scope; they're
+ * exported as IfcBuildingElementProxy via `notes` text so they survive a
+ * round-trip even if the host app ignores them.
+ *
+ * The output is plain ISO-10303-21 STEP text; no native dependencies.
+ */
+import type { DesignState, Door, Floor, Module, Space, Wall, WindowOpening } from '@lamna/types';
+import type { ExportDisplayUnit } from './exportLengthFormat.js';
+
+interface Ctx {
+  lines: string[];
+  nextId: number;
+}
+
+function add(ctx: Ctx, line: string): number {
+  const id = ctx.nextId++;
+  ctx.lines.push(`#${id}=${line};`);
+  return id;
+}
+
+function ts(): string {
+  return new Date().toISOString().replace(/\.\d+Z$/, '');
+}
+
+function point(ctx: Ctx, x: number, y: number, z = 0): number {
+  return add(ctx, `IFCCARTESIANPOINT((${(x / 1000).toFixed(4)},${(y / 1000).toFixed(4)},${(z / 1000).toFixed(4)}))`);
+}
+
+function dir(ctx: Ctx, x: number, y: number, z: number): number {
+  return add(ctx, `IFCDIRECTION((${x.toFixed(4)},${y.toFixed(4)},${z.toFixed(4)}))`);
+}
+
+function placement(ctx: Ctx, x = 0, y = 0, z = 0, parent: number | null = null): number {
+  const p = point(ctx, x, y, z);
+  const zAxis = dir(ctx, 0, 0, 1);
+  const xAxis = dir(ctx, 1, 0, 0);
+  const axis = add(ctx, `IFCAXIS2PLACEMENT3D(#${p},#${zAxis},#${xAxis})`);
+  return add(
+    ctx,
+    `IFCLOCALPLACEMENT(${parent !== null ? '#' + parent : '$'},#${axis})`
+  );
+}
+
+function extrudedRect(
+  ctx: Ctx,
+  width: number,
+  depth: number,
+  height: number
+): number {
+  const origin = point(ctx, -width / 2, -depth / 2);
+  const dirX = dir(ctx, 1, 0, 0);
+  const placement2d = add(ctx, `IFCAXIS2PLACEMENT2D(#${origin},#${dirX})`);
+  const profile = add(
+    ctx,
+    `IFCRECTANGLEPROFILEDEF(.AREA.,$,#${placement2d},${(width / 1000).toFixed(4)},${(depth / 1000).toFixed(4)})`
+  );
+  const z = dir(ctx, 0, 0, 1);
+  return add(
+    ctx,
+    `IFCEXTRUDEDAREASOLID(#${profile},$,#${z},${(height / 1000).toFixed(4)})`
+  );
+}
+
+function wallShape(ctx: Ctx, w: Wall): { localPlacement: number; representation: number; length: number; angle: number } | null {
+  if (!w.start || !w.end) return null;
+  const dx = w.end.x - w.start.x;
+  const dy = w.end.y - w.start.y;
+  const length = Math.hypot(dx, dy);
+  if (length < 1) return null;
+  const angle = Math.atan2(dy, dx);
+  const cx = (w.start.x + w.end.x) / 2;
+  const cy = (w.start.y + w.end.y) / 2;
+  // Local placement at the wall midpoint, X axis along the wall direction.
+  const origin = point(ctx, cx, cy);
+  const wallX = dir(ctx, Math.cos(angle), Math.sin(angle), 0);
+  const z = dir(ctx, 0, 0, 1);
+  const axis = add(ctx, `IFCAXIS2PLACEMENT3D(#${origin},#${z},#${wallX})`);
+  const localPlacement = add(ctx, `IFCLOCALPLACEMENT($,#${axis})`);
+
+  const solid = extrudedRect(ctx, length, w.thickness ?? 100, w.height ?? 2700);
+  const ctxRep = add(ctx, `IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.0E-5,#${axis},$)`);
+  const repItem = add(ctx, `IFCSHAPEREPRESENTATION(#${ctxRep},'Body','SweptSolid',(#${solid}))`);
+  const representation = add(ctx, `IFCPRODUCTDEFINITIONSHAPE($,$,(#${repItem}))`);
+  return { localPlacement, representation, length, angle };
+}
+
+export interface DesignToIfcOptions {
+  /** Workspace UI length unit (labels only; geometry remains mm / IFC metres). */
+  displayLengthUnit?: ExportDisplayUnit;
+}
+
+/**
+ * Render a `DesignState` as an IFC STEP string. The caller decides how to
+ * persist (download trigger from the browser, write to disk on the server).
+ */
+export function designToIfc(
+  state: DesignState,
+  projectName = 'Lamna Design',
+  options: DesignToIfcOptions = {}
+): string {
+  const ctx: Ctx = { lines: [], nextId: 1 };
+
+  // Owner history boilerplate.
+  const person = add(ctx, `IFCPERSON($,'Lamna','Designer',$,$,$,$,$)`);
+  const org = add(ctx, `IFCORGANIZATION($,'Lamna','Lamna Design',$,$)`);
+  const personOrg = add(ctx, `IFCPERSONANDORGANIZATION(#${person},#${org},$)`);
+  const app = add(
+    ctx,
+    `IFCAPPLICATION(#${org},'1.0','Lamna Design IFC Exporter','lamna-design')`
+  );
+  const ownerHistory = add(
+    ctx,
+    `IFCOWNERHISTORY(#${personOrg},#${app},$,.ADDED.,$,#${personOrg},#${app},${Math.floor(Date.now() / 1000)})`
+  );
+
+  const projectPlacement = placement(ctx);
+  const project = add(
+    ctx,
+    `IFCPROJECT('${guidProject(state.designName || 'project')}',#${ownerHistory},'${esc(projectName)}',$,$,$,$,$,$)`
+  );
+
+  const sitePlacement = placement(ctx, 0, 0, 0);
+  const site = add(
+    ctx,
+    `IFCSITE('${guidSite(state.designName || 'site')}',#${ownerHistory},'Site',$,$,#${sitePlacement},$,$,.ELEMENT.,$,$,$,$,$)`
+  );
+
+  const buildingPlacement = placement(ctx, 0, 0, 0);
+  const building = add(
+    ctx,
+    `IFCBUILDING('${guidBuilding(state.designName || 'building')}',#${ownerHistory},'${esc(state.designName)}',$,$,#${buildingPlacement},$,$,.ELEMENT.,$,$,$)`
+  );
+
+  // Iterate floors (or treat top-level rooms as a single ground floor).
+  const floors: Floor[] = state.floors && state.floors.length > 0
+    ? state.floors
+    : [
+        {
+          id: 'ground',
+          name: 'Ground floor',
+          elevation: 0,
+          height: 3000,
+          rooms: state.rooms,
+        },
+      ];
+
+  const storeyIds: number[] = [];
+  for (const floor of floors) {
+    const sp = placement(ctx, 0, 0, floor.elevation);
+    const storey = add(
+      ctx,
+      `IFCBUILDINGSTOREY('${guidStorey(floor.id)}',#${ownerHistory},'${esc(floor.name)}',$,$,#${sp},$,$,.ELEMENT.,${(
+        floor.elevation / 1000
+      ).toFixed(4)})`
+    );
+    storeyIds.push(storey);
+
+    // Walls and their openings.
+    const wallIds: number[] = [];
+    const wallEntityById = new Map<string, number>();
+    const wallShapeById = new Map<string, ReturnType<typeof wallShape>>();
+    for (const room of floor.rooms) {
+      for (const w of room.walls) {
+        const shape = wallShape(ctx, w);
+        if (!shape) continue;
+        const wall = add(
+          ctx,
+          `IFCWALLSTANDARDCASE('${guidWall(w.id)}',#${ownerHistory},'${esc('Wall ' + w.id)}',$,$,#${
+            shape.localPlacement
+          },#${shape.representation},$,$)`
+        );
+        wallIds.push(wall);
+        wallEntityById.set(w.id, wall);
+        wallShapeById.set(w.id, shape);
+      }
+
+      // Doors + windows: emit IfcOpeningElement that voids the host wall,
+      // then the IfcDoor / IfcWindow that fills the opening. Without this
+      // the wall reads as a solid box in Revit.
+      for (const door of room.doors ?? []) {
+        emitOpening(
+          ctx,
+          ownerHistory,
+          'door',
+          door,
+          room.walls.find((w) => w.id === door.wallId),
+          wallEntityById,
+          wallIds
+        );
+      }
+      for (const win of room.windows ?? []) {
+        emitOpening(
+          ctx,
+          ownerHistory,
+          'window',
+          win,
+          room.walls.find((w) => w.id === win.wallId),
+          wallEntityById,
+          wallIds
+        );
+      }
+
+      // Modules → IfcFurnishingElement (axis-aligned box at world Y=0).
+      // Coverage is intentionally minimal — Revit imports as proxies but
+      // the geometry survives so a quote can be reconciled.
+      for (const m of room.modules) {
+        const ent = m.type === 'massing' ? emitMassingProxy(ctx, ownerHistory, m) : emitModule(ctx, ownerHistory, m);
+        if (ent !== null) wallIds.push(ent);
+      }
+    }
+    void wallShapeById;
+
+    // Slab for the floor footprint.
+    if (room0(floor)) {
+      const room = room0(floor)!;
+      const xs = room.walls.flatMap((w) => [w.start.x, w.end.x]);
+      const ys = room.walls.flatMap((w) => [w.start.y, w.end.y]);
+      if (xs.length > 0) {
+        const minX = Math.min(...xs);
+        const maxX = Math.max(...xs);
+        const minY = Math.min(...ys);
+        const maxY = Math.max(...ys);
+        const cx = (minX + maxX) / 2;
+        const cy = (minY + maxY) / 2;
+        const origin = point(ctx, cx, cy, 0);
+        const z = dir(ctx, 0, 0, 1);
+        const x = dir(ctx, 1, 0, 0);
+        const axis = add(ctx, `IFCAXIS2PLACEMENT3D(#${origin},#${z},#${x})`);
+        const sLp = add(ctx, `IFCLOCALPLACEMENT($,#${axis})`);
+        const solid = extrudedRect(ctx, maxX - minX, maxY - minY, 150);
+        const ctxRep = add(ctx, `IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.0E-5,#${axis},$)`);
+        const repItem = add(ctx, `IFCSHAPEREPRESENTATION(#${ctxRep},'Body','SweptSolid',(#${solid}))`);
+        const representation = add(ctx, `IFCPRODUCTDEFINITIONSHAPE($,$,(#${repItem}))`);
+        const slab = add(
+          ctx,
+          `IFCSLAB('${guidSlab(floor.id + ':' + room.id)}',#${ownerHistory},'Slab ${esc(floor.name)}',$,$,#${sLp},#${representation},$,.FLOOR.)`
+        );
+        wallIds.push(slab);
+      }
+    }
+
+    if (wallIds.length > 0) {
+      add(
+        ctx,
+        `IFCRELCONTAINEDINSPATIALSTRUCTURE('${guidRel('contains:' + floor.id)}',#${ownerHistory},'Storey contents',$,(${wallIds
+          .map((i) => '#' + i)
+          .join(',')}),#${storey})`
+      );
+    }
+  }
+
+  // Aggregations: site→building→storeys→project.
+  add(
+    ctx,
+    `IFCRELAGGREGATES('${guidRel('agg:building')}',#${ownerHistory},'Building stories',$,#${building},(${storeyIds
+      .map((i) => '#' + i)
+      .join(',')}))`
+  );
+  add(
+    ctx,
+    `IFCRELAGGREGATES('${guidRel('agg:site')}',#${ownerHistory},'Site building',$,#${site},(#${building}))`
+  );
+  add(
+    ctx,
+    `IFCRELAGGREGATES('${guidRel('agg:project')}',#${ownerHistory},'Project site',$,#${project},(#${site}))`
+  );
+
+  void projectPlacement; // referenced for IFC validators; kept around for parity.
+
+  const uiUnit = options.displayLengthUnit;
+  const fileDesc =
+    uiUnit != null
+      ? `Lamna Design export; model space millimetres; IFC length unit metre; workspace UI length labels: ${uiUnit}`
+      : 'Lamna Design export; model space millimetres; IFC length unit metre';
+  const header = [
+    'ISO-10303-21;',
+    'HEADER;',
+    `FILE_DESCRIPTION(('${esc(fileDesc)}'),'2;1');`,
+    `FILE_NAME('${esc(projectName)}.ifc','${ts()}',('Lamna'),('Lamna'),'Lamna Design IFC Exporter','lamna-design','');`,
+    `FILE_SCHEMA(('IFC4'));`,
+    'ENDSEC;',
+    'DATA;',
+  ].join('\n');
+
+  return [header, ctx.lines.join('\n'), 'ENDSEC;', 'END-ISO-10303-21;', ''].join('\n');
+}
+
+function room0(floor: Floor): Space | undefined {
+  return floor.rooms[0];
+}
+
+/**
+ * Emits an IfcOpeningElement that voids its host wall plus an
+ * IfcDoor or IfcWindow that fills the opening. Returns silently when
+ * the host wall hasn't been emitted (e.g. zero-length wall).
+ */
+function emitOpening(
+  ctx: Ctx,
+  ownerHistory: number,
+  kind: 'door' | 'window',
+  opening: Door | WindowOpening,
+  wall: Wall | undefined,
+  wallEntityById: Map<string, number>,
+  containedIds: number[]
+): void {
+  if (!wall) return;
+  const wallEnt = wallEntityById.get(wall.id);
+  if (wallEnt === undefined) return;
+  const dx = wall.end.x - wall.start.x;
+  const dy = wall.end.y - wall.start.y;
+  const length = Math.hypot(dx, dy);
+  if (length < 1) return;
+  const angle = Math.atan2(dy, dx);
+  // Position along the wall — opening.position is the start offset, in mm.
+  const startMm = (opening as Door).position ?? 0;
+  const widthMm = opening.width;
+  const heightMm = opening.height;
+  const sillMm = kind === 'window' ? (opening as WindowOpening).sillHeight ?? 900 : 0;
+  const midDist = startMm + widthMm / 2;
+  const midX = wall.start.x + (dx / length) * midDist;
+  const midY = wall.start.y + (dy / length) * midDist;
+  const baseZ = sillMm;
+
+  // Opening element (subtractive). Aligned with wall axes.
+  const origin = point(ctx, midX, midY, baseZ + heightMm / 2);
+  const wallX = dir(ctx, Math.cos(angle), Math.sin(angle), 0);
+  const z = dir(ctx, 0, 0, 1);
+  const axis = add(ctx, `IFCAXIS2PLACEMENT3D(#${origin},#${z},#${wallX})`);
+  const lp = add(ctx, `IFCLOCALPLACEMENT(#${wallEnt},#${axis})`);
+  const solid = extrudedRect(ctx, widthMm, wall.thickness ?? 100, heightMm);
+  const ctxRep = add(ctx, `IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.0E-5,#${axis},$)`);
+  const repItem = add(ctx, `IFCSHAPEREPRESENTATION(#${ctxRep},'Body','SweptSolid',(#${solid}))`);
+  const representation = add(ctx, `IFCPRODUCTDEFINITIONSHAPE($,$,(#${repItem}))`);
+  const openingEl = add(
+    ctx,
+    `IFCOPENINGELEMENT('${guidOpening(opening.id)}',${
+      ownerHistory ? '#' + ownerHistory : '$'
+    },'${esc(kind === 'door' ? 'Door void' : 'Window void')}',$,$,#${lp},#${representation},$)`
+  );
+  add(
+    ctx,
+    `IFCRELVOIDSELEMENT('${guidRel('voids:' + opening.id)}',#${ownerHistory},$,$,#${wallEnt},#${openingEl})`
+  );
+
+  // The actual door/window. Re-uses the same placement.
+  const fillEnt = add(
+    ctx,
+    kind === 'door'
+      ? `IFCDOOR('${guidDoor(opening.id)}',#${ownerHistory},'${esc('Door ' + opening.id)}',$,$,#${lp},#${representation},$,$,${(
+          heightMm / 1000
+        ).toFixed(4)},${(widthMm / 1000).toFixed(4)},$,$)`
+      : `IFCWINDOW('${guidWindow(opening.id)}',#${ownerHistory},'${esc('Window ' + opening.id)}',$,$,#${lp},#${representation},$,$,${(
+          heightMm / 1000
+        ).toFixed(4)},${(widthMm / 1000).toFixed(4)},$,$)`
+  );
+  add(
+    ctx,
+    `IFCRELFILLSELEMENT('${guidRel('fills:' + opening.id)}',#${ownerHistory},$,$,#${openingEl},#${fillEnt})`
+  );
+  containedIds.push(fillEnt);
+}
+
+function mulRx(a: number, v: readonly [number, number, number]): [number, number, number] {
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  const [x, y, z] = v;
+  return [x, y * c - z * s, y * s + z * c];
+}
+
+function mulRy(a: number, v: readonly [number, number, number]): [number, number, number] {
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  const [x, y, z] = v;
+  return [x * c + z * s, y, -x * s + z * c];
+}
+
+function mulRz(a: number, v: readonly [number, number, number]): [number, number, number] {
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  const [x, y, z] = v;
+  return [x * c - y * s, x * s + y * c, z];
+}
+
+/** Same Euler order as the Three.js preview (`rotation` XYZ, degrees). */
+function rotVecXYZ(
+  v: readonly [number, number, number],
+  pitchDeg: number,
+  yawDeg: number,
+  rollDeg: number
+): [number, number, number] {
+  const pr = (pitchDeg * Math.PI) / 180;
+  const yr = (yawDeg * Math.PI) / 180;
+  const rr = (rollDeg * Math.PI) / 180;
+  return mulRz(rr, mulRy(yr, mulRx(pr, [...v])));
+}
+
+function normalize3(v: readonly [number, number, number]): [number, number, number] {
+  const L = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0] / L, v[1] / L, v[2] / L];
+}
+
+/** Preview world is Three (X, Y-up, Z); IFC uses (X, Y, Z-up). Same as `point(cx,cy,baseZ)`. */
+function threeWorldToIfcDir(wx: number, wy: number, wz: number): [number, number, number] {
+  return normalize3([wx, wz, wy]);
+}
+
+/**
+ * Massing modules export as `IfcBuildingElementProxy` with the same swept
+ * box as furnishing elements, but placement axes follow pitch/yaw/roll.
+ */
+function emitMassingProxy(ctx: Ctx, ownerHistory: number, m: Module): number | null {
+  if (m.width <= 0 || m.depth <= 0 || m.height <= 0) return null;
+  const cx = m.x + m.width / 2;
+  const cy = m.y + m.depth / 2;
+  const baseZ = m.height / 2;
+  const pitch = m.massingPitchDeg ?? 0;
+  const roll = m.massingRollDeg ?? 0;
+  const yaw = m.orientation ?? 0;
+
+  // Preview `boxGeometry` is X×width, Y×height, Z×depth; IFC swept solid is
+  // width×depth in XY extruded along +Z — rotate in Three space, then express in IFC world.
+  const th = rotVecXYZ([0, 1, 0], pitch, yaw, roll);
+  const txv = rotVecXYZ([1, 0, 0], pitch, yaw, roll);
+  const [zx, zy, zz] = threeWorldToIfcDir(th[0], th[1], th[2]);
+  const [xx, xy, xz] = threeWorldToIfcDir(txv[0], txv[1], txv[2]);
+
+  const origin = point(ctx, cx, cy, baseZ);
+  const zAxis = dir(ctx, zx, zy, zz);
+  const xAxis = dir(ctx, xx, xy, xz);
+  const axis3 = add(ctx, `IFCAXIS2PLACEMENT3D(#${origin},#${zAxis},#${xAxis})`);
+  const lp = add(ctx, `IFCLOCALPLACEMENT($,#${axis3})`);
+  const solid =
+    m.massingProfile && m.massingProfile.kind === 'polygon' && m.massingProfile.uvPoints.length >= 3
+      ? extrudedPolygon(ctx, m.massingProfile.uvPoints, m.height)
+      : extrudedRect(ctx, m.width, m.depth, m.height);
+  const ctxRep = add(ctx, `IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.0E-5,#${axis3},$)`);
+  const repItem = add(ctx, `IFCSHAPEREPRESENTATION(#${ctxRep},'Body','SweptSolid',(#${solid}))`);
+  const representation = add(ctx, `IFCPRODUCTDEFINITIONSHAPE($,$,(#${repItem}))`);
+  return add(
+    ctx,
+    `IFCBUILDINGELEMENTPROXY('${guidFurn(m.id)}',#${ownerHistory},'${esc('Massing ' + m.id)}',$,$,#${lp},#${representation},$)`
+  );
+}
+
+/**
+ * Emit an `IfcExtrudedAreaSolid` over an `IfcArbitraryClosedProfileDef`
+ * using a closed `IfcPolyline` of the supplied UV points (mm, centred on
+ * placement origin). Used for non-rectangular massing profiles such as
+ * sketched circles and arc slices.
+ */
+function extrudedPolygon(ctx: Ctx, uvPoints: ReadonlyArray<{ u: number; v: number }>, height: number): number {
+  const ptIds: number[] = [];
+  for (const p of uvPoints) {
+    ptIds.push(
+      add(
+        ctx,
+        `IFCCARTESIANPOINT((${(p.u / 1000).toFixed(4)},${(p.v / 1000).toFixed(4)}))`
+      )
+    );
+  }
+  // IfcPolyline closure: repeat the first point.
+  ptIds.push(ptIds[0]!);
+  const polyline = add(
+    ctx,
+    `IFCPOLYLINE((${ptIds.map((id) => `#${id}`).join(',')}))`
+  );
+  const profile = add(
+    ctx,
+    `IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#${polyline})`
+  );
+  const z = dir(ctx, 0, 0, 1);
+  return add(
+    ctx,
+    `IFCEXTRUDEDAREASOLID(#${profile},$,#${z},${(height / 1000).toFixed(4)})`
+  );
+}
+
+/**
+ * Emits a module as an IfcFurnishingElement. Box geometry only — face
+ * styling and door overlays are ignored. Returns the element id (or
+ * `null` if the module has zero footprint).
+ */
+function emitModule(ctx: Ctx, ownerHistory: number, m: Module): number | null {
+  if (m.type === 'massing') return null;
+  if (m.width <= 0 || m.depth <= 0 || m.height <= 0) return null;
+  const cx = m.x + m.width / 2;
+  const cy = m.y + m.depth / 2;
+  const baseZ = m.height / 2;
+  const origin = point(ctx, cx, cy, baseZ);
+  const z = dir(ctx, 0, 0, 1);
+  const yawRad = ((m.orientation ?? 0) * Math.PI) / 180;
+  const xAxis = dir(ctx, Math.cos(yawRad), Math.sin(yawRad), 0);
+  const axis = add(ctx, `IFCAXIS2PLACEMENT3D(#${origin},#${z},#${xAxis})`);
+  const lp = add(ctx, `IFCLOCALPLACEMENT($,#${axis})`);
+  const solid = extrudedRect(ctx, m.width, m.depth, m.height);
+  const ctxRep = add(ctx, `IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.0E-5,#${axis},$)`);
+  const repItem = add(ctx, `IFCSHAPEREPRESENTATION(#${ctxRep},'Body','SweptSolid',(#${solid}))`);
+  const representation = add(ctx, `IFCPRODUCTDEFINITIONSHAPE($,$,(#${repItem}))`);
+  return add(
+    ctx,
+    `IFCFURNISHINGELEMENT('${guidFurn(m.id)}',#${ownerHistory},'${esc(
+      (m.type || 'module') + ' ' + m.id
+    )}',$,$,#${lp},#${representation},$)`
+  );
+}
+
+function esc(s: string): string {
+  return s.replace(/'/g, "''");
+}
+
+// Stable IFC GUIDs — deterministic 22-char ifcGuid derived from the
+// entity's logical key (e.g. `wall:abc123`). Re-exporting an unchanged
+// design produces an identical file modulo the file-name timestamp,
+// which makes Solibri / Revit diff cleanly between revisions.
+const IFC_GUID_ALPHABET =
+  '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$';
+
+function fnv1a(s: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = (h + ((h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24))) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function stableGuid(scope: string, id: string): string {
+  // Build 16 deterministic bytes by hashing eight scope+id+salt rounds.
+  const bytes = new Uint8Array(16);
+  for (let i = 0; i < 4; i++) {
+    const h = fnv1a(`${scope}:${id}:${i}`);
+    bytes[i * 4] = (h >>> 24) & 0xff;
+    bytes[i * 4 + 1] = (h >>> 16) & 0xff;
+    bytes[i * 4 + 2] = (h >>> 8) & 0xff;
+    bytes[i * 4 + 3] = h & 0xff;
+  }
+  // Encode 128 bits → 22 base64-ish chars (IFC base-64 variant).
+  const out: string[] = [];
+  // First chunk: top 2 bits → 1 char.
+  out.push(IFC_GUID_ALPHABET[(bytes[0]! >> 2) & 0x03]!);
+  // Then 21 chars of 6 bits each.
+  let bitBuf = ((bytes[0]! & 0x03) << 4) | (bytes[1]! >> 4);
+  let bits = 6;
+  let idx = 1;
+  let byteIdx = 1;
+  let carry = bytes[1]! & 0x0f;
+  let carryBits = 4;
+  while (idx < 22) {
+    if (carryBits >= 6) {
+      out.push(IFC_GUID_ALPHABET[(carry >> (carryBits - 6)) & 0x3f]!);
+      carryBits -= 6;
+      carry &= (1 << carryBits) - 1;
+    } else if (byteIdx + 1 < 16) {
+      byteIdx += 1;
+      carry = (carry << 8) | bytes[byteIdx]!;
+      carryBits += 8;
+      continue;
+    } else {
+      // Pad tail.
+      out.push(IFC_GUID_ALPHABET[(carry << (6 - carryBits)) & 0x3f]!);
+      carryBits = 0;
+    }
+    idx += 1;
+  }
+  void bitBuf;
+  void bits;
+  return out.join('');
+}
+
+const guidWall = (id: string) => stableGuid('wall', id);
+const guidSlab = (id: string) => stableGuid('slab', id);
+const guidDoor = (id: string) => stableGuid('door', id);
+const guidWindow = (id: string) => stableGuid('window', id);
+const guidOpening = (id: string) => stableGuid('opening', id);
+const guidFurn = (id: string) => stableGuid('furn', id);
+const guidStorey = (id: string) => stableGuid('storey', id);
+const guidRel = (id: string) => stableGuid('rel', id);
+const guidProject = (id: string) => stableGuid('project', id);
+const guidSite = (id: string) => stableGuid('site', id);
+const guidBuilding = (id: string) => stableGuid('building', id);
+
+/**
+ * Backwards-compat shim — code paths that don't yet pass a stable id
+ * still get a deterministic GUID by hashing a counter.
+ */
+let fallbackCtr = 0;
+function cuid(): string {
+  fallbackCtr += 1;
+  return stableGuid('rel', `auto-${fallbackCtr}`);
+}

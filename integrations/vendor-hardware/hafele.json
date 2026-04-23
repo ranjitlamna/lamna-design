@@ -1,0 +1,28 @@
+{
+  "vendor": "Häfele",
+  "updated": "2026-04-20",
+  "items": [
+    { "sku": "311.92.500", "name": "Metalla 510 110° hinge full overlay soft-close", "category": "Hinge", "subCategory": "Concealed 110°", "overlay": "full", "softClose": true, "finish": "Nickel", "priceInr": 220 },
+    { "sku": "311.92.501", "name": "Metalla 510 110° hinge half overlay soft-close", "category": "Hinge", "subCategory": "Concealed 110°", "overlay": "half", "softClose": true, "finish": "Nickel", "priceInr": 230 },
+    { "sku": "311.92.502", "name": "Metalla 510 110° hinge inset soft-close", "category": "Hinge", "subCategory": "Concealed 110°", "overlay": "inset", "softClose": true, "finish": "Nickel", "priceInr": 240 },
+    { "sku": "329.06.701", "name": "Aximat 100 165° hinge", "category": "Hinge", "subCategory": "Wide-angle 165°", "overlay": "full", "softClose": false, "finish": "Nickel", "priceInr": 360 },
+    { "sku": "329.05.605", "name": "Häfele Glass-door hinge 95°", "category": "Hinge", "subCategory": "Glass door 95°", "overlay": "full", "softClose": true, "finish": "Nickel", "priceInr": 480 },
+    { "sku": "433.32.077", "name": "Matrix Box S35 runner 450mm white", "category": "Runner", "subCategory": "Drawer side system", "lengthMm": 450, "loadKgPair": 35, "softClose": true, "finish": "White", "priceInr": 1450 },
+    { "sku": "433.32.078", "name": "Matrix Box S35 runner 500mm white", "category": "Runner", "subCategory": "Drawer side system", "lengthMm": 500, "loadKgPair": 35, "softClose": true, "finish": "White", "priceInr": 1550 },
+    { "sku": "422.12.943", "name": "Häfele Push-to-open under-mount runner 450mm", "category": "Runner", "subCategory": "Under-mount full extension", "lengthMm": 450, "loadKgPair": 30, "softClose": true, "priceInr": 1750 },
+    { "sku": "422.12.945", "name": "Häfele Push-to-open under-mount runner 500mm", "category": "Runner", "subCategory": "Under-mount full extension", "lengthMm": 500, "loadKgPair": 30, "softClose": true, "priceInr": 1850 },
+    { "sku": "405.46.040", "name": "Slido Classic 50-S sliding door system", "category": "Slider", "subCategory": "Sliding wardrobe", "loadKgPair": 50, "priceInr": 3800 },
+    { "sku": "405.46.045", "name": "Slido Classic 80-S sliding door system", "category": "Slider", "subCategory": "Sliding wardrobe", "loadKgPair": 80, "priceInr": 5400 },
+    { "sku": "493.05.062", "name": "Free Up flap lift fitting", "category": "Lift", "subCategory": "Flap lift", "priceInr": 4200 },
+    { "sku": "493.05.066", "name": "Free Fold lift up fitting", "category": "Lift", "subCategory": "Bi-fold lift", "priceInr": 6100 },
+    { "sku": "Hafele-H-128", "name": "Häfele bar handle 128mm CC, satin chrome", "category": "Handle", "subCategory": "Bar handle", "centresMm": 128, "lengthMm": 160, "finish": "Satin chrome", "priceInr": 240 },
+    { "sku": "Hafele-H-192", "name": "Häfele bar handle 192mm CC, satin chrome", "category": "Handle", "subCategory": "Bar handle", "centresMm": 192, "lengthMm": 224, "finish": "Satin chrome", "priceInr": 280 },
+    { "sku": "Hafele-H-256", "name": "Häfele bar handle 256mm CC, satin chrome", "category": "Handle", "subCategory": "Bar handle", "centresMm": 256, "lengthMm": 288, "finish": "Satin chrome", "priceInr": 320 },
+    { "sku": "Hafele-Edge-100", "name": "Häfele edge-pull profile, 1m, anodised", "category": "Handle", "subCategory": "Edge pull", "lengthMm": 1000, "finish": "Anodised aluminium", "priceInr": 1100 },
+    { "sku": "232.18.711", "name": "Symo cabinet lock 25mm, nickel", "category": "Lock", "subCategory": "Cabinet lock", "finish": "Nickel", "priceInr": 210 },
+    { "sku": "237.56.601", "name": "Häfele round knob 30mm chrome", "category": "Knob", "subCategory": "Round knob", "diameterMm": 30, "finish": "Chrome", "priceInr": 110 },
+    { "sku": "356.04.310", "name": "Häfele wardrobe LED strip 1m, warm white", "category": "Misc", "subCategory": "LED strip", "lengthMm": 1000, "priceInr": 980 },
+    { "sku": "Loox-LED-Driver", "name": "Loox5 LED driver 30W", "category": "Misc", "subCategory": "LED driver", "priceInr": 2200 },
+    { "sku": "Hafele-Stop-01", "name": "Door buffer pack of 50, transparent", "category": "Misc", "subCategory": "Buffers", "priceInr": 160 }
+  ]
+}

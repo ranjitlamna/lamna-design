@@ -1,0 +1,426 @@
+import { DesignStateSchema, type DesignState, Point2DSchema } from '@lamna/types';
+import { compareDesignStates } from '@lamna/parametric';
+import { z } from 'zod';
+import { prisma } from '../db.js';
+import { Conflict, NotFound, PreconditionFailed } from '../errors.js';
+import * as audit from './audit.service.js';
+
+const DEFAULT_STATE: DesignState = { designName: 'Untitled', rooms: [] };
+
+function parseState(raw: string): DesignState {
+  try {
+    const parsed = JSON.parse(raw);
+    return DesignStateSchema.parse(parsed);
+  } catch {
+    return DEFAULT_STATE;
+  }
+}
+
+export async function listForOrg(
+  orgId: string,
+  opts: { projectId?: string; cursor?: string; limit?: number } = {}
+) {
+  const limit = opts.limit ?? 50;
+  const items = await prisma.design.findMany({
+    where: { orgId, ...(opts.projectId ? { projectId: opts.projectId } : {}) },
+    take: limit + 1,
+    cursor: opts.cursor ? { id: opts.cursor } : undefined,
+    skip: opts.cursor ? 1 : 0,
+    orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+    select: {
+      id: true,
+      projectId: true,
+      orgId: true,
+      name: true,
+      createdAt: true,
+      updatedAt: true,
+      currentVersion: { select: { revision: true } },
+    },
+  });
+  const hasMore = items.length > limit;
+  const trimmed = hasMore ? items.slice(0, limit) : items;
+  return {
+    items: trimmed.map((d) => ({
+      id: d.id,
+      projectId: d.projectId ?? undefined,
+      orgId: d.orgId,
+      name: d.name,
+      currentRevision: d.currentVersion?.revision ?? 0,
+      createdAt: d.createdAt.toISOString(),
+      updatedAt: d.updatedAt.toISOString(),
+    })),
+    nextCursor: hasMore ? trimmed[trimmed.length - 1]?.id : undefined,
+  };
+}
+
+export async function getDetail(orgId: string, id: string) {
+  const design = await prisma.design.findFirst({
+    where: { id, orgId },
+    include: { currentVersion: true },
+  });
+  if (!design) throw NotFound('Design not found');
+  const parsed = design.currentVersion ? parseState(design.currentVersion.state) : DEFAULT_STATE;
+  // Legacy rows: `Design.name` was set at creation but `state.designName` stayed "Untitled".
+  const state =
+    parsed.designName === 'Untitled' && design.name && design.name !== 'Untitled'
+      ? { ...parsed, designName: design.name }
+      : parsed;
+  return {
+    id: design.id,
+    projectId: design.projectId ?? undefined,
+    orgId: design.orgId,
+    name: design.name,
+    currentRevision: design.currentVersion?.revision ?? 0,
+    state,
+    createdAt: design.createdAt.toISOString(),
+    updatedAt: design.updatedAt.toISOString(),
+  };
+}
+
+export async function create(
+  orgId: string,
+  actorId: string,
+  input: { name: string; projectId?: string; projectName?: string; state?: DesignState }
+) {
+  // `Design.name` is the catalog title; `state.designName` is what the canvas
+  // ribbon reads. Clients often send a default state with designName: "Untitled"
+  // while passing the real title in `name` — keep them aligned on create.
+  const parsed = input.state ? DesignStateSchema.parse(input.state) : DEFAULT_STATE;
+  const state: DesignState = { ...parsed, designName: input.name };
+  const design = await prisma.$transaction(async (tx) => {
+    // LamnaPlus owns the project list. We mirror it here as a thin shadow row
+    // (idempotent upsert) so foreign-key integrity holds without forcing the
+    // user to "create" anything in this app. (Org + User are upserted by
+    // authMiddleware via ensureTenant.)
+    if (input.projectId) {
+      await tx.project.upsert({
+        where: { id: input.projectId },
+        update: { name: input.projectName ?? undefined },
+        create: {
+          id: input.projectId,
+          orgId,
+          name: input.projectName ?? `Project ${input.projectId}`,
+        },
+      });
+    }
+
+    const created = await tx.design.create({
+      data: {
+        orgId,
+        projectId: input.projectId,
+        name: input.name,
+      },
+    });
+    const version = await tx.designVersion.create({
+      data: {
+        designId: created.id,
+        revision: 1,
+        state: JSON.stringify(state),
+        authorId: actorId,
+        message: 'Initial version',
+      },
+    });
+    const withCurrent = await tx.design.update({
+      where: { id: created.id },
+      data: { currentVersionId: version.id },
+      include: { currentVersion: true },
+    });
+    await audit.record(
+      {
+        orgId,
+        actorId,
+        action: 'design.create',
+        subjectType: 'Design',
+        subjectId: created.id,
+      },
+      tx
+    );
+    return withCurrent;
+  });
+  return getDetail(orgId, design.id);
+}
+
+export async function update(
+  orgId: string,
+  actorId: string,
+  id: string,
+  input: {
+    name?: string;
+    state: DesignState;
+    expectedRevision?: number;
+    message?: string;
+    versionLabel?: string;
+  }
+) {
+  const validatedState = DesignStateSchema.parse(input.state);
+  return await prisma.$transaction(async (tx) => {
+    const existing = await tx.design.findFirst({
+      where: { id, orgId },
+      include: { currentVersion: true },
+    });
+    if (!existing) throw NotFound('Design not found');
+
+    // Edit-lock enforcement (Phase 12 — 2026-05-07). When a non-null
+    // lockedByUserId belongs to a different writer, refuse the update so
+    // the canvas-side lock UI surfaces the right "X is editing" toast.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const lockedBy = (existing as any).lockedByUserId as string | null | undefined;
+    if (lockedBy && lockedBy !== actorId) {
+      throw Object.assign(new Error(`Design is locked by user ${lockedBy}`), {
+        statusCode: 423,
+        code: 'DESIGN_LOCKED',
+      });
+    }
+
+    const currentRev = existing.currentVersion?.revision ?? 0;
+    if (input.expectedRevision !== undefined && input.expectedRevision !== currentRev) {
+      throw PreconditionFailed(
+        `Design has been modified by another session (expected rev ${input.expectedRevision}, current rev ${currentRev})`
+      );
+    }
+
+    const newRev = currentRev + 1;
+    const version = await tx.designVersion.create({
+      data: {
+        designId: id,
+        revision: newRev,
+        state: JSON.stringify(validatedState),
+        authorId: actorId,
+        versionLabel: input.versionLabel?.trim() || null,
+        message: input.message ?? null,
+      },
+    });
+    const updated = await tx.design.update({
+      where: { id },
+      data: {
+        currentVersionId: version.id,
+        ...(input.name ? { name: input.name } : {}),
+      },
+      include: { currentVersion: true },
+    });
+    await audit.record(
+      {
+        orgId,
+        actorId,
+        action: 'design.update',
+        subjectType: 'Design',
+        subjectId: id,
+        meta: { revision: newRev },
+      },
+      tx
+    );
+    const state = parseState(updated.currentVersion!.state);
+    return {
+      id: updated.id,
+      projectId: updated.projectId ?? undefined,
+      orgId: updated.orgId,
+      name: updated.name,
+      currentRevision: newRev,
+      state,
+      createdAt: updated.createdAt.toISOString(),
+      updatedAt: updated.updatedAt.toISOString(),
+    };
+  });
+}
+
+/** Partial `world` patch; `null` clears a key. Creates a new design revision. */
+export const PatchWorldBodySchema = z.object({
+  lat: z.number().min(-90).max(90).nullable().optional(),
+  lon: z.number().min(-180).max(180).nullable().optional(),
+  northRotationDeg: z.number().min(-180).max(180).nullable().optional(),
+  plotPolygon: z.array(Point2DSchema).max(64).nullable().optional(),
+  unit: z.enum(['mm', 'cm', 'm', 'ft-in']).nullable().optional(),
+  message: z.string().max(200).optional(),
+  expectedRevision: z.number().int().optional(),
+});
+
+export type PatchWorldBody = z.infer<typeof PatchWorldBodySchema>;
+
+export async function patchWorld(
+  orgId: string,
+  actorId: string,
+  id: string,
+  body: PatchWorldBody
+) {
+  const { message, expectedRevision, ...rawPatch } = body;
+  return await prisma.$transaction(async (tx) => {
+    const existing = await tx.design.findFirst({
+      where: { id, orgId },
+      include: { currentVersion: true },
+    });
+    if (!existing) throw NotFound('Design not found');
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const lockedBy = (existing as any).lockedByUserId as string | null | undefined;
+    if (lockedBy && lockedBy !== actorId) {
+      throw Object.assign(new Error(`Design is locked by user ${lockedBy}`), {
+        statusCode: 423,
+        code: 'DESIGN_LOCKED',
+      });
+    }
+
+    const currentRev = existing.currentVersion?.revision ?? 0;
+    if (expectedRevision !== undefined && expectedRevision !== currentRev) {
+      throw PreconditionFailed(
+        `Design has been modified by another session (expected rev ${expectedRevision}, current rev ${currentRev})`
+      );
+    }
+
+    const state = existing.currentVersion ? parseState(existing.currentVersion.state) : DEFAULT_STATE;
+    const prevWorld = { ...(state.world ?? {}) };
+    const nextWorld: Record<string, unknown> = { ...prevWorld };
+
+    for (const [key, val] of Object.entries(rawPatch) as [string, unknown][]) {
+      if (val === undefined) continue;
+      if (val === null) {
+        delete nextWorld[key];
+        continue;
+      }
+      nextWorld[key] = val;
+    }
+
+    const worldKeys = Object.keys(nextWorld).filter((k) => nextWorld[k] !== undefined);
+    const nextState: DesignState = {
+      ...state,
+      world: worldKeys.length ? (nextWorld as DesignState['world']) : undefined,
+    };
+    const validatedState = DesignStateSchema.parse(nextState);
+
+    const newRev = currentRev + 1;
+    const version = await tx.designVersion.create({
+      data: {
+        designId: id,
+        revision: newRev,
+        state: JSON.stringify(validatedState),
+        authorId: actorId,
+        message: message ?? 'World / site update',
+      },
+    });
+    const updated = await tx.design.update({
+      where: { id },
+      data: { currentVersionId: version.id },
+      include: { currentVersion: true },
+    });
+    await audit.record(
+      {
+        orgId,
+        actorId,
+        action: 'design.world.patch',
+        subjectType: 'Design',
+        subjectId: id,
+        meta: { revision: newRev },
+      },
+      tx
+    );
+    if (!updated.currentVersion) throw Conflict('Patch did not apply');
+    return {
+      id: updated.id,
+      projectId: updated.projectId ?? undefined,
+      orgId: updated.orgId,
+      name: updated.name,
+      currentRevision: newRev,
+      state: parseState(updated.currentVersion.state),
+      createdAt: updated.createdAt.toISOString(),
+      updatedAt: updated.updatedAt.toISOString(),
+    };
+  });
+}
+
+export async function remove(orgId: string, actorId: string, id: string) {
+  const design = await prisma.design.findFirst({ where: { id, orgId } });
+  if (!design) throw NotFound('Design not found');
+  await prisma.$transaction(async (tx) => {
+    await tx.design.delete({ where: { id } });
+    await audit.record(
+      { orgId, actorId, action: 'design.delete', subjectType: 'Design', subjectId: id },
+      tx
+    );
+  });
+}
+
+export async function listVersions(orgId: string, id: string) {
+  const design = await prisma.design.findFirst({ where: { id, orgId }, select: { id: true } });
+  if (!design) throw NotFound('Design not found');
+  const versions = await prisma.designVersion.findMany({
+    where: { designId: id },
+    orderBy: { revision: 'desc' },
+    select: { id: true, revision: true, authorId: true, createdAt: true, message: true, versionLabel: true },
+  });
+  return versions.map((v) => ({
+    id: v.id,
+    revision: v.revision,
+    authorId: v.authorId,
+    createdAt: v.createdAt.toISOString(),
+    versionLabel: v.versionLabel ?? undefined,
+    message: v.message ?? undefined,
+  }));
+}
+
+export async function diffVersions(orgId: string, designId: string, versionIdA: string, versionIdB: string) {
+  const design = await prisma.design.findFirst({ where: { id: designId, orgId }, select: { id: true } });
+  if (!design) throw NotFound('Design not found');
+  const [va, vb] = await Promise.all([
+    prisma.designVersion.findFirst({ where: { id: versionIdA, designId } }),
+    prisma.designVersion.findFirst({ where: { id: versionIdB, designId } }),
+  ]);
+  if (!va || !vb) throw NotFound('Version not found');
+  const stateA = DesignStateSchema.parse(parseState(va.state));
+  const stateB = DesignStateSchema.parse(parseState(vb.state));
+  return compareDesignStates(stateA, stateB);
+}
+
+export async function restoreVersion(
+  orgId: string,
+  actorId: string,
+  id: string,
+  versionId: string
+) {
+  return await prisma.$transaction(async (tx) => {
+    const design = await tx.design.findFirst({
+      where: { id, orgId },
+      include: { currentVersion: true },
+    });
+    if (!design) throw NotFound('Design not found');
+    const target = await tx.designVersion.findFirst({
+      where: { id: versionId, designId: id },
+    });
+    if (!target) throw NotFound('Version not found');
+    const newRev = (design.currentVersion?.revision ?? 0) + 1;
+    const newVersion = await tx.designVersion.create({
+      data: {
+        designId: id,
+        revision: newRev,
+        state: target.state,
+        authorId: actorId,
+        message: `Restored from revision ${target.revision}`,
+      },
+    });
+    const updated = await tx.design.update({
+      where: { id },
+      data: { currentVersionId: newVersion.id },
+      include: { currentVersion: true },
+    });
+    await audit.record(
+      {
+        orgId,
+        actorId,
+        action: 'design.restore',
+        subjectType: 'Design',
+        subjectId: id,
+        meta: { fromRevision: target.revision, newRevision: newRev },
+      },
+      tx
+    );
+    if (!updated.currentVersion) throw Conflict('Restore did not apply');
+    return {
+      id: updated.id,
+      projectId: updated.projectId ?? undefined,
+      orgId: updated.orgId,
+      name: updated.name,
+      currentRevision: newRev,
+      state: parseState(updated.currentVersion.state),
+      createdAt: updated.createdAt.toISOString(),
+      updatedAt: updated.updatedAt.toISOString(),
+    };
+  });
+}

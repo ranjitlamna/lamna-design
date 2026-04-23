@@ -1,0 +1,649 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { asyncHandler } from '../../middleware/error-handler.js';
+import { validateBody, validateParams, validateQuery } from '../../middleware/validate.js';
+import { prisma } from '../../db.js';
+import { Unauthorized, BadRequest } from '../../errors.js';
+import {
+  LamnaPlusError,
+  listProjects,
+  listSpacesForProject,
+  listMaterialsForProject,
+  listEdgeBandingMasters,
+  listHardwareForProject,
+  createStockModule,
+  attachCutlistArtifacts,
+} from '../../services/lamnaplus-cutlist.service.js';
+import {
+  dispatchOrEnqueue,
+  getStatus,
+  retryFailed,
+} from '../../services/lamnaplus-outbox.service.js';
+
+const router = Router();
+
+const ProjectIdQuery = z.object({
+  lamnaPlusProjectId: z.coerce.number().int().min(1),
+});
+
+const ProjectIdParam = z.object({
+  projectId: z.coerce.number().int().min(1),
+});
+
+const UpsertMappingBody = z.object({
+  lamnaPlusProjectId: z.coerce.number().int().min(1),
+  lamnaMaterialName: z.string().min(1).max(120),
+  lpMaterialId: z.coerce.number().int().min(1),
+  lpEdgeBandingMasterId: z.coerce.number().int().min(1).optional(),
+});
+
+const DeleteMappingParam = z.object({
+  id: z.string().min(1).max(128),
+});
+
+/** Wraps a route handler so LamnaPlus REST errors come back as the same HTTP
+ * status the upstream returned, with the upstream body inlined for debugging. */
+function withLpErrors<T>(p: Promise<T>): Promise<T> {
+  return p.catch((err) => {
+    if (err instanceof LamnaPlusError) {
+      const e = new Error(err.message) as Error & { status: number; body: unknown };
+      e.status = err.status >= 400 && err.status < 600 ? err.status : 502;
+      e.body = err.body;
+      throw e;
+    }
+    throw err;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// LamnaPlus passthroughs (require the caller's JWT to be forwarded).
+// ---------------------------------------------------------------------------
+
+router.get(
+  '/projects',
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const projects = await withLpErrors(listProjects(user.token));
+    res.json({ items: projects });
+  })
+);
+
+router.get(
+  '/projects/:projectId/spaces',
+  validateParams(ProjectIdParam),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const spaces = await withLpErrors(
+      listSpacesForProject(user.token, Number(req.params.projectId))
+    );
+    res.json({ items: spaces });
+  })
+);
+
+router.get(
+  '/projects/:projectId/materials',
+  validateParams(ProjectIdParam),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const mats = await withLpErrors(
+      listMaterialsForProject(user.token, Number(req.params.projectId))
+    );
+    res.json({ items: mats });
+  })
+);
+
+// ---------------------------------------------------------------------------
+// Material mappings — stored locally, scoped per (org, lpProjectId).
+// ---------------------------------------------------------------------------
+
+router.get(
+  '/material-mappings',
+  validateQuery(ProjectIdQuery),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const lp = ProjectIdQuery.parse(req.query);
+    // Cast for prisma client type lag (table added via prisma db push).
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const items = await (prisma as any).lamnaPlusMaterialMap.findMany({
+      where: {
+        orgId: user.orgId,
+        lamnaPlusProjectId: String(lp.lamnaPlusProjectId),
+      },
+      orderBy: { lamnaMaterialName: 'asc' },
+    });
+    res.json({ items });
+  })
+);
+
+router.put(
+  '/material-mappings',
+  validateBody(UpsertMappingBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const body = UpsertMappingBody.parse(req.body);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const row = await (prisma as any).lamnaPlusMaterialMap.upsert({
+      where: {
+        orgId_lamnaPlusProjectId_lamnaMaterialName: {
+          orgId: user.orgId,
+          lamnaPlusProjectId: String(body.lamnaPlusProjectId),
+          lamnaMaterialName: body.lamnaMaterialName,
+        },
+      },
+      update: {
+        lpMaterialId: String(body.lpMaterialId),
+        lpEdgeBandingMasterId: body.lpEdgeBandingMasterId
+          ? String(body.lpEdgeBandingMasterId)
+          : null,
+      },
+      create: {
+        orgId: user.orgId,
+        lamnaPlusProjectId: String(body.lamnaPlusProjectId),
+        lamnaMaterialName: body.lamnaMaterialName,
+        lpMaterialId: String(body.lpMaterialId),
+        lpEdgeBandingMasterId: body.lpEdgeBandingMasterId
+          ? String(body.lpEdgeBandingMasterId)
+          : null,
+      },
+    });
+    res.json(row);
+  })
+);
+
+router.delete(
+  '/material-mappings/:id',
+  validateParams(DeleteMappingParam),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const row = await (prisma as any).lamnaPlusMaterialMap.findFirst({
+      where: { id: req.params.id, orgId: user.orgId },
+    });
+    if (!row) throw BadRequest('Mapping not found');
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (prisma as any).lamnaPlusMaterialMap.delete({ where: { id: row.id } });
+    res.status(204).end();
+  })
+);
+
+// ---------------------------------------------------------------------------
+// Edge banding masters (read-through to LP).
+// ---------------------------------------------------------------------------
+
+router.get(
+  '/projects/:projectId/edge-banding-masters',
+  validateParams(ProjectIdParam),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const items = await withLpErrors(
+      listEdgeBandingMasters(user.token, Number(req.params.projectId))
+    );
+    res.json({ items });
+  })
+);
+
+// ---------------------------------------------------------------------------
+// Live-sync spine: spaces / space-items / cutlist-replace / material-create.
+// All four go through `dispatchOrEnqueue` so a transient LP failure becomes a
+// queued retry instead of a user-visible error.
+// ---------------------------------------------------------------------------
+
+const SpaceCreateBody = z.object({
+  designId: z.string().min(1).max(128),
+  lamnaPlusProjectId: z.coerce.number().int().min(1),
+  roomId: z.string().min(1).max(128),
+  floorId: z.string().min(1).max(128).default('ground'),
+  /** Already-composed display name e.g. "2nd Floor Master Bedroom". */
+  name: z.string().min(1).max(200),
+  spaceMasterId: z.coerce.number().int().min(1).optional(),
+});
+
+router.post(
+  '/spaces',
+  validateBody(SpaceCreateBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const body = SpaceCreateBody.parse(req.body);
+    const out = await dispatchOrEnqueue({
+      orgId: user.orgId,
+      designId: body.designId,
+      kind: 'space.create',
+      payload: {
+        designId: body.designId,
+        lpProjectId: body.lamnaPlusProjectId,
+        roomId: body.roomId,
+        floorId: body.floorId,
+        name: body.name,
+        spaceMasterId: body.spaceMasterId ?? null,
+      },
+      token: user.token,
+    });
+    res.json(out);
+  })
+);
+
+const SpaceRenameBody = z.object({
+  designId: z.string().min(1).max(128),
+  lpSpaceId: z.coerce.number().int().min(1),
+  name: z.string().min(1).max(200),
+});
+
+router.put(
+  '/spaces/:lpSpaceId',
+  validateBody(SpaceRenameBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const body = SpaceRenameBody.parse(req.body);
+    const out = await dispatchOrEnqueue({
+      orgId: user.orgId,
+      designId: body.designId,
+      kind: 'space.rename',
+      payload: { lpSpaceId: body.lpSpaceId, name: body.name },
+      token: user.token,
+    });
+    // Refresh the cached nameKey so future diffs are correct.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (prisma as any).lamnaPlusSpaceLink.updateMany({
+      where: { designId: body.designId, lpSpaceId: String(body.lpSpaceId) },
+      data: { nameKey: body.name },
+    });
+    res.json(out);
+  })
+);
+
+const SpaceDeleteBody = z.object({
+  designId: z.string().min(1).max(128),
+});
+
+router.delete(
+  '/spaces/:lpSpaceId',
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const lpSpaceId = Number(req.params.lpSpaceId);
+    const designId = String((req.query.designId ?? req.body?.designId) || '');
+    if (!designId) throw BadRequest('designId required');
+    SpaceDeleteBody.parse({ designId });
+    const out = await dispatchOrEnqueue({
+      orgId: user.orgId,
+      designId,
+      kind: 'space.delete',
+      payload: { lpSpaceId, designId },
+      token: user.token,
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (prisma as any).lamnaPlusSpaceLink.deleteMany({
+      where: { designId, lpSpaceId: String(lpSpaceId) },
+    });
+    res.json(out);
+  })
+);
+
+const SpaceItemCreateBody = z.object({
+  designId: z.string().min(1).max(128),
+  roomId: z.string().min(1).max(128),
+  moduleId: z.string().min(1).max(128),
+  lpSpaceId: z.coerce.number().int().min(1),
+  name: z.string().min(1).max(200),
+  description: z.string().max(500).optional(),
+});
+
+router.post(
+  '/space-items',
+  validateBody(SpaceItemCreateBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const body = SpaceItemCreateBody.parse(req.body);
+    const out = await dispatchOrEnqueue({
+      orgId: user.orgId,
+      designId: body.designId,
+      kind: 'spaceItem.create',
+      payload: body,
+      token: user.token,
+    });
+    res.json(out);
+  })
+);
+
+const SpaceItemUpdateBody = z.object({
+  designId: z.string().min(1).max(128),
+  lpSpaceItemId: z.coerce.number().int().min(1),
+  name: z.string().min(1).max(200),
+});
+
+router.put(
+  '/space-items/:lpSpaceItemId',
+  validateBody(SpaceItemUpdateBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const body = SpaceItemUpdateBody.parse(req.body);
+    const out = await dispatchOrEnqueue({
+      orgId: user.orgId,
+      designId: body.designId,
+      kind: 'spaceItem.rename',
+      payload: { lpSpaceItemId: body.lpSpaceItemId, name: body.name },
+      token: user.token,
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (prisma as any).lamnaPlusModuleLink.updateMany({
+      where: { designId: body.designId, lpSpaceItemId: String(body.lpSpaceItemId) },
+      data: { nameKey: body.name },
+    });
+    res.json(out);
+  })
+);
+
+router.delete(
+  '/space-items/:lpSpaceItemId',
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const lpSpaceItemId = Number(req.params.lpSpaceItemId);
+    const designId = String((req.query.designId ?? req.body?.designId) || '');
+    if (!designId) throw BadRequest('designId required');
+    const out = await dispatchOrEnqueue({
+      orgId: user.orgId,
+      designId,
+      kind: 'spaceItem.delete',
+      payload: { lpSpaceItemId, designId },
+      token: user.token,
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (prisma as any).lamnaPlusModuleLink.deleteMany({
+      where: { designId, lpSpaceItemId: String(lpSpaceItemId) },
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (prisma as any).lamnaPlusCutlistLink.deleteMany({
+      where: { designId, lpSpaceItemId: String(lpSpaceItemId) },
+    });
+    res.json(out);
+  })
+);
+
+const PanelInputSchema = z.object({
+  panel_type: z.string().min(1).max(64),
+  num_copies: z.number().int().min(1).max(10_000),
+  description: z.string().max(500).optional(),
+  panel: z.object({
+    material_id: z.coerce.number().int().min(1),
+    length: z.number().positive(),
+    width: z.number().positive(),
+    thickness: z.number().positive(),
+    uom: z.literal('mm').optional(),
+  }),
+  top_edge_banding: z.unknown().optional(),
+  right_edge_banding: z.unknown().optional(),
+  bottom_edge_banding: z.unknown().optional(),
+  left_edge_banding: z.unknown().optional(),
+});
+
+const CutlistReplaceBody = z.object({
+  designId: z.string().min(1).max(128),
+  moduleId: z.string().min(1).max(128),
+  lamnaPlusProjectId: z.coerce.number().int().min(1),
+  lpSpaceId: z.coerce.number().int().min(1),
+  lpSpaceItemId: z.coerce.number().int().min(1),
+  contentHash: z.string().min(1).max(128),
+  panels: z.array(PanelInputSchema).max(500),
+});
+
+router.post(
+  '/cutlist/replace',
+  validateBody(CutlistReplaceBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const body = CutlistReplaceBody.parse(req.body);
+
+    // Skip-when-unchanged guard: if the existing link has the same hash, no-op.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const existing = await (prisma as any).lamnaPlusCutlistLink.findFirst({
+      where: { designId: body.designId, moduleId: body.moduleId },
+      select: { contentHash: true, lpCutlistIds: true },
+    });
+    if (existing?.contentHash === body.contentHash) {
+      res.json({ succeeded: true, skipped: true, reason: 'unchanged' });
+      return;
+    }
+
+    const out = await dispatchOrEnqueue({
+      orgId: user.orgId,
+      designId: body.designId,
+      kind: 'cutlist.replace',
+      payload: {
+        designId: body.designId,
+        moduleId: body.moduleId,
+        lpProjectId: body.lamnaPlusProjectId,
+        lpSpaceId: body.lpSpaceId,
+        lpSpaceItemId: body.lpSpaceItemId,
+        contentHash: body.contentHash,
+        panels: body.panels,
+      },
+      token: user.token,
+    });
+    res.json(out);
+  })
+);
+
+const MaterialCreateBody = z.object({
+  lamnaPlusProjectId: z.coerce.number().int().min(1),
+  name: z.string().min(1).max(200),
+  thickness: z.coerce.number().positive().optional(),
+  edgeBandingMasterId: z.coerce.number().int().min(1).optional(),
+  category: z.enum(['laminate', 'inner', 'wood', 'edge_band', 'other']).optional(),
+});
+
+router.post(
+  '/materials',
+  validateBody(MaterialCreateBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const body = MaterialCreateBody.parse(req.body);
+    const out = await dispatchOrEnqueue({
+      orgId: user.orgId,
+      kind: 'material.create',
+      payload: {
+        lpProjectId: body.lamnaPlusProjectId,
+        name: body.name,
+        thickness: body.thickness,
+        edgeBandingMasterId: body.edgeBandingMasterId,
+        category: body.category,
+      },
+      token: user.token,
+    });
+    res.json(out);
+  })
+);
+
+// ---------------------------------------------------------------------------
+// Hardware passthrough — LP's hinges/runners/handles catalog.
+// ---------------------------------------------------------------------------
+
+router.get(
+  '/projects/:projectId/hardware',
+  validateParams(ProjectIdParam),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const items = await withLpErrors(
+      listHardwareForProject(user.token, Number(req.params.projectId))
+    );
+    res.json({ items });
+  })
+);
+
+// ---------------------------------------------------------------------------
+// Stock modules — promote a local CatalogItem to LamnaPlus's org-wide library.
+// ---------------------------------------------------------------------------
+
+const StockModulePromoteBody = z.object({
+  catalogItemId: z.string().min(1).max(128),
+  lamnaPlusProjectId: z.coerce.number().int().min(1),
+  category: z.string().max(60).optional(),
+  description: z.string().max(2000).optional(),
+});
+
+router.post(
+  '/stock-modules/promote',
+  validateBody(StockModulePromoteBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const body = StockModulePromoteBody.parse(req.body);
+    const item = await prisma.catalogItem.findFirst({
+      where: { id: body.catalogItemId },
+    });
+    if (!item) throw BadRequest('Catalog item not found');
+    const created = await withLpErrors(
+      createStockModule(user.token, {
+        project_id: body.lamnaPlusProjectId,
+        name: item.name,
+        width: item.defaultWidth,
+        height: item.defaultHeight,
+        depth: item.defaultDepth,
+        model_url: item.modelUrl ?? undefined,
+        category: body.category,
+        description: body.description,
+      })
+    );
+    res.json({ stockModule: created, catalogItemId: item.id });
+  })
+);
+
+// ---------------------------------------------------------------------------
+// Optimizer / labels / CNC bundle artifact sync into LamnaPlus.
+// ---------------------------------------------------------------------------
+
+const ArtifactSyncBody = z.object({
+  cutlistId: z.coerce.number().int().min(1),
+  artifacts: z
+    .array(
+      z.object({
+        kind: z.string().min(1).max(60),
+        url: z.string().url().max(2048),
+        filename: z.string().max(200).optional(),
+      })
+    )
+    .min(1)
+    .max(50),
+});
+
+router.post(
+  '/cutlists/artifacts',
+  validateBody(ArtifactSyncBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const body = ArtifactSyncBody.parse(req.body);
+    await withLpErrors(attachCutlistArtifacts(user.token, body.cutlistId, body.artifacts));
+    res.json({ ok: true, count: body.artifacts.length });
+  })
+);
+
+// ---------------------------------------------------------------------------
+// Sync status / per-design link inspector.
+// ---------------------------------------------------------------------------
+
+router.get(
+  '/sync/status',
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const status = await getStatus(user.orgId);
+    res.json(status);
+  })
+);
+
+router.post(
+  '/sync/retry-failed',
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const r = await retryFailed(user.orgId);
+    res.json(r);
+  })
+);
+
+const DesignIdParam = z.object({ designId: z.string().min(1).max(128) });
+
+router.get(
+  '/designs/:designId/links',
+  validateParams(DesignIdParam),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const designId = req.params.designId!;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const [spaceLinks, moduleLinks, cutlistLinks, design] = await Promise.all([
+      (prisma as any).lamnaPlusSpaceLink.findMany({
+        where: { designId, orgId: user.orgId },
+      }),
+      (prisma as any).lamnaPlusModuleLink.findMany({
+        where: { designId, orgId: user.orgId },
+      }),
+      (prisma as any).lamnaPlusCutlistLink.findMany({
+        where: { designId, orgId: user.orgId },
+      }),
+      (prisma as any).design.findFirst({
+        where: { id: designId, orgId: user.orgId },
+        select: {
+          id: true,
+          lamnaPlusProjectId: true,
+          lamnaPlusLastSyncAt: true,
+        },
+      }),
+    ]);
+    res.json({ design, spaceLinks, moduleLinks, cutlistLinks });
+  })
+);
+
+// ---------------------------------------------------------------------------
+// Design-level project linkage (replaces the project-scoped variant on
+// `/projects/:id/lamnaplus-link` for designs created without a local Project).
+// ---------------------------------------------------------------------------
+
+const DesignLinkBody = z.object({
+  lamnaPlusProjectId: z.union([z.coerce.number().int().min(1), z.null()]),
+});
+
+router.put(
+  '/designs/:designId/project-link',
+  validateParams(DesignIdParam),
+  validateBody(DesignLinkBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const body = DesignLinkBody.parse(req.body);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const design = await (prisma as any).design.findFirst({
+      where: { id: req.params.designId!, orgId: user.orgId },
+    });
+    if (!design) {
+      res.status(404).json({ error: 'Design not found' });
+      return;
+    }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const updated = await (prisma as any).design.update({
+      where: { id: design.id },
+      data: {
+        lamnaPlusProjectId: body.lamnaPlusProjectId == null ? null : String(body.lamnaPlusProjectId),
+      },
+      select: { id: true, lamnaPlusProjectId: true },
+    });
+    res.json(updated);
+  })
+);
+
+export default router;

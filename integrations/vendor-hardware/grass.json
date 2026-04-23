@@ -1,0 +1,20 @@
+{
+  "vendor": "Grass",
+  "updated": "2026-04-20",
+  "items": [
+    { "sku": "F058139465223", "name": "Tiomos 110° soft-close hinge full overlay", "category": "Hinge", "subCategory": "Concealed 110°", "overlay": "full", "softClose": true, "finish": "Nickel", "priceInr": 340 },
+    { "sku": "F058139465224", "name": "Tiomos 110° soft-close hinge half overlay", "category": "Hinge", "subCategory": "Concealed 110°", "overlay": "half", "softClose": true, "finish": "Nickel", "priceInr": 350 },
+    { "sku": "F058139465225", "name": "Tiomos 110° soft-close hinge inset", "category": "Hinge", "subCategory": "Concealed 110°", "overlay": "inset", "softClose": true, "finish": "Nickel", "priceInr": 370 },
+    { "sku": "F058139465230", "name": "Tiomos 155° wide-angle hinge", "category": "Hinge", "subCategory": "Wide-angle 155°", "overlay": "full", "softClose": false, "finish": "Nickel", "priceInr": 510 },
+    { "sku": "Tiomos-Glass-95", "name": "Tiomos glass door hinge 95°", "category": "Hinge", "subCategory": "Glass door 95°", "overlay": "full", "softClose": true, "finish": "Nickel", "priceInr": 660 },
+    { "sku": "F130303002000", "name": "Nova Pro Scala under-mount runner 450mm", "category": "Runner", "subCategory": "Under-mount full extension", "lengthMm": 450, "loadKgPair": 40, "softClose": true, "priceInr": 2050 },
+    { "sku": "F130303002001", "name": "Nova Pro Scala under-mount runner 500mm", "category": "Runner", "subCategory": "Under-mount full extension", "lengthMm": 500, "loadKgPair": 40, "softClose": true, "priceInr": 2200 },
+    { "sku": "F130303002002", "name": "Nova Pro Scala under-mount runner 550mm", "category": "Runner", "subCategory": "Under-mount full extension", "lengthMm": 550, "loadKgPair": 40, "softClose": true, "priceInr": 2350 },
+    { "sku": "Vionaro-V230-450", "name": "Vionaro V230 drawer side 450mm white", "category": "Drawer", "subCategory": "Drawer side", "heightMm": 230, "lengthMm": 450, "finish": "White", "priceInr": 4800 },
+    { "sku": "Vionaro-V230-500", "name": "Vionaro V230 drawer side 500mm white", "category": "Drawer", "subCategory": "Drawer side", "heightMm": 230, "lengthMm": 500, "finish": "White", "priceInr": 5100 },
+    { "sku": "Vionaro-V185-500", "name": "Vionaro V185 drawer side 500mm anthracite", "category": "Drawer", "subCategory": "Drawer side", "heightMm": 185, "lengthMm": 500, "finish": "Anthracite", "priceInr": 4900 },
+    { "sku": "Grass-Hub-128", "name": "Bar handle, 128mm CC, brushed nickel", "category": "Handle", "subCategory": "Bar handle", "centresMm": 128, "lengthMm": 160, "finish": "Brushed nickel", "priceInr": 240 },
+    { "sku": "Grass-Hub-192", "name": "Bar handle, 192mm CC, brushed nickel", "category": "Handle", "subCategory": "Bar handle", "centresMm": 192, "lengthMm": 224, "finish": "Brushed nickel", "priceInr": 280 },
+    { "sku": "Grass-Push-Open", "name": "Push-to-open mechanism, short", "category": "Misc", "subCategory": "Push-to-open", "priceInr": 220 }
+  ]
+}

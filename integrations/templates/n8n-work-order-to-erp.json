@@ -1,0 +1,88 @@
+{
+  "name": "Lamna Design - work_order.transition -> ERP",
+  "nodes": [
+    {
+      "parameters": { "path": "lamna-wo", "options": {} },
+      "id": "wh",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            { "value1": "={{$json.action}}", "operation": "equals", "value2": "work_order.transition" }
+          ]
+        }
+      },
+      "id": "filter",
+      "name": "Filter to transitions",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "rules": [
+            { "operation": "equal", "value2": "cutting" },
+            { "operation": "equal", "value2": "shipped" }
+          ]
+        },
+        "value1": "={{$json.meta.toState}}"
+      },
+      "id": "switch",
+      "name": "Switch on toState",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 1,
+      "position": [720, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.ERP_API_URL}}/work_orders",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "external_id", "value": "={{$json.subjectId}}" },
+            { "name": "state", "value": "cutting" }
+          ]
+        }
+      },
+      "id": "erp-cut",
+      "name": "ERP - mark cutting",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [960, 220]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.ERP_API_URL}}/invoices/draft",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "work_order_id", "value": "={{$json.subjectId}}" }
+          ]
+        }
+      },
+      "id": "erp-ship",
+      "name": "ERP - draft invoice",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [960, 380]
+    }
+  ],
+  "connections": {
+    "Webhook": { "main": [[{ "node": "Filter to transitions", "type": "main", "index": 0 }]] },
+    "Filter to transitions": { "main": [[{ "node": "Switch on toState", "type": "main", "index": 0 }]] },
+    "Switch on toState": {
+      "main": [
+        [{ "node": "ERP - mark cutting", "type": "main", "index": 0 }],
+        [{ "node": "ERP - draft invoice", "type": "main", "index": 0 }]
+      ]
+    }
+  }
+}

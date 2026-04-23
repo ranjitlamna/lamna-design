@@ -1,0 +1,2032 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Lamna Design API (generated paths)",
+    "version": "0.0.0"
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "Anonymous / auth-adjacent: GET /health",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/share/designs/{id}/tours/{tourId}": {
+      "get": {
+        "summary": "public-share: GET /share/designs/:id/tours/:tourId",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/share/designs/{id}": {
+      "get": {
+        "summary": "public-share: GET /share/designs/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "post": {
+        "summary": "share: POST /share/designs/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/share/designs/{id}/accept": {
+      "post": {
+        "summary": "public-share: POST /share/designs/:id/accept",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/me": {
+      "get": {
+        "summary": "me: GET /me",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/me/layout": {
+      "get": {
+        "summary": "me: GET /me/layout",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "patch": {
+        "summary": "me: PATCH /me/layout",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/me/push-config": {
+      "get": {
+        "summary": "me: GET /me/push-config",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/me/push-subscriptions": {
+      "post": {
+        "summary": "me: POST /me/push-subscriptions",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "delete": {
+        "summary": "me: DELETE /me/push-subscriptions",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/projects": {
+      "get": {
+        "summary": "projects: GET /projects",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "post": {
+        "summary": "projects: POST /projects",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/projects/{id}": {
+      "patch": {
+        "summary": "projects: PATCH /projects/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "delete": {
+        "summary": "projects: DELETE /projects/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/projects/{id}/lamnaplus-link": {
+      "put": {
+        "summary": "projects: PUT /projects/:id/lamnaplus-link",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs": {
+      "get": {
+        "summary": "designs: GET /designs",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "post": {
+        "summary": "designs: POST /designs",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}": {
+      "get": {
+        "summary": "designs: GET /designs/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "put": {
+        "summary": "designs: PUT /designs/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "delete": {
+        "summary": "designs: DELETE /designs/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/world": {
+      "patch": {
+        "summary": "designs: PATCH /designs/:id/world",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/versions": {
+      "get": {
+        "summary": "designs: GET /designs/:id/versions",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/versions/{va}/diff/{vb}": {
+      "get": {
+        "summary": "designs: GET /designs/:id/versions/:va/diff/:vb",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/restore/{versionId}": {
+      "post": {
+        "summary": "designs: POST /designs/:id/restore/:versionId",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/lamnaplus-link": {
+      "get": {
+        "summary": "designs: GET /designs/:id/lamnaplus-link",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "put": {
+        "summary": "designs: PUT /designs/:id/lamnaplus-link",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/push-cutlist": {
+      "post": {
+        "summary": "designs: POST /designs/:id/push-cutlist",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/quote": {
+      "get": {
+        "summary": "quotes: GET /designs/:id/quote",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/quote.pdf": {
+      "get": {
+        "summary": "quotes: GET /designs/:id/quote.pdf",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/quote/save": {
+      "post": {
+        "summary": "quotes: POST /designs/:id/quote/save",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/quotes": {
+      "get": {
+        "summary": "quotes: GET /designs/:id/quotes",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/quotes/{revision}": {
+      "get": {
+        "summary": "quotes: GET /designs/:id/quotes/:revision",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/quotes/diff": {
+      "get": {
+        "summary": "quotes: GET /designs/:id/quotes/diff",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/quotes/{revision}/state": {
+      "get": {
+        "summary": "quotes: GET /designs/:id/quotes/:revision/state",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/quotes/{revision}/quote.pdf": {
+      "get": {
+        "summary": "quotes: GET /designs/:id/quotes/:revision/quote.pdf",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/acceptances": {
+      "get": {
+        "summary": "quotes: GET /designs/:id/acceptances",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/acceptances/{acceptanceId}/signature.png": {
+      "get": {
+        "summary": "quotes: GET /designs/:id/acceptances/:acceptanceId/signature.png",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/quotes/{revision}/payment-link": {
+      "post": {
+        "summary": "quotes: POST /designs/:id/quotes/:revision/payment-link",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/payments/{sessionId}": {
+      "get": {
+        "summary": "quotes: GET /designs/:id/payments/:sessionId",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/stylepacks": {
+      "get": {
+        "summary": "stylepacks: GET /stylepacks",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "post": {
+        "summary": "stylepacks: POST /stylepacks",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/stylepacks/designs/{id}/apply": {
+      "post": {
+        "summary": "stylepacks: POST /stylepacks/designs/:id/apply",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/stylepacks/{slug}": {
+      "delete": {
+        "summary": "stylepacks: DELETE /stylepacks/:slug",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/custom-modules": {
+      "get": {
+        "summary": "custom-modules: GET /custom-modules",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "post": {
+        "summary": "custom-modules: POST /custom-modules",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/custom-modules/publish-to-org-catalog": {
+      "post": {
+        "summary": "custom-modules: POST /custom-modules/publish-to-org-catalog",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/custom-modules/{id}": {
+      "delete": {
+        "summary": "custom-modules: DELETE /custom-modules/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/materials": {
+      "get": {
+        "summary": "materials: GET /materials",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "post": {
+        "summary": "materials: POST /materials",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/materials/{id}": {
+      "delete": {
+        "summary": "materials: DELETE /materials/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/catalog/taxonomy": {
+      "get": {
+        "summary": "catalog: GET /catalog/taxonomy",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "put": {
+        "summary": "catalog: PUT /catalog/taxonomy",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/catalog": {
+      "get": {
+        "summary": "catalog: GET /catalog",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "post": {
+        "summary": "catalog: POST /catalog",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/catalog/hidden-builtins": {
+      "get": {
+        "summary": "catalog: GET /catalog/hidden-builtins",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "put": {
+        "summary": "catalog: PUT /catalog/hidden-builtins",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/catalog/brands": {
+      "get": {
+        "summary": "catalog: GET /catalog/brands",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "post": {
+        "summary": "catalog: POST /catalog/brands",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/catalog/brands/{brandId}": {
+      "patch": {
+        "summary": "catalog: PATCH /catalog/brands/:brandId",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "delete": {
+        "summary": "catalog: DELETE /catalog/brands/:brandId",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/catalog/bulk": {
+      "post": {
+        "summary": "catalog: POST /catalog/bulk",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/catalog/{id}": {
+      "patch": {
+        "summary": "catalog: PATCH /catalog/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "delete": {
+        "summary": "catalog: DELETE /catalog/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/work-orders": {
+      "get": {
+        "summary": "work-orders: GET /work-orders",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "post": {
+        "summary": "work-orders: POST /work-orders",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/work-orders/{id}/resync": {
+      "post": {
+        "summary": "work-orders: POST /work-orders/:id/resync",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/work-orders/{id}": {
+      "get": {
+        "summary": "work-orders: GET /work-orders/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/work-orders/{id}/transition": {
+      "patch": {
+        "summary": "work-orders: PATCH /work-orders/:id/transition",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/work-orders/{id}/artifacts": {
+      "put": {
+        "summary": "work-orders: PUT /work-orders/:id/artifacts",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/work-orders/{id}/coverage": {
+      "get": {
+        "summary": "work-orders: GET /work-orders/:id/coverage",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/work-orders/{id}/cnc-bundle": {
+      "post": {
+        "summary": "work-orders: POST /work-orders/:id/cnc-bundle",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/render": {
+      "get": {
+        "summary": "render: GET /render",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "post": {
+        "summary": "render: POST /render",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/render/credits": {
+      "get": {
+        "summary": "render: GET /render/credits",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/render/{id}": {
+      "get": {
+        "summary": "render: GET /render/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/render/{id}/retry": {
+      "post": {
+        "summary": "render: POST /render/:id/retry",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/nesting": {
+      "post": {
+        "summary": "nesting: POST /nesting",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/cnc/formats": {
+      "get": {
+        "summary": "cnc: GET /cnc/formats",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/cnc/bundle": {
+      "post": {
+        "summary": "cnc: POST /cnc/bundle",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/tracing/upload": {
+      "post": {
+        "summary": "tracing: POST /tracing/upload",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/tracing/dwg": {
+      "post": {
+        "summary": "tracing: POST /tracing/dwg",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/tracing/dwg-render": {
+      "post": {
+        "summary": "tracing: POST /tracing/dwg-render",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/comments": {
+      "get": {
+        "summary": "comments: GET /comments",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "post": {
+        "summary": "comments: POST /comments",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/comments/{id}": {
+      "patch": {
+        "summary": "comments: PATCH /comments/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "delete": {
+        "summary": "comments: DELETE /comments/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/projects": {
+      "get": {
+        "summary": "lamnaplus: GET /lamnaplus/projects",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/projects/{projectId}/spaces": {
+      "get": {
+        "summary": "lamnaplus: GET /lamnaplus/projects/:projectId/spaces",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/projects/{projectId}/materials": {
+      "get": {
+        "summary": "lamnaplus: GET /lamnaplus/projects/:projectId/materials",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/material-mappings": {
+      "get": {
+        "summary": "lamnaplus: GET /lamnaplus/material-mappings",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "put": {
+        "summary": "lamnaplus: PUT /lamnaplus/material-mappings",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/material-mappings/{id}": {
+      "delete": {
+        "summary": "lamnaplus: DELETE /lamnaplus/material-mappings/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/projects/{projectId}/edge-banding-masters": {
+      "get": {
+        "summary": "lamnaplus: GET /lamnaplus/projects/:projectId/edge-banding-masters",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/spaces": {
+      "post": {
+        "summary": "lamnaplus: POST /lamnaplus/spaces",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/spaces/{lpSpaceId}": {
+      "put": {
+        "summary": "lamnaplus: PUT /lamnaplus/spaces/:lpSpaceId",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "delete": {
+        "summary": "lamnaplus: DELETE /lamnaplus/spaces/:lpSpaceId",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/space-items": {
+      "post": {
+        "summary": "lamnaplus: POST /lamnaplus/space-items",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/space-items/{lpSpaceItemId}": {
+      "put": {
+        "summary": "lamnaplus: PUT /lamnaplus/space-items/:lpSpaceItemId",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "delete": {
+        "summary": "lamnaplus: DELETE /lamnaplus/space-items/:lpSpaceItemId",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/cutlist/replace": {
+      "post": {
+        "summary": "lamnaplus: POST /lamnaplus/cutlist/replace",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/materials": {
+      "post": {
+        "summary": "lamnaplus: POST /lamnaplus/materials",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/projects/{projectId}/hardware": {
+      "get": {
+        "summary": "lamnaplus: GET /lamnaplus/projects/:projectId/hardware",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/stock-modules/promote": {
+      "post": {
+        "summary": "lamnaplus: POST /lamnaplus/stock-modules/promote",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/cutlists/artifacts": {
+      "post": {
+        "summary": "lamnaplus: POST /lamnaplus/cutlists/artifacts",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/sync/status": {
+      "get": {
+        "summary": "lamnaplus: GET /lamnaplus/sync/status",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/sync/retry-failed": {
+      "post": {
+        "summary": "lamnaplus: POST /lamnaplus/sync/retry-failed",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/designs/{designId}/links": {
+      "get": {
+        "summary": "lamnaplus: GET /lamnaplus/designs/:designId/links",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/designs/{designId}/project-link": {
+      "put": {
+        "summary": "lamnaplus: PUT /lamnaplus/designs/:designId/project-link",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/overview": {
+      "get": {
+        "summary": "admin: GET /admin/overview",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/audit": {
+      "get": {
+        "summary": "admin: GET /admin/audit",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/users": {
+      "get": {
+        "summary": "admin: GET /admin/users",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/render-credits/grant": {
+      "post": {
+        "summary": "admin: POST /admin/render-credits/grant",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/lamnaplus-sync": {
+      "get": {
+        "summary": "admin: GET /admin/lamnaplus-sync",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/sso/status": {
+      "get": {
+        "summary": "admin: GET /admin/sso/status",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/org-settings": {
+      "get": {
+        "summary": "admin: GET /admin/org-settings",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "patch": {
+        "summary": "admin: PATCH /admin/org-settings",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/webhooks": {
+      "get": {
+        "summary": "admin: GET /admin/webhooks",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "post": {
+        "summary": "admin: POST /admin/webhooks",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/webhooks/{id}": {
+      "patch": {
+        "summary": "admin: PATCH /admin/webhooks/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "delete": {
+        "summary": "admin: DELETE /admin/webhooks/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/webhooks/{id}/test": {
+      "post": {
+        "summary": "admin: POST /admin/webhooks/:id/test",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/webhook-deliveries": {
+      "get": {
+        "summary": "admin: GET /admin/webhook-deliveries",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/webhook-deliveries/{id}/retry": {
+      "post": {
+        "summary": "admin: POST /admin/webhook-deliveries/:id/retry",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/catalog-items": {
+      "get": {
+        "summary": "admin: GET /admin/catalog-items",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/project-hub": {
+      "get": {
+        "summary": "admin: GET /admin/project-hub",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/vendor-packs": {
+      "get": {
+        "summary": "admin: GET /admin/vendor-packs",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/vendor-packs/sync": {
+      "post": {
+        "summary": "admin: POST /admin/vendor-packs/sync",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/vendor-hardware/versions/{packId}": {
+      "get": {
+        "summary": "vendor-hardware: GET /vendor-hardware/versions/:packId",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/vendor-hardware": {
+      "get": {
+        "summary": "vendor-hardware: GET /vendor-hardware",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/vendor-hardware/flat": {
+      "get": {
+        "summary": "vendor-hardware: GET /vendor-hardware/flat",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/branding": {
+      "get": {
+        "summary": "branding: GET /branding",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "put": {
+        "summary": "branding: PUT /branding",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/notifications": {
+      "get": {
+        "summary": "notifications: GET /notifications",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/notifications/read": {
+      "post": {
+        "summary": "notifications: POST /notifications/read",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/notifications/prefs": {
+      "get": {
+        "summary": "notifications: GET /notifications/prefs",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "put": {
+        "summary": "notifications: PUT /notifications/prefs",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/notifications/test": {
+      "post": {
+        "summary": "notifications: POST /notifications/test",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/ies-profiles": {
+      "get": {
+        "summary": "ies-profiles: GET /ies-profiles",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/ies-profiles/{key}": {
+      "put": {
+        "summary": "ies-profiles: PUT /ies-profiles/:key",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "delete": {
+        "summary": "ies-profiles: DELETE /ies-profiles/:key",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/dxf": {
+      "get": {
+        "summary": "dxf: GET /designs/:id/dxf",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/dxf-import": {
+      "post": {
+        "summary": "dxf: POST /designs/:id/dxf-import",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/lock": {
+      "get": {
+        "summary": "design-locks: GET /designs/:id/lock",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "post": {
+        "summary": "design-locks: POST /designs/:id/lock",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "delete": {
+        "summary": "design-locks: DELETE /designs/:id/lock",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/lock/request-release": {
+      "post": {
+        "summary": "design-locks: POST /designs/:id/lock/request-release",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/lock/takeover": {
+      "post": {
+        "summary": "design-locks: POST /designs/:id/lock/takeover",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/design-templates": {
+      "get": {
+        "summary": "design-templates: GET /design-templates",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "post": {
+        "summary": "design-templates: POST /design-templates",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/design-templates/{id}": {
+      "patch": {
+        "summary": "design-templates: PATCH /design-templates/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "delete": {
+        "summary": "design-templates: DELETE /design-templates/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/design-templates/{id}/clone": {
+      "post": {
+        "summary": "design-templates: POST /design-templates/:id/clone",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/export.ifc": {
+      "get": {
+        "summary": "ifc: GET /designs/:id/export.ifc",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/export.blend": {
+      "get": {
+        "summary": "ifc: GET /designs/:id/export.blend",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/ifc-import": {
+      "post": {
+        "summary": "ifc: POST /designs/:id/ifc-import",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/bake/status": {
+      "get": {
+        "summary": "bake: GET /designs/:id/bake/status",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/bake/{roomId}": {
+      "post": {
+        "summary": "bake: POST /designs/:id/bake/:roomId",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/imports": {
+      "post": {
+        "summary": "imports: POST /imports",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/imports/{jobId}": {
+      "get": {
+        "summary": "imports: GET /imports/:jobId",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/world/plot-import": {
+      "post": {
+        "summary": "world: POST /world/plot-import",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    }
+  }
+}

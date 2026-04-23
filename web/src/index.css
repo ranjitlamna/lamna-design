@@ -1,0 +1,282 @@
+@import url('https://fonts.googleapis.com/css2?family=Manrope:ital,wght@0,300..800;1,300..800&family=Outfit:wght@300..800&display=swap');
+@import 'tailwindcss';
+
+/* Match LamnaPlus theming: CSS variables drive colors so light/dark and any
+   future theme overrides stay in one place. Class names like `bg-[var(--card)]`
+   pick up live changes. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --background: #f6f7f7;
+  --foreground: #0f1212;
+  --muted: #eceeed;
+  --muted-foreground: #5c6366;
+  --card: #ffffff;
+  --card-foreground: #0f1212;
+  --border: #d9dcdd;
+  --primary: #008fa3;
+  --primary-foreground: #f0fdff;
+  --primary-dim: #006a7a;
+  --ring: rgba(0, 143, 163, 0.35);
+  --surface-elevated: #ffffff;
+  --font-display: 'Outfit', 'Manrope', system-ui, sans-serif;
+  --font-sans: 'Manrope', system-ui, sans-serif;
+
+  /* Workspace shell tokens (used by DockManager / ToolRail / Inspector) */
+  --ws-rail: #f3f4f5;
+  --ws-rail-fg: #1a1d1f;
+  --ws-rail-active-bg: rgba(0, 143, 163, 0.12);
+  --ws-rail-active-fg: var(--primary);
+  --ws-canvas: #f5f6f8;
+  --ws-canvas-grid: rgba(15, 18, 18, 0.06);
+  --ws-canvas-grid-strong: rgba(15, 18, 18, 0.14);
+  --ws-canvas-3d: #0f1216;
+  --ws-overlay: rgba(255, 255, 255, 0.92);
+  --ws-overlay-border: rgba(15, 18, 18, 0.08);
+  --ws-shadow-soft: 0 1px 2px rgba(15, 18, 18, 0.04), 0 4px 12px rgba(15, 18, 18, 0.06);
+  --ws-shadow-strong: 0 8px 28px rgba(15, 18, 18, 0.18);
+}
+
+.dark {
+  --background: #0a0b0b;
+  --foreground: #f4f4f3;
+  --muted: #141515;
+  --muted-foreground: #9ca3a8;
+  --card: #161717;
+  --card-foreground: #f4f4f3;
+  --border: #2a2b2b;
+  --primary: #81ecff;
+  --primary-foreground: #04252b;
+  --primary-dim: #00b8d4;
+  --ring: rgba(129, 236, 255, 0.45);
+  --surface-elevated: #121313;
+
+  --ws-rail: #0e0f10;
+  --ws-rail-fg: #d4d6d8;
+  --ws-rail-active-bg: rgba(129, 236, 255, 0.12);
+  --ws-rail-active-fg: var(--primary);
+  --ws-canvas: #0d0f12;
+  --ws-canvas-grid: rgba(244, 244, 243, 0.06);
+  --ws-canvas-grid-strong: rgba(244, 244, 243, 0.16);
+  --ws-canvas-3d: #07080a;
+  --ws-overlay: rgba(22, 23, 23, 0.92);
+  --ws-overlay-border: rgba(244, 244, 243, 0.08);
+  --ws-shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.5), 0 4px 12px rgba(0, 0, 0, 0.45);
+  --ws-shadow-strong: 0 8px 28px rgba(0, 0, 0, 0.55);
+}
+
+/* Canvas-only "Designer dark" override applied via data attribute. Lets the
+   chrome stay light while the modeling stage uses a low-light theme. */
+[data-canvas-theme='dark'] {
+  --ws-canvas: #0d0f12;
+  --ws-canvas-grid: rgba(244, 244, 243, 0.07);
+  --ws-canvas-grid-strong: rgba(244, 244, 243, 0.16);
+}
+
+@theme {
+  --font-sans: var(--font-sans);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-primary: var(--primary);
+  --color-card: var(--card);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  font-family: var(--font-sans);
+  background: var(--background);
+  color: var(--foreground);
+}
+
+/* Workspace utility classes used by the new shell. Tailwind 4 picks these up
+   automatically as part of the global stylesheet. */
+.ws-panel {
+  background: var(--card);
+  color: var(--card-foreground);
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 10px;
+  box-shadow: var(--ws-shadow-soft);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.ws-panel-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: color-mix(in srgb, var(--card) 92%, var(--muted));
+  user-select: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--foreground);
+  letter-spacing: 0.02em;
+}
+
+.ws-panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.ws-resize-handle {
+  background: transparent;
+  position: relative;
+  transition: background 120ms ease;
+  flex-shrink: 0;
+}
+/* Inside a horizontal Group, separators stack as vertical hairlines */
+[data-group][data-orientation='horizontal'] > .ws-resize-handle {
+  width: 6px;
+  cursor: col-resize;
+  align-self: stretch;
+}
+/* Inside a vertical Group, separators are horizontal */
+[data-group][data-orientation='vertical'] > .ws-resize-handle {
+  height: 6px;
+  cursor: row-resize;
+  align-self: stretch;
+}
+.ws-resize-handle:hover,
+.ws-resize-handle:active {
+  background: color-mix(in srgb, var(--primary) 35%, transparent);
+}
+
+.ws-tool-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin: 2px 0;
+  border-radius: 8px;
+  color: var(--ws-rail-fg);
+  background: transparent;
+  cursor: pointer;
+  position: relative;
+  transition: background 120ms ease, color 120ms ease;
+}
+.ws-tool-btn:hover {
+  background: color-mix(in srgb, var(--ws-rail-fg) 8%, transparent);
+}
+.ws-tool-btn[data-active='true'] {
+  background: var(--ws-rail-active-bg);
+  color: var(--ws-rail-active-fg);
+}
+
+.ws-tool-btn[data-active='true']::before {
+  content: '';
+  position: absolute;
+  left: -8px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--primary);
+}
+
+.ws-input {
+  width: 100%;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--foreground);
+  outline: none;
+}
+.ws-input:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
+.ws-hud {
+  position: absolute;
+  pointer-events: none;
+  background: var(--ws-overlay);
+  border: 1px solid var(--ws-overlay-border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+  box-shadow: var(--ws-shadow-soft);
+  font-family: var(--font-sans);
+  white-space: nowrap;
+  z-index: 30;
+}
+
+.ws-floating {
+  position: absolute;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--ws-shadow-strong);
+  z-index: 25;
+}
+
+/* cmdk styling. Targets the data-cmdk attributes the library sets. */
+[cmdk-root] {
+  background: var(--card);
+  color: var(--foreground);
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  box-shadow: var(--ws-shadow-strong);
+}
+[cmdk-input] {
+  width: 100%;
+  background: transparent;
+  padding: 14px 16px;
+  font-size: 14px;
+  color: var(--foreground);
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  outline: none;
+}
+[cmdk-input]::placeholder {
+  color: var(--muted-foreground);
+}
+[cmdk-list] {
+  max-height: 360px;
+  overflow: auto;
+  padding: 6px;
+}
+[cmdk-item] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--foreground);
+  cursor: pointer;
+}
+[cmdk-item][data-selected='true'] {
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  color: var(--foreground);
+}
+[cmdk-empty] {
+  padding: 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+[cmdk-group-heading] {
+  padding: 6px 10px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}

@@ -1,0 +1,81 @@
+import { useDesignStore } from '../../../stores/design.store';
+import { NumberField, SectionHeader, TextField, Field } from './Field';
+import { TrashIcon } from '@heroicons/react/24/outline';
+
+const EDGE_PROFILES = ['square', 'eased', 'bullnose', 'mitred', 'ogee'] as const;
+
+/**
+ * Inspector for a worktop / countertop. Surfaces the high-frequency
+ * dials (top elevation, thickness, overhang, edge profile, material)
+ * but keeps polygon editing in the canvas — there is no useful inline
+ * editor for an N-sided polygon here.
+ */
+export function WorktopInspector({ worktopId, roomId }: { worktopId: string; roomId: string }) {
+  const worktop = useDesignStore((s) =>
+    s.state.rooms.find((r) => r.id === roomId)?.worktops?.find((w) => w.id === worktopId)
+  );
+  const update = useDesignStore((s) => s.updateWorktop);
+  const remove = useDesignStore((s) => s.removeWorktop);
+
+  if (!worktop) {
+    return <p className="p-4 text-xs text-[color:var(--muted-foreground)]">Worktop not found.</p>;
+  }
+  const set = (patch: Parameters<typeof update>[2]) => update(roomId, worktopId, patch);
+
+  const xs = worktop.polygon.map((p) => p.x);
+  const ys = worktop.polygon.map((p) => p.y);
+  const aabb = {
+    w: Math.round(Math.max(...xs) - Math.min(...xs)),
+    d: Math.round(Math.max(...ys) - Math.min(...ys)),
+  };
+
+  return (
+    <div className="p-3">
+      <header className="flex items-center justify-between gap-2 pb-2 border-b border-[color:var(--border)] mb-2">
+        <div>
+          <p className="text-[10px] uppercase tracking-wider text-[color:var(--muted-foreground)]">Worktop</p>
+          <h3 className="text-sm font-semibold">{worktop.id.slice(0, 6)}</h3>
+        </div>
+        <button
+          type="button"
+          onClick={() => remove(roomId, worktopId)}
+          className="rounded-md p-1.5 text-red-600 hover:bg-red-500/10"
+          title="Remove worktop"
+          aria-label="Remove worktop"
+        >
+          <TrashIcon className="size-4" />
+        </button>
+      </header>
+
+      <SectionHeader title="Geometry" />
+      <NumberField label="Top Z" value={worktop.topZ} onChange={(topZ) => set({ topZ })} min={300} />
+      <NumberField label="Thickness" value={worktop.thickness} onChange={(thickness) => set({ thickness })} min={10} max={120} />
+      <NumberField label="Overhang" value={worktop.overhang} onChange={(overhang) => set({ overhang })} min={0} max={300} />
+      <NumberField label="Footprint W" value={aabb.w} onChange={() => undefined} disabled />
+      <NumberField label="Footprint D" value={aabb.d} onChange={() => undefined} disabled />
+
+      <SectionHeader title="Edge profile" />
+      <Field label="Profile">
+        <select
+          value={worktop.edgeProfile}
+          onChange={(e) => set({ edgeProfile: e.target.value as typeof EDGE_PROFILES[number] })}
+          className="ws-input"
+        >
+          {EDGE_PROFILES.map((p) => (
+            <option key={p} value={p}>
+              {p}
+            </option>
+          ))}
+        </select>
+      </Field>
+
+      <SectionHeader title="Material" />
+      <TextField label="Material" value={worktop.material} onChange={(material) => set({ material })} />
+
+      <SectionHeader title="Seams" />
+      <p className="text-[11px] text-[color:var(--muted-foreground)]">
+        {worktop.seams?.length ?? 0} seam{(worktop.seams?.length ?? 0) === 1 ? '' : 's'} along the perimeter.
+      </p>
+    </div>
+  );
+}

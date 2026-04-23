@@ -1,0 +1,339 @@
+import { useEffect, useMemo, useRef } from 'react';
+import { Line, useThree } from '@react-three/drei';
+import * as THREE from 'three';
+import type { Point2D } from '@lamna/parametric';
+import type { Space } from '@lamna/types';
+import {
+  arcSliceProfileThroughThreePoints,
+  buildSketchPlaneBasis,
+  circleProfile,
+  dist,
+  rectProfile,
+  rectUvFromOppositeCorners,
+  worldToPlaneUv,
+} from '@lamna/parametric';
+import { useDesignStore } from '../../stores/design.store';
+import { useWorkspaceStore, type Sketch3dPlane, type Sketch3dShape } from '../../stores/workspace.store';
+import {
+  buildMassingModuleFromSketchFootprint,
+  buildMassingModuleFromSketchProfile,
+} from '../../lib/sketch3dMassing';
+import { newId } from '../../lib/ids';
+
+const M = 0.001;
+
+function toMmVec3(v: THREE.Vector3): { x: number; y: number; z: number } {
+  return { x: v.x * 1000, y: v.y * 1000, z: v.z * 1000 };
+}
+
+function toP2(p: { u: number; v: number }): Point2D {
+  return { x: p.u, y: p.v };
+}
+
+function planeFromHit(hit: THREE.Intersection, camera: THREE.Camera): Sketch3dPlane {
+  const Om = toMmVec3(hit.point);
+  const nm = hit.face!.normal.clone();
+  nm.transformDirection(hit.object.matrixWorld);
+  nm.normalize();
+  const rayDir = hit.point.clone().sub(camera.position).normalize();
+  if (nm.dot(rayDir) > 0) nm.negate();
+  const { u, v } = buildSketchPlaneBasis({ x: nm.x, y: nm.y, z: nm.z });
+  return {
+    o: [Om.x, Om.y, Om.z],
+    n: [nm.x, nm.y, nm.z],
+    u: [u.x, u.y, u.z],
+    v: [v.x, v.y, v.z],
+  };
+}
+
+function uvToWorldM(plane: Sketch3dPlane, u: number, v: number): THREE.Vector3 {
+  const O = new THREE.Vector3(plane.o[0], plane.o[1], plane.o[2]).multiplyScalar(M);
+  const U = new THREE.Vector3(plane.u[0], plane.u[1], plane.u[2]);
+  const V = new THREE.Vector3(plane.v[0], plane.v[1], plane.v[2]);
+  return O.clone()
+    .addScaledVector(U, u * M)
+    .addScaledVector(V, v * M);
+}
+
+function projectPointerToUv(
+  plane: Sketch3dPlane,
+  camera: THREE.Camera,
+  ndcX: number,
+  ndcY: number,
+  raycaster: THREE.Raycaster
+): { u: number; v: number } | null {
+  raycaster.setFromCamera({ x: ndcX, y: ndcY }, camera);
+  const n = new THREE.Vector3(plane.n[0], plane.n[1], plane.n[2]);
+  const cop = new THREE.Vector3(plane.o[0], plane.o[1], plane.o[2]).multiplyScalar(M);
+  const pl = new THREE.Plane().setFromNormalAndCoplanarPoint(n, cop);
+  const hit = new THREE.Vector3();
+  if (!raycaster.ray.intersectPlane(pl, hit)) return null;
+  const Pmm = toMmVec3(hit);
+  const O = { x: plane.o[0], y: plane.o[1], z: plane.o[2] };
+  const uax = { x: plane.u[0], y: plane.u[1], z: plane.u[2] };
+  const vax = { x: plane.v[0], y: plane.v[1], z: plane.v[2] };
+  return worldToPlaneUv(O, uax, vax, Pmm);
+}
+
+function ndcFromEvent(gl: HTMLCanvasElement, e: PointerEvent): { x: number; y: number } {
+  const r = gl.getBoundingClientRect();
+  return {
+    x: ((e.clientX - r.left) / r.width) * 2 - 1,
+    y: -((e.clientY - r.top) / r.height) * 2 + 1,
+  };
+}
+
+/**
+ * Returns the closed polygon footprint (in plane UV, mm) for the current
+ * sketch. Rectangle uses 4 corners; circle uses a 64-sample ring; arc uses
+ * a "pizza slice" (centre + arc samples). The polygon's AABB is what the
+ * eventual `massing` module's width/depth will be.
+ */
+function footprintPolygon(shape: Sketch3dShape, pts: { u: number; v: number }[]): Point2D[] | null {
+  if (shape === 'rect' && pts.length >= 2) {
+    return rectProfile(toP2(pts[0]!), toP2(pts[1]!));
+  }
+  if (shape === 'circle' && pts.length >= 2) {
+    const r = dist(toP2(pts[0]!), toP2(pts[1]!));
+    if (r < 1) return null;
+    return circleProfile(toP2(pts[0]!), r, 64);
+  }
+  if (shape === 'arc' && pts.length >= 3) {
+    return arcSliceProfileThroughThreePoints(toP2(pts[0]!), toP2(pts[1]!), toP2(pts[2]!), 48);
+  }
+  return null;
+}
+
+function ptsNeeded(shape: Sketch3dShape): number {
+  if (shape === 'rect' || shape === 'circle') return 2;
+  return 3;
+}
+
+/**
+ * 3D sketch workflow (T-W3b): ray-pick a face, draw rect/circle/arc in UV on
+ * that plane, then extrude into a new `massing` module.
+ */
+export function Sketch3DLayer({ room }: { room: Space }) {
+  const tool = useWorkspaceStore((s) => s.activeTool);
+  const session = useWorkspaceStore((s) => s.sketch3d);
+  const shape = useWorkspaceStore((s) => s.sketch3dShape);
+  const { camera, scene, gl } = useThree();
+  const controls = useThree((s) => s.controls as { enabled?: boolean } | null);
+  const raycaster = useRef(new THREE.Raycaster());
+
+  useEffect(() => {
+    if (tool !== 'sketch-3d' || !session?.plane || session.pts.length === 0) {
+      return undefined;
+    }
+    if (controls && 'enabled' in controls) {
+      const prev = controls.enabled;
+      controls.enabled = false;
+      return () => {
+        controls.enabled = prev;
+      };
+    }
+    return undefined;
+  }, [tool, session, controls]);
+
+  useEffect(() => {
+    if (tool !== 'sketch-3d') return;
+    const el = gl.domElement;
+    const rc = raycaster.current;
+
+    const onMove = (e: PointerEvent) => {
+      const ws = useWorkspaceStore.getState();
+      if (ws.activeTool !== 'sketch-3d' || !ws.sketch3d?.plane) return;
+      const { x, y } = ndcFromEvent(el, e);
+      const uv = projectPointerToUv(ws.sketch3d.plane, camera, x, y, rc);
+      if (uv) ws.updateSketch3d({ hover: uv });
+    };
+
+    const onDown = (e: PointerEvent) => {
+      const ws = useWorkspaceStore.getState();
+      if (ws.activeTool !== 'sketch-3d') return;
+      if (e.button !== 0) return;
+      const { x, y } = ndcFromEvent(el, e);
+      rc.setFromCamera({ x, y }, camera);
+
+      if (!ws.sketch3d) {
+        const hits = rc
+          .intersectObjects(scene.children, true)
+          .filter((h) => h.object instanceof THREE.Mesh && h.face && h.object.visible);
+        const hit = hits[0];
+        if (!hit) return;
+        const plane = planeFromHit(hit, camera);
+        useWorkspaceStore.getState().setSketch3d({
+          roomId: room.id,
+          plane,
+          pts: [],
+          hover: null,
+        });
+        useWorkspaceStore.getState().setHud({ snap: `${ws.sketch3dShape}: place first point` });
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+
+      const pl = ws.sketch3d.plane;
+      const uv = projectPointerToUv(pl, camera, x, y, rc);
+      if (!uv) return;
+
+      const sh = ws.sketch3dShape;
+      const nextPts = [...ws.sketch3d.pts, uv];
+      const need = ptsNeeded(sh);
+
+      if (nextPts.length < need) {
+        useWorkspaceStore.getState().updateSketch3d({ pts: nextPts });
+        useWorkspaceStore
+          .getState()
+          .setHud({ snap: `${sh}: point ${nextPts.length + 1} of ${need}` });
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+
+      const polygon = footprintPolygon(sh, nextPts);
+      if (!polygon) {
+        useWorkspaceStore.getState().clearSketch3d();
+        return;
+      }
+      const raw = window.prompt('Extrude along face normal (mm)', '2400');
+      const h = Number(raw);
+      if (!Number.isFinite(h) || h <= 0) {
+        useWorkspaceStore.getState().updateSketch3d({ pts: [], hover: null });
+        useWorkspaceStore.getState().setHud({ snap: 'Extrude cancelled — continue sketch' });
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+
+      // Rectangle: keep a plain box module (no profile payload needed).
+      // Circle / arc: store the sampled UV polygon so renderer + IFC
+      // exporter draw a real curved/wedge shape instead of a bounding box.
+      const id = newId('mass');
+      const mod =
+        sh === 'rect'
+          ? (() => {
+              const box = rectUvFromOppositeCorners(toP2(nextPts[0]!), toP2(nextPts[1]!));
+              return buildMassingModuleFromSketchFootprint(
+                id,
+                pl,
+                box.minU,
+                box.maxU,
+                box.minV,
+                box.maxV,
+                h
+              );
+            })()
+          : buildMassingModuleFromSketchProfile(id, pl, polygon, h);
+      useDesignStore.getState().addModule(room.id, mod);
+      useWorkspaceStore.getState().clearSketch3d();
+      useWorkspaceStore.getState().setHud({ snap: null });
+      useWorkspaceStore.getState().setTool('select');
+      e.preventDefault();
+      e.stopPropagation();
+    };
+
+    el.addEventListener('pointermove', onMove);
+    el.addEventListener('pointerdown', onDown, { capture: true });
+    return () => {
+      el.removeEventListener('pointermove', onMove);
+      el.removeEventListener('pointerdown', onDown, true);
+    };
+  }, [tool, room.id, camera, scene, gl]);
+
+  const preview = useMemo(() => {
+    if (tool !== 'sketch-3d' || !session?.plane) return null;
+    const pl = session.plane;
+    const pts = session.pts;
+    const hover = session.hover;
+    const segs: THREE.Vector3[][] = [];
+
+    const pushSeg = (a: THREE.Vector3, b: THREE.Vector3) => {
+      segs.push([a, b]);
+    };
+
+    if (shape === 'rect' && pts.length >= 1) {
+      const a = pts[0]!;
+      const b = hover ?? pts[1] ?? a;
+      const r = rectUvFromOppositeCorners(toP2(a), toP2(b));
+      const p00 = uvToWorldM(pl, r.minU, r.minV);
+      const p10 = uvToWorldM(pl, r.maxU, r.minV);
+      const p11 = uvToWorldM(pl, r.maxU, r.maxV);
+      const p01 = uvToWorldM(pl, r.minU, r.maxV);
+      pushSeg(p00, p10);
+      pushSeg(p10, p11);
+      pushSeg(p11, p01);
+      pushSeg(p01, p00);
+    } else if (shape === 'circle' && pts.length >= 1) {
+      const c = pts[0]!;
+      const rim = hover ?? pts[1] ?? c;
+      const rad = Math.max(1, dist(toP2(c), toP2(rim)));
+      const ring = circleProfile(toP2(c), rad, 64);
+      const wpts = ring.map((p) => uvToWorldM(pl, p.x, p.y));
+      for (let i = 0; i < wpts.length; i += 1) {
+        pushSeg(wpts[i]!, wpts[(i + 1) % wpts.length]!);
+      }
+    } else if (shape === 'arc' && pts.length >= 1) {
+      const a = toP2(pts[0]!);
+      const b = toP2(pts.length > 1 ? pts[1]! : hover ?? pts[0]!);
+      const c = toP2(pts.length > 2 ? pts[2]! : hover ?? pts[0]!);
+      const slice = arcSliceProfileThroughThreePoints(a, b, c, 48);
+      if (slice && slice.length >= 3) {
+        const wpts = slice.map((p) => uvToWorldM(pl, p.x, p.y));
+        for (let i = 0; i < wpts.length; i += 1) {
+          pushSeg(wpts[i]!, wpts[(i + 1) % wpts.length]!);
+        }
+      }
+    }
+
+    return segs;
+  }, [tool, session, shape]);
+
+  if (tool !== 'sketch-3d') return null;
+
+  return (
+    <group>
+      {preview?.map((pair, i) => (
+        <Line key={i} points={pair} color="#22d3ee" lineWidth={1.5} />
+      ))}
+    </group>
+  );
+}
+
+/** HTML overlay for shape mode while the sketch tool is active (outside Canvas). */
+export function Sketch3DToolbar() {
+  const tool = useWorkspaceStore((s) => s.activeTool);
+  const shape = useWorkspaceStore((s) => s.sketch3dShape);
+  const setShape = useWorkspaceStore((s) => s.setSketch3dShape);
+  if (tool !== 'sketch-3d') return null;
+  const btn = (id: Sketch3dShape, label: string) => (
+    <button
+      type="button"
+      key={id}
+      onClick={() => setShape(id)}
+      className={`rounded px-2 py-1 text-[10px] font-medium ${
+        shape === id ? 'bg-sky-600 text-white' : 'bg-slate-700/90 text-slate-200 hover:bg-slate-600'
+      }`}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <div
+      className="pointer-events-auto absolute bottom-14 left-1/2 z-20 flex -translate-x-1/2 flex-col items-center gap-1 rounded-lg border border-white/10 bg-slate-900/85 px-2 py-1.5 text-[10px] text-slate-100 shadow-lg backdrop-blur-sm"
+      data-tour="sketch-3d-toolbar"
+    >
+      <div className="flex gap-1">
+        {btn('rect', 'Rect')}
+        {btn('circle', 'Circle')}
+        {btn('arc', 'Arc')}
+      </div>
+      <p className="max-w-[280px] text-center leading-snug text-slate-400">
+        Click a face to lock the plane, then place points. Circles &amp; arcs extrude as real curved
+        profiles (polygon → IFC arbitrary closed profile). <kbd className="rounded bg-slate-800 px-0.5">Esc</kbd>{' '}
+        cancels.
+      </p>
+    </div>
+  );
+}

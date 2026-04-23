@@ -1,0 +1,65 @@
+# Self-hosted n8n bundled next to Lamna Design.
+# Run from this directory:   docker compose up -d
+# Then open http://localhost:5678  (set up the owner account on first launch)
+#
+# This compose file deliberately keeps n8n on its own Postgres so a misbehaving
+# workflow can't lock the design DB. The two services share an external bridge
+# network so n8n can reach the Lamna API at http://host.docker.internal:3001
+# (Docker Desktop) or http://lamna-server:3001 (when both are in compose).
+
+services:
+  n8n-postgres:
+    image: postgres:16-alpine
+    container_name: lamna-n8n-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${N8N_PG_USER:-n8n}
+      POSTGRES_PASSWORD: ${N8N_PG_PASSWORD:-changeme}
+      POSTGRES_DB: ${N8N_PG_DB:-n8n}
+    volumes:
+      - n8n_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER}']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: lamna-n8n
+    restart: unless-stopped
+    depends_on:
+      n8n-postgres:
+        condition: service_healthy
+    ports:
+      - '${N8N_PORT:-5678}:5678'
+    environment:
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: n8n-postgres
+      DB_POSTGRESDB_PORT: '5432'
+      DB_POSTGRESDB_DATABASE: ${N8N_PG_DB:-n8n}
+      DB_POSTGRESDB_USER: ${N8N_PG_USER:-n8n}
+      DB_POSTGRESDB_PASSWORD: ${N8N_PG_PASSWORD:-changeme}
+      # Visible host the browser hits — set this to the public URL when behind
+      # a reverse proxy (Caddy / Nginx) so OAuth callbacks come back here.
+      N8N_HOST: ${N8N_HOST:-localhost}
+      N8N_PORT: '5678'
+      N8N_PROTOCOL: ${N8N_PROTOCOL:-http}
+      WEBHOOK_URL: ${N8N_WEBHOOK_URL:-http://localhost:5678/}
+      # Encryption key used by n8n to encrypt credentials at rest. KEEP STABLE.
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:-please-change-this-to-a-32-char-random-string}
+      GENERIC_TIMEZONE: ${TZ:-Asia/Kolkata}
+      # Lamna API base URL exposed to workflows via the LAMNA_BASE env var
+      # (referenced in the n8n templates under integrations/templates).
+      LAMNA_BASE: ${LAMNA_BASE:-http://host.docker.internal:3001/api/v1}
+    volumes:
+      - n8n_data:/home/node/.n8n
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://localhost:5678/healthz >/dev/null || exit 1']
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  n8n_pgdata:
+  n8n_data:

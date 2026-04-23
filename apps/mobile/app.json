@@ -1,0 +1,19 @@
+{
+  "expo": {
+    "name": "Lamna Mobile",
+    "slug": "lamna-mobile",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "lamna",
+    "userInterfaceStyle": "automatic",
+    "assetBundlePatterns": ["**/*"],
+    "ios": { "supportsTablet": true },
+    "android": { "adaptiveIcon": { "backgroundColor": "#0f172a" } },
+    "extra": {
+      "apiBaseDefault": "http://localhost:3000",
+      "lamnaAuthApiUrl": "http://localhost:5000/api",
+      "lamnaDesignApiUrl": "http://localhost:3000/api/v1",
+      "lamnaWebOrigin": "http://localhost:5173"
+    }
+  }
+}

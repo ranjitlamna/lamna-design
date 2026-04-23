@@ -1,0 +1,13 @@
+{
+  "id": "golden-w1",
+  "type": "wall",
+  "x": 0,
+  "y": 0,
+  "width": 800,
+  "height": 720,
+  "depth": 320,
+  "thick": 18,
+  "shelves": 2,
+  "drawers": 0,
+  "material": "BWR Ply"
+}

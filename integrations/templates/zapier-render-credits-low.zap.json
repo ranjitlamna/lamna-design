@@ -1,0 +1,32 @@
+{
+  "_comment": "Zapier blueprint: hourly check that pings #finance Slack when render credits drop below 50.",
+  "title": "Lamna Design - low render credits -> Slack",
+  "trigger": {
+    "app": "schedule",
+    "event": "every_hour"
+  },
+  "steps": [
+    {
+      "type": "webhooks",
+      "method": "GET",
+      "url": "{{LAMNA_API_URL}}/admin/overview",
+      "headers": { "Authorization": "Bearer {{LAMNA_SERVICE_JWT}}" },
+      "outputName": "overview"
+    },
+    {
+      "type": "filter",
+      "condition": "{{steps.overview.renderCredits | int < 50}}"
+    },
+    {
+      "type": "slack",
+      "event": "send_channel_message",
+      "channel": "#finance",
+      "text": "Render credits low: *{{steps.overview.renderCredits}}* left. Top up at <{{LAMNA_PUBLIC_URL}}/admin|/admin>."
+    }
+  ],
+  "env": {
+    "LAMNA_API_URL": "https://design.example.com/api/v1",
+    "LAMNA_SERVICE_JWT": "<paste service jwt>",
+    "LAMNA_PUBLIC_URL": "https://design.example.com"
+  }
+}

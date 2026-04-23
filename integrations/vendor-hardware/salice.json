@@ -1,0 +1,20 @@
+{
+  "vendor": "Salice",
+  "updated": "2026-04-20",
+  "items": [
+    { "sku": "C2A6A99", "name": "Series 200 Silentia+ 110° hinge full overlay", "category": "Hinge", "subCategory": "Concealed 110°", "overlay": "full", "softClose": true, "finish": "Nickel", "priceInr": 320 },
+    { "sku": "C2A6B99", "name": "Series 200 Silentia+ 110° hinge half overlay", "category": "Hinge", "subCategory": "Concealed 110°", "overlay": "half", "softClose": true, "finish": "Nickel", "priceInr": 330 },
+    { "sku": "C2A6C99", "name": "Series 200 Silentia+ 110° hinge inset", "category": "Hinge", "subCategory": "Concealed 110°", "overlay": "inset", "softClose": true, "finish": "Nickel", "priceInr": 350 },
+    { "sku": "C2R6A99", "name": "Series 200 165° wide-angle hinge", "category": "Hinge", "subCategory": "Wide-angle 165°", "overlay": "full", "softClose": false, "finish": "Nickel", "priceInr": 460 },
+    { "sku": "CSP3A99", "name": "Glass door hinge series Air", "category": "Hinge", "subCategory": "Glass door", "overlay": "full", "softClose": true, "finish": "Nickel", "priceInr": 620 },
+    { "sku": "F70450", "name": "Futura under-mount runner 450mm", "category": "Runner", "subCategory": "Under-mount full extension", "lengthMm": 450, "loadKgPair": 30, "softClose": true, "priceInr": 1900 },
+    { "sku": "F70500", "name": "Futura under-mount runner 500mm", "category": "Runner", "subCategory": "Under-mount full extension", "lengthMm": 500, "loadKgPair": 30, "softClose": true, "priceInr": 2050 },
+    { "sku": "F70550", "name": "Futura under-mount runner 550mm", "category": "Runner", "subCategory": "Under-mount full extension", "lengthMm": 550, "loadKgPair": 30, "softClose": true, "priceInr": 2200 },
+    { "sku": "PUSH-OPEN-S", "name": "Push system magnetic, short", "category": "Misc", "subCategory": "Push-to-open", "priceInr": 220 },
+    { "sku": "PUSH-OPEN-L", "name": "Push system magnetic, long", "category": "Misc", "subCategory": "Push-to-open", "priceInr": 260 },
+    { "sku": "WIND-LIFT-1", "name": "Wind lift-up flap fitting (small)", "category": "Lift", "subCategory": "Flap lift", "priceInr": 3600 },
+    { "sku": "WIND-LIFT-2", "name": "Wind lift-up flap fitting (large)", "category": "Lift", "subCategory": "Flap lift", "priceInr": 4200 },
+    { "sku": "Salice-Hub-128", "name": "Bar handle 128mm CC", "category": "Handle", "subCategory": "Bar handle", "centresMm": 128, "lengthMm": 160, "finish": "Stainless", "priceInr": 220 },
+    { "sku": "Salice-Hub-192", "name": "Bar handle 192mm CC", "category": "Handle", "subCategory": "Bar handle", "centresMm": 192, "lengthMm": 224, "finish": "Stainless", "priceInr": 260 }
+  ]
+}

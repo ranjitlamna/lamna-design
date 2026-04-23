@@ -1,0 +1,11 @@
+replicaCount: 1
+image:
+  repository: lamna/design-server
+  tag: latest
+  pullPolicy: IfNotPresent
+service:
+  type: ClusterIP
+  port: 3000
+env:
+  DATABASE_URL: ''
+  JWT_SECRET: ''

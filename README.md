@@ -1,0 +1,182 @@
+# Lamna Design
+
+Open, modular interior-design + manufacturing canvas, paired with **LamnaPlus** as the system of record for projects, modules, materials, hardware, cutlists, and stock libraries.
+
+This monorepo contains:
+
+| Package | Purpose |
+|---|---|
+| `web/`                  | React + Vite + R3F + Konva canvas. The actual designer UI. |
+| `server/`               | Express + Prisma API. WebSockets, render queue, LP outbox. |
+| `packages/types/`       | Shared Zod schemas + TypeScript types. |
+| `packages/parametric/`  | Cabinet engine, cutlist solver, nesting (MAXRECTS-BSSF), CNC postprocessors. |
+| `e2e/`                  | Playwright specs for the canvas, station UI, admin, etc. |
+| `comparison/`           | Dated capability audits vs. competitors. |
+
+---
+
+## Quick start (development)
+
+```bash
+# 1. Install everything
+npm install
+
+# 2. Provision Postgres / SQLite + run migrations
+cp server/.env.example server/.env
+cp web/.env.example   web/.env
+npm --workspace server run prisma:migrate
+
+# 3. Start the API and the web app in two shells
+npm --workspace server run dev
+npm --workspace web run dev
+```
+
+The web app talks to the design-server on `http://localhost:3000/api/v1` and uses LamnaPlus (separate service) for auth + business data.
+
+---
+
+## Production deployment
+
+### Required services
+
+1. **Lamna Design API** (`server/`) — long-running Node process, plus its WebSocket port for presence + Yjs collab.
+2. **Web bundle** (`web/dist/`) — static, served by any CDN or behind nginx.
+3. **LamnaPlus** — external, the system of record. Configure via `LAMNAPLUS_API_URL`.
+
+### Optional but strongly recommended
+
+4. **Redis** — turns the render queue from in-memory to a real BullMQ pipeline. Set `REDIS_URL=redis://...`.
+5. **Blender (3.6+ or 4.x)** — enables the headless render worker. Set `BLENDER_PATH=/usr/bin/blender` (or wherever your distro installs it).
+6. **HDRI pack** — a directory of `.hdr` / `.exr` files for image-based lighting in renders. Pull from [Poly Haven](https://polyhaven.com/hdris) (CC0). Set `HDRI_DIR=/srv/lamna/hdri` and (optionally) `DEFAULT_HDRI=studio_small_03_4k.exr`.
+
+### Render worker
+
+Run a **separate process** that consumes the BullMQ queue:
+
+```bash
+# Same env as the API + BLENDER_PATH + (optional) HDRI_DIR
+npm --workspace server run render:worker
+```
+
+This keeps long-running Blender invocations off the API event loop. Scale horizontally by spawning more workers — each takes one job at a time (`concurrency: 1`).
+
+If `REDIS_URL` is unset, the API falls back to **inline Blender** rendering (synchronous, blocks one request). If `BLENDER_PATH` is also unset, it falls back to the **in-memory placeholder** that returns a fake URL after ~1.5s — useful for dev and CI.
+
+### Recommended reverse proxy (nginx)
+
+```nginx
+upstream lamna_api    { server 127.0.0.1:3000; }
+upstream lamna_ws     { server 127.0.0.1:3000; }
+
+server {
+  listen 443 ssl http2;
+  server_name design.example.com;
+
+  # SPA bundle
+  root /var/www/lamna/web;
+  try_files $uri /index.html;
+
+  # API
+  location /api/ {
+    proxy_pass http://lamna_api;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+  }
+
+  # WebSocket (presence + Yjs)
+  location /ws {
+    proxy_pass http://lamna_ws;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "Upgrade";
+    proxy_read_timeout 3600s;
+  }
+
+  # Render PNGs and uploaded GLBs (Express serves /uploads)
+  location /uploads/ {
+    proxy_pass http://lamna_api;
+    proxy_cache_valid 200 365d;
+    expires 365d;
+  }
+}
+```
+
+---
+
+## Environment cheat sheet
+
+### `server/.env`
+
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | Prisma connection string |
+| `JWT_SECRET` / `JWT_ALGORITHM` | Must match LamnaPlus signing key |
+| `LAMNAPLUS_API_URL` | LamnaPlus REST base URL |
+| `CORS_ORIGINS` | Comma-separated allowlist |
+| `UPLOAD_DIR` | Filesystem path for GLBs, render PNGs, label PDFs |
+| `REDIS_URL` | Enables BullMQ render queue |
+| `BLENDER_PATH` | Absolute path to a Blender executable |
+| `BLENDER_TIMEOUT_MS` | Per-job kill switch (default 5min) |
+| `HDRI_DIR` | Directory of `.hdr` / `.exr` env maps |
+| `DEFAULT_HDRI` | Fallback HDRI filename when render request omits one |
+
+### `web/.env`
+
+| Variable | Purpose |
+|---|---|
+| `VITE_API_URL` | Lamna Design API base, typically `https://design.example.com/api/v1` |
+| `VITE_LAMNAPLUS_API_URL` | LamnaPlus base for client-side proxies |
+
+---
+
+## Operations runbook
+
+### One-shot data ops
+
+```bash
+# Seed the curated starter catalog (~100 SKUs) into a target org.
+ORG_ID=cuid_xxx npm --workspace server run data:seed-catalog
+
+# Mirror legacy Project / Material rows into LamnaPlus and link Designs.
+npm --workspace server run data:backfill-lp                    # dry-run
+LAMNAPLUS_API_URL=… LAMNAPLUS_TOKEN=… \
+  npm --workspace server run data:backfill-lp -- --apply       # for real
+
+# After backfill is verified, drop the deprecated tables.
+npm --workspace server run data:drop-legacy                    # dry-run
+npm --workspace server run data:drop-legacy -- --apply         # for real
+# Then edit prisma/schema.prisma to remove Project / Material /
+# LamnaPlusMaterialMap models, and run `prisma migrate dev --name drop_legacy`.
+```
+
+### Soak-testing the render worker
+
+1. Spin up a Linux box with a discrete GPU (NVIDIA T4 / RTX 3060 or better).
+2. Install Blender from a trusted source (`apt-get install blender` on Debian 12+, or download from [blender.org/download](https://www.blender.org/download/)).
+3. Set `BLENDER_PATH=/usr/bin/blender` and `HDRI_DIR=/srv/lamna/hdri`.
+4. Smoke test:
+   ```bash
+   blender --background --python server/scripts/blender-render.py -- \
+     --scene  /tmp/scene.json \
+     --output /tmp/out.png \
+     --kind   still_4k
+   ```
+   (use `server/scripts/blender-render.py` directly with a hand-written scene JSON to verify Blender + HDRI loading independent of the queue).
+5. Increase `BLENDER_TIMEOUT_MS` if your Cycles panoramas exceed 5 minutes.
+6. Tail the worker logs: `npm --workspace server run render:worker`.
+
+### Realtime collaboration
+
+Yjs documents are persisted to `DesignVersion.state` whenever a room becomes empty (and on a debounced timer). The presence layer also gracefully handles legacy `op` rebroadcast — old clients don't need to be upgraded in lockstep.
+
+### LamnaPlus sync inspector
+
+`/admin → LamnaPlus sync inspector` shows per-kind outbox health and a one-click "Retry failed" button. The same data is exposed at `GET /api/v1/admin/lamnaplus-sync` if you'd rather wire it into a Grafana panel.
+
+---
+
+## See also
+
+- [`comparison/`](./comparison/) — dated audits vs. Infurnia and other competitors.
+- [`integrations/`](./integrations/) — N8N + Zapier recipes for the public REST API.

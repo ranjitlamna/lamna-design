@@ -1,0 +1,30 @@
+{
+  "vendor": "Hettich",
+  "updated": "2026-04-20",
+  "items": [
+    { "sku": "9090634", "name": "Sensys 8645i 110° hinge", "category": "Hinge", "subCategory": "Concealed 110°", "overlay": "full", "softClose": true, "finish": "Nickel", "priceInr": 280 },
+    { "sku": "9090636", "name": "Sensys 8645i 110° hinge half-overlay", "category": "Hinge", "subCategory": "Concealed 110°", "overlay": "half", "softClose": true, "finish": "Nickel", "priceInr": 290 },
+    { "sku": "9090638", "name": "Sensys 8645i 110° hinge inset", "category": "Hinge", "subCategory": "Concealed 110°", "overlay": "inset", "softClose": true, "finish": "Nickel", "priceInr": 300 },
+    { "sku": "9091276", "name": "Sensys 8639i 95° glass-door hinge", "category": "Hinge", "subCategory": "Glass door 95°", "overlay": "full", "softClose": true, "finish": "Nickel", "priceInr": 540 },
+    { "sku": "9092825", "name": "Intermat 9943 165° wide-angle hinge", "category": "Hinge", "subCategory": "Wide-angle 165°", "overlay": "full", "softClose": false, "finish": "Nickel", "priceInr": 410 },
+    { "sku": "9209028", "name": "Quadro V6+ Silent System runner 350mm", "category": "Runner", "subCategory": "Under-mount partial extension", "loadKgPair": 30, "lengthMm": 350, "softClose": true, "priceInr": 880 },
+    { "sku": "9209030", "name": "Quadro V6+ Silent System runner 450mm", "category": "Runner", "subCategory": "Under-mount partial extension", "loadKgPair": 30, "lengthMm": 450, "softClose": true, "priceInr": 940 },
+    { "sku": "9209032", "name": "Quadro V6+ Silent System runner 500mm", "category": "Runner", "subCategory": "Under-mount partial extension", "loadKgPair": 30, "lengthMm": 500, "softClose": true, "priceInr": 980 },
+    { "sku": "9239282", "name": "Actro 5D Silent System runner 450mm", "category": "Runner", "subCategory": "Under-mount full extension", "loadKgPair": 40, "lengthMm": 450, "softClose": true, "priceInr": 1850 },
+    { "sku": "9239284", "name": "Actro 5D Silent System runner 500mm", "category": "Runner", "subCategory": "Under-mount full extension", "loadKgPair": 40, "lengthMm": 500, "softClose": true, "priceInr": 1950 },
+    { "sku": "9239286", "name": "Actro 5D Silent System runner 550mm", "category": "Runner", "subCategory": "Under-mount full extension", "loadKgPair": 40, "lengthMm": 550, "softClose": true, "priceInr": 2050 },
+    { "sku": "ATSL90SC", "name": "AvanTech YOU drawer side 187mm white", "category": "Drawer", "subCategory": "Drawer side", "heightMm": 187, "finish": "White", "priceInr": 1750 },
+    { "sku": "ATSL90SCG", "name": "AvanTech YOU drawer side 187mm anthracite", "category": "Drawer", "subCategory": "Drawer side", "heightMm": 187, "finish": "Anthracite", "priceInr": 1820 },
+    { "sku": "9221054", "name": "TopLine L sliding door fitting 50kg", "category": "Slider", "subCategory": "Sliding wardrobe", "loadKgPair": 50, "priceInr": 4200 },
+    { "sku": "9221055", "name": "TopLine XL sliding door fitting 80kg", "category": "Slider", "subCategory": "Sliding wardrobe", "loadKgPair": 80, "priceInr": 6800 },
+    { "sku": "Maxim-128", "name": "Maxim handle, brushed steel, 128mm CC", "category": "Handle", "subCategory": "Bar handle", "lengthMm": 160, "centresMm": 128, "finish": "Brushed steel", "priceInr": 220 },
+    { "sku": "Maxim-192", "name": "Maxim handle, brushed steel, 192mm CC", "category": "Handle", "subCategory": "Bar handle", "lengthMm": 224, "centresMm": 192, "finish": "Brushed steel", "priceInr": 260 },
+    { "sku": "Maxim-256", "name": "Maxim handle, brushed steel, 256mm CC", "category": "Handle", "subCategory": "Bar handle", "lengthMm": 288, "centresMm": 256, "finish": "Brushed steel", "priceInr": 310 },
+    { "sku": "9258120", "name": "Push to open soft-close magnetic touch latch", "category": "Misc", "subCategory": "Push-to-open", "priceInr": 145 },
+    { "sku": "9268822", "name": "FurnLine wardrobe lift-up flap fitting", "category": "Lift", "subCategory": "Flap lift", "priceInr": 3800 },
+    { "sku": "Cadro-Frame-S", "name": "Cadro frame profile, 700mm, anthracite", "category": "Misc", "subCategory": "Frame profile", "lengthMm": 700, "finish": "Anthracite", "priceInr": 950 },
+    { "sku": "Stop-Latch-01", "name": "Cabinet door buffer/stopper, self-adhesive (pack of 100)", "category": "Misc", "subCategory": "Buffers", "priceInr": 320 },
+    { "sku": "Lock-Bolt-A1", "name": "Cabinet bolt lock, nickel-plated", "category": "Lock", "subCategory": "Cabinet lock", "finish": "Nickel", "priceInr": 180 },
+    { "sku": "Knob-Round-30", "name": "Round knob 30mm, satin chrome", "category": "Knob", "subCategory": "Round knob", "diameterMm": 30, "finish": "Satin chrome", "priceInr": 95 }
+  ]
+}

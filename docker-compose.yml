@@ -1,0 +1,64 @@
+version: '3.9'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-lamna}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lamna}
+      POSTGRES_DB: ${POSTGRES_DB:-lamna}
+    ports:
+      - '5432:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-lamna} -d ${POSTGRES_DB:-lamna}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - '6379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile.server
+    environment:
+      NODE_ENV: production
+      # NOTE: secrets MUST be supplied via a `.env` file or your orchestrator's
+      # secret store. The defaults below are intentionally placeholders that
+      # the server will accept (>=16 chars) but will WARN about in logs.
+      DATABASE_URL: ${DATABASE_URL:-postgresql://lamna:lamna@postgres:5432/lamna?schema=public&connection_limit=10&pool_timeout=20}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set (>=32 random bytes)}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      UPLOAD_DIR: /data/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - '3000:3000'
+    volumes:
+      - server-uploads:/data/uploads
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    depends_on: [server]
+    ports:
+      - '8080:8080'
+
+volumes:
+  postgres-data:
+  server-uploads:

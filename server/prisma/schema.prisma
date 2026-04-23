@@ -1,0 +1,742 @@
+// Lamna Design - Prisma schema
+// Hybrid model: relational shell (Org / Project / Design / DesignVersion / ...)
+// + a single JSON `state` blob per immutable DesignVersion.
+// See docs/AUTH.md and the plan for rationale.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Org {
+  id        String   @id
+  name      String
+  /** Phase 11 — branding for the public /share page. JSON: {
+   *  logoUrl?: string, primaryColor?: string, accentColor?: string,
+   *  expiryNotice?: string, supportEmail?: string }. Stored as JSON for
+   *  forwards-compat without future migrations. */
+  branding  String?
+  /**
+   * Phase C — org-wide platform JSON: `defaultCatalogChannel`, `defaultCatalogRegion`,
+   * optional `allowedCatalogChannels` / `allowedCatalogRegions` lists for admin UI,
+   * and `pinnedVendorHardware`: `[{ vendor, file, updated? }]` to pin pack files
+   * from `integrations/vendor-hardware`.
+   */
+  orgSettings String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users                 User[]
+  projects              Project[]
+  designs               Design[]
+  materials             Material[]
+  customModules         CustomModule[]
+  catalogItems          CatalogItem[]
+  auditLogs             AuditLog[]
+  workOrders            WorkOrder[]
+  webhookSubscriptions  WebhookSubscription[]
+}
+
+model User {
+  id        String   @id
+  orgId     String
+  email     String?  @unique
+  phone     String?
+  fullName  String?
+  roles     String   @default("member") // CSV of Role values
+  // Phase 9 - per-user persisted workspace dock layout (JSON of WorkspaceLayout).
+  layout    String?
+  /** Phase 11 — r3 — JSON of NotificationPrefs: { channels: { inApp, email,
+   *  slack }, kinds: { 'render.failed': { email: true }, ... }, slackUrl?,
+   *  email? }. Stored as JSON for forwards-compat. */
+  notificationPrefs String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  org           Org            @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  authoredDesigns DesignVersion[] @relation("VersionAuthor")
+  auditLogs     AuditLog[]
+
+  @@index([orgId])
+}
+
+model Project {
+  id        String   @id @default(cuid())
+  orgId     String
+  name      String
+  /** Optional cross-system link to a LamnaPlus `Project.id` (numeric in LP, stored
+   * as string here). When set, cutlists pushed from this project's designs land
+   * under this LamnaPlus project. */
+  lamnaPlusProjectId String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  org     Org      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  designs Design[]
+
+  @@index([orgId])
+  @@index([orgId, updatedAt])
+  @@index([lamnaPlusProjectId])
+}
+
+model Design {
+  id               String   @id @default(cuid())
+  projectId        String?
+  orgId            String
+  name             String   @default("Untitled Design")
+  currentVersionId String?  @unique
+  /** Edit-lock owner. When non-null, only this user (and admins) may PATCH
+   * the design state. Set via POST /designs/:id/lock and cleared with
+   * DELETE /designs/:id/lock. Other writers receive a 423 Locked. */
+  lockedByUserId   String?
+  lockedAt         DateTime?
+  /** When true, this design is a reusable starting point shown in
+   * /projects → "Start from template" instead of the regular project list. */
+  isTemplate       Boolean  @default(false)
+  /** Optional thumbnail data-url or asset URL for the templates picker. */
+  templateThumbUrl String?
+  /** Free-form description for the templates gallery. */
+  templateDescription String?
+  /** PRIMARY linkage: the LamnaPlus `Project.id` this design lives under. New
+   * designs created post-inversion set this directly and may have a null
+   * `projectId` (the local `Project` table is deprecated). */
+  lamnaPlusProjectId String?
+  /** DEPRECATED (kept for the manual push fallback): single Space the cutlist
+   * gets dumped into. New code uses {@link LamnaPlusSpaceLink} per-room. */
+  lamnaPlusSpaceId String?
+  /** DEPRECATED (kept for the manual push fallback). */
+  lamnaPlusModuleId String?
+  /** DEPRECATED. JSON array of LamnaPlus cutlist row IDs from the last manual
+   * push. Live sync uses {@link LamnaPlusCutlistLink} instead. */
+  lamnaPlusCutlistIds String?
+  /** ISO timestamp of the last successful manual push. */
+  lamnaPlusLastPushAt DateTime?
+  /** ISO timestamp of the last successful live-sync flush. */
+  lamnaPlusLastSyncAt DateTime?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  org             Org             @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  project         Project?        @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  versions        DesignVersion[] @relation("DesignVersions")
+  currentVersion  DesignVersion?  @relation("CurrentVersion", fields: [currentVersionId], references: [id], onDelete: SetNull)
+  workOrders      WorkOrder[]
+  spaceLinks      LamnaPlusSpaceLink[]
+  moduleLinks     LamnaPlusModuleLink[]
+  cutlistLinks    LamnaPlusCutlistLink[]
+  outboxEntries   LamnaPlusOutbox[]
+
+  @@index([orgId, updatedAt])
+  @@index([projectId])
+  @@index([lamnaPlusProjectId])
+  @@index([orgId, isTemplate])
+}
+
+model DesignVersion {
+  id         String   @id @default(cuid())
+  designId   String
+  revision   Int
+  state      String   // JSON of full DesignState (all rooms)
+  authorId   String
+  /// User-visible name for named saves (T-W8a); auto-saves leave this null.
+  versionLabel String?
+  message    String?
+  createdAt  DateTime @default(now())
+
+  design  Design @relation("DesignVersions", fields: [designId], references: [id], onDelete: Cascade)
+  author  User   @relation("VersionAuthor", fields: [authorId], references: [id], onDelete: Restrict)
+  current Design? @relation("CurrentVersion")
+
+  @@unique([designId, revision])
+  @@index([designId, createdAt])
+}
+
+model Material {
+  id                  String   @id @default(cuid())
+  orgId               String
+  name                String
+  edgebandingNotation String?
+  pricePerSqm         Float?
+  grainDirection      String?  // 'length' | 'width' | 'none'
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  org Org @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([orgId])
+}
+
+model CustomModule {
+  id            String   @id @default(cuid())
+  orgId         String
+  authorId      String
+  name          String
+  panels        String   // JSON array of PanelDefinition
+  /// JSON array of CustomModuleParameter (T-W4a).
+  parameters    String?  @db.Text
+  defaultWidth  Int
+  defaultHeight Int
+  defaultDepth  Int
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  org Org @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  /** Catalog SKUs created from “publish to catalog” for this parametric module. */
+  publishedCatalogItems CatalogItem[]
+
+  @@index([orgId])
+}
+
+/**
+ * Singleton row `id = "default"`: shared catalog taxonomy overlay (JSON) for
+ * every org. See `CatalogTaxonomyOverlay` in `@lamna/parametric`.
+ */
+model GlobalCatalogSettings {
+  id                String   @id
+  catalogTaxonomy   String?
+  /** JSON array of built-in catalog item ids that have been hidden platform-wide. */
+  hiddenBuiltIns    String?
+  updatedAt         DateTime @default(now()) @updatedAt
+}
+
+/**
+ * Global manufacturer / supplier brand (Hettich, Greenlam, …).
+ * Linked from {@link CatalogItem} for Infurnia-style SKU metadata.
+ */
+model CatalogBrand {
+  id        String   @id @default(cuid())
+  slug      String   @unique
+  name      String
+  logoUrl   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  items CatalogItem[]
+}
+
+// Phase 5 — server-backed catalog SKUs shared across all orgs (`orgId` null).
+model CatalogItem {
+  id            String   @id @default(cuid())
+  orgId         String?
+  name          String
+  type          String   // ModuleType
+  /**
+   * Infurnia-style catalog domain: modules vs hardware / finishes / core / shutters.
+   * Built-in seeds are always `module`; upload rows can target other domains.
+   */
+  domain        String   @default("module")
+  brandId       String?
+  brand         CatalogBrand? @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  /** Optional vendor SKU / article code (shown in quotes & admin). */
+  skuCode       String?
+  /** Long-form description (material specs, warranty, etc.). */
+  description   String?  @db.Text
+  defaultWidth  Int
+  defaultHeight Int
+  defaultDepth  Int
+  defaultThick  Int
+  defaultShelves Int     @default(0)
+  defaultDrawers Int     @default(0)
+  /** Coarse category slug (e.g. `kitchen-base`, `wardrobe-sliding`, `decor-seating`).
+   *  Drives the catalog browser sidebar filter; nullable for legacy rows. */
+  category      String?
+  /** Optional finer-grained label inside `category` (e.g. "Drawer bank"). */
+  subCategory   String?
+  /**
+   * Optional 5th-level group under a category leaf (matches taxonomy `groups[].slug`).
+   */
+  catalogGroupSlug String?
+  /** Sort order within category / domain lists (lower first). */
+  sortOrder     Int      @default(0)
+  /** JSON: { defaultFaceFinish?: {...}, defaultEdgeBands?: {...} } — merged on module drop. */
+  placementDefaults String?
+  modelUrl      String?  // /uploads/<id>.glb
+  thumbnailUrl  String?
+  /**
+   * Phase C — JSON string array of channel keys (e.g. `retail`, `b2b`, `dealer`).
+   * Null or empty array = visible in every channel. Item is listed only if the
+   * request channel (query or org default) matches one of the keys when the array is non-empty.
+   */
+  catalogChannels String?
+  /** Phase C — JSON string array of region keys (e.g. `EU`, `IN`, `US`). Same semantics as channels. */
+  catalogRegions  String?
+  /** Phase C — optional list/catalog unit price in the org's quote currency. */
+  listPrice       Float?
+  /**
+   * Phase C — JSON array of `{ channel, region, price }` for per-channel/region
+   * list pricing (empty regions mean “any region” when matching).
+   */
+  catalogPriceMatrix String?
+  /**
+   * When set, placing this catalog row loads panel geometry from the org’s
+   * {@link CustomModule} (Infurnia-style “save cabinet to personal catalog”).
+   */
+  customModuleId String?
+  customModule   CustomModule? @relation(fields: [customModuleId], references: [id], onDelete: SetNull)
+  /// JSON array of CustomModuleParameter copied at publish (T-W4a).
+  moduleParametersJson String? @db.Text
+  /// JSON array of CutlistRow snapshot at publish for parametric custom SKUs.
+  publishedCutlistJson String? @db.Text
+  /// JSON array of raw PanelDefinition (with expr strings) for live re-resolve (T-W4c).
+  publishedPanelsRawJson String? @db.Text
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  org Org? @relation(fields: [orgId], references: [id], onDelete: SetNull)
+
+  @@index([orgId])
+  @@index([domain])
+  @@index([customModuleId])
+}
+
+/** Phase C — outbound signed webhooks (WO, quote, design events). */
+model WebhookSubscription {
+  id        String   @id @default(cuid())
+  orgId     String
+  /** HTTPS endpoint that receives POST JSON payloads. */
+  url       String
+  /** Shared secret for HMAC-SHA256 (hex `v1` in `X-Lamna-Signature` header). */
+  secret    String
+  /** Comma-separated event ids: `work_order.updated`, `quote.saved`, `design.updated`. */
+  events    String
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  org        Org               @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  deliveries WebhookDelivery[]
+
+  @@index([orgId])
+}
+
+/** Phase C — durable webhook delivery log + retry / DLQ. */
+model WebhookDelivery {
+  id               String    @id @default(cuid())
+  subscriptionId   String
+  orgId            String
+  event            String
+  /** Full JSON envelope posted to the subscriber. */
+  payload          String    @db.Text
+  /** pending → delivered | dead; failures stay pending with nextRetryAt until max attempts. */
+  status           String    @default("pending")
+  attempts         Int       @default(0)
+  maxAttempts      Int       @default(8)
+  httpStatus       Int?
+  lastError        String?
+  responseSnippet  String?   @db.Text
+  nextRetryAt      DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  subscription WebhookSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([orgId, status, nextRetryAt])
+  @@index([status, nextRetryAt])
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  orgId       String
+  actorId     String
+  action      String   // "design.create" / "design.update" / ...
+  subjectType String
+  subjectId   String
+  meta        String?  // JSON
+  createdAt   DateTime @default(now())
+
+  org   Org  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([orgId, createdAt])
+  @@index([subjectType, subjectId])
+}
+
+// Phase 6 - work orders / MES.
+model WorkOrder {
+  id        String   @id @default(cuid())
+  orgId     String
+  designId  String
+  state     String   @default("draft") // draft|cutting|edging|assembly|shipped
+  notes     String?
+  /** JSON array of { kind, url, filename, createdAt } for attached artifacts
+   * (cutlist CSV, label PDF, .cix bundle, server `cnc_bundle`, etc.). Plain JSON to keep SQLite happy. */
+  artifacts String?
+  /** Design `currentVersion.revision` at WO creation — shop floor compares live design. */
+  pinnedDesignRevision Int?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  org    Org    @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  design Design @relation(fields: [designId], references: [id], onDelete: Cascade)
+
+  @@index([orgId, state])
+}
+
+// Quote revisions (Phase 11). Every "Save quote" action persists a snapshot of
+// the priced cutlist + the inputs that produced it, so we can diff revisions
+// over time and re-export an old PDF without recomputing.
+model QuoteRevision {
+  id        String   @id @default(cuid())
+  orgId     String
+  designId  String
+  /** Monotonically incrementing per-design revision number. */
+  revision  Int
+  /** Optional human label, e.g. "Customer accepted v2". */
+  label     String?
+  /** Author user id. */
+  authorId  String
+  /** JSON-encoded QuoteResponse payload (rates + lines + summary at save time). */
+  payload   String
+  createdAt DateTime @default(now())
+
+  @@unique([designId, revision])
+  @@index([orgId, designId])
+}
+
+// Quote acceptances (Phase 11 — r2). Captured anonymously on the public
+// share page when a customer clicks "Accept this quote". The signature is a
+// base64-encoded PNG (data URL stripped) drawn on a small canvas; we keep
+// the rendered IP + user-agent for legal trail + a deterministic SHA-256
+// digest of the signed payload so we can prove tamper-evidence later.
+model QuoteAcceptance {
+  id              String   @id @default(cuid())
+  orgId           String
+  designId        String
+  /** Optional revision id (FK-by-convention to QuoteRevision.revision). */
+  revision        Int?
+  /** Customer-supplied display name + email. */
+  signerName      String
+  signerEmail     String?
+  /** Free-text acceptance note. */
+  note            String?
+  /** PNG bytes (base64, no data URL prefix). Capped at ~250 KB by route. */
+  signaturePng    String
+  /** SHA-256 hex digest of (designId|revision|signerName|signerEmail|signaturePng|signedAt). */
+  digest          String
+  /** Trail metadata. */
+  ipAddress       String?
+  userAgent       String?
+  signedAt        DateTime @default(now())
+
+  @@index([orgId, designId, signedAt])
+}
+
+// Org-defined stylepacks (Phase 11). Built-in packs continue to ship in code;
+// these rows represent overrides + new packs an admin authored from the UI.
+// `payload` is the JSON-serialised Stylepack including `decor` (Phase 11 — q3).
+model OrgStylepack {
+  id        String   @id @default(cuid())
+  orgId     String
+  /** Stable slug used in API/URLs. Unique per-org so admins can override
+   *  built-in packs by re-using their id (e.g. `scandi-light`). */
+  slug      String
+  name      String
+  /** JSON-encoded {@link Stylepack} payload (without `id`). */
+  payload   String
+  authorId  String
+  isHidden  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([orgId, slug])
+  @@index([orgId])
+}
+
+// Notifications (Phase 11 — q5). User-scoped feed produced by server-side
+// hooks (work-order state changes, render-job completion, comment mentions).
+// Plain DB rows + a simple polling endpoint so we don't add a websocket
+// dependency to clients that don't already use realtime.
+model Notification {
+  id        String   @id @default(cuid())
+  orgId     String
+  userId    String
+  /** Stable kind for client-side rendering ("workorder.ready", "render.done", "comment.mention", "info"). */
+  kind      String
+  title     String
+  body      String?
+  /** Optional URL the bell click should route to ("/designs/abc"). */
+  href      String?
+  /** Free-form metadata. */
+  meta      String?
+  readAt    DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([userId, readAt])
+  @@index([orgId, createdAt])
+}
+
+/**
+ * WS-D-26 — Web Push (VAPID) subscriptions. One row per browser/device
+ * the user has opted in from. Producers fan out to every active row
+ * for a recipient via `sendPush()` in notification-transports.ts.
+ */
+model WebPushSubscription {
+  id        String   @id @default(cuid())
+  orgId     String
+  userId    String
+  endpoint  String   @unique
+  p256dh    String
+  authKey   String
+  userAgent String?
+  createdAt DateTime @default(now())
+  lastUsedAt DateTime?
+
+  @@index([userId])
+  @@index([orgId])
+}
+
+/**
+ * WS-P2-13 — versioned vendor hardware packs. The bundled JSON files in
+ * `integrations/vendor-hardware` ship a baseline; this table tracks the
+ * incrementally-synced upgrades the (stubbed) sync job pulls from each
+ * vendor's catalogue feed.
+ *
+ * `payload` is the full pack JSON at that version; `etag` lets the sync
+ * worker short-circuit when the upstream feed hasn't changed.
+ */
+model VendorPackVersion {
+  id          String   @id @default(cuid())
+  orgId       String
+  vendor      String
+  packId      String
+  version     String
+  /** Optional ETag / Last-Modified token returned by the upstream feed. */
+  etag        String?
+  /** JSON pack body (HardwarePack schema in `@lamna/types`). */
+  payload     String
+  /** When true, this is the row pinned for new designs. Org admins can roll forward / back. */
+  active      Boolean  @default(false)
+  syncedAt    DateTime @default(now())
+
+  @@unique([orgId, vendor, packId, version])
+  @@index([orgId, vendor, active])
+  @@index([orgId, syncedAt])
+}
+
+// Phase 7 - render jobs (queue rows persisted; worker picks them up).
+model RenderJob {
+  id        String   @id @default(cuid())
+  orgId     String
+  designId  String
+  kind      String   // 'still_4k' | 'panorama_360'
+  status    String   @default("queued") // queued|running|done|failed
+  outputUrl String?
+  error     String?
+  creditCost Int     @default(1)
+  /** Original enqueue params (engine, lighting, panoResolution) for faithful retry. */
+  payload   Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([orgId, status])
+}
+
+// Phase 7 - per-org render credits.
+model RenderCredits {
+  orgId    String   @id
+  balance  Int      @default(100)
+  updatedAt DateTime @updatedAt
+}
+
+/**
+ * WS-P2-20 — MES usage billing.
+ *
+ * Append-only ledger of billable shop-floor events. Producers call
+ * `recordMesUsage()` on every state transition, render completion, or
+ * other billable event. The `mes.usage.recorded` webhook fires once per
+ * row so external billing systems can roll up usage per org.
+ */
+model MesUsageRecord {
+  id          String   @id @default(cuid())
+  orgId       String
+  /** Discriminator: `wo.transition`, `cnc.bundle`, `render.done`, `panel.cut`, ... */
+  kind        String
+  /** Free-form subject id (work-order id, render-job id, design id, ...). */
+  subjectId   String?
+  /** Quantity for billing math (panels cut, kWh, render minutes, …). */
+  quantity    Float    @default(1)
+  /** Optional per-unit cost in the org's quote currency. */
+  unitCost    Float?
+  /** JSON metadata for downstream invoicing. */
+  meta        String?
+  recordedAt  DateTime @default(now())
+
+  @@index([orgId, kind, recordedAt])
+  @@index([orgId, recordedAt])
+}
+
+// Phase 8 - design comments / annotations. Anchored to either a 2D point in
+// a room or to a specific module id. Used by the right-dock CommentsPanel.
+model Comment {
+  id              String   @id @default(cuid())
+  orgId           String
+  designId        String
+  authorId        String
+  authorName      String?
+  body            String
+  anchorRoomId    String?
+  anchorX         Float?
+  anchorY         Float?
+  anchorModuleId  String?
+  resolved        Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([designId, createdAt])
+  @@index([orgId, designId])
+}
+
+/**
+ * Cross-system mapping between a Lamna material name (and optional edge-banding
+ * notation) and the corresponding LamnaPlus `Material.id` / `EdgeBandingMaster.id`.
+ * Required so we can translate Lamna `CutlistRow.material` into the numeric
+ * `material_id` LamnaPlus's `POST /cutlists` endpoint expects.
+ *
+ * Scoped per (org, lamnaPlusProjectId) because LamnaPlus materials live under a
+ * project, not under the org globally.
+ */
+model LamnaPlusMaterialMap {
+  id                   String   @id @default(cuid())
+  orgId                String
+  lamnaPlusProjectId   String
+  /** Lamna-side material identifier (the string used in `CutlistRow.material`). */
+  lamnaMaterialName    String
+  /** LamnaPlus numeric ids stored as strings to avoid bigint quirks on SQLite. */
+  lpMaterialId         String
+  lpEdgeBandingMasterId String?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@unique([orgId, lamnaPlusProjectId, lamnaMaterialName])
+  @@index([orgId, lamnaPlusProjectId])
+}
+
+/**
+ * Live-sync link: a Lamna Design "room" (identified by its in-state `roomId`,
+ * which is stable for the lifetime of the room) maps 1:1 to a LamnaPlus
+ * `Space.id`. The `nameKey` field caches the floor+room compound name we
+ * pushed to LP so we can detect renames cheaply.
+ *
+ * Multi-floor designs have one row per (room, floor) — the room id stays the
+ * same when a room is dragged between floors, so we include the floorId in the
+ * key.
+ */
+model LamnaPlusSpaceLink {
+  id                 String   @id @default(cuid())
+  orgId              String
+  designId           String
+  /** Lamna in-state id of the room. */
+  roomId             String
+  /** Lamna in-state id of the floor (or "ground" sentinel for legacy single-floor designs). */
+  floorId            String   @default("ground")
+  /** LamnaPlus numeric `Space.id` stored as string. */
+  lpSpaceId          String
+  /** LamnaPlus numeric `Project.id` stored as string. */
+  lamnaPlusProjectId String
+  /** Last name we pushed to LP, e.g. "2nd Floor Master Bedroom". */
+  nameKey            String
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  design Design @relation(fields: [designId], references: [id], onDelete: Cascade)
+
+  @@unique([designId, roomId, floorId])
+  @@index([orgId, lamnaPlusProjectId])
+  @@index([designId])
+}
+
+/**
+ * Live-sync link: a placed module (Lamna in-state `module.id`) maps 1:1 to a
+ * LamnaPlus `SpaceItem.id`. Cached `nameKey` lets us detect renames.
+ */
+model LamnaPlusModuleLink {
+  id            String   @id @default(cuid())
+  orgId         String
+  designId      String
+  /** Lamna in-state id of the room (FK lookup convenience). */
+  roomId        String
+  /** Lamna in-state id of the module. */
+  moduleId      String
+  /** LamnaPlus numeric `SpaceItem.id` stored as string. */
+  lpSpaceItemId String
+  /** LamnaPlus numeric `Space.id` (the parent) stored as string. */
+  lpSpaceId     String
+  nameKey       String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  design Design @relation(fields: [designId], references: [id], onDelete: Cascade)
+
+  @@unique([designId, moduleId])
+  @@index([designId, roomId])
+}
+
+/**
+ * Live-sync link: panels generated for one module are persisted as a JSON
+ * array of LamnaPlus cutlist row ids + a content hash. The hash lets the sync
+ * engine skip a re-push when the parametric expansion produced identical
+ * panels.
+ */
+model LamnaPlusCutlistLink {
+  id            String   @id @default(cuid())
+  orgId         String
+  designId      String
+  /** Lamna in-state id of the module these rows belong to. */
+  moduleId      String
+  /** LamnaPlus numeric `SpaceItem.id` (parent of these cutlist rows). */
+  lpSpaceItemId String
+  /** SHA-1 of the canonical cutlist payload — quick "did anything change?" gate. */
+  contentHash   String
+  /** JSON array of LP cutlist row ids belonging to this module. */
+  lpCutlistIds  String
+  syncedAt      DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  design Design @relation(fields: [designId], references: [id], onDelete: Cascade)
+
+  @@unique([designId, moduleId])
+  @@index([designId])
+}
+
+/**
+ * Outbox queue: when a sync write to LamnaPlus fails (network, 5xx, transient
+ * permission glitch), we persist the intent here and the worker retries with
+ * exponential backoff. The canvas keeps moving; the SyncStatusPill in the
+ * topbar surfaces queue depth and last error.
+ *
+ * `kind` enumerates the operations the live-sync engine can dispatch:
+ *  - "space.create"         payload: { roomId, floorId, name, lpProjectId }
+ *  - "space.rename"         payload: { lpSpaceId, name }
+ *  - "space.delete"         payload: { lpSpaceId }
+ *  - "spaceItem.create"     payload: { lpSpaceId, moduleId, name }
+ *  - "spaceItem.rename"     payload: { lpSpaceItemId, name }
+ *  - "spaceItem.delete"     payload: { lpSpaceItemId }
+ *  - "cutlist.replace"      payload: { lpProjectId, lpSpaceId, lpSpaceItemId, moduleId, panels[], contentHash }
+ *  - "material.create"      payload: { lpProjectId, name, ... }
+ */
+model LamnaPlusOutbox {
+  id          String   @id @default(cuid())
+  orgId       String
+  designId    String?
+  kind        String
+  payload     String   // JSON
+  status      String   @default("pending") // pending|inflight|done|failed
+  attempts    Int      @default(0)
+  lastError   String?
+  /** Earliest time the worker should attempt this entry next. */
+  nextAttemptAt DateTime @default(now())
+  /** When status == "done", the upstream LP id(s) returned for this op. */
+  resultIds   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  design Design? @relation(fields: [designId], references: [id], onDelete: Cascade)
+
+  @@index([orgId, status, nextAttemptAt])
+  @@index([designId, status])
+}

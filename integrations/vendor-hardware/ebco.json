@@ -1,0 +1,27 @@
+{
+  "vendor": "Ebco",
+  "updated": "2026-05-07",
+  "items": [
+    { "sku": "EBC-CHF35-SC", "name": "Concealed hinge 35mm cup, soft-close, full overlay", "category": "Hinge", "subCategory": "Concealed 110°", "overlay": "full", "softClose": true, "finish": "Nickel", "priceInr": 195 },
+    { "sku": "EBC-CHF35-SH", "name": "Concealed hinge 35mm cup, soft-close, half overlay", "category": "Hinge", "subCategory": "Concealed 110°", "overlay": "half", "softClose": true, "finish": "Nickel", "priceInr": 205 },
+    { "sku": "EBC-CHF35-IN", "name": "Concealed hinge 35mm cup, soft-close, inset", "category": "Hinge", "subCategory": "Concealed 110°", "overlay": "inset", "softClose": true, "finish": "Nickel", "priceInr": 215 },
+    { "sku": "EBC-CHG95", "name": "Glass-door 95° hinge, soft-close", "category": "Hinge", "subCategory": "Glass door 95°", "overlay": "full", "softClose": true, "finish": "Nickel", "priceInr": 380 },
+    { "sku": "EBC-PRTSC-350", "name": "Pro-Track ball-bearing runner 350mm, full extension, soft-close", "category": "Runner", "subCategory": "Side-mount full extension", "loadKgPair": 35, "lengthMm": 350, "softClose": true, "priceInr": 520 },
+    { "sku": "EBC-PRTSC-450", "name": "Pro-Track ball-bearing runner 450mm, full extension, soft-close", "category": "Runner", "subCategory": "Side-mount full extension", "loadKgPair": 35, "lengthMm": 450, "softClose": true, "priceInr": 580 },
+    { "sku": "EBC-PRTSC-500", "name": "Pro-Track ball-bearing runner 500mm, full extension, soft-close", "category": "Runner", "subCategory": "Side-mount full extension", "loadKgPair": 35, "lengthMm": 500, "softClose": true, "priceInr": 620 },
+    { "sku": "EBC-UMR-450", "name": "Tandem under-mount runner 450mm, full extension, soft-close", "category": "Runner", "subCategory": "Under-mount full extension", "loadKgPair": 30, "lengthMm": 450, "softClose": true, "priceInr": 1450 },
+    { "sku": "EBC-UMR-500", "name": "Tandem under-mount runner 500mm, full extension, soft-close", "category": "Runner", "subCategory": "Under-mount full extension", "loadKgPair": 30, "lengthMm": 500, "softClose": true, "priceInr": 1550 },
+    { "sku": "EBC-DBOX-187", "name": "Slim drawer side 187mm, white", "category": "Drawer", "subCategory": "Drawer side", "heightMm": 187, "finish": "White", "priceInr": 1280 },
+    { "sku": "EBC-DBOX-187A", "name": "Slim drawer side 187mm, anthracite", "category": "Drawer", "subCategory": "Drawer side", "heightMm": 187, "finish": "Anthracite", "priceInr": 1340 },
+    { "sku": "EBC-WSL-60", "name": "Wardrobe sliding door fitting 60kg, 2-door kit", "category": "Slider", "subCategory": "Sliding wardrobe", "loadKgPair": 60, "priceInr": 3450 },
+    { "sku": "EBC-WSL-100", "name": "Wardrobe sliding door fitting 100kg, 2-door kit", "category": "Slider", "subCategory": "Sliding wardrobe", "loadKgPair": 100, "priceInr": 5650 },
+    { "sku": "EBC-LIFTUP", "name": "Aventos-style lift-up flap fitting, 2-bar", "category": "Lift", "subCategory": "Flap lift", "priceInr": 2950 },
+    { "sku": "EBC-PTO-MAG", "name": "Push-to-open magnetic touch latch", "category": "Misc", "subCategory": "Push-to-open", "priceInr": 95 },
+    { "sku": "EBC-WLR-CHROME", "name": "Wardrobe LED rod, chrome, 900mm dimmable", "category": "Misc", "subCategory": "Wardrobe lighting", "lengthMm": 900, "finish": "Chrome", "priceInr": 1850 },
+    { "sku": "EBC-HBR-128", "name": "Bar handle, brushed steel, 128mm CC", "category": "Handle", "subCategory": "Bar handle", "lengthMm": 160, "centresMm": 128, "finish": "Brushed steel", "priceInr": 165 },
+    { "sku": "EBC-HBR-192", "name": "Bar handle, brushed steel, 192mm CC", "category": "Handle", "subCategory": "Bar handle", "lengthMm": 224, "centresMm": 192, "finish": "Brushed steel", "priceInr": 195 },
+    { "sku": "EBC-HBR-256", "name": "Bar handle, brushed steel, 256mm CC", "category": "Handle", "subCategory": "Bar handle", "lengthMm": 288, "centresMm": 256, "finish": "Brushed steel", "priceInr": 240 },
+    { "sku": "EBC-KNB-30", "name": "Round knob 30mm, satin chrome", "category": "Knob", "subCategory": "Round knob", "diameterMm": 30, "finish": "Satin chrome", "priceInr": 75 },
+    { "sku": "EBC-CABLOCK", "name": "Cabinet bolt lock, nickel-plated", "category": "Lock", "subCategory": "Cabinet lock", "finish": "Nickel", "priceInr": 145 }
+  ]
+}

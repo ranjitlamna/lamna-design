@@ -1,0 +1,113 @@
+import { Router } from 'express';
+import multer from 'multer';
+import { z } from 'zod';
+import { randomUUID } from 'node:crypto';
+import { dxfToSpace, emitDxf, parseDxf } from '@lamna/dwg';
+import { asyncHandler } from '../../middleware/error-handler.js';
+import { validateParams } from '../../middleware/validate.js';
+import { BadRequest, PayloadTooLarge, Unauthorized } from '../../errors.js';
+import * as designs from '../../services/design.service.js';
+import { env } from '../../config/env.js';
+
+const router = Router();
+const IdParam = z.object({ id: z.string().min(1).max(128) });
+
+const ExportDisplayQuery = z.object({
+  displayLengthUnit: z.enum(['mm', 'cm', 'm', 'ft-in']).optional(),
+});
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: env.MAX_UPLOAD_MB * 1024 * 1024 },
+});
+
+/**
+ * Stream a Lamna design as a R12 ASCII DXF. The download is keyed off
+ * the design's friendly name so it lands on disk as `<name>.dxf`. We
+ * deliberately serve `application/dxf` (with `image/vnd.dxf` as the
+ * second-best alternative) so downstream CAD tools recognise it
+ * without needing a hint.
+ */
+router.get(
+  '/:id/dxf',
+  validateParams(IdParam),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const detail = await designs.getDetail(user.orgId, req.params.id!);
+    const q = ExportDisplayQuery.parse(req.query);
+    const text = emitDxf(detail.state, { displayLengthUnit: q.displayLengthUnit });
+    const safe = (detail.name || 'design').replace(/[^a-z0-9-_]+/gi, '_').slice(0, 80);
+    res.setHeader('Content-Type', 'application/dxf');
+    res.setHeader('Content-Disposition', `attachment; filename="${safe}.dxf"`);
+    res.send(text);
+  })
+);
+
+/**
+ * Import an **ASCII DXF** file as a new room appended to the target design.
+ * (Binary **DWG** as a *tracing underlay* is handled by `POST /tracing/dwg`.)
+ *
+ * **Panel BOM:** TEXT or MTEXT on layer `LAMNA_PANEL_MANIFEST` may carry a
+ * JSON manifest (`{ "module": { x,y,width,depth,height,... }, "panels": [...] }`)
+ * using `PanelDefinition` shapes from `@lamna/types`. When present, the importer creates
+ * one `custom` module with `customPanels` instead of generic cabinet boxes.
+ *
+ * The caller controls write conflicts via the standard `If-Match` header so
+ * concurrent edits don't get clobbered. We never blindly replace the
+ * existing rooms — DXF imports are additive and reversible via the
+ * design's normal version history.
+ */
+router.post(
+  '/:id/dxf-import',
+  validateParams(IdParam),
+  upload.single('file'),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    if (!req.file) throw BadRequest('Missing "file" form field');
+    if (req.file.size > env.MAX_UPLOAD_MB * 1024 * 1024) throw PayloadTooLarge();
+    const text = req.file.buffer.toString('utf8');
+    if (!/SECTION/i.test(text) || !/ENTITIES/i.test(text)) {
+      throw BadRequest('File does not look like an ASCII DXF (missing ENTITIES section)');
+    }
+    const parsed = parseDxf(text);
+    if (parsed.walls.length === 0 && parsed.modules.length === 0) {
+      throw BadRequest('DXF contained no LINE/LWPOLYLINE entities on a recognised layer');
+    }
+    const space = dxfToSpace(text, {
+      name: (req.body?.roomName as string | undefined)?.trim() || `Imported ${new Date().toISOString().slice(0, 10)}`,
+      idFactory: () => `dxf-${randomUUID()}`,
+    });
+
+    const detail = await designs.getDetail(user.orgId, req.params.id!);
+    const ifMatch = req.header('if-match');
+    const expectedRevision = parseIfMatch(ifMatch) ?? detail.currentRevision;
+    const nextState = {
+      ...detail.state,
+      rooms: [...detail.state.rooms, space],
+    };
+    const updated = await designs.update(user.orgId, user.id, req.params.id!, {
+      state: nextState,
+      expectedRevision,
+      message: `DXF import: ${space.walls.length} walls, ${space.modules.length} module(s)`,
+    });
+    res.setHeader('ETag', `W/"${updated.currentRevision}"`).status(201).json({
+      design: updated,
+      summary: {
+        walls: space.walls.length,
+        modules: space.modules.length,
+        layers: parsed.layers,
+        roomId: space.id,
+      },
+    });
+  })
+);
+
+function parseIfMatch(value: string | undefined): number | undefined {
+  if (!value) return undefined;
+  const m = value.match(/^W?\/?"?(\d+)"?$/);
+  return m ? Number(m[1]) : undefined;
+}
+
+export default router;

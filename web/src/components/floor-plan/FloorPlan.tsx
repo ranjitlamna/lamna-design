@@ -1,0 +1,1473 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Arc, Stage, Layer, Line, Rect, Group, Text, Circle, Image as KonvaImage } from 'react-konva';
+import type Konva from 'konva';
+import { Grid } from './Grid';
+import { useFloorPlanCamera } from './hooks';
+import { useDesignStore } from '../../stores/design.store';
+import {
+  useWorkspaceStore,
+  useWorkspace,
+  type Selection,
+  type SelectionKind,
+} from '../../stores/workspace.store';
+import type {
+  BackgroundTrace,
+  Beam,
+  Column,
+  Dimension,
+  Door,
+  Module,
+  ModuleStyle,
+  Space,
+  Wall,
+  WindowOpening,
+} from '@lamna/types';
+import { formatLengthMmCompact } from '../../lib/lengthDisplay';
+import { roomPolygon } from '../../lib/geometry';
+import { TOOL_HANDLERS, resetAllTools } from './tools';
+import type { ToolContext } from './tools/types';
+import { SnapGuides } from './overlays/SnapGuides';
+import { AutoDimensions } from './overlays/AutoDimensions';
+import { FloorTilingShape, WallTreatmentShape } from './Decorations';
+import { DraftLayer } from './DraftLayer';
+import {
+  AngularDimShape,
+  ArcWallShape,
+  AreaTagShape,
+  LeaderNoteShape,
+  LightFixtureShape,
+  SectionPlaneShape,
+  StairShape,
+} from './DesignShapes';
+import { newId } from '../../lib/ids';
+import { buildDoorStyleMap, placeModule } from '../../lib/modulePlacement';
+import {
+  applyCatalogModuleDefaults,
+  applyKwPrefs,
+  catalogDropModuleStyle,
+  arcGeometry,
+  categoryForCatalogItem,
+  getKwPrefs,
+  isArcWall,
+  snap as snapEngine,
+} from '@lamna/parametric';
+import type { CatalogItem, Point2D } from '@lamna/types';
+import { useOptionalDesignId } from '../workspace/dock/DesignContext';
+import { useComments, usePatchComment } from '../../hooks/useComments';
+import { useLayerVisibility } from '../../hooks/useLayerVisibility';
+import { ConstraintsLayer } from './ConstraintsLayer';
+import { collectMarqueeSelections, normalizeWorldRect, type WorldRect } from '../../lib/planMarquee';
+
+interface FloorPlanProps {
+  width: number;
+  height: number;
+}
+
+function isPlanEntitySelected(
+  kind: SelectionKind,
+  id: string,
+  roomId: string,
+  sel: Selection,
+  multi: Selection[]
+): boolean {
+  if (multi.length > 0) {
+    return multi.some((m) => m.kind === kind && m.id === id && m.parentId === roomId);
+  }
+  return sel.kind === kind && sel.id === id && sel.parentId === roomId;
+}
+
+/**
+ * 2D floor-plan stage. The Konva stage runs in WORLD coordinates (mm) — we
+ * apply scale + translation directly to the stage so child layers receive
+ * world coords. This makes tool overlays trivial: they just emit the points
+ * the user sees.
+ */
+export function FloorPlan({ width, height }: FloorPlanProps) {
+  const stageRef = useRef<Konva.Stage>(null);
+  const { camera, screenToWorld, snap, zoomAt, pan, worldToScreen } = useFloorPlanCamera();
+  const room = useDesignStore((s) => {
+    const id = s.selectedRoomId ?? s.state.rooms[0]?.id;
+    return s.state.rooms.find((r) => r.id === id);
+  });
+  const selectedModuleId = useDesignStore((s) => s.selectedModuleId);
+  const selectModule = useDesignStore((s) => s.selectModule);
+  const updateModule = useDesignStore((s) => s.updateModule);
+  const updateStair = useDesignStore((s) => s.updateStair);
+  const updateSectionPlane = useDesignStore((s) => s.updateSectionPlane);
+  const updateLight = useDesignStore((s) => s.updateLight);
+  const updateLeader = useDesignStore((s) => s.updateLeader);
+  const updateAreaTag = useDesignStore((s) => s.updateAreaTag);
+  const updateAngularDim = useDesignStore((s) => s.updateAngularDim);
+  const addModule = useDesignStore((s) => s.addModule);
+  const wsSelect = useWorkspaceStore((s) => s.select);
+  const wsSelection = useWorkspace((s) => s.selection);
+  const selectionMulti = useWorkspace((s) => s.selectionMulti);
+  const clearWsSelection = useWorkspaceStore((s) => s.clearSelection);
+
+  const pick = useCallback((sel: Selection, shiftKey?: boolean) => {
+    const ws = useWorkspaceStore.getState();
+    if (shiftKey) ws.toggleSelect(sel);
+    else ws.select(sel);
+  }, []);
+
+  const marqueeDrag = useRef<{
+    start: { x: number; y: number };
+    end: { x: number; y: number };
+    additive: boolean;
+  } | null>(null);
+  const skipStageClearRef = useRef(false);
+  const [marqueeWorld, setMarqueeWorld] = useState<WorldRect | null>(null);
+  const setCursor = useWorkspaceStore((s) => s.setCursorWorld);
+  const setHud = useWorkspaceStore((s) => s.setHud);
+  const setPlanViewport = useWorkspaceStore((s) => s.setPlanViewport);
+  const activeTool = useWorkspace((s) => s.activeTool);
+  const showGrid = useWorkspace((s) => s.showGrid);
+  const showSnap = useWorkspace((s) => s.showSnapGuides);
+  const showAuto = useWorkspace((s) => s.showAutoDimensions);
+  const handler = TOOL_HANDLERS[activeTool];
+  const layerViz = useLayerVisibility();
+
+  const polygon = useMemo(() => (room ? roomPolygon(room) : []), [room?.walls]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** When a wardrobe BOQ row is picked (3D / inspector), keep the owning module visibly selected on plan. */
+  const moduleIdFromWardrobePick = useMemo(() => {
+    if (!room || wsSelection.kind !== 'wardrobe-internal' || wsSelection.parentId !== room.id) {
+      return null;
+    }
+    const wi = (room.wardrobeInternals ?? []).find((w) => w.id === wsSelection.id);
+    return wi?.moduleId ?? null;
+  }, [room, wsSelection]);
+
+  // Smart snap that consults walls/modules + grid via the parametric engine.
+  // Falls back to the camera's grid-only `snap` if the engine returns `free`.
+  const smartSnap = useCallback(
+    (p: Point2D, gridMm = 50): Point2D => {
+      if (!room) return snap(p, gridMm);
+      const walls = room.walls.filter((w) => !w.hidden);
+      const modules = room.modules.filter((m) => !m.hidden);
+      const r = snapEngine(p, { walls, modules }, { gridMm, pullPx: 12, scale: camera.scale });
+      return r.point;
+    },
+    [room?.walls, room?.modules, camera.scale, snap] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
+  const ctx = useMemo<ToolContext | null>(() => {
+    if (!room) return null;
+    return {
+      roomId: room.id,
+      camera,
+      screenToWorld,
+      worldToScreen,
+      snap: smartSnap,
+      setHud,
+    };
+  }, [room?.id, camera, screenToWorld, worldToScreen, smartSnap, setHud]);
+
+  // Publish the visible world rect to the workspace store so the
+  // mini-map can paint a "you are here" overlay. Re-run when camera or
+  // viewport size changes.
+  useEffect(() => {
+    if (!room) {
+      setPlanViewport(null);
+      return;
+    }
+    const tl = screenToWorld({ x: 0, y: 0 });
+    const br = screenToWorld({ x: width, y: height });
+    setPlanViewport({
+      roomId: room.id,
+      minX: Math.min(tl.x, br.x),
+      minY: Math.min(tl.y, br.y),
+      maxX: Math.max(tl.x, br.x),
+      maxY: Math.max(tl.y, br.y),
+    });
+  }, [room?.id, camera, width, height, screenToWorld, setPlanViewport]);
+
+  // ESC clears any tool's in-flight buffer
+  useEffect(() => {
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') resetAllTools();
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, []);
+
+  // When the active tool changes, drop any half-built shape.
+  useEffect(() => {
+    resetAllTools();
+  }, [activeTool]);
+
+  const onWheel = useCallback(
+    (e: Konva.KonvaEventObject<WheelEvent>) => {
+      e.evt.preventDefault();
+      const stage = stageRef.current;
+      if (!stage) return;
+      const pointer = stage.getPointerPosition();
+      if (!pointer) return;
+      const factor = e.evt.deltaY < 0 ? 1.1 : 0.9;
+      zoomAt(pointer, factor);
+    },
+    [zoomAt]
+  );
+
+  const getWorld = useCallback((): { x: number; y: number } | null => {
+    const stage = stageRef.current;
+    if (!stage) return null;
+    const pos = stage.getPointerPosition();
+    if (!pos) return null;
+    return screenToWorld(pos);
+  }, [screenToWorld]);
+
+  const isPanTool = activeTool === 'pan';
+
+  const finishMarquee = useCallback(() => {
+    const drag = marqueeDrag.current;
+    marqueeDrag.current = null;
+    setMarqueeWorld(null);
+    if (!drag || !room) return;
+    const rect = normalizeWorldRect(drag.start, drag.end);
+    const dx = rect.maxX - rect.minX;
+    const dy = rect.maxY - rect.minY;
+    if (dx < 15 && dy < 15) return;
+    const picks = collectMarqueeSelections({
+      room,
+      rect,
+      layerVisible: layerViz.visible,
+    });
+    if (picks.length === 0) return;
+    skipStageClearRef.current = true;
+    useWorkspaceStore.getState().setMarqueeSelection(
+      picks.map((p) => ({ kind: p.kind, id: p.id, parentId: p.parentId })),
+      { additive: drag.additive }
+    );
+  }, [room, layerViz]);
+
+  useEffect(() => {
+    const onUp = () => {
+      if (marqueeDrag.current) finishMarquee();
+    };
+    window.addEventListener('mouseup', onUp);
+    return () => window.removeEventListener('mouseup', onUp);
+  }, [finishMarquee]);
+
+  useEffect(() => {
+    if (!marqueeWorld) return;
+    const onMove = (ev: MouseEvent) => {
+      const drag = marqueeDrag.current;
+      if (!drag || !stageRef.current) return;
+      const c = stageRef.current.container().getBoundingClientRect();
+      const w = screenToWorld({ x: ev.clientX - c.left, y: ev.clientY - c.top });
+      drag.end = w;
+      setMarqueeWorld(normalizeWorldRect(drag.start, w));
+    };
+    window.addEventListener('mousemove', onMove);
+    return () => window.removeEventListener('mousemove', onMove);
+  }, [marqueeWorld, screenToWorld]);
+
+  useEffect(() => {
+    if (selectionMulti.length > 1) {
+      selectModule(null);
+    } else if (selectionMulti.length === 1) {
+      if (selectionMulti[0].kind === 'module') selectModule(selectionMulti[0].id);
+      else selectModule(null);
+    } else if (useWorkspaceStore.getState().selection.kind === 'none') {
+      selectModule(null);
+    }
+  }, [selectionMulti, selectModule]);
+
+  const handlePointerDown = useCallback(
+    (e?: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
+      // If the click landed on a draggable shape (a module Group), let Konva
+      // handle the drag and skip the active tool's pointer-down. Without this
+      // gate, clicking an existing cabinet while in Furnish would drop a
+      // *new* cabinet on top of the one you were trying to grab.
+      if (e && e.target && e.target !== e.target.getStage()) {
+        let n: Konva.Node | null = e.target;
+        while (n && n !== e.target.getStage()) {
+          if (n.draggable && n.draggable()) return;
+          n = n.getParent();
+        }
+      }
+      if (!ctx || !handler?.onPointerDown) return;
+      const w = getWorld();
+      if (!w) return;
+      handler.onPointerDown(w, ctx);
+    },
+    [ctx, handler, getWorld]
+  );
+
+  const handlePointerMove = useCallback(() => {
+    const w = getWorld();
+    if (w) setCursor(w.x, w.y);
+    if (!ctx || !handler?.onPointerMove || !w) return;
+    handler.onPointerMove(w, ctx);
+  }, [ctx, handler, getWorld, setCursor]);
+
+  const handlePointerUp = useCallback(() => {
+    if (!ctx || !handler?.onPointerUp) return;
+    const w = getWorld();
+    if (!w) return;
+    handler.onPointerUp(w, ctx);
+  }, [ctx, handler, getWorld]);
+
+  const onStageMouseDown = useCallback(
+    (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
+      if (activeTool === 'select' && room && e.evt instanceof MouseEvent && e.evt.button === 0) {
+        const stage = e.target.getStage();
+        if (stage && e.target === stage) {
+          const w = getWorld();
+          if (w) {
+            marqueeDrag.current = {
+              start: { ...w },
+              end: { ...w },
+              additive: e.evt.shiftKey,
+            };
+            setMarqueeWorld(normalizeWorldRect(w, w));
+          }
+        }
+      }
+      handlePointerDown(e);
+    },
+    [activeTool, room, getWorld, handlePointerDown]
+  );
+
+  const onStageMouseMove = useCallback(() => {
+    handlePointerMove();
+    const drag = marqueeDrag.current;
+    if (activeTool === 'select' && drag) {
+      const w = getWorld();
+      if (w) {
+        drag.end = w;
+        setMarqueeWorld(normalizeWorldRect(drag.start, w));
+      }
+    }
+  }, [activeTool, handlePointerMove, getWorld]);
+
+  const onStageMouseUp = useCallback(() => {
+    handlePointerUp();
+    finishMarquee();
+  }, [handlePointerUp, finishMarquee]);
+
+  useEffect(() => {
+    if (activeTool !== 'select') {
+      marqueeDrag.current = null;
+      setMarqueeWorld(null);
+    }
+  }, [activeTool]);
+
+  const handleDrop = useCallback(
+    (e: React.DragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const data = e.dataTransfer.getData('application/x-lamna-catalog-item');
+      if (!data || !room) return;
+      try {
+        const item = JSON.parse(data) as CatalogItem;
+        const stage = stageRef.current;
+        if (!stage) return;
+        const rect = stage.container().getBoundingClientRect();
+        const screen = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+        const world = screenToWorld(screen);
+        const snapped = snap(world);
+        const ds = useDesignStore.getState();
+        const cat = categoryForCatalogItem(item);
+        const kw = cat ? getKwPrefs(ds.state.kwPrefs, cat) : undefined;
+        // Snap to wall + slide past existing modules so HTML5 drops behave
+        // identically to the click-to-place path.
+        const placed = placeModule({
+          desired: snapped,
+          width: item.defaultWidth,
+          depth: item.defaultDepth,
+          orientation: 0,
+          room,
+          gapMm: 0,
+          autoRotateNearWall: true,
+          suppressCornerSnap: e.altKey,
+          candidateDoorStyle: kw?.shutterStyle,
+          moduleDoorStyles: buildDoorStyleMap(room),
+        });
+        const usePublishedCutlist =
+          item.publishedCustomCutlist && item.publishedCustomCutlist.length > 0;
+        const mod: Module = {
+          id: newId('mod'),
+          type: usePublishedCutlist ? 'custom' : item.type,
+          x: placed.x,
+          y: placed.y,
+          width: item.defaultWidth,
+          height: item.defaultHeight,
+          depth: item.defaultDepth,
+          thick: item.defaultThick,
+          shelves: item.defaultShelves,
+          drawers: item.defaultDrawers,
+          material: 'mdf-18',
+          orientation: (placed as { suggestedOrientation?: number }).suggestedOrientation ?? 0,
+          ...(item.customModuleId ? { customModuleId: item.customModuleId } : {}),
+          ...(item.customPanels ? { customPanels: item.customPanels } : {}),
+          ...(usePublishedCutlist ? { customPanels: item.publishedCustomCutlist } : {}),
+          ...(item.publishedCustomPanelsRaw && item.publishedCustomPanelsRaw.length > 0
+            ? { customPanelsRaw: item.publishedCustomPanelsRaw }
+            : {}),
+          ...(item.id ? { catalogItemId: item.id } : {}),
+          ...(placed.placementWarnings?.length ? { placementWarnings: placed.placementWarnings } : {}),
+        };
+        const applied = applyKwPrefs(mod, kw);
+        const placedMod = applyCatalogModuleDefaults(item, applied.module);
+        addModule(room.id, placedMod);
+        const styleRow = catalogDropModuleStyle(item, placedMod.id, applied.style);
+        if (styleRow) ds.setModuleStyle(room.id, styleRow);
+      } catch {
+        // Drag payload wasn't a valid catalog item — ignore silently.
+      }
+    },
+    [room, screenToWorld, snap, addModule]
+  );
+
+  const handleDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    if (e.dataTransfer.types.includes('application/x-lamna-catalog-item')) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+    }
+  }, []);
+
+  if (!room) {
+    return (
+      <div className="w-full h-full flex items-center justify-center text-[color:var(--muted-foreground)]">
+        No room selected.
+      </div>
+    );
+  }
+
+  const cursor = handler?.cursor ?? (isPanTool ? 'grab' : 'default');
+
+  return (
+    <div
+      style={{ width, height, position: 'relative' }}
+      onDrop={handleDrop}
+      onDragOver={handleDragOver}
+    >
+    <Stage
+      ref={stageRef}
+      width={width}
+      height={height}
+      onWheel={onWheel}
+      x={camera.offsetX}
+      y={camera.offsetY}
+      scaleX={camera.scale}
+      scaleY={camera.scale}
+      draggable={isPanTool}
+      onDragEnd={(e) => {
+        if (isPanTool) {
+          const node = e.target as Konva.Stage;
+          pan(node.x() - camera.offsetX, node.y() - camera.offsetY);
+        }
+      }}
+      onMouseDown={onStageMouseDown}
+      onMouseMove={onStageMouseMove}
+      onMouseUp={onStageMouseUp}
+      onTouchStart={handlePointerDown}
+      onTouchMove={handlePointerMove}
+      onTouchEnd={handlePointerUp}
+      style={{ background: 'var(--ws-canvas)', cursor }}
+      onClick={(e) => {
+        if (e.target === e.target.getStage() && activeTool === 'select') {
+          if (skipStageClearRef.current) {
+            skipStageClearRef.current = false;
+            return;
+          }
+          selectModule(null);
+          clearWsSelection();
+        }
+      }}
+    >
+      {/*
+        Konva warns when a Stage has many Layers (each is a canvas). Keep ≤3
+        layers: background stack, main plan (+ snap + tool overlay), top UI.
+      */}
+      <Layer listening={false}>
+        {room.background && layerViz.visible(room.background.layerId ?? 'layer-tracing') && (
+          <BackgroundLayer bg={room.background} />
+        )}
+        {showGrid && <Grid camera={camera} width={width} height={height} />}
+        <DraftLayer room={room} />
+        {(room.floorTilings ?? [])
+          .filter((tiling) => !tiling.hidden)
+          .map((tiling) => (
+            <FloorTilingShape key={tiling.id} tiling={tiling} />
+          ))}
+        {(room.wallTreatments ?? [])
+          .filter((t) => !t.hidden)
+          .map((t) => {
+            const wall = room.walls.find((w) => w.id === t.wallId);
+            if (!wall || wall.hidden) return null;
+            return <WallTreatmentShape key={t.wallId} wall={wall} treatment={t} />;
+          })}
+        {showAuto && <AutoDimensions />}
+      </Layer>
+
+      <Layer>
+        <RoomFill polygon={polygon} />
+        {room.walls
+          .filter((w) => !w.hidden && layerViz.visible(w.layerId))
+          .map((wall) => {
+          const selected = isPlanEntitySelected('wall', wall.id, room.id, wsSelection, selectionMulti);
+          if (wall.shape === 'arc' && wall.arc && isArcWall(wall) && arcGeometry(wall)) {
+            return (
+              <ArcWallShape
+                key={wall.id}
+                wall={wall}
+                selectable={activeTool === 'select'}
+                isSelected={selected}
+                onSelect={(shift) => pick({ kind: 'wall', id: wall.id, parentId: room.id }, shift)}
+              />
+            );
+          }
+          return (
+            <WallShape
+              key={wall.id}
+              wall={wall}
+              selectable={activeTool === 'select'}
+              isSelected={selected}
+              onSelect={(shift) => pick({ kind: 'wall', id: wall.id, parentId: room.id }, shift)}
+            />
+          );
+        })}
+        {(room.doors ?? [])
+          .filter((d) => {
+            if (d.hidden) return false;
+            const host = room.walls.find((w) => w.id === d.wallId);
+            if (host?.hidden) return false;
+            return layerViz.visible(d.layerId);
+          })
+          .map((door) => (
+          <DoorShape
+            key={door.id}
+            door={door}
+            wall={room.walls.find((w) => w.id === door.wallId)}
+            onSelect={(shift) => pick({ kind: 'door', id: door.id, parentId: room.id }, shift)}
+          />
+        ))}
+        {(room.windows ?? [])
+          .filter((win) => {
+            if (win.hidden) return false;
+            const host = room.walls.find((w) => w.id === win.wallId);
+            if (host?.hidden) return false;
+            return layerViz.visible(win.layerId);
+          })
+          .map((win) => (
+          <WindowShape
+            key={win.id}
+            opening={win}
+            wall={room.walls.find((w) => w.id === win.wallId)}
+            onSelect={(shift) => pick({ kind: 'window', id: win.id, parentId: room.id }, shift)}
+          />
+        ))}
+        {(room.dimensions ?? [])
+          .filter((d) => !d.hidden && layerViz.visible(d.layerId))
+          .map((dim) => (
+          <DimensionShape
+            key={dim.id}
+            dim={dim}
+            isSelected={isPlanEntitySelected('dimension', dim.id, room.id, wsSelection, selectionMulti)}
+            onSelect={(shift) => pick({ kind: 'dimension', id: dim.id, parentId: room.id }, shift)}
+          />
+        ))}
+        {(room.columns ?? [])
+          .filter((col) => !col.hidden)
+          .map((col) => (
+          <ColumnShape
+            key={col.id}
+            col={col}
+            onSelect={(shift) => pick({ kind: 'column', id: col.id, parentId: room.id }, shift)}
+          />
+        ))}
+        {(room.beams ?? [])
+          .filter((beam) => !beam.hidden)
+          .map((beam) => (
+          <BeamShape
+            key={beam.id}
+            beam={beam}
+            onSelect={(shift) => pick({ kind: 'beam', id: beam.id, parentId: room.id }, shift)}
+          />
+        ))}
+        {(room.stairs ?? [])
+          .filter((st) => !st.hidden)
+          .map((st) => (
+          <StairShape
+            key={st.id}
+            stair={st}
+            onSelect={() => pick({ kind: 'module', id: st.id, parentId: room.id }, false)}
+            onDrag={activeTool === 'select' ? (patch) => updateStair(room.id, st.id, patch) : undefined}
+          />
+        ))}
+        {(room.sectionPlanes ?? [])
+          .filter((p) => !p.hidden)
+          .map((p) => (
+          <SectionPlaneShape
+            key={p.id}
+            plane={p}
+            onSelect={() => pick({ kind: 'module', id: p.id, parentId: room.id }, false)}
+            onDrag={activeTool === 'select' ? (patch) => updateSectionPlane(room.id, p.id, patch) : undefined}
+          />
+        ))}
+        {(room.angularDims ?? [])
+          .filter((d) => !d.hidden)
+          .map((d) => (
+          <AngularDimShape
+            key={d.id}
+            dim={d}
+            onSelect={() => pick({ kind: 'dimension', id: d.id, parentId: room.id }, false)}
+            onDrag={activeTool === 'select' ? (patch) => updateAngularDim(room.id, d.id, patch) : undefined}
+          />
+        ))}
+        {(room.areaTags ?? [])
+          .filter((t) => !t.hidden && layerViz.visible(t.layerId))
+          .map((t) => (
+            <AreaTagShape
+              key={t.id}
+              tag={t}
+              fallbackPolygon={polygon}
+              onSelect={() => pick({ kind: 'dimension', id: t.id, parentId: room.id }, false)}
+              onDrag={activeTool === 'select' ? (patch) => updateAreaTag(room.id, t.id, patch) : undefined}
+            />
+          ))}
+        {(room.leaders ?? [])
+          .filter((n) => !n.hidden && layerViz.visible(n.layerId))
+          .map((n) => (
+          <LeaderNoteShape
+            key={n.id}
+            note={n}
+            onSelect={() => wsSelect({ kind: 'comment', id: n.id, parentId: room.id })}
+            onDrag={activeTool === 'select' ? (patch) => updateLeader(room.id, n.id, patch) : undefined}
+          />
+        ))}
+        {(room.lights ?? [])
+          .filter((l) => !l.hidden)
+          .map((l) => (
+          <LightFixtureShape
+            key={l.id}
+            fixture={l}
+            onSelect={() => pick({ kind: 'module', id: l.id, parentId: room.id }, false)}
+            onDrag={activeTool === 'select' ? (patch) => updateLight(room.id, l.id, patch) : undefined}
+          />
+        ))}
+        {room.modules
+          .filter((m) => !m.hidden && layerViz.visible(m.layerId))
+          .map((mod) => (
+          <ModuleShape
+            key={mod.id}
+            mod={mod}
+            style={(room.moduleStyles ?? []).find((s) => s.moduleId === mod.id)}
+            isSelected={
+              mod.id === selectedModuleId ||
+              mod.id === moduleIdFromWardrobePick ||
+              isPlanEntitySelected('module', mod.id, room.id, wsSelection, selectionMulti)
+            }
+            onSelect={(shift) => {
+              if (!shift) selectModule(mod.id);
+              pick({ kind: 'module', id: mod.id, parentId: room.id }, shift);
+            }}
+            onDragEnd={(p) => {
+              const world = snap(p);
+              const ms = (room.moduleStyles ?? []).find((s) => s.moduleId === mod.id);
+              const placed = placeModule({
+                desired: world,
+                width: mod.width,
+                depth: mod.depth,
+                orientation: mod.orientation ?? 0,
+                room,
+                ignoreId: mod.id,
+                gapMm: 0,
+                candidateDoorStyle: ms?.doorStyle,
+                moduleDoorStyles: buildDoorStyleMap(room),
+              });
+              updateModule(room.id, mod.id, {
+                x: placed.x,
+                y: placed.y,
+                ...(placed.placementWarnings?.length ? { placementWarnings: placed.placementWarnings } : {}),
+              });
+            }}
+            disabled={false}
+          />
+        ))}
+        {showSnap && <SnapGuides />}
+        {marqueeWorld && (
+          <Rect
+            x={marqueeWorld.minX}
+            y={marqueeWorld.minY}
+            width={marqueeWorld.maxX - marqueeWorld.minX}
+            height={marqueeWorld.maxY - marqueeWorld.minY}
+            fill="rgba(14,165,233,0.12)"
+            stroke="#0ea5e9"
+            strokeWidth={8}
+            dash={[32, 24]}
+            listening={false}
+          />
+        )}
+        {handler?.renderOverlay && ctx ? handler.renderOverlay(ctx) : null}
+      </Layer>
+
+      {/* Filler / worktops, comment pins, constraints, section-plane chrome — one layer, z-order preserved */}
+      <Layer>
+        <FillerWorktopLayer roomId={room?.id ?? ''} />
+        <CommentPinsLayer roomId={room?.id ?? ''} />
+        <ConstraintsLayer roomId={room?.id ?? ''} />
+        <SectionPlanesLayer roomId={room?.id ?? ''} />
+      </Layer>
+    </Stage>
+    <PlanChrome scale={camera.scale} width={width} height={height} />
+    </div>
+  );
+}
+
+/**
+ * Persisted section planes for the active room. Drawn as a dashed
+ * cyan line with chevron arrows on the view-direction side and the
+ * section label printed near the midpoint. Clicking flips the
+ * `viewDirection` so designers can re-aim a cut without retyping.
+ */
+function SectionPlanesLayer({ roomId }: { roomId: string }) {
+  const room = useDesignStore((s) => s.state.rooms.find((r) => r.id === roomId));
+  const updateSectionPlane = useDesignStore((s) => s.updateSectionPlane);
+  const removeSectionPlane = useDesignStore((s) => s.removeSectionPlane);
+  if (!room) return null;
+  const planes = (room.sectionPlanes ?? []).filter((sp) => !sp.hidden);
+  if (planes.length === 0) return null;
+  return (
+    <>
+      {planes.map((sp) => {
+        const dx = sp.end.x - sp.start.x;
+        const dy = sp.end.y - sp.start.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const sign = sp.viewDirection === 'right' ? 1 : -1;
+        const nx = (dy / len) * sign;
+        const ny = (-dx / len) * sign;
+        const midX = (sp.start.x + sp.end.x) / 2;
+        const midY = (sp.start.y + sp.end.y) / 2;
+        const arrowEnd = { x: midX + nx * 600, y: midY + ny * 600 };
+        return (
+          <Group key={sp.id}>
+            <Line
+              points={[sp.start.x, sp.start.y, sp.end.x, sp.end.y]}
+              stroke="#0891b2"
+              strokeWidth={14}
+              dash={[120, 60, 30, 60]}
+              onClick={(e) => {
+                e.cancelBubble = true;
+                updateSectionPlane(roomId, sp.id, {
+                  viewDirection: sp.viewDirection === 'right' ? 'left' : 'right',
+                });
+              }}
+              onDblClick={(e) => {
+                e.cancelBubble = true;
+                if (window.confirm(`Remove ${sp.label ?? 'section'}?`)) removeSectionPlane(roomId, sp.id);
+              }}
+            />
+            <Line
+              points={[midX, midY, arrowEnd.x, arrowEnd.y]}
+              stroke="#0891b2"
+              strokeWidth={10}
+              listening={false}
+            />
+            <Circle x={arrowEnd.x} y={arrowEnd.y} radius={36} fill="#0891b2" listening={false} />
+            <Text
+              x={midX - 200}
+              y={midY - nx * 0 - ny * 80 - 60}
+              width={400}
+              align="center"
+              text={sp.label ?? 'Section'}
+              fontSize={90}
+              fill="#0e7490"
+              listening={false}
+            />
+          </Group>
+        );
+      })}
+    </>
+  );
+}
+
+/**
+ * Selectable plan-space outlines for fillers and worktops. Each filler
+ * draws as a slim hashed rect; each worktop traces its polygon. Both
+ * forward clicks to the workspace inspector via `select`.
+ */
+function FillerWorktopLayer({ roomId }: { roomId: string }) {
+  const room = useDesignStore((s) => s.state.rooms.find((r) => r.id === roomId));
+  const select = useWorkspaceStore((s) => s.select);
+  const selection = useWorkspaceStore((s) => s.selection);
+  if (!room) return null;
+  const fillers = (room.fillers ?? []).filter((f) => !f.hidden);
+  const worktops = (room.worktops ?? []).filter((w) => !w.hidden);
+  if (fillers.length === 0 && worktops.length === 0) return null;
+  return (
+    <>
+      {fillers.map((f) => {
+        const active = selection.kind === 'filler' && selection.id === f.id;
+        return (
+          <Group
+            key={f.id}
+            x={f.position.x}
+            y={f.position.y}
+            rotation={f.orientation}
+            onClick={(e) => {
+              e.cancelBubble = true;
+              select({ kind: 'filler', id: f.id, parentId: roomId });
+            }}
+            onTap={(e) => {
+              e.cancelBubble = true;
+              select({ kind: 'filler', id: f.id, parentId: roomId });
+            }}
+          >
+            <Rect
+              width={f.width}
+              height={f.depth}
+              fill={active ? 'rgba(34,197,94,0.35)' : 'rgba(34,197,94,0.18)'}
+              stroke={active ? '#15803d' : '#22c55e'}
+              strokeWidth={active ? 18 : 10}
+              dash={[40, 25]}
+            />
+          </Group>
+        );
+      })}
+      {worktops.map((w) => {
+        const active = selection.kind === 'worktop' && selection.id === w.id;
+        const pts = w.polygon.flatMap((p) => [p.x, p.y]);
+        return (
+          <Line
+            key={w.id}
+            points={pts}
+            closed
+            fill={active ? 'rgba(56,189,248,0.25)' : 'rgba(56,189,248,0.12)'}
+            stroke={active ? '#0369a1' : '#0284c7'}
+            strokeWidth={active ? 18 : 10}
+            onClick={(e) => {
+              e.cancelBubble = true;
+              select({ kind: 'worktop', id: w.id, parentId: roomId });
+            }}
+            onTap={(e) => {
+              e.cancelBubble = true;
+              select({ kind: 'worktop', id: w.id, parentId: roomId });
+            }}
+          />
+        );
+      })}
+    </>
+  );
+}
+
+/**
+ * Comment pins anchored to a world point on the floor plan. Pulls the
+ * server-backed comment list for the open design and renders a small
+ * teal bubble with the comment number at each (x,y) anchor in the
+ * active room. Resolved comments fade to grey. Click toggles
+ * resolved/unresolved so designers can sweep through review threads
+ * without leaving the canvas.
+ */
+function CommentPinsLayer({ roomId }: { roomId: string }) {
+  const designId = useOptionalDesignId();
+  const list = useComments(designId);
+  const patch = usePatchComment();
+  const wsSelect = useWorkspaceStore((s) => s.select);
+  const room = useDesignStore((s) => s.state.rooms.find((r) => r.id === roomId));
+  if (!designId || !roomId || !room) return null;
+  // Resolve each comment's anchor to a 2D point. Point-anchored comments
+  // use (anchorX, anchorY) verbatim; module-anchored comments resolve to
+  // the centre of the referenced module's footprint so the pin tracks
+  // the cabinet when it moves.
+  const items: Array<{ id: string; x: number; y: number; resolved: boolean }> = [];
+  for (const c of list.data ?? []) {
+    if (c.anchorRoomId !== roomId) continue;
+    if (c.anchorModuleId) {
+      const m = room.modules.find((mod) => mod.id === c.anchorModuleId);
+      if (!m) continue;
+      items.push({ id: c.id, x: m.x + m.width / 2, y: m.y + m.depth / 2, resolved: c.resolved });
+    } else if (typeof c.anchorX === 'number' && typeof c.anchorY === 'number') {
+      items.push({ id: c.id, x: c.anchorX, y: c.anchorY, resolved: c.resolved });
+    }
+  }
+  if (items.length === 0) return null;
+  return (
+    <>
+      {items.map((c, i) => {
+        const fill = c.resolved ? '#94a3b8' : '#0d9488';
+        return (
+          <Group
+            key={c.id}
+            x={c.x}
+            y={c.y}
+            onClick={(e) => {
+              e.cancelBubble = true;
+              wsSelect({ kind: 'comment', id: c.id, parentId: roomId });
+              patch.mutate({ id: c.id, designId: designId, resolved: !c.resolved });
+            }}
+            onTap={(e) => {
+              e.cancelBubble = true;
+              wsSelect({ kind: 'comment', id: c.id, parentId: roomId });
+            }}
+          >
+            <Circle radius={120} fill={fill} stroke="#fff" strokeWidth={20} />
+            <Text
+              x={-120}
+              y={-60}
+              width={240}
+              align="center"
+              text={`${i + 1}`}
+              fontSize={140}
+              fill="#fff"
+              listening={false}
+            />
+          </Group>
+        );
+      })}
+    </>
+  );
+}
+
+/**
+ * Fixed-position screen-space overlay drawn on top of the canvas. Renders
+ * a north arrow (snapped to `state.sun.northRotationDeg` when present)
+ * and a metric scale bar that stays accurate while the user pans/zooms.
+ *
+ * The component reads the design's north rotation directly from the
+ * design store so it follows whatever the user picked in the daylight
+ * controls — keeping the plan badge in lockstep with the 3D sun study.
+ */
+function PlanChrome({ scale, width, height }: { scale: number; width: number; height: number }) {
+  const northDeg = useDesignStore((s) => s.state.sun?.northRotationDeg ?? 0);
+  const displayUnit = useWorkspace((s) => s.displayLengthUnit);
+  // Choose a clean scale-bar length that's roughly 80px on screen.
+  // We pick the largest 1-2-5 round value of mm whose pixel width <= 120.
+  const targetPx = 120;
+  const mmFor80px = targetPx / scale;
+  const niceMm = niceRound125(mmFor80px);
+  const px = niceMm * scale;
+  const label = formatLengthMmCompact(niceMm, displayUnit);
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        right: 16,
+        bottom: 16,
+        pointerEvents: 'none',
+        display: 'flex',
+        gap: 12,
+        alignItems: 'flex-end',
+      }}
+    >
+      {/* Scale bar */}
+      <div
+        style={{
+          background: 'rgba(15,18,18,0.6)',
+          color: '#f8fafc',
+          padding: '6px 10px 4px',
+          borderRadius: 6,
+          fontSize: 11,
+          fontFamily: 'ui-monospace, SFMono-Regular, monospace',
+          textAlign: 'center',
+          minWidth: px + 20,
+        }}
+      >
+        <svg width={px} height={10} style={{ display: 'block', margin: '0 auto 2px' }}>
+          <rect x={0} y={3} width={px / 2} height={4} fill="#f8fafc" />
+          <rect x={px / 2} y={3} width={px / 2} height={4} fill="none" stroke="#f8fafc" strokeWidth={1} />
+        </svg>
+        {label}
+      </div>
+      {/* North arrow */}
+      <div
+        style={{
+          background: 'rgba(15,18,18,0.6)',
+          padding: 8,
+          borderRadius: '50%',
+        }}
+      >
+        <svg width={36} height={36} viewBox="-20 -20 40 40">
+          <g transform={`rotate(${-northDeg})`}>
+            <polygon points="0,-15 5,8 0,4 -5,8" fill="#f8fafc" />
+            <text y={-3} textAnchor="middle" fontSize={9} fill="#0f172a" fontWeight="bold">N</text>
+          </g>
+        </svg>
+      </div>
+      <div style={{ width: 0, height: 0, opacity: 0 }}>{width}/{height}</div>
+    </div>
+  );
+}
+
+function niceRound125(value: number): number {
+  if (value <= 0) return 1;
+  const exp = Math.floor(Math.log10(value));
+  const base = Math.pow(10, exp);
+  const m = value / base;
+  if (m < 1.5) return 1 * base;
+  if (m < 3.5) return 2 * base;
+  if (m < 7.5) return 5 * base;
+  return 10 * base;
+}
+
+function RoomFill({ polygon }: { polygon: { x: number; y: number }[] }) {
+  if (polygon.length < 3) return null;
+  const points: number[] = [];
+  for (const p of polygon) {
+    points.push(p.x, p.y);
+  }
+  return <Line points={points} closed fill="rgba(15,18,18,0.04)" listening={false} />;
+}
+
+function WallShape({
+  wall,
+  selectable,
+  isSelected,
+  onSelect,
+}: {
+  wall: Wall;
+  selectable: boolean;
+  isSelected: boolean;
+  onSelect: (shiftKey: boolean) => void;
+}) {
+  const baseWidth = Math.max(50, wall.thickness);
+  // A generous hit area makes thin walls easy to click without enlarging
+  // their visible stroke. Konva's `hitStrokeWidth` is in screen-pixels
+  // post-camera, so 220mm at world scale is plenty without being grabby.
+  return (
+    <Line
+      points={[wall.start.x, wall.start.y, wall.end.x, wall.end.y]}
+      stroke={isSelected ? '#2563eb' : '#1f2937'}
+      strokeWidth={baseWidth}
+      hitStrokeWidth={Math.max(baseWidth, 220)}
+      lineCap="round"
+      listening={selectable}
+      onClick={(e) => {
+        if (!selectable) return;
+        e.cancelBubble = true;
+        onSelect(Boolean(e.evt.shiftKey));
+      }}
+      onTap={(e) => {
+        if (!selectable) return;
+        e.cancelBubble = true;
+        onSelect(false);
+      }}
+      onMouseEnter={(e) => {
+        if (!selectable) return;
+        const stage = e.target.getStage();
+        if (stage) stage.container().style.cursor = 'pointer';
+      }}
+      onMouseLeave={(e) => {
+        if (!selectable) return;
+        const stage = e.target.getStage();
+        if (stage) stage.container().style.cursor = '';
+      }}
+    />
+  );
+}
+
+function DoorShape({
+  door,
+  wall,
+  onSelect,
+}: {
+  door: Door;
+  wall: Wall | undefined;
+  onSelect: (shiftKey: boolean) => void;
+}) {
+  if (!wall) return null;
+  const dx = wall.end.x - wall.start.x;
+  const dy = wall.end.y - wall.start.y;
+  const len = Math.hypot(dx, dy);
+  if (len === 0) return null;
+  const nx = dx / len;
+  const ny = dy / len;
+  // Door center along the wall
+  const cx = wall.start.x + nx * (door.position + door.width / 2);
+  const cy = wall.start.y + ny * (door.position + door.width / 2);
+  const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+  const thickness = (door.thickness ?? 40) + 60;
+  return (
+    <Group
+      x={cx}
+      y={cy}
+      rotation={angle}
+      onClick={(e) => {
+        e.cancelBubble = true;
+        onSelect(Boolean(e.evt.shiftKey));
+      }}
+      onTap={(e) => {
+        e.cancelBubble = true;
+        onSelect(false);
+      }}
+    >
+      <Rect
+        x={-door.width / 2}
+        y={-thickness / 2}
+        width={door.width}
+        height={thickness}
+        fill="#fef9c3"
+        stroke="#a16207"
+        strokeWidth={20}
+      />
+      {/* Swing arc — simplified as a straight line */}
+      <Line
+        points={[-door.width / 2, 0, -door.width / 2, -door.width]}
+        stroke="#a16207"
+        strokeWidth={10}
+        dash={[40, 30]}
+      />
+    </Group>
+  );
+}
+
+function WindowShape({
+  opening,
+  wall,
+  onSelect,
+}: {
+  opening: WindowOpening;
+  wall: Wall | undefined;
+  onSelect: (shiftKey: boolean) => void;
+}) {
+  if (!wall) return null;
+  const dx = wall.end.x - wall.start.x;
+  const dy = wall.end.y - wall.start.y;
+  const len = Math.hypot(dx, dy);
+  if (len === 0) return null;
+  const nx = dx / len;
+  const ny = dy / len;
+  const cx = wall.start.x + nx * (opening.position + opening.width / 2);
+  const cy = wall.start.y + ny * (opening.position + opening.width / 2);
+  const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+  return (
+    <Group
+      x={cx}
+      y={cy}
+      rotation={angle}
+      onClick={(e) => {
+        e.cancelBubble = true;
+        onSelect(Boolean(e.evt.shiftKey));
+      }}
+      onTap={(e) => {
+        e.cancelBubble = true;
+        onSelect(false);
+      }}
+    >
+      <Rect
+        x={-opening.width / 2}
+        y={-50}
+        width={opening.width}
+        height={100}
+        fill="#dbeafe"
+        stroke="#1d4ed8"
+        strokeWidth={15}
+      />
+      <Line
+        points={[-opening.width / 2, 0, opening.width / 2, 0]}
+        stroke="#1d4ed8"
+        strokeWidth={6}
+      />
+    </Group>
+  );
+}
+
+function DimensionShape({
+  dim,
+  isSelected,
+  onSelect,
+}: {
+  dim: Dimension;
+  isSelected?: boolean;
+  onSelect: (shiftKey: boolean) => void;
+}) {
+  const displayUnit = useWorkspace((s) => s.displayLengthUnit);
+  const dx = dim.end.x - dim.start.x;
+  const dy = dim.end.y - dim.start.y;
+  const len = Math.hypot(dx, dy);
+  if (len === 0) return null;
+  const nx = -dy / len;
+  const ny = dx / len;
+  const offset = dim.offset ?? 200;
+  const sx = dim.start.x + nx * offset;
+  const sy = dim.start.y + ny * offset;
+  const ex = dim.end.x + nx * offset;
+  const ey = dim.end.y + ny * offset;
+  const cx = (sx + ex) / 2;
+  const cy = (sy + ey) / 2;
+  const stroke = isSelected ? '#0284c7' : '#475569';
+  const sw = isSelected ? 14 : 6;
+  const swMain = isSelected ? 18 : 8;
+  return (
+    <Group
+      onClick={(e) => {
+        e.cancelBubble = true;
+        onSelect(Boolean(e.evt.shiftKey));
+      }}
+      onTap={(e) => {
+        e.cancelBubble = true;
+        onSelect(false);
+      }}
+    >
+      <Line points={[dim.start.x, dim.start.y, sx, sy]} stroke={stroke} strokeWidth={sw} />
+      <Line points={[dim.end.x, dim.end.y, ex, ey]} stroke={stroke} strokeWidth={sw} />
+      <Line points={[sx, sy, ex, ey]} stroke={stroke} strokeWidth={swMain} />
+      <Text
+        x={cx}
+        y={cy - 80}
+        text={dim.label ?? formatLengthMmCompact(len, displayUnit)}
+        fontSize={120}
+        fill="#1e293b"
+      />
+    </Group>
+  );
+}
+
+function ColumnShape({
+  col,
+  onSelect,
+}: {
+  col: Column;
+  onSelect: (shiftKey: boolean) => void;
+}) {
+  return (
+    <Group
+      onClick={(e) => {
+        e.cancelBubble = true;
+        onSelect(Boolean(e.evt.shiftKey));
+      }}
+      onTap={(e) => {
+        e.cancelBubble = true;
+        onSelect(false);
+      }}
+    >
+      <Rect
+        x={col.x}
+        y={col.y}
+        width={col.width}
+        height={col.depth}
+        fill="#94a3b8"
+        stroke="#1e293b"
+        strokeWidth={20}
+      />
+      {/* Diagonal hatching to mark structural element */}
+      <Line
+        points={[col.x, col.y, col.x + col.width, col.y + col.depth]}
+        stroke="#1e293b"
+        strokeWidth={10}
+        listening={false}
+      />
+      <Line
+        points={[col.x + col.width, col.y, col.x, col.y + col.depth]}
+        stroke="#1e293b"
+        strokeWidth={10}
+        listening={false}
+      />
+    </Group>
+  );
+}
+
+function BeamShape({
+  beam,
+  onSelect,
+}: {
+  beam: Beam;
+  onSelect: (shiftKey: boolean) => void;
+}) {
+  return (
+    <Group
+      onClick={(e) => {
+        e.cancelBubble = true;
+        onSelect(Boolean(e.evt.shiftKey));
+      }}
+      onTap={(e) => {
+        e.cancelBubble = true;
+        onSelect(false);
+      }}
+    >
+      <Line
+        points={[beam.start.x, beam.start.y, beam.end.x, beam.end.y]}
+        stroke="#7c3aed"
+        strokeWidth={Math.max(40, beam.width)}
+        dash={[120, 80]}
+        opacity={0.55}
+        lineCap="round"
+      />
+    </Group>
+  );
+}
+
+function ModuleShape({
+  mod,
+  style,
+  isSelected,
+  onSelect,
+  onDragEnd,
+  disabled,
+}: {
+  mod: Module;
+  style?: ModuleStyle;
+  isSelected: boolean;
+  onSelect: (shiftKey: boolean) => void;
+  onDragEnd: (p: { x: number; y: number }) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <Group
+      x={mod.x}
+      y={mod.y}
+      rotation={mod.orientation ?? 0}
+      draggable={!disabled}
+      onClick={(e) => {
+        e.cancelBubble = true;
+        onSelect(Boolean(e.evt.shiftKey));
+      }}
+      onTap={(e) => {
+        e.cancelBubble = true;
+        onSelect(false);
+      }}
+      onDragEnd={(e) => {
+        const node = e.target as Konva.Group;
+        onDragEnd({ x: node.x(), y: node.y() });
+      }}
+    >
+      <Rect
+        width={mod.width}
+        height={mod.depth}
+        fill={isSelected ? 'rgba(0,143,163,0.18)' : '#fff7ed'}
+        stroke={isSelected ? '#008fa3' : '#9a8866'}
+        strokeWidth={isSelected ? 30 : 15}
+        cornerRadius={20}
+      />
+      {style?.toeKick && style.toeKick.enabled !== false && (
+        <Line
+          points={[
+            0,
+            mod.depth - (style.toeKick.depth ?? 60),
+            mod.width,
+            mod.depth - (style.toeKick.depth ?? 60),
+          ]}
+          stroke="#1f2937"
+          strokeWidth={6}
+          dash={[40, 25]}
+          listening={false}
+        />
+      )}
+      {style && <ModuleDoorSwings width={mod.width} depth={mod.depth} style={style} />}
+      <Text
+        x={40}
+        y={40}
+        text={`${mod.type} ${mod.width}×${mod.depth}`}
+        fontSize={90}
+        fill="#1f2937"
+        listening={false}
+      />
+    </Group>
+  );
+}
+
+/**
+ * Plan-view door-swing glyph for cabinet modules. Reads `ModuleStyle` and
+ * paints a quarter-circle arc per leaf, hinge on the outer edge, swing
+ * pointing into the room (front face, +y in module-local space). For
+ * `open` shelving we draw a dashed front-face line instead so the cabinet
+ * still reads as having a face.
+ */
+function ModuleDoorSwings({
+  width,
+  depth,
+  style,
+}: {
+  width: number;
+  depth: number;
+  style: ModuleStyle;
+}) {
+  const reveal = style.revealMm ?? 2;
+  const leafCount = style.leaves?.length ?? (width > 800 ? 2 : 1);
+  const leafW = (width - reveal * (leafCount + 1)) / leafCount;
+  if (style.doorStyle === 'open') {
+    return (
+      <Line
+        points={[reveal, depth - reveal, width - reveal, depth - reveal]}
+        stroke="#9a8866"
+        strokeWidth={12}
+        dash={[60, 40]}
+        listening={false}
+      />
+    );
+  }
+  const stroke = style.doorStyle === 'glass' ? '#0ea5e9' : '#9a8866';
+  return (
+    <>
+      {Array.from({ length: leafCount }, (_, i) => {
+        const leaf = style.leaves?.[i];
+        // Drawer fronts get a small pull-bar glyph instead of a swing arc.
+        if (leaf?.isDrawer) {
+          const yLine = depth - reveal - 30;
+          const xStart = reveal + i * (leafW + reveal);
+          return (
+            <Line
+              key={`drawer-${i}`}
+              points={[xStart + 30, yLine, xStart + leafW - 30, yLine]}
+              stroke={stroke}
+              strokeWidth={14}
+              listening={false}
+            />
+          );
+        }
+        // Pick hinge side: per-leaf override > auto (outer edges).
+        const auto = i === 0 ? 'left' : i === leafCount - 1 ? 'right' : 'left';
+        const hinge = leaf?.hingeSide && leaf.hingeSide !== 'auto' ? leaf.hingeSide : auto;
+        const hingeOnLeft = hinge === 'left';
+        const xStart = reveal + i * (leafW + reveal);
+        const x = hingeOnLeft ? xStart : xStart + leafW;
+        const rotation = hingeOnLeft ? 270 : 180;
+        return (
+          <Arc
+            key={i}
+            x={x}
+            y={depth - reveal}
+            innerRadius={leafW - 5}
+            outerRadius={leafW + 5}
+            angle={90}
+            rotation={rotation}
+            fill={stroke}
+            opacity={0.55}
+            listening={false}
+          />
+        );
+      })}
+      {/* Door leaf face line (the closed-door state) */}
+      <Line
+        points={[reveal, depth - reveal, width - reveal, depth - reveal]}
+        stroke={stroke}
+        strokeWidth={10}
+        listening={false}
+      />
+    </>
+  );
+}
+
+function BackgroundLayer({ bg }: { bg: BackgroundTrace }) {
+  const [img, setImg] = useState<HTMLImageElement | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const el = new window.Image();
+    el.decoding = 'async';
+    el.onload = () => {
+      if (!cancelled) setImg(el);
+    };
+    el.onerror = () => {
+      if (!cancelled) setImg(null);
+    };
+    el.src = bg.src;
+    return () => {
+      cancelled = true;
+    };
+  }, [bg.src]);
+  if (!img) return null;
+  return (
+    <KonvaImage
+      image={img}
+      x={bg.x}
+      y={bg.y}
+      width={bg.widthMm}
+      height={bg.heightMm}
+      rotation={bg.rotation ?? 0}
+      opacity={bg.opacity}
+      listening={false}
+    />
+  );
+}

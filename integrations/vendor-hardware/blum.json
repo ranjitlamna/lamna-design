@@ -1,0 +1,32 @@
+{
+  "vendor": "Blum",
+  "updated": "2026-04-20",
+  "items": [
+    { "sku": "71B3550", "name": "CLIP top BLUMOTION 110° hinge full overlay", "category": "Hinge", "subCategory": "Concealed 110°", "overlay": "full", "softClose": true, "finish": "Nickel", "priceInr": 380 },
+    { "sku": "71B3650", "name": "CLIP top BLUMOTION 110° hinge half overlay", "category": "Hinge", "subCategory": "Concealed 110°", "overlay": "half", "softClose": true, "finish": "Nickel", "priceInr": 390 },
+    { "sku": "71B3750", "name": "CLIP top BLUMOTION 110° hinge inset", "category": "Hinge", "subCategory": "Concealed 110°", "overlay": "inset", "softClose": true, "finish": "Nickel", "priceInr": 410 },
+    { "sku": "71T9550", "name": "CLIP top 155° hinge wide-angle", "category": "Hinge", "subCategory": "Wide-angle 155°", "overlay": "full", "softClose": false, "finish": "Nickel", "priceInr": 540 },
+    { "sku": "79B9558", "name": "CLIP top BLUMOTION 95° glass door hinge", "category": "Hinge", "subCategory": "Glass door 95°", "overlay": "full", "softClose": true, "finish": "Nickel", "priceInr": 720 },
+    { "sku": "T51.1700.20.L", "name": "TANDEM plus BLUMOTION 450mm full extension", "category": "Runner", "subCategory": "Under-mount full extension", "lengthMm": 450, "loadKgPair": 30, "softClose": true, "priceInr": 2200 },
+    { "sku": "T51.1900.20.L", "name": "TANDEM plus BLUMOTION 500mm full extension", "category": "Runner", "subCategory": "Under-mount full extension", "lengthMm": 500, "loadKgPair": 30, "softClose": true, "priceInr": 2300 },
+    { "sku": "T51.2100.20.L", "name": "TANDEM plus BLUMOTION 550mm full extension", "category": "Runner", "subCategory": "Under-mount full extension", "lengthMm": 550, "loadKgPair": 30, "softClose": true, "priceInr": 2450 },
+    { "sku": "766H4500S", "name": "MOVENTO 760H 450mm 40kg", "category": "Runner", "subCategory": "Premium under-mount", "lengthMm": 450, "loadKgPair": 40, "softClose": true, "priceInr": 3400 },
+    { "sku": "766H5000S", "name": "MOVENTO 760H 500mm 40kg", "category": "Runner", "subCategory": "Premium under-mount", "lengthMm": 500, "loadKgPair": 40, "softClose": true, "priceInr": 3600 },
+    { "sku": "Z31M0002", "name": "TANDEMBOX antaro M-height drawer, 450mm, silk white", "category": "Drawer", "subCategory": "Drawer system", "heightMm": 83, "lengthMm": 450, "finish": "Silk white", "priceInr": 4500 },
+    { "sku": "Z31M0004", "name": "TANDEMBOX antaro D-height drawer, 500mm, silk white", "category": "Drawer", "subCategory": "Drawer system", "heightMm": 224, "lengthMm": 500, "finish": "Silk white", "priceInr": 6800 },
+    { "sku": "LB-D-450", "name": "LEGRABOX pure D-height 450mm carbon black matte", "category": "Drawer", "subCategory": "Premium drawer", "heightMm": 193, "lengthMm": 450, "finish": "Carbon black matte", "priceInr": 8900 },
+    { "sku": "LB-D-500", "name": "LEGRABOX pure D-height 500mm carbon black matte", "category": "Drawer", "subCategory": "Premium drawer", "heightMm": 193, "lengthMm": 500, "finish": "Carbon black matte", "priceInr": 9400 },
+    { "sku": "20F3500.A", "name": "AVENTOS HF lift up fitting", "category": "Lift", "subCategory": "Bi-fold lift", "priceInr": 11500 },
+    { "sku": "20K2700.06", "name": "AVENTOS HK top stay lift", "category": "Lift", "subCategory": "Stay lift", "priceInr": 5200 },
+    { "sku": "20S2H00.05", "name": "AVENTOS HS up & over lift", "category": "Lift", "subCategory": "Up & over lift", "priceInr": 9800 },
+    { "sku": "T55.1501S", "name": "TIP-ON for doors, long version", "category": "Misc", "subCategory": "Push-to-open", "priceInr": 480 },
+    { "sku": "T60B3330", "name": "TIP-ON BLUMOTION for TANDEMBOX 450mm", "category": "Misc", "subCategory": "Push + soft-close", "priceInr": 1450 },
+    { "sku": "ZSI.500BI3", "name": "ORGA-LINE inner divider for TANDEMBOX 500mm", "category": "Drawer", "subCategory": "Drawer organizer", "lengthMm": 500, "priceInr": 2200 },
+    { "sku": "ZSI.500FI3", "name": "ORGA-LINE cutlery insert 500mm", "category": "Drawer", "subCategory": "Cutlery insert", "lengthMm": 500, "priceInr": 1850 },
+    { "sku": "Blum-Hub-128", "name": "Bar handle, 128mm CC, brushed steel", "category": "Handle", "subCategory": "Bar handle", "centresMm": 128, "lengthMm": 160, "finish": "Brushed steel", "priceInr": 260 },
+    { "sku": "Blum-Hub-192", "name": "Bar handle, 192mm CC, brushed steel", "category": "Handle", "subCategory": "Bar handle", "centresMm": 192, "lengthMm": 224, "finish": "Brushed steel", "priceInr": 300 },
+    { "sku": "Blum-Hub-256", "name": "Bar handle, 256mm CC, brushed steel", "category": "Handle", "subCategory": "Bar handle", "centresMm": 256, "lengthMm": 288, "finish": "Brushed steel", "priceInr": 360 },
+    { "sku": "Blum-LED-1m", "name": "MERIVOBOX LED strip 1m warm white", "category": "Misc", "subCategory": "LED strip", "lengthMm": 1000, "priceInr": 1100 },
+    { "sku": "Blum-Stop-Pack", "name": "Door bumper, self-adhesive (pack of 100)", "category": "Misc", "subCategory": "Buffers", "priceInr": 280 }
+  ]
+}

@@ -1,0 +1,614 @@
+import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { toast } from 'sonner';
+import type { CutlistRow } from '@lamna/types';
+import {
+  TRANSITIONS,
+  useAttachCncBundleWorkOrder,
+  useTransitionWorkOrder,
+  useWorkOrder,
+  useWorkOrderCoverage,
+  useWorkOrders,
+  useResyncWorkOrder,
+  type WorkOrder,
+  type WorkOrderCoverage,
+  type WorkOrderState,
+} from '../hooks/useWorkOrders';
+import { useWorkspaceStore } from '../stores/workspace.store';
+import { downloadLabelsPdf } from '../services/labels';
+
+const STATE_TONE: Record<WorkOrderState, string> = {
+  draft: 'bg-slate-100 text-slate-700',
+  cutting: 'bg-amber-500/15 text-amber-900',
+  edging: 'bg-sky-500/15 text-sky-900',
+  assembly: 'bg-violet-500/15 text-violet-900',
+  shipped: 'bg-emerald-500/15 text-emerald-900',
+};
+
+/**
+ * Production Design portal — read-mostly view of every work order in the
+ * org with the rule-coverage breakdown for the design backing it. The
+ * `production` role can transition WO states from here without ever
+ * touching the design canvas.
+ */
+export default function ProductionRoute() {
+  const woQ = useWorkOrders();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [coverageSearch, setCoverageSearch] = useState('');
+  const woDetail = useWorkOrder(selectedId);
+  const coverageQ = useWorkOrderCoverage(selectedId);
+  const transition = useTransitionWorkOrder(selectedId ?? '');
+
+  const grouped = useMemo(() => {
+    const map: Record<WorkOrderState, typeof woQ.data> = {
+      draft: [],
+      cutting: [],
+      edging: [],
+      assembly: [],
+      shipped: [],
+    };
+    for (const w of woQ.data ?? []) (map[w.state] ??= [])!.push(w);
+    return map;
+  }, [woQ.data]);
+
+  const wo = woDetail.data ?? null;
+  const allowedNext = wo ? TRANSITIONS[wo.state] : [];
+
+  return (
+    <div className="min-h-screen bg-[color:var(--background)] text-[color:var(--foreground)]">
+      <header className="border-b border-[color:var(--border)] px-6 py-3 flex items-center justify-between">
+        <div>
+          <h1 className="text-lg font-semibold">Production</h1>
+          <p className="text-xs text-[color:var(--muted-foreground)]">
+            Work-order kanban + manufacturing rule coverage
+          </p>
+        </div>
+        <Link to="/projects" className="text-xs underline">
+          ← Projects
+        </Link>
+      </header>
+
+      <main className="grid grid-cols-1 lg:grid-cols-[1fr_400px] gap-4 p-4">
+        {/* Kanban */}
+        <section className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+          {(Object.keys(grouped) as WorkOrderState[]).map((state) => (
+            <div key={state} className="flex flex-col rounded-lg border border-[color:var(--border)] bg-[color:var(--card)]">
+              <header className="flex items-center justify-between px-2 py-1.5 border-b border-[color:var(--border)] text-[11px]">
+                <span className={`rounded px-1.5 py-0.5 font-medium ${STATE_TONE[state]}`}>
+                  {state}
+                </span>
+                <span className="text-[10px] text-[color:var(--muted-foreground)]">
+                  {grouped[state]?.length ?? 0}
+                </span>
+              </header>
+              <ul className="flex-1 overflow-y-auto max-h-[60vh] p-1.5 space-y-1">
+                {(grouped[state] ?? []).map((w) => (
+                  <li key={w.id}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedId(w.id);
+                        setCoverageSearch('');
+                      }}
+                      className={`w-full text-left rounded-md border px-2 py-1.5 text-[11px] hover:bg-[color:var(--muted)] ${
+                        selectedId === w.id
+                          ? 'border-[color:var(--primary)] bg-[color:var(--muted)]'
+                          : 'border-[color:var(--border)]'
+                      }`}
+                    >
+                      <div className="font-medium truncate">
+                        {w.design?.name ?? `WO ${w.id.slice(-6)}`}
+                      </div>
+                      <div className="text-[10px] text-[color:var(--muted-foreground)]">
+                        {new Date(w.updatedAt).toLocaleString(undefined, {
+                          dateStyle: 'short',
+                          timeStyle: 'short',
+                        })}
+                      </div>
+                      {w.pinnedDesignRevision != null &&
+                        w.design?.currentVersion?.revision != null &&
+                        w.design.currentVersion.revision !== w.pinnedDesignRevision && (
+                          <div className="text-[9px] text-amber-900 font-medium mt-0.5">
+                            Live r{w.design.currentVersion.revision} ≠ pinned r{w.pinnedDesignRevision}
+                          </div>
+                        )}
+                    </button>
+                  </li>
+                ))}
+                {(grouped[state]?.length ?? 0) === 0 && (
+                  <li className="text-[10px] text-[color:var(--muted-foreground)] px-1.5 py-2">
+                    None
+                  </li>
+                )}
+              </ul>
+            </div>
+          ))}
+        </section>
+
+        {/* Detail */}
+        <aside className="rounded-lg border border-[color:var(--border)] bg-[color:var(--card)] p-3 space-y-3 text-xs h-fit sticky top-4">
+          {!wo ? (
+            <p className="text-[color:var(--muted-foreground)]">Select a work order to inspect.</p>
+          ) : (
+            <>
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-semibold text-sm truncate">
+                    {wo.design?.name ?? `WO ${wo.id.slice(-6)}`}
+                  </h2>
+                  <span className={`rounded px-1.5 py-0.5 text-[10px] ${STATE_TONE[wo.state]}`}>
+                    {wo.state}
+                  </span>
+                </div>
+                <div className="text-[10px] text-[color:var(--muted-foreground)] mt-0.5">
+                  WO id <span className="font-mono">{wo.id.slice(-8)}</span>
+                </div>
+                {wo.pinnedDesignRevision != null && (
+                  <div className="text-[10px] text-[color:var(--muted-foreground)] mt-1">
+                    Pinned at design revision{' '}
+                    <span className="font-mono text-[color:var(--foreground)]">{wo.pinnedDesignRevision}</span>
+                    {wo.design?.currentVersion?.revision != null && (
+                      <>
+                        {' '}
+                        · live head{' '}
+                        <span className="font-mono text-[color:var(--foreground)]">
+                          {wo.design.currentVersion.revision}
+                        </span>
+                        {wo.design.currentVersion.revision !== wo.pinnedDesignRevision && (
+                          <span className="text-amber-800 font-medium"> (drift)</span>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {allowedNext.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {allowedNext.map((next) => (
+                    <button
+                      key={next}
+                      type="button"
+                      disabled={transition.isPending}
+                      onClick={async () => {
+                        try {
+                          await transition.mutateAsync(next);
+                          toast.success(`Moved to ${next}`);
+                        } catch {
+                          toast.error('Could not transition');
+                        }
+                      }}
+                      className="rounded-md border border-[color:var(--border)] px-2 py-1 text-[10px] hover:bg-[color:var(--muted)] disabled:opacity-50"
+                    >
+                      → {next}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {wo.notes && (
+                <div className="rounded-md bg-[color:var(--muted)] p-2 text-[11px]">{wo.notes}</div>
+              )}
+
+              <WoPinnedPackActions wo={wo} coverageQ={coverageQ} />
+
+              <label className="block space-y-0.5">
+                <span className="text-[10px] uppercase tracking-wide text-[color:var(--muted-foreground)]">
+                  Filter coverage
+                </span>
+                <input
+                  type="search"
+                  value={coverageSearch}
+                  onChange={(e) => setCoverageSearch(e.target.value)}
+                  placeholder="panelId:… materialTag:ply  free text…"
+                  className="w-full rounded-md border border-[color:var(--border)] bg-[color:var(--background)] px-2 py-1 text-[11px]"
+                />
+              </label>
+
+              <CoverageView
+                coverageQ={coverageQ}
+                query={coverageSearch}
+                workOrderId={selectedId}
+              />
+            </>
+          )}
+        </aside>
+      </main>
+    </div>
+  );
+}
+
+/**
+ * WS-P0-02 — coverage search.
+ *
+ * Plain words match against panel/material/info/flags. Supports two
+ * field-scoped prefixes (case-insensitive):
+ *   - `panelId:<text>`    matches the stable `panelId` token
+ *   - `materialTag:<tag>` matches any of the row's derived material tags
+ * Multiple tokens (separated by spaces) all have to match (AND).
+ */
+function matchesCoverageQuery(
+  q: string,
+  row: {
+    panel: string;
+    panelId?: string;
+    material?: string;
+    materialTags?: string[];
+    info?: string;
+    reviewFlags?: string[];
+    publishBlockReasons?: string[];
+  }
+): boolean {
+  const trimmed = q.trim();
+  if (!trimmed) return true;
+  const tokens = trimmed.toLowerCase().split(/\s+/).filter(Boolean);
+  const haystack = [
+    row.panel,
+    row.material ?? '',
+    row.info ?? '',
+    ...(row.reviewFlags ?? []),
+    ...(row.publishBlockReasons ?? []),
+  ]
+    .join(' ')
+    .toLowerCase();
+  for (const tok of tokens) {
+    if (tok.startsWith('panelid:')) {
+      const v = tok.slice('panelid:'.length);
+      if (!v) continue;
+      if (!(row.panelId ?? '').toLowerCase().includes(v)) return false;
+      continue;
+    }
+    if (tok.startsWith('materialtag:')) {
+      const v = tok.slice('materialtag:'.length);
+      if (!v) continue;
+      const tags = (row.materialTags ?? []).map((t) => t.toLowerCase());
+      if (!tags.some((t) => t.includes(v))) return false;
+      continue;
+    }
+    if (!haystack.includes(tok)) return false;
+  }
+  return true;
+}
+
+function escapeCsvCell(s: string): string {
+  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
+function enrichedRowToCutlist(r: WorkOrderCoverage['enriched'][number]): CutlistRow {
+  return {
+    panel: r.panel,
+    copies: r.copies,
+    thick: r.thick,
+    width: r.width,
+    length: r.length,
+    material: r.material,
+    f: '',
+    b: '',
+    l: '',
+    r: '',
+    info: r.info ?? '',
+  };
+}
+
+function triggerTextDownload(filename: string, body: string, mime: string) {
+  const blob = new Blob([body], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function WoPinnedPackActions({
+  wo,
+  coverageQ,
+}: {
+  wo: WorkOrder;
+  coverageQ: ReturnType<typeof useWorkOrderCoverage>;
+}) {
+  const attachCncBundle = useAttachCncBundleWorkOrder(wo.id);
+  const displayLengthUnit = useWorkspaceStore((s) => s.displayLengthUnit);
+  const cov = coverageQ.data;
+
+  if (coverageQ.isLoading) {
+    return (
+      <p className="text-[10px] text-[color:var(--muted-foreground)]">Loading pinned cutlist for pack export…</p>
+    );
+  }
+  if (!cov?.enriched?.length) {
+    return null;
+  }
+
+  const rows = cov.enriched.map(enrichedRowToCutlist);
+  const designTitle = wo.design?.name ?? 'design';
+
+  const onManifest = () => {
+    const lines = [
+      `# Lamna pack manifest (pinned cutlist)`,
+      `# work_order_id=${wo.id}`,
+      `# design_id=${wo.designId}`,
+      `# pinned_revision=${cov.pinnedRevision ?? ''}`,
+      `# live_revision=${cov.liveRevision ?? ''}`,
+      `# drift=${cov.drift ? 'yes' : 'no'}`,
+      'panel,copies,thick_mm,width_mm,length_mm,material',
+      ...cov.enriched.map((r) =>
+        [
+          escapeCsvCell(r.panel),
+          r.copies,
+          r.thick,
+          r.width,
+          r.length,
+          escapeCsvCell(r.material),
+        ].join(',')
+      ),
+    ];
+    triggerTextDownload(
+      `${designTitle.replace(/\s+/g, '-')}-wo-${wo.id.slice(-8)}-pinned-pack.csv`,
+      lines.join('\n'),
+      'text/csv;charset=utf-8'
+    );
+    toast.success('Pack manifest downloaded');
+  };
+
+  const onLabels = async () => {
+    try {
+      await downloadLabelsPdf(rows, `${designTitle}-wo-${wo.id.slice(-8)}-labels.pdf`, {
+        project: designTitle,
+        title: `WO ${wo.id.slice(-8)} · pinned rev ${cov.pinnedRevision ?? '—'}`,
+        displayUnit: displayLengthUnit,
+      });
+      toast.success('Labels PDF downloaded');
+    } catch {
+      toast.error('Could not build labels PDF');
+    }
+  };
+
+  return (
+    <div className="rounded-md border border-[color:var(--border)] bg-[color:var(--background)] p-2 space-y-1.5">
+      <div className="text-[10px] uppercase tracking-wide text-[color:var(--muted-foreground)]">
+        Shop outputs (pinned snapshot)
+      </div>
+      <div className="flex flex-wrap gap-1">
+        <button
+          type="button"
+          onClick={onManifest}
+          className="rounded-md border border-[color:var(--border)] px-2 py-1 text-[10px] hover:bg-[color:var(--muted)]"
+        >
+          Pack manifest (CSV)
+        </button>
+        <button
+          type="button"
+          onClick={() => void onLabels()}
+          className="rounded-md border border-[color:var(--border)] px-2 py-1 text-[10px] hover:bg-[color:var(--muted)]"
+        >
+          Labels PDF
+        </button>
+        <Link
+          to={`/manufacturing/${wo.designId}`}
+          className="inline-flex items-center rounded-md border border-[color:var(--border)] px-2 py-1 text-[10px] hover:bg-[color:var(--muted)]"
+        >
+          Nesting…
+        </Link>
+        <button
+          type="button"
+          disabled={attachCncBundle.isPending}
+          title="POST /work-orders/:id/cnc-bundle — pinned snapshot + CNC_EXPORT_FORMATS"
+          onClick={async () => {
+            try {
+              await attachCncBundle.mutateAsync({});
+              toast.success('CNC bundle saved and linked to this work order');
+            } catch {
+              toast.error('Could not attach CNC bundle (formats disabled or server error)');
+            }
+          }}
+          className="rounded-md border border-[color:var(--border)] px-2 py-1 text-[10px] hover:bg-[color:var(--muted)] disabled:opacity-50"
+        >
+          {attachCncBundle.isPending ? '…' : 'Attach CNC bundle'}
+        </button>
+      </div>
+      <p className="text-[9px] text-[color:var(--muted-foreground)]">
+        CSV + labels + CNC bundle use the pinned revision shown in coverage (not the live head when
+        drifted).
+      </p>
+    </div>
+  );
+}
+
+function CoverageView({
+  coverageQ,
+  query,
+  workOrderId,
+}: {
+  coverageQ: ReturnType<typeof useWorkOrderCoverage>;
+  query: string;
+  workOrderId: string | null;
+}) {
+  const resync = useResyncWorkOrder(workOrderId);
+  if (coverageQ.isLoading) {
+    return <p className="text-[10px] text-[color:var(--muted-foreground)]">Loading coverage…</p>;
+  }
+  if (coverageQ.isError || !coverageQ.data) {
+    return <p className="text-[10px] text-red-600">Could not load coverage.</p>;
+  }
+  const q = query.trim().toLowerCase();
+  const { coverage, rowCount, drift, liveSummary, pinnedRevision, liveRevision, rowDiff } = coverageQ.data;
+  const publishBlocked = coverageQ.data.publishBlocked ?? [];
+  const flagged = q
+    ? coverageQ.data.flagged.filter((f) => matchesCoverageQuery(q, f))
+    : coverageQ.data.flagged;
+  const blockedFiltered = q
+    ? publishBlocked.filter((f) => matchesCoverageQuery(q, f))
+    : publishBlocked;
+  const enriched = q
+    ? coverageQ.data.enriched.filter((r) => matchesCoverageQuery(q, r))
+    : coverageQ.data.enriched;
+  const ruleCount = Object.keys(coverage).length;
+  const hasBlocks = publishBlocked.length > 0;
+  return (
+    <div className="space-y-2">
+      {drift && (
+        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-950">
+          <strong>Design drift:</strong> coverage table reflects revision{' '}
+          <span className="font-mono">{pinnedRevision ?? '—'}</span> (pinned). Live head is{' '}
+          <span className="font-mono">{liveRevision ?? '—'}</span>.
+          {liveSummary && (
+            <span className="block mt-0.5 text-[10px] text-amber-900/90">
+              Live cutlist: {liveSummary.rowCount} rows · {liveSummary.flaggedCount} review ·{' '}
+              {liveSummary.publishBlockedCount} blocked
+            </span>
+          )}
+          {workOrderId && liveRevision != null && (
+            <div className="mt-1">
+              <button
+                type="button"
+                disabled={resync.isPending}
+                onClick={() =>
+                  resync.mutate(
+                    { expectedLiveRevision: liveRevision },
+                    {
+                      onSuccess: () => toast.success('Work order re-pinned to live revision'),
+                      onError: () => toast.error('Resync failed'),
+                    }
+                  )
+                }
+                className="text-[10px] px-2 py-0.5 rounded border border-amber-700/40 bg-white/80 hover:bg-white"
+              >
+                {resync.isPending ? '…' : `Resync WO to rev ${liveRevision}`}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {rowDiff && (rowDiff.added.length > 0 || rowDiff.removed.length > 0 || rowDiff.changed.length > 0) && (
+        <div className="rounded-md border border-slate-300 bg-slate-50 px-2 py-1.5 text-[10px] text-slate-800 space-y-1">
+          <div className="font-semibold text-[10px] uppercase tracking-wide">Live vs pinned row diff</div>
+          {rowDiff.added.length > 0 && (
+            <p>
+              <strong>Added</strong> on live: {rowDiff.added.map((r) => r.panel).join(', ')}
+            </p>
+          )}
+          {rowDiff.removed.length > 0 && (
+            <p>
+              <strong>Removed</strong> vs live: {rowDiff.removed.map((r) => r.panel).join(', ')}
+            </p>
+          )}
+          {rowDiff.changed.length > 0 && (
+            <ul className="list-disc pl-4 space-y-0.5">
+              {rowDiff.changed.map((c) => (
+                <li key={c.key}>
+                  <span className="font-mono">{c.panel}</span>: {c.fields.join('; ')}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      <div
+        className={`rounded-md px-2 py-1.5 text-[11px] ${
+          hasBlocks
+            ? 'bg-red-500/10 text-red-950'
+            : flagged.length > 0
+              ? 'bg-amber-500/10 text-amber-900'
+              : 'bg-emerald-500/10 text-emerald-900'
+        }`}
+      >
+        <strong>{blockedFiltered.length}</strong> blocked · <strong>{flagged.length}</strong> flagged ·{' '}
+        {ruleCount} rule{ruleCount === 1 ? '' : 's'} fired ·{' '}
+        {q ? (
+          <>
+            <strong>{enriched.length}</strong> of {rowCount} row{rowCount === 1 ? '' : 's'} match filter
+          </>
+        ) : (
+          <>
+            {rowCount} cutlist row{rowCount === 1 ? '' : 's'}
+          </>
+        )}
+      </div>
+
+      {ruleCount > 0 && (
+        <div className="space-y-0.5">
+          <span className="text-[10px] uppercase tracking-wide text-[color:var(--muted-foreground)]">
+            Coverage
+          </span>
+          {Object.entries(coverage).map(([id, n]) => (
+            <div key={id} className="flex justify-between font-mono text-[10px]">
+              <span className="truncate">{id}</span>
+              <span>×{n}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {blockedFiltered.length > 0 && (
+        <div className="space-y-0.5">
+          <span className="text-[10px] uppercase tracking-wide text-red-900">Blocked (WO gate)</span>
+          <ul className="max-h-[100px] overflow-y-auto space-y-0.5">
+            {blockedFiltered.slice(0, 20).map((f, i) => (
+              <li key={i} className="text-[10px] text-red-900">
+                ⛔ {f.panel} — {f.publishBlockReasons?.join(', ')}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {flagged.length > 0 && (
+        <div className="space-y-0.5">
+          <span className="text-[10px] uppercase tracking-wide text-amber-900">
+            Flagged for review
+          </span>
+          <ul className="max-h-[140px] overflow-y-auto space-y-0.5">
+            {flagged.slice(0, 30).map((f, i) => (
+              <li key={i} className="text-[10px] text-amber-900">
+                ⚑ {f.panel} — {f.reviewFlags?.join(', ')}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <details className="text-[10px]">
+        <summary className="cursor-pointer text-[color:var(--muted-foreground)]">
+          Enriched rows ({enriched.length})
+        </summary>
+        <div className="max-h-[200px] overflow-y-auto mt-1">
+          <table className="w-full">
+            <thead>
+              <tr className="text-[10px] text-[color:var(--muted-foreground)]">
+                <th className="text-left">Panel</th>
+                <th className="text-right">×</th>
+                <th className="text-left">Mfg</th>
+              </tr>
+            </thead>
+            <tbody>
+              {enriched.map((r, i) => (
+                <tr key={i} className="border-t border-[color:var(--border)]">
+                  <td className="py-0.5 truncate max-w-[120px]">{r.panel}</td>
+                  <td className="py-0.5 text-right font-mono">{r.copies}</td>
+                  <td className="py-0.5 text-[10px]">
+                    {r.premillMm !== undefined && <span className="mr-1">PM:{r.premillMm}</span>}
+                    {r.connectorSku && <span className="mr-1">{r.connectorSku}</span>}
+                    {r.hardwareSku && <span className="mr-1">{r.hardwareSku}</span>}
+                    {r.cncTags?.map((t) => (
+                      <span key={t} className="mr-1 rounded bg-[color:var(--muted)] px-1">{t}</span>
+                    ))}
+                    {(r.publishBlockReasons?.length ?? 0) > 0 && (
+                      <span
+                        className="mr-1 rounded bg-red-500/20 px-1 text-red-900"
+                        title={r.publishBlockReasons?.join(', ')}
+                      >
+                        block
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </div>
+  );
+}

@@ -1,0 +1,76 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { designApi } from '../lib/api';
+
+export interface DesignLock {
+  designId: string;
+  lockedByUserId: string | null;
+  lockedAt: string | null;
+  isMine: boolean;
+}
+
+export function useDesignLock(designId: string | null | undefined) {
+  return useQuery({
+    queryKey: ['design-lock', designId],
+    enabled: !!designId,
+    queryFn: async () => {
+      const res = await designApi.get<DesignLock>(`/designs/${designId}/lock`);
+      return res.data;
+    },
+    refetchInterval: 15_000,
+  });
+}
+
+export function useAcquireDesignLock() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (designId: string) => {
+      const res = await designApi.post<DesignLock>(`/designs/${designId}/lock`);
+      return res.data;
+    },
+    onSuccess: (data) => qc.setQueryData(['design-lock', data.designId], { ...data, isMine: true }),
+  });
+}
+
+/** Force-acquire when another user holds the lock (stale lock or admin only). */
+export function useTakeoverDesignLock() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (designId: string) => {
+      const res = await designApi.post<DesignLock>(`/designs/${designId}/lock/takeover`);
+      return res.data;
+    },
+    onSuccess: (data) => qc.setQueryData(['design-lock', data.designId], { ...data, isMine: true }),
+  });
+}
+
+/** Notify the current lock holder (bell / email per prefs) — advisory only. */
+export function useRequestLockRelease() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { designId: string; note?: string }) => {
+      await designApi.post(`/designs/${input.designId}/lock/request-release`, {
+        note: input.note,
+      });
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['notifications'] });
+    },
+  });
+}
+
+export function useReleaseDesignLock() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (designId: string) => {
+      await designApi.delete(`/designs/${designId}/lock`);
+      return designId;
+    },
+    onSuccess: (designId) =>
+      qc.setQueryData(['design-lock', designId], {
+        designId,
+        lockedByUserId: null,
+        lockedAt: null,
+        isMine: false,
+      } as DesignLock),
+  });
+}

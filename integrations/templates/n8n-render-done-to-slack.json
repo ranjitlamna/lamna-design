@@ -1,0 +1,54 @@
+{
+  "name": "Lamna Design - render done -> Slack #renders",
+  "nodes": [
+    {
+      "parameters": { "rule": { "interval": [{ "field": "seconds", "secondsInterval": 30 }] } },
+      "id": "trigger",
+      "name": "Every 30s",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{$env.LAMNA_API_URL}}/render",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "fetch-renders",
+      "name": "Fetch render jobs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [480, 300],
+      "credentials": { "httpHeaderAuth": { "id": "lamna-service-jwt", "name": "Lamna service JWT" } }
+    },
+    {
+      "parameters": {
+        "functionCode": "const seen = $getWorkflowStaticData('global').seen || {};\nconst out = [];\nfor (const j of $input.first().json.items) {\n  if (j.status !== 'done') continue;\n  if (seen[j.id]) continue;\n  seen[j.id] = true;\n  out.push({ json: j });\n}\n$getWorkflowStaticData('global').seen = seen;\nreturn out;"
+      },
+      "id": "dedupe",
+      "name": "Dedupe by job id",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 2,
+      "position": [720, 300]
+    },
+    {
+      "parameters": {
+        "channel": "#renders",
+        "text": ":art: Render ready for design `{{$json.designId}}`\\n<{{$env.LAMNA_PUBLIC_URL}}{{$json.outputUrl}}|Open render>"
+      },
+      "id": "slack-post",
+      "name": "Slack post",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2,
+      "position": [960, 300],
+      "credentials": { "slackApi": { "id": "slack-bot", "name": "Slack bot" } }
+    }
+  ],
+  "connections": {
+    "Every 30s": { "main": [[{ "node": "Fetch render jobs", "type": "main", "index": 0 }]] },
+    "Fetch render jobs": { "main": [[{ "node": "Dedupe by job id", "type": "main", "index": 0 }]] },
+    "Dedupe by job id": { "main": [[{ "node": "Slack post", "type": "main", "index": 0 }]] }
+  }
+}
