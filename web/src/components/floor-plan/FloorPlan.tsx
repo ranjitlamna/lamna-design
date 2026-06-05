@@ -27,6 +27,7 @@ import { roomPolygon } from '../../lib/geometry';
 import { TOOL_HANDLERS, resetAllTools } from './tools';
 import type { ToolContext } from './tools/types';
 import { SnapGuides } from './overlays/SnapGuides';
+import { PlanSnapChip } from './SnapBadge';
 import { AutoDimensions } from './overlays/AutoDimensions';
 import { FloorTilingShape, WallTreatmentShape } from './Decorations';
 import { DraftLayer } from './DraftLayer';
@@ -50,13 +51,19 @@ import {
   getKwPrefs,
   isArcWall,
   snap as snapEngine,
+  type SnapKind,
 } from '@lamna/parametric';
-import type { CatalogItem, Point2D } from '@lamna/types';
+import type { Point2D } from '@lamna/types';
+import { snapEnabledForMode } from '../../lib/planSnaps';
+import type { CatalogItem } from '@lamna/types';
 import { useOptionalDesignId } from '../workspace/dock/DesignContext';
 import { useComments, usePatchComment } from '../../hooks/useComments';
 import { useLayerVisibility } from '../../hooks/useLayerVisibility';
 import { ConstraintsLayer } from './ConstraintsLayer';
 import { collectMarqueeSelections, normalizeWorldRect, type WorldRect } from '../../lib/planMarquee';
+import { useAuthStore } from '../../stores/auth.store';
+import { useDesignPresence } from '../collab/DesignPresenceContext';
+import { colorForMaterialName, LAMNA_DESIGN_MATERIAL_MIME } from '../../lib/materialDisplay';
 
 interface FloorPlanProps {
   width: number;
@@ -76,6 +83,120 @@ function isPlanEntitySelected(
   return sel.kind === kind && sel.id === id && sel.parentId === roomId;
 }
 
+function presenceSelectionAnchor(
+  room: Space | undefined,
+  selection: { kind: string; id: string; roomId?: string } | null | undefined
+): { x: number; y: number } | null {
+  if (!room || !selection || selection.roomId !== room.id) return null;
+  if (selection.kind === 'wall') {
+    const wall = room.walls.find((w) => w.id === selection.id);
+    if (!wall) return null;
+    return { x: (wall.start.x + wall.end.x) / 2, y: (wall.start.y + wall.end.y) / 2 };
+  }
+  if (selection.kind === 'module') {
+    const mod = room.modules.find((m) => m.id === selection.id);
+    if (!mod) return null;
+    return {
+      x: mod.x + (mod.width ?? 0) / 2,
+      y: mod.y + (mod.depth ?? 0) / 2,
+    };
+  }
+  return null;
+}
+
+const WALL_MATERIAL_DROP_NEAR_MM = 320;
+
+function worldPointInModule(wx: number, wy: number, mod: Module): boolean {
+  const w = mod.width ?? 0;
+  const d = mod.depth ?? 0;
+  const θ = mod.orientation ?? 0;
+  if (w <= 0 || d <= 0) return false;
+  const cx = mod.x + w / 2;
+  const cy = mod.y + d / 2;
+  const c = Math.cos(-θ);
+  const s = Math.sin(-θ);
+  const lx = (wx - cx) * c - (wy - cy) * s;
+  const ly = (wx - cx) * s + (wy - cy) * c;
+  return lx >= -w / 2 && lx <= w / 2 && ly >= -d / 2 && ly <= d / 2;
+}
+
+function distPointToSegment(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number
+): number {
+  const abx = bx - ax;
+  const aby = by - ay;
+  const apx = px - ax;
+  const apy = py - ay;
+  const ab2 = abx * abx + aby * aby || 1;
+  let t = (apx * abx + apy * aby) / ab2;
+  t = Math.max(0, Math.min(1, t));
+  const qx = ax + t * abx;
+  const qy = ay + t * aby;
+  return Math.hypot(px - qx, py - qy);
+}
+
+/** IV-C2: drop material from tray onto module / wall / current selection. */
+function tryApplyMaterialDrop(
+  room: Space,
+  world: { x: number; y: number },
+  materialName: string,
+  layerVisible: (layerId?: string) => boolean
+): boolean {
+  const ds = useDesignStore.getState();
+  const ws = useWorkspaceStore.getState();
+  const { updateModule, setWallPaint, selectedModuleId } = ds;
+
+  for (const mod of [...room.modules].reverse()) {
+    if (mod.hidden) continue;
+    if (!layerVisible(mod.layerId)) continue;
+    if (worldPointInModule(world.x, world.y, mod)) {
+      updateModule(room.id, mod.id, { material: materialName });
+      return true;
+    }
+  }
+
+  let bestWall: { id: string; d: number } | null = null;
+  for (const wall of room.walls) {
+    if (wall.hidden) continue;
+    if (!layerVisible(wall.layerId)) continue;
+    const d = distPointToSegment(
+      world.x,
+      world.y,
+      wall.start.x,
+      wall.start.y,
+      wall.end.x,
+      wall.end.y
+    );
+    if (d <= WALL_MATERIAL_DROP_NEAR_MM && (!bestWall || d < bestWall.d)) {
+      bestWall = { id: wall.id, d };
+    }
+  }
+  if (bestWall) {
+    setWallPaint(room.id, bestWall.id, colorForMaterialName(materialName));
+    return true;
+  }
+
+  const sel = ws.selection;
+  if (sel.kind === 'module' && sel.parentId === room.id) {
+    updateModule(room.id, sel.id, { material: materialName });
+    return true;
+  }
+  if (sel.kind === 'wardrobe-internal' && sel.parentId === room.id && selectedModuleId) {
+    updateModule(room.id, selectedModuleId, { material: materialName });
+    return true;
+  }
+  if (sel.kind === 'wall' && sel.parentId === room.id) {
+    setWallPaint(room.id, sel.id, colorForMaterialName(materialName));
+    return true;
+  }
+  return false;
+}
+
 /**
  * 2D floor-plan stage. The Konva stage runs in WORLD coordinates (mm) — we
  * apply scale + translation directly to the stage so child layers receive
@@ -85,6 +206,8 @@ function isPlanEntitySelected(
 export function FloorPlan({ width, height }: FloorPlanProps) {
   const stageRef = useRef<Konva.Stage>(null);
   const { camera, screenToWorld, snap, zoomAt, pan, worldToScreen } = useFloorPlanCamera();
+  const myUserId = useAuthStore((s) => s.user?.id);
+  const { peers: presPeers, sendCursor, sendSelection } = useDesignPresence();
   const room = useDesignStore((s) => {
     const id = s.selectedRoomId ?? s.state.rooms[0]?.id;
     return s.state.rooms.find((r) => r.id === id);
@@ -103,6 +226,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
   const wsSelection = useWorkspace((s) => s.selection);
   const selectionMulti = useWorkspace((s) => s.selectionMulti);
   const clearWsSelection = useWorkspaceStore((s) => s.clearSelection);
+  const [presenceNow, setPresenceNow] = useState(() => Date.now());
 
   const pick = useCallback((sel: Selection, shiftKey?: boolean) => {
     const ws = useWorkspaceStore.getState();
@@ -119,6 +243,8 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
   const [marqueeWorld, setMarqueeWorld] = useState<WorldRect | null>(null);
   const setCursor = useWorkspaceStore((s) => s.setCursorWorld);
   const setHud = useWorkspaceStore((s) => s.setHud);
+  const planSnapModeIndex = useWorkspace((s) => s.planSnapModeIndex);
+  const hudSnapBadge = useWorkspace((s) => s.hudSnapBadge);
   const setPlanViewport = useWorkspaceStore((s) => s.setPlanViewport);
   const activeTool = useWorkspace((s) => s.activeTool);
   const showGrid = useWorkspace((s) => s.showGrid);
@@ -140,15 +266,31 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
 
   // Smart snap that consults walls/modules + grid via the parametric engine.
   // Falls back to the camera's grid-only `snap` if the engine returns `free`.
-  const smartSnap = useCallback(
-    (p: Point2D, gridMm = 50): Point2D => {
-      if (!room) return snap(p, gridMm);
+  const snapDetail = useCallback(
+    (p: Point2D, extra?: { from?: Point2D; gridMm?: number; angleLockDeg?: number }) => {
+      const gridMm = extra?.gridMm ?? 50;
+      if (!room) {
+        const pt = snap(p, gridMm);
+        return { point: pt, kind: 'grid' as const, refs: [] };
+      }
       const walls = room.walls.filter((w) => !w.hidden);
       const modules = room.modules.filter((m) => !m.hidden);
-      const r = snapEngine(p, { walls, modules }, { gridMm, pullPx: 12, scale: camera.scale });
-      return r.point;
+      const enabled = snapEnabledForMode(planSnapModeIndex);
+      return snapEngine(p, { walls, modules }, {
+        gridMm,
+        pullPx: 12,
+        scale: camera.scale,
+        from: extra?.from,
+        angleLockDeg: extra?.angleLockDeg ?? 15,
+        ...(enabled ? { enabled } : {}),
+      });
     },
-    [room?.walls, room?.modules, camera.scale, snap] // eslint-disable-line react-hooks/exhaustive-deps
+    [room, camera.scale, snap, planSnapModeIndex]
+  );
+
+  const smartSnap = useCallback(
+    (p: Point2D, gridMm = 50): Point2D => snapDetail(p, { gridMm }).point,
+    [snapDetail]
   );
 
   const ctx = useMemo<ToolContext | null>(() => {
@@ -159,9 +301,34 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
       screenToWorld,
       worldToScreen,
       snap: smartSnap,
+      snapDetail,
+      planSnapModeIndex,
       setHud,
     };
-  }, [room?.id, camera, screenToWorld, worldToScreen, smartSnap, setHud]);
+  }, [room, camera, screenToWorld, worldToScreen, smartSnap, snapDetail, planSnapModeIndex, setHud]);
+
+  // BI-D4 — `S` cycles snap mask; `Tab` resets (only while drawing tools are
+  // active so we do not steal Tab from the rest of the app).
+  useEffect(() => {
+    const SNAP_CYCLE_TOOLS = new Set(['wall', 'beam', 'section', 'angular']);
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t?.closest('input,textarea,select,[contenteditable="true"]')) return;
+      const wt = useWorkspaceStore.getState().activeTool;
+      if (!SNAP_CYCLE_TOOLS.has(wt)) return;
+      if (e.key === 's' || e.key === 'S') {
+        if (e.repeat) return;
+        e.preventDefault();
+        const ws = useWorkspaceStore.getState();
+        ws.setPlanSnapModeIndex(ws.planSnapModeIndex + 1);
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        useWorkspaceStore.getState().setPlanSnapModeIndex(0);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   // Publish the visible world rect to the workspace store so the
   // mini-map can paint a "you are here" overlay. Re-run when camera or
@@ -180,7 +347,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
       maxX: Math.max(tl.x, br.x),
       maxY: Math.max(tl.y, br.y),
     });
-  }, [room?.id, camera, width, height, screenToWorld, setPlanViewport]);
+  }, [room, camera, width, height, screenToWorld, setPlanViewport]);
 
   // ESC clears any tool's in-flight buffer
   useEffect(() => {
@@ -250,6 +417,11 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
   }, [finishMarquee]);
 
   useEffect(() => {
+    const id = window.setInterval(() => setPresenceNow(Date.now()), 5_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
     if (!marqueeWorld) return;
     const onMove = (ev: MouseEvent) => {
       const drag = marqueeDrag.current;
@@ -267,12 +439,46 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
     if (selectionMulti.length > 1) {
       selectModule(null);
     } else if (selectionMulti.length === 1) {
-      if (selectionMulti[0].kind === 'module') selectModule(selectionMulti[0].id);
-      else selectModule(null);
+      const s0 = selectionMulti[0];
+      if (s0.kind === 'module') selectModule(s0.id);
+      else if (
+        s0.kind === 'wardrobe-internal' ||
+        s0.kind === 'module-face' ||
+        s0.kind === 'module-door-leaf'
+      ) {
+        const mid = useDesignStore.getState().selectedModuleId;
+        if (mid) selectModule(mid);
+      } else selectModule(null);
     } else if (useWorkspaceStore.getState().selection.kind === 'none') {
       selectModule(null);
     }
   }, [selectionMulti, selectModule]);
+
+  useEffect(() => {
+    if (!room) {
+      sendSelection(null);
+      return;
+    }
+    if (wsSelection.kind === 'none') {
+      sendSelection(null);
+      return;
+    }
+    if (wsSelection.parentId !== room.id) {
+      sendSelection(null);
+      return;
+    }
+    if (wsSelection.kind === 'wall' || wsSelection.kind === 'module') {
+      sendSelection({ kind: wsSelection.kind, id: wsSelection.id, roomId: room.id });
+    } else if (
+      (wsSelection.kind === 'module-face' || wsSelection.kind === 'module-door-leaf') &&
+      useDesignStore.getState().selectedModuleId
+    ) {
+      const mid = useDesignStore.getState().selectedModuleId!;
+      sendSelection({ kind: 'module', id: mid, roomId: room.id });
+    } else {
+      sendSelection(null);
+    }
+  }, [room, wsSelection, sendSelection]);
 
   const handlePointerDown = useCallback(
     (e?: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
@@ -309,6 +515,25 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
     handler.onPointerUp(w, ctx);
   }, [ctx, handler, getWorld]);
 
+  const peerSelectionChips = useMemo(() => {
+    if (!room) return [];
+    return presPeers
+      .filter((p) => p.userId && p.userId !== myUserId && p.selection)
+      .map((p) => {
+        const sel = p.selection!;
+        if (presenceNow - (sel.at ?? 0) > 30_000) return null;
+        const anchor = presenceSelectionAnchor(room, sel);
+        if (!anchor) return null;
+        return {
+          userId: p.userId,
+          label: `${p.name?.trim() || p.userId.slice(0, 6)} is editing`,
+          kind: sel.kind,
+          ...anchor,
+        };
+      })
+      .filter((p): p is { userId: string; label: string; kind: string; x: number; y: number } => !!p);
+  }, [myUserId, presPeers, presenceNow, room]);
+
   const onStageMouseDown = useCallback(
     (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
       if (activeTool === 'select' && room && e.evt instanceof MouseEvent && e.evt.button === 0) {
@@ -332,15 +557,16 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
 
   const onStageMouseMove = useCallback(() => {
     handlePointerMove();
+    const w = getWorld();
+    if (w) sendCursor(w.x, w.y);
     const drag = marqueeDrag.current;
     if (activeTool === 'select' && drag) {
-      const w = getWorld();
       if (w) {
         drag.end = w;
         setMarqueeWorld(normalizeWorldRect(drag.start, w));
       }
     }
-  }, [activeTool, handlePointerMove, getWorld]);
+  }, [activeTool, handlePointerMove, getWorld, sendCursor]);
 
   const onStageMouseUp = useCallback(() => {
     handlePointerUp();
@@ -357,8 +583,28 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
   const handleDrop = useCallback(
     (e: React.DragEvent<HTMLDivElement>) => {
       e.preventDefault();
+      if (!room) return;
+
+      const matRaw = e.dataTransfer.getData(LAMNA_DESIGN_MATERIAL_MIME);
+      if (matRaw) {
+        try {
+          const parsed = JSON.parse(matRaw) as { name?: string };
+          if (parsed.name && typeof parsed.name === 'string') {
+            const stage = stageRef.current;
+            if (stage) {
+              const rect = stage.container().getBoundingClientRect();
+              const screen = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+              const world = snap(screenToWorld(screen));
+              if (tryApplyMaterialDrop(room, world, parsed.name, layerViz.visible)) return;
+            }
+          }
+        } catch {
+          // invalid material payload
+        }
+      }
+
       const data = e.dataTransfer.getData('application/x-lamna-catalog-item');
-      if (!data || !room) return;
+      if (!data) return;
       try {
         const item = JSON.parse(data) as CatalogItem;
         const stage = stageRef.current;
@@ -417,11 +663,14 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
         // Drag payload wasn't a valid catalog item — ignore silently.
       }
     },
-    [room, screenToWorld, snap, addModule]
+    [room, screenToWorld, snap, addModule, layerViz]
   );
 
   const handleDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
-    if (e.dataTransfer.types.includes('application/x-lamna-catalog-item')) {
+    if (
+      e.dataTransfer.types.includes('application/x-lamna-catalog-item') ||
+      e.dataTransfer.types.includes(LAMNA_DESIGN_MATERIAL_MIME)
+    ) {
       e.preventDefault();
       e.dataTransfer.dropEffect = 'copy';
     }
@@ -593,7 +842,8 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
           <StairShape
             key={st.id}
             stair={st}
-            onSelect={() => pick({ kind: 'module', id: st.id, parentId: room.id }, false)}
+            isSelected={isPlanEntitySelected('stair', st.id, room.id, wsSelection, selectionMulti)}
+            onSelect={(shift) => pick({ kind: 'stair', id: st.id, parentId: room.id }, shift)}
             onDrag={activeTool === 'select' ? (patch) => updateStair(room.id, st.id, patch) : undefined}
           />
         ))}
@@ -688,6 +938,14 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
           />
         ))}
         {showSnap && <SnapGuides />}
+        {hudSnapBadge && (
+          <PlanSnapChip
+            x={hudSnapBadge.x}
+            y={hudSnapBadge.y}
+            kind={hudSnapBadge.kind as SnapKind}
+            invScale={1 / Math.max(0.05, camera.scale)}
+          />
+        )}
         {marqueeWorld && (
           <Rect
             x={marqueeWorld.minX}
@@ -710,6 +968,55 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
         <CommentPinsLayer roomId={room?.id ?? ''} />
         <ConstraintsLayer roomId={room?.id ?? ''} />
         <SectionPlanesLayer roomId={room?.id ?? ''} />
+        <Group listening={false}>
+          {presPeers
+            .filter((p) => p.userId && p.userId !== myUserId && p.cursor)
+            .map((p) => {
+              const inv = 1 / Math.max(0.05, camera.scale);
+              const label = p.name?.trim() || p.userId.slice(0, 6);
+              return (
+                <Group key={p.userId} x={p.cursor!.x} y={p.cursor!.y} listening={false}>
+                  <Circle radius={40 * inv} fill="#a855f7" opacity={0.9} listening={false} />
+                  <Text
+                    y={-120 * inv}
+                    text={label}
+                    fontSize={22 * inv}
+                    fill="#faf5ff"
+                    padding={4 * inv}
+                    listening={false}
+                  />
+                </Group>
+              );
+            })}
+          {peerSelectionChips.map((p) => {
+            const inv = 1 / Math.max(0.05, camera.scale);
+            const width = Math.max(190, p.label.length * 10) * inv;
+            const height = 34 * inv;
+            return (
+              <Group key={`${p.userId}-${p.kind}`} x={p.x} y={p.y - 120 * inv} listening={false}>
+                <Rect
+                  x={-width / 2}
+                  y={-height / 2}
+                  width={width}
+                  height={height}
+                  cornerRadius={10 * inv}
+                  fill="rgba(126,34,206,0.92)"
+                  stroke="#f5d0fe"
+                  strokeWidth={1.5 * inv}
+                  listening={false}
+                />
+                <Text
+                  x={-width / 2 + 10 * inv}
+                  y={-9 * inv}
+                  text={p.label}
+                  fontSize={16 * inv}
+                  fill="#faf5ff"
+                  listening={false}
+                />
+              </Group>
+            );
+          })}
+        </Group>
       </Layer>
     </Stage>
     <PlanChrome scale={camera.scale} width={width} height={height} />
@@ -933,6 +1240,7 @@ function CommentPinsLayer({ roomId }: { roomId: string }) {
 function PlanChrome({ scale, width, height }: { scale: number; width: number; height: number }) {
   const northDeg = useDesignStore((s) => s.state.sun?.northRotationDeg ?? 0);
   const displayUnit = useWorkspace((s) => s.displayLengthUnit);
+  const activeTool = useWorkspace((s) => s.activeTool);
   // Choose a clean scale-bar length that's roughly 80px on screen.
   // We pick the largest 1-2-5 round value of mm whose pixel width <= 120.
   const targetPx = 120;
@@ -986,6 +1294,21 @@ function PlanChrome({ scale, width, height }: { scale: number; width: number; he
           </g>
         </svg>
       </div>
+      {activeTool === 'measure' && (
+        <div
+          style={{
+            background: 'rgba(15,18,18,0.75)',
+            color: '#f8fafc',
+            padding: '6px 10px',
+            borderRadius: 6,
+            fontSize: 10,
+            maxWidth: 200,
+            lineHeight: 1.35,
+          }}
+        >
+          Quick measure: first click anchor · second click completes (or pick near anchor to cancel)
+        </div>
+      )}
       <div style={{ width: 0, height: 0, opacity: 0 }}>{width}/{height}</div>
     </div>
   );

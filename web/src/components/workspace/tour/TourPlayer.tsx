@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
@@ -12,6 +12,12 @@ import type { DesignTour, DesignTourStop } from '@lamna/types';
 
 type Hotspot = NonNullable<DesignTourStop['hotspots']>[number];
 
+interface ActiveStopInfo {
+  id: string;
+  name: string;
+  narration?: string;
+}
+
 interface Props {
   tour: DesignTour;
   onClose: () => void;
@@ -21,6 +27,10 @@ interface Props {
    * `tour.stops`) whenever a hotspot is added, dragged or removed.
    */
   onEditStops?: (nextStops: DesignTourStop[]) => void;
+  /** Share shell can sync title / narration with the active stop (BI-V1). */
+  onActiveStopChange?: (info: ActiveStopInfo) => void;
+  /** Hides the built-in play-mode narration card when the parent renders branding (e.g. share tour). */
+  hideNarrationOverlay?: boolean;
 }
 
 /**
@@ -33,7 +43,13 @@ interface Props {
  * Auto-advance + keyboard navigation are unchanged. Edit mode disables
  * auto-advance so the designer doesn't get yanked away mid-drag.
  */
-export function TourPlayer({ tour, onClose, onEditStops }: Props) {
+export function TourPlayer({
+  tour,
+  onClose,
+  onEditStops,
+  onActiveStopChange,
+  hideNarrationOverlay,
+}: Props) {
   const stops = tour.stops.filter((s) => s.panoUrl);
   const [stopIndex, setStopIndex] = useState(0);
   const [editMode, setEditMode] = useState(false);
@@ -66,6 +82,11 @@ export function TourPlayer({ tour, onClose, onEditStops }: Props) {
 
   // Reset hotspot selection when changing stops.
   useEffect(() => setSelectedHotspot(null), [stopIndex]);
+
+  useEffect(() => {
+    if (!onActiveStopChange || !stop) return;
+    onActiveStopChange({ id: stop.id, name: stop.name, narration: stop.narration });
+  }, [stop, onActiveStopChange, stopIndex]);
 
   const goToStop = (id: string) => {
     const idx = stops.findIndex((s) => s.id === id);
@@ -159,6 +180,16 @@ export function TourPlayer({ tour, onClose, onEditStops }: Props) {
           onAddHotspot={addHotspotAt}
         />
       </Canvas>
+
+      {/* Per-stop title + narration (play mode) */}
+      {!editMode && !hideNarrationOverlay && (stop.narration || stop.name) && (
+        <div className="absolute top-20 left-1/2 -translate-x-1/2 max-w-lg w-[min(100%,32rem)] px-3 pointer-events-none z-[201]">
+          <div className="bg-black/70 backdrop-blur-sm rounded-md px-3 py-2 text-center text-white text-sm leading-snug border border-white/10">
+            <div className="font-semibold">{stop.name}</div>
+            {stop.narration ? <p className="text-xs opacity-90 mt-0.5">{stop.narration}</p> : null}
+          </div>
+        </div>
+      )}
 
       {/* Top bar */}
       <div className="absolute top-0 inset-x-0 flex items-center justify-between p-3 text-white pointer-events-none">
@@ -324,29 +355,32 @@ function PanoSphere({
   const raycaster = useMemo(() => new THREE.Raycaster(), []);
   const ndc = useMemo(() => new THREE.Vector2(), []);
 
-  const intersectSphere = (e: PointerEvent): { yawDeg: number; pitchDeg: number } | null => {
-    const rect = gl.domElement.getBoundingClientRect();
-    ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-    raycaster.setFromCamera(ndc, camera);
-    if (!sphereRef.current) return null;
-    const hits = raycaster.intersectObject(sphereRef.current);
-    const hit = hits[0];
-    if (!hit) return null;
-    const p = hit.point;
-    // Inverse of the spherical formula used by Hotspot:
-    //   x = r sin(phi) cos(theta)
-    //   y = r cos(phi)
-    //   z = r sin(phi) sin(theta)
-    // → pitch = 90 - phi(deg), yaw = theta(deg)
-    const r = p.length();
-    const phi = Math.acos(THREE.MathUtils.clamp(p.y / r, -1, 1));
-    const theta = Math.atan2(p.z, p.x);
-    return {
-      yawDeg: THREE.MathUtils.radToDeg(theta),
-      pitchDeg: 90 - THREE.MathUtils.radToDeg(phi),
-    };
-  };
+  const intersectSphere = useCallback(
+    (e: PointerEvent): { yawDeg: number; pitchDeg: number } | null => {
+      const rect = gl.domElement.getBoundingClientRect();
+      ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(ndc, camera);
+      if (!sphereRef.current) return null;
+      const hits = raycaster.intersectObject(sphereRef.current);
+      const hit = hits[0];
+      if (!hit) return null;
+      const p = hit.point;
+      // Inverse of the spherical formula used by Hotspot:
+      //   x = r sin(phi) cos(theta)
+      //   y = r cos(phi)
+      //   z = r sin(phi) sin(theta)
+      // → pitch = 90 - phi(deg), yaw = theta(deg)
+      const r = p.length();
+      const phi = Math.acos(THREE.MathUtils.clamp(p.y / r, -1, 1));
+      const theta = Math.atan2(p.z, p.x);
+      return {
+        yawDeg: THREE.MathUtils.radToDeg(theta),
+        pitchDeg: 90 - THREE.MathUtils.radToDeg(phi),
+      };
+    },
+    [camera, gl, ndc, raycaster]
+  );
 
   // Pointer interactions.
   useEffect(() => {
@@ -433,7 +467,18 @@ function PanoSphere({
       canvas.removeEventListener('pointerup', onUp);
       canvas.removeEventListener('pointerleave', onUp);
     };
-  }, [gl, camera, scene, editMode, onAddHotspot, onHotspotClick, onHotspotDrag, raycaster, ndc]);
+  }, [
+    gl,
+    camera,
+    scene,
+    editMode,
+    onAddHotspot,
+    onHotspotClick,
+    onHotspotDrag,
+    raycaster,
+    ndc,
+    intersectSphere,
+  ]);
 
   // Per-frame: aim camera.
   useEffect(() => {

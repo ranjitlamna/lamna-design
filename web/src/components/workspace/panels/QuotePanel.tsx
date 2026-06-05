@@ -1,8 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { contextFor, evaluatePredicate, generateCutlist } from '@lamna/parametric';
 import type { MfgPredicate, MfgRule } from '@lamna/types';
 import { useOptionalDesignId } from '../dock/DesignContext';
+import { useDesign } from '../../../hooks/useDesigns';
+import { useSalesChannels } from '../../../hooks/useCatalog';
 import {
   useQuote,
   useQuoteRevisions,
@@ -18,6 +20,8 @@ import { newId } from '../../../lib/ids';
 import { useDesignStore, moduleSignature } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
 import { PredicateEditor } from '../mfg/MfgPredicateEditor';
+import { QuoteRuleNodesPanel } from './QuoteRuleNodesPanel';
+import type { QuoteRuleNode } from '@lamna/parametric';
 
 const PRESETS: Array<{ id: string; label: string; overhead: number; margin: number; tax: number }> = [
   { id: 'standard', label: 'Standard (10/20/18)', overhead: 0.1, margin: 0.2, tax: 0.18 },
@@ -53,7 +57,18 @@ export function QuotePanel() {
   const [paymentSessionId, setPaymentSessionId] = useState<string | null>(null);
   const [scratchOpen, setScratchOpen] = useState(false);
   const [scratchWhen, setScratchWhen] = useState<MfgPredicate>({ field: 'always', op: 'truthy' });
+  const [quoteSubtab, setQuoteSubtab] = useState<'pricing' | 'rules' | 'revisions'>('pricing');
+  const [ruleNodes, setRuleNodes] = useState<QuoteRuleNode[] | undefined>(undefined);
+  const [salesChannelId, setSalesChannelId] = useState<string | undefined>(undefined);
+  const [currencyOverride, setCurrencyOverride] = useState('');
   const createPayment = useCreatePaymentLink(designId);
+  const designDetail = useDesign(designId ?? null);
+  const salesChannelsQ = useSalesChannels();
+
+  useEffect(() => {
+    const d = designDetail.data?.salesChannelId;
+    if (d) setSalesChannelId(d);
+  }, [designId, designDetail.data?.salesChannelId]);
   const paymentSession = usePaymentSession(designId, paymentSessionId);
 
   const signature = useDesignStore((s) => moduleSignature(s.state));
@@ -76,8 +91,23 @@ export function QuotePanel() {
       ...(displayCurrencies.length ? { displayCurrencies } : {}),
       ...(catalogChannel.trim() ? { catalogChannel: catalogChannel.trim() } : {}),
       ...(catalogRegion.trim() ? { catalogRegion: catalogRegion.trim() } : {}),
+      ...(ruleNodes !== undefined && ruleNodes.length > 0 ? { ruleNodes } : {}),
+      ...(salesChannelId ? { salesChannelId } : {}),
+      ...(currencyOverride.trim().length >= 3
+        ? { currency: currencyOverride.trim().toUpperCase().slice(0, 8) }
+        : {}),
     }),
-    [preset, region, addons, displayCurrencies, catalogChannel, catalogRegion]
+    [
+      preset,
+      region,
+      addons,
+      displayCurrencies,
+      catalogChannel,
+      catalogRegion,
+      ruleNodes,
+      salesChannelId,
+      currencyOverride,
+    ]
   );
   const q = useQuote(designId, params);
   const revisions = useQuoteRevisions(designId);
@@ -85,12 +115,14 @@ export function QuotePanel() {
   const diff = useQuoteDiff(designId, diffFrom, diffTo);
 
   const selectedMod = useMemo(() => {
+    void signature;
     if (!designId || !selectedModuleId || !selectedRoomId) return null;
     const room = useDesignStore.getState().state.rooms.find((r) => r.id === selectedRoomId);
     return room?.modules.find((m) => m.id === selectedModuleId) ?? null;
   }, [designId, signature, selectedModuleId, selectedRoomId]);
 
   const rulePreview = useMemo(() => {
+    void signature;
     const list = (mfgRules ?? []) as MfgRule[];
     if (!selectedMod) return [];
     const rows = generateCutlist([selectedMod]);
@@ -126,7 +158,38 @@ export function QuotePanel() {
 
   return (
     <div className="p-3 space-y-3">
-      <div className="rounded border border-[color:var(--border)] bg-[color:var(--card)] p-2 space-y-2">
+      <div className="flex gap-1 text-[10px]">
+        {(
+          [
+            ['pricing', 'Pricing'],
+            ['rules', 'Rule tree'],
+            ['revisions', 'Revisions'],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setQuoteSubtab(id)}
+            className={`flex-1 rounded border px-2 py-0.5 ${
+              quoteSubtab === id
+                ? 'border-[color:var(--primary)] bg-[color:var(--primary)]/15 text-[color:var(--foreground)]'
+                : 'border-[color:var(--border)] hover:bg-[color:var(--muted)]'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {quoteSubtab === 'rules' && (
+        <QuoteRuleNodesPanel value={ruleNodes} onChange={setRuleNodes} />
+      )}
+
+      <div
+        className={`rounded border border-[color:var(--border)] bg-[color:var(--card)] p-2 space-y-2${
+          quoteSubtab !== 'pricing' ? ' hidden' : ''
+        }`}
+      >
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-semibold">Manufacturing rules</span>
           <button
@@ -194,6 +257,7 @@ export function QuotePanel() {
         )}
       </div>
 
+      <div className={quoteSubtab !== 'pricing' ? 'hidden' : 'space-y-3'}>
       <div>
         <label className="block text-[11px] uppercase tracking-wider text-[color:var(--muted-foreground)] mb-1">
           Pricing preset
@@ -232,6 +296,41 @@ export function QuotePanel() {
             </option>
           ))}
         </select>
+      </div>
+
+      <div>
+        <label className="block text-[11px] uppercase tracking-wider text-[color:var(--muted-foreground)] mb-1">
+          Sales channel (list pricing + default currency)
+        </label>
+        <select
+          value={salesChannelId ?? ''}
+          onChange={(e) => setSalesChannelId(e.target.value || undefined)}
+          className="w-full text-[11px] px-2 py-1 rounded border border-[color:var(--border)] bg-[color:var(--background)]"
+        >
+          <option value="">(Design / project default)</option>
+          {(salesChannelsQ.data ?? []).map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name} — {c.currencyCode}
+            </option>
+          ))}
+        </select>
+        <p className="text-[9px] text-[color:var(--muted-foreground)] mt-0.5">
+          Set on the design in the catalog bar; override here for quote-only pricing.
+        </p>
+      </div>
+
+      <div>
+        <label className="block text-[11px] uppercase tracking-wider text-[color:var(--muted-foreground)] mb-1">
+          Quote currency override
+        </label>
+        <input
+          value={currencyOverride}
+          onChange={(e) => setCurrencyOverride(e.target.value.toUpperCase())}
+          maxLength={8}
+          placeholder="e.g. USD (optional)"
+          className="w-full text-[11px] font-mono px-2 py-1 rounded border border-[color:var(--border)] bg-[color:var(--background)]"
+        />
+        <p className="text-[9px] text-[color:var(--muted-foreground)] mt-0.5">Leave empty to use the channel or INR.</p>
       </div>
 
       <div>
@@ -398,7 +497,9 @@ export function QuotePanel() {
         </>
       )}
 
-      {revisions.data && revisions.data.length > 0 && (
+      </div>
+
+      {quoteSubtab === 'revisions' && revisions.data && revisions.data.length > 0 && (
         <div className="space-y-1 pt-2 border-t border-[color:var(--border)]">
           <label className="block text-[11px] uppercase tracking-wider text-[color:var(--muted-foreground)]">
             Revisions
@@ -437,6 +538,12 @@ export function QuotePanel() {
           </ul>
           {paymentSession.data && (
             <div className="text-[11px] mt-2 rounded border border-[color:var(--border)] p-2 space-y-1">
+              {(paymentSession.data.provider === 'mock' ||
+                paymentSession.data.checkoutUrl.includes('lamna.test')) && (
+                <p className="text-[10px] rounded bg-amber-500/10 px-2 py-1 text-amber-800 dark:text-amber-200">
+                  Demo checkout — no real charge. Replace the server payment adapter before customer use.
+                </p>
+              )}
               <div className="flex justify-between">
                 <span className="font-medium">Payment v{paymentSession.data.revision}</span>
                 <span

@@ -1,7 +1,8 @@
+import { useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { designApi } from '../lib/api';
 import { prepareCatalogModelFile } from '../lib/catalogModelUpload';
-import type { CatalogItem } from '@lamna/types';
+import type { CatalogItem, CatalogScope } from '@lamna/types';
 
 function enc(s: string): string {
   return encodeURIComponent(s).replace(/%/g, '_');
@@ -24,6 +25,7 @@ function vendorFlatToCatalog(
       type: 'open',
       name: `${it.vendor} · ${it.name}`,
       domain: 'hardware',
+      scope: 'vendor' as const,
       skuCode: String(it.sku),
       ...(bits ? { description: bits.slice(0, 8000) } : {}),
       defaultWidth: 100,
@@ -37,8 +39,52 @@ function vendorFlatToCatalog(
   });
 }
 import type { CatalogGroup, CatalogTaxonomyOverlay } from '@lamna/parametric';
+import { useOptionalDesignId } from '../components/workspace/dock/DesignContext';
 import { useAssetPacksStore } from '../stores/assetPacks.store';
 import { useWorkspaceStore } from '../stores/workspace.store';
+
+/** BI-C3 — org sales channels (designer: `GET /catalog/sales-channels`). */
+export type OrgSalesChannelRow = {
+  id: string;
+  orgId: string;
+  name: string;
+  regionCode: string;
+  currencyCode: string;
+  slug: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export function useSalesChannels() {
+  return useQuery({
+    queryKey: ['org-sales-channels'],
+    staleTime: 60_000,
+    queryFn: async (): Promise<OrgSalesChannelRow[]> => {
+      const res = await designApi.get<{ items: OrgSalesChannelRow[] }>('/catalog/sales-channels');
+      return res.data.items ?? [];
+    },
+  });
+}
+
+/** BI-C4 — all scope chip keys (subset → `GET /catalog?scopes=`). */
+export const CATALOG_SCOPE_KEYS: CatalogScope[] = ['default', 'org', 'personal', 'vendor'];
+
+function scopesQueryString(scopes: readonly CatalogScope[] | undefined | null): string | null {
+  if (!scopes || scopes.length === 0 || scopes.length >= CATALOG_SCOPE_KEYS.length) return null;
+  const set = new Set(scopes);
+  if (CATALOG_SCOPE_KEYS.every((k) => set.has(k))) return null;
+  return [...scopes].slice().sort().join(',');
+}
+
+function withDefaultScope(items: CatalogItem[]): CatalogItem[] {
+  return items.map((i) => (i.scope ? i : { ...i, scope: 'default' as const }));
+}
+
+function filterCatalogByScopes(items: CatalogItem[], scopes: readonly CatalogScope[] | undefined | null): CatalogItem[] {
+  if (!scopesQueryString(scopes)) return items;
+  const allow = new Set(scopes);
+  return items.filter((it) => allow.has(it.scope ?? 'default'));
+}
 
 const BUILT_INS: CatalogItem[] = [
   {
@@ -63,24 +109,41 @@ const BUILT_INS: CatalogItem[] = [
  * @param domain — When set (e.g. from the active catalog tab), only that
  *   Infurnia-style domain is fetched from the server. Omit for full merge
  *   (3D preview, taxonomy in-use checks).
+ * @param opts.scopes — BI-C4 subset of {@link CATALOG_SCOPE_KEYS}; omit or all keys = no scope filter.
+ * @param opts.salesChannelId — BI-C3 `GET /catalog?salesChannelId=` (IV-C3); wins over design default on server.
  */
-export function useCatalog(domain?: string) {
+export function useCatalog(
+  domain?: string,
+  opts?: { scopes?: readonly CatalogScope[] | null; salesChannelId?: string | null }
+) {
   // Subscribe to the asset-pack store so adding/removing a pack triggers a
   // rerender + refetch (we read it inside `queryFn` via getState too).
   const subscribed = useAssetPacksStore((s) => s.subscribed);
   const catalogChannel = useWorkspaceStore((s) => s.catalogChannel);
   const catalogRegion = useWorkspaceStore((s) => s.catalogRegion);
+  const designId = useOptionalDesignId();
+  const catalogScopes = opts?.scopes ?? null;
+  const scopeQs = useMemo(
+    () => scopesQueryString(catalogScopes) ?? 'all',
+    [catalogScopes]
+  );
+  const scId = (opts?.salesChannelId ?? '').trim();
   return useQuery({
-    queryKey: ['catalog', subscribed, catalogChannel, catalogRegion, domain ?? ''],
+    queryKey: ['catalog', subscribed, catalogChannel, catalogRegion, domain ?? '', designId ?? '', scopeQs, scId],
     staleTime: 5 * 60_000,
     queryFn: async (): Promise<CatalogItem[]> => {
       const packItems = useAssetPacksStore.getState().resolveItems();
       const includeClientModuleSeeds = !domain || domain === 'module';
+      const sc = opts?.scopes ?? null;
       try {
         const params: Record<string, string> = {};
         if (catalogChannel.trim()) params.channel = catalogChannel.trim();
         if (catalogRegion.trim()) params.region = catalogRegion.trim();
         if (domain) params.domain = domain;
+        if (designId?.trim()) params.designId = designId.trim();
+        if (scId) params.salesChannelId = scId;
+        const sq = scopesQueryString(sc);
+        if (sq) params.scopes = sq;
         const res = await designApi.get<{ items: (CatalogItem & { id?: string })[] }>(
           '/catalog',
           { params }
@@ -92,27 +155,44 @@ export function useCatalog(domain?: string) {
               items: Array<Record<string, unknown> & { sku: string; name: string; vendor: string; packFile?: string }>;
             }>('/vendor-hardware/flat');
             const vendorItems = vendorFlatToCatalog(vh.data.items ?? []);
-            return [...vendorItems, ...remote];
+            return filterCatalogByScopes([...vendorItems, ...remote], sc);
           } catch {
-            return remote;
+            return filterCatalogByScopes(remote, sc);
           }
         }
-        if (!includeClientModuleSeeds) return remote;
-        return [...BUILT_INS, ...packItems, ...remote];
+        if (!includeClientModuleSeeds) return filterCatalogByScopes(remote, sc);
+        return filterCatalogByScopes(
+          [...withDefaultScope(BUILT_INS), ...withDefaultScope(packItems), ...remote],
+          sc
+        );
       } catch {
         if (domain === 'hardware') {
           try {
             const vh = await designApi.get<{
               items: Array<Record<string, unknown> & { sku: string; name: string; vendor: string; packFile?: string }>;
             }>('/vendor-hardware/flat');
-            return vendorFlatToCatalog(vh.data.items ?? []);
+            return filterCatalogByScopes(vendorFlatToCatalog(vh.data.items ?? []), sc);
           } catch {
             return [];
           }
         }
         if (!includeClientModuleSeeds) return [];
-        return [...BUILT_INS, ...packItems];
+        return filterCatalogByScopes([...withDefaultScope(BUILT_INS), ...withDefaultScope(packItems)], sc);
       }
+    },
+  });
+}
+
+/** BI-C4 — admin promotes a personal custom-module SKU to org-wide scope. */
+export function usePromoteCatalogToOrg() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (catalogItemId: string) => {
+      await designApi.patch(`/catalog/${catalogItemId}`, { promotedToOrgCatalog: true });
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['catalog'] });
+      void qc.invalidateQueries({ queryKey: ['admin-catalog-items'] });
     },
   });
 }

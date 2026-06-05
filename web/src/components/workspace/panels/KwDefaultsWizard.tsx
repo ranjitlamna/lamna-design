@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { KitchenWardrobePrefs, KwCountertopPrefs } from '@lamna/types';
 import { SANE_KW_PREFS_DEFAULTS } from '@lamna/parametric';
 import { useDesignStore } from '../../../stores/design.store';
@@ -25,17 +25,31 @@ export function KwDefaultsWizard({
     structuredClone(SANE_KW_PREFS_DEFAULTS.find((p) => p.category === 'wardrobe')!)
   );
 
-  if (!open) return null;
-
   const dismissKey = `lamna-kw-wizard-dismissed-${designId}`;
 
-  const applySkip = () => {
+  const applySkip = useCallback(() => {
     for (const row of SANE_KW_PREFS_DEFAULTS) {
       setKwPrefs(row.category, { ...row });
     }
     sessionStorage.setItem(dismissKey, '1');
     onClose();
-  };
+  }, [dismissKey, onClose, setKwPrefs]);
+
+  // Esc dismisses with sane defaults (UX-G19 fix). Without this, short
+  // viewports where the action buttons clip below the fold trapped the user.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        applySkip();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, applySkip]);
+
+  if (!open) return null;
 
   const applySave = () => {
     setKwPrefs('kitchen', { ...kitchen, category: 'kitchen' });
@@ -45,15 +59,30 @@ export function KwDefaultsWizard({
   };
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4">
+    <div
+      className="fixed inset-0 z-[200] flex items-start justify-center overflow-y-auto bg-black/40 p-4 sm:items-center"
+      onClick={applySkip}
+    >
       <div
-        className="w-full max-w-lg rounded-lg border border-[color:var(--border)] bg-[color:var(--card)] shadow-xl p-4 space-y-3 text-xs"
+        className="ws-scrollbar-none my-4 max-h-[calc(100vh-32px)] w-full max-w-lg overflow-y-auto rounded-lg border border-[color:var(--border)] bg-[color:var(--card)] p-4 text-xs shadow-xl space-y-3"
         role="dialog"
         aria-labelledby="kw-wizard-title"
+        onClick={(e) => e.stopPropagation()}
       >
-        <h2 id="kw-wizard-title" className="text-sm font-semibold">
-          Kitchen &amp; wardrobe defaults
-        </h2>
+        <div className="flex items-start justify-between gap-2">
+          <h2 id="kw-wizard-title" className="text-sm font-semibold">
+            Kitchen &amp; wardrobe defaults
+          </h2>
+          <button
+            type="button"
+            onClick={applySkip}
+            className="rounded p-1 text-[color:var(--muted-foreground)] hover:bg-[color:var(--muted)] hover:text-[color:var(--foreground)]"
+            aria-label="Close (apply sane defaults)"
+            title="Close — applies sane defaults (Esc)"
+          >
+            ×
+          </button>
+        </div>
         <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug">
           Set carcass, finishes, countertop, and skirting once. You can reopen this from the K&amp;W prefs panel anytime.
         </p>

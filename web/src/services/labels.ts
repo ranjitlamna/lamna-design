@@ -4,6 +4,7 @@ import type { CutlistRow } from '@lamna/types';
 import { rowsToLabels, sawingCutSequence, type PanelLabel } from '@lamna/parametric';
 import type { DisplayLengthUnit } from '../lib/lengthDisplay';
 import { formatLengthMmCompact } from '../lib/lengthDisplay';
+import { env } from '../env';
 
 /**
  * Render a multi-page A4 PDF of panel labels (4 per page). Each label shows
@@ -14,9 +15,32 @@ import { formatLengthMmCompact } from '../lib/lengthDisplay';
  */
 export async function generateLabelsPdf(
   rows: CutlistRow[],
-  options: { project?: string; title?: string; displayUnit?: DisplayLengthUnit } = {}
+  options: {
+    project?: string;
+    title?: string;
+    displayUnit?: DisplayLengthUnit;
+    /** BI-Doc3 — panel labels + QR / appendix reference design revision. */
+    designId?: string;
+    clientRevision?: number;
+    versionId?: string;
+  } = {}
 ): Promise<Blob> {
-  const labels = rowsToLabels(rows, options.project ?? 'lamna');
+  const api = env.designApiUrl.replace(/\/$/, '');
+  const publicBase = (import.meta.env.VITE_PUBLIC_BASE_URL ?? window.location.origin).replace(/\/$/, '');
+  const pageVerify =
+    options.designId != null && options.clientRevision != null
+      ? `${publicBase}/verify-label/${encodeURIComponent(options.designId)}?atRevision=${options.clientRevision}`
+      : undefined;
+  const apiVerify =
+    options.designId != null && options.clientRevision != null
+      ? `${api}/public/label-verify/${encodeURIComponent(options.designId)}?atRevision=${options.clientRevision}`
+      : undefined;
+  const labels = rowsToLabels(rows, options.project ?? 'lamna', {
+    designId: options.designId,
+    clientRevision: options.clientRevision,
+    versionId: options.versionId,
+    verifyUrl: pageVerify,
+  });
   const displayUnit = options.displayUnit ?? 'mm';
   const pdf = await PDFDocument.create();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
@@ -90,6 +114,43 @@ export async function generateLabelsPdf(
     }
   }
 
+  if (pageVerify) {
+    const vp = pdf.addPage([A4.w, A4.h]);
+    vp.drawText('Verify revision (BI-Doc3)', {
+      x: 40,
+      y: A4.h - 48,
+      size: 14,
+      font: fontBold,
+      color: rgb(0.06, 0.09, 0.16),
+    });
+    vp.drawText('Scan to open the public check page, or use the JSON in panel QR.', {
+      x: 40,
+      y: A4.h - 64,
+      size: 8,
+      font,
+      color: rgb(0.3, 0.35, 0.4),
+    });
+    vp.drawText(pageVerify.length > 120 ? `${pageVerify.slice(0, 120)}…` : pageVerify, {
+      x: 40,
+      y: A4.h - 80,
+      size: 7,
+      font,
+      color: rgb(0.2, 0.25, 0.35),
+    });
+    if (apiVerify) {
+      vp.drawText(`API (machine): ${apiVerify.length > 90 ? `${apiVerify.slice(0, 90)}…` : apiVerify}`, {
+        x: 40,
+        y: 110,
+        size: 6,
+        font,
+        color: rgb(0.4, 0.45, 0.5),
+      });
+    }
+    const vqr = await QRCode.toBuffer(pageVerify, { type: 'png', width: 200, margin: 1 });
+    const vi = await pdf.embedPng(vqr);
+    vp.drawImage(vi, { x: 40, y: 130, width: 140, height: 140 });
+  }
+
   if (options.title) {
     pdf.setTitle(options.title);
   }
@@ -102,12 +163,12 @@ export async function generateLabelsPdf(
 }
 
 function drawLabelText(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+   
   page: any,
   label: PanelLabel,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+   
   font: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+   
   fontBold: any,
   x: number,
   yTop: number,
@@ -171,7 +232,7 @@ function drawLabelText(
 export async function downloadLabelsPdf(
   rows: CutlistRow[],
   filename = `labels-${Date.now()}.pdf`,
-  options: { project?: string; title?: string; displayUnit?: DisplayLengthUnit } = {}
+  options: Parameters<typeof generateLabelsPdf>[1] = {}
 ): Promise<void> {
   const blob = await generateLabelsPdf(rows, options);
   const url = URL.createObjectURL(blob);

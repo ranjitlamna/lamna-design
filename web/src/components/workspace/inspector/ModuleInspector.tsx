@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDesignStore } from '../../../stores/design.store';
-import { useWorkspace } from '../../../stores/workspace.store';
+import { useWorkspace, useWorkspaceStore, isCabinetFaceKey, type CabinetFaceKey } from '../../../stores/workspace.store';
 import { NumberField, TextField, SectionHeader } from './Field';
-import type { Module, ModuleStyle, WardrobeInternal, ModuleType } from '@lamna/types';
+import type { DoorStyle, Module, ModuleStyle, WardrobeInternal, ModuleType } from '@lamna/types';
 import { TrashIcon, ArrowsPointingOutIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { PULL_CATALOG, findPullPreset } from '../../../lib/pullCatalog';
 import { useCatalog } from '../../../hooks/useCatalog';
@@ -11,6 +11,8 @@ import { newId } from '../../../lib/ids';
 const INSPECTOR_MODULE_TYPES: readonly ModuleType[] = ['base', 'wall', 'corner', 'open', 'custom', 'massing'];
 
 const MASSING_FACE_KEYS = ['right', 'left', 'front', 'back', 'top', 'bottom'] as const;
+const DOOR_STYLES: readonly DoorStyle[] = ['shaker', 'slab', 'raised', 'glass', 'open'];
+const MODULE_SIDES4 = ['top', 'bottom', 'left', 'right'] as const;
 
 const WARDROBE_KINDS: WardrobeInternal['kind'][] = [
   'mirror',
@@ -46,8 +48,12 @@ export function ModuleInspector() {
   const addWardrobeInternal = useDesignStore((s) => s.addWardrobeInternal);
   const updateWardrobeInternal = useDesignStore((s) => s.updateWardrobeInternal);
   const removeWardrobeInternal = useDesignStore((s) => s.removeWardrobeInternal);
-  const wardrobeRows = useDesignStore((s) =>
-    (s.state.rooms.find((r) => r.id === s.selectedRoomId)?.wardrobeInternals ?? []).filter((w) => w.moduleId === s.selectedModuleId)
+  const wardrobeInternals = useDesignStore(
+    (s) => s.state.rooms.find((r) => r.id === s.selectedRoomId)?.wardrobeInternals
+  );
+  const wardrobeRows = useMemo(
+    () => (wardrobeInternals ?? []).filter((w) => w.moduleId === moduleId),
+    [wardrobeInternals, moduleId]
   );
   const pickedWardrobeId =
     selection.kind === 'wardrobe-internal' && selection.parentId === roomId ? selection.id : null;
@@ -57,6 +63,47 @@ export function ModuleInspector() {
     const el = wardrobeRowRefs.current.get(pickedWardrobeId);
     el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [pickedWardrobeId]);
+
+  const focusedFace =
+    selection.kind === 'module-face' && selection.parentId === roomId && isCabinetFaceKey(selection.id)
+      ? selection.id
+      : null;
+  const focusedDoorLeaf =
+    selection.kind === 'module-door-leaf' && selection.parentId === roomId
+      ? parseInt(selection.id, 10)
+      : NaN;
+  const focusedDoorLeafOk = Number.isFinite(focusedDoorLeaf) ? focusedDoorLeaf : null;
+
+  const facePaneRefs = useRef<Map<CabinetFaceKey, HTMLDivElement | null>>(new Map());
+  const doorLeafRowRefs = useRef<Map<number, HTMLDivElement | null>>(new Map());
+  const [pulseFace, setPulseFace] = useState<CabinetFaceKey | null>(null);
+  const [pulseLeaf, setPulseLeaf] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!focusedFace) return;
+    const el = facePaneRefs.current.get(focusedFace);
+    el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [focusedFace]);
+
+  useEffect(() => {
+    if (!focusedFace) return;
+    setPulseFace(focusedFace);
+    const t = window.setTimeout(() => setPulseFace(null), 1200);
+    return () => clearTimeout(t);
+  }, [focusedFace]);
+
+  useEffect(() => {
+    if (focusedDoorLeafOk === null) return;
+    const el = doorLeafRowRefs.current.get(focusedDoorLeafOk);
+    el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [focusedDoorLeafOk]);
+
+  useEffect(() => {
+    if (focusedDoorLeafOk === null) return;
+    setPulseLeaf(focusedDoorLeafOk);
+    const t = window.setTimeout(() => setPulseLeaf(null), 1200);
+    return () => clearTimeout(t);
+  }, [focusedDoorLeafOk]);
   const catalogQ = useCatalog();
   const catalogNameById = useMemo(() => {
     const m = new Map<string, string>();
@@ -71,6 +118,11 @@ export function ModuleInspector() {
     [catalogQ.data, mod?.catalogItemId]
   );
   const moduleSkuParameters = catalogItemForModule?.moduleParameters;
+
+  const frontLeafCount = useMemo(
+    () => (mod ? style?.leaves?.length ?? ((mod.width ?? 0) * 0.001 > 0.8 ? 2 : 1) : 1),
+    [mod, style?.leaves?.length]
+  );
 
   if (!roomId || !moduleId || !mod) {
     return <p className="p-4 text-xs text-[color:var(--muted-foreground)]">Module not found.</p>;
@@ -323,6 +375,149 @@ export function ModuleInspector() {
       <NumberField label="Shelves" value={mod.shelves} onChange={(shelves) => set({ shelves })} min={0} max={50} step={1} unit="" />
       <NumberField label="Drawers" value={mod.drawers} onChange={(drawers) => set({ drawers })} min={0} max={50} step={1} unit="" />
 
+      {mod.type !== 'massing' && mod.type !== 'open' ? (
+        <>
+          <SectionHeader title="Door + handle (per side)" />
+          <p className="text-[10px] text-[color:var(--muted-foreground)] -mt-1 mb-1">
+            Overrides the module default for that face. Empty = use module / K&amp;W style.
+          </p>
+          <div className="space-y-1.5 mb-2">
+            {MODULE_SIDES4.map((side) => (
+              <div key={side} className="grid grid-cols-2 gap-1 items-end">
+                <label className="min-w-0">
+                  <span className="text-[9px] text-[color:var(--muted-foreground)] capitalize">{side} door</span>
+                  <select
+                    className="ws-input w-full h-7 text-[10px]"
+                    value={style?.doorStyleBySide?.[side] ?? ''}
+                    onChange={(e) => {
+                      const v = e.target.value as DoorStyle | '';
+                      const next: ModuleStyle = {
+                        ...(style ?? { moduleId, doorStyle: 'slab' }),
+                        doorStyleBySide: { ...(style?.doorStyleBySide ?? {}) },
+                      };
+                      if (!v) {
+                        if (next.doorStyleBySide) delete (next.doorStyleBySide as Record<string, unknown>)[side];
+                        if (next.doorStyleBySide && Object.keys(next.doorStyleBySide).length === 0)
+                          delete next.doorStyleBySide;
+                      } else {
+                        next.doorStyleBySide = { ...next.doorStyleBySide, [side]: v };
+                      }
+                      setModuleStyle(roomId, next);
+                    }}
+                  >
+                    <option value="">—</option>
+                    {DOOR_STYLES.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="min-w-0">
+                  <span className="text-[9px] text-[color:var(--muted-foreground)] capitalize">{side} handle SKU</span>
+                  <input
+                    type="text"
+                    className="ws-input w-full h-7 text-[10px] font-mono"
+                    value={style?.handleSkuBySide?.[side] ?? ''}
+                    onChange={(e) => {
+                      const v = e.target.value.trim();
+                      const next: ModuleStyle = {
+                        ...(style ?? { moduleId, doorStyle: 'slab' }),
+                        handleSkuBySide: { ...(style?.handleSkuBySide ?? {}) },
+                      };
+                      if (!v) {
+                        if (next.handleSkuBySide) delete (next.handleSkuBySide as Record<string, unknown>)[side];
+                        if (next.handleSkuBySide && Object.keys(next.handleSkuBySide).length === 0)
+                          delete next.handleSkuBySide;
+                      } else {
+                        next.handleSkuBySide = { ...next.handleSkuBySide, [side]: v };
+                      }
+                      setModuleStyle(roomId, next);
+                    }}
+                    placeholder="cat id"
+                  />
+                </label>
+              </div>
+            ))}
+          </div>
+          {frontLeafCount === 2 ? (
+            <div
+              className="rounded border border-[color:var(--border)] p-2 space-y-2 mb-2"
+              onMouseLeave={() => {
+                const h = useWorkspaceStore.getState().modulePartHover;
+                if (h?.part === 'doorLeaf' && h.moduleId === moduleId && h.roomId === roomId) {
+                  useWorkspaceStore.getState().setModulePartHover(null);
+                }
+              }}
+            >
+              <p className="text-[10px] font-medium text-[color:var(--foreground)]">Double door (front)</p>
+              <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug -mt-1">
+                Hinge edge per leaf (matches 3D swing). Hover or pick a leaf in Preview3D to highlight its row.
+              </p>
+              {[0, 1].map((idx) => {
+                const raw = style?.leaves?.[idx]?.hingeSide ?? 'auto';
+                const displayHinge: 'left' | 'right' =
+                  raw === 'left' || raw === 'right' ? raw : idx === 0 ? 'left' : 'right';
+                return (
+                  <div
+                    key={idx}
+                    ref={(el) => {
+                      if (el) doorLeafRowRefs.current.set(idx, el);
+                      else doorLeafRowRefs.current.delete(idx);
+                    }}
+                    onMouseEnter={() =>
+                      useWorkspaceStore.getState().setModulePartHover({
+                        roomId,
+                        moduleId,
+                        part: 'doorLeaf',
+                        leafIndex: idx,
+                      })
+                    }
+                    className={`rounded border px-2 py-1.5 text-[10px] ${
+                      focusedDoorLeafOk === idx
+                        ? 'border-sky-500/80 bg-sky-500/10 ring-1 ring-sky-500/40'
+                        : pulseLeaf === idx
+                          ? 'ring-2 ring-sky-400/55 animate-pulse'
+                          : 'border-[color:var(--border)]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <span className="font-medium">{idx === 0 ? 'Leaf L' : 'Leaf R'}</span>
+                      <span className="text-[9px] text-[color:var(--muted-foreground)] tabular-nums">#{idx + 1}</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {(['left', 'right'] as const).map((hinge) => (
+                        <button
+                          key={hinge}
+                          type="button"
+                          className={`rounded border px-2 py-0.5 text-[9px] font-medium ${
+                            displayHinge === hinge
+                              ? 'border-sky-500/70 bg-sky-500/15 text-[color:var(--foreground)]'
+                              : 'border-[color:var(--border)] text-[color:var(--muted-foreground)]'
+                          }`}
+                          onClick={() => {
+                            const cur = style?.leaves ?? [];
+                            const nextLeaves = [...cur];
+                            while (nextLeaves.length < 2) nextLeaves.push({ hingeSide: 'auto' });
+                            nextLeaves[idx] = { ...nextLeaves[idx], hingeSide: hinge };
+                            setModuleStyle(roomId, {
+                              ...(style ?? { moduleId, doorStyle: 'slab' }),
+                              leaves: nextLeaves,
+                            });
+                          }}
+                        >
+                          Hinge {hinge === 'left' ? 'L' : 'R'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+        </>
+      ) : null}
+
       {moduleSkuParameters && moduleSkuParameters.length > 0 ? (
         <>
           <SectionHeader title="SKU parameters" />
@@ -354,21 +549,52 @@ export function ModuleInspector() {
       <TextField label="Material" value={mod.material} onChange={(material) => set({ material })} />
 
       <SectionHeader title="Per-face finish" />
-      {(['front', 'back', 'left', 'right', 'top', 'bottom'] as const).map((face) => (
-        <TextField
-          key={face}
-          label={face[0]!.toUpperCase() + face.slice(1)}
-          value={mod.faceFinish?.[face] ?? ''}
-          onChange={(value) =>
-            set({
-              faceFinish: {
-                ...(mod.faceFinish ?? {}),
-                [face]: value || undefined,
-              },
-            })
+      <div
+        onMouseLeave={() => {
+          const h = useWorkspaceStore.getState().modulePartHover;
+          if (h?.part === 'face' && h.moduleId === moduleId && h.roomId === roomId) {
+            useWorkspaceStore.getState().setModulePartHover(null);
           }
-        />
-      ))}
+        }}
+      >
+        {(['front', 'back', 'left', 'right', 'top', 'bottom'] as const).map((face) => (
+          <div
+            key={face}
+            ref={(el) => {
+              if (el) facePaneRefs.current.set(face, el);
+              else facePaneRefs.current.delete(face);
+            }}
+            onMouseEnter={() =>
+              useWorkspaceStore.getState().setModulePartHover({
+                roomId,
+                moduleId,
+                part: 'face',
+                face,
+              })
+            }
+            className={`rounded px-0.5 py-0.5 -mx-0.5 ${
+              focusedFace === face
+                ? 'ring-1 ring-sky-500/50 bg-sky-500/5'
+                : pulseFace === face
+                  ? 'ring-2 ring-sky-400/55 animate-pulse'
+                  : ''
+            }`}
+          >
+            <TextField
+              label={face[0]!.toUpperCase() + face.slice(1)}
+              value={mod.faceFinish?.[face] ?? ''}
+              onChange={(value) =>
+                set({
+                  faceFinish: {
+                    ...(mod.faceFinish ?? {}),
+                    [face]: value || undefined,
+                  },
+                })
+              }
+            />
+          </div>
+        ))}
+      </div>
       <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug">
         Empty = inherit body material. Use slugs like <code>laminate-walnut</code>.
       </p>

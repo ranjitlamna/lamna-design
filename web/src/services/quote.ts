@@ -22,6 +22,8 @@ export interface QuoteParams {
   extras?: QuoteLineItem[];
   /** Optional footnote under Scope (e.g. workspace display unit for exports). */
   displayLengthNote?: string;
+  /** BI-Doc3 — show revision in PDF footer. */
+  exportRevision?: { clientRevision: number; serverRevision?: number; designId?: string; versionId?: string };
 }
 
 const DEFAULT_PRICE = 450; // ₹/m²
@@ -205,6 +207,23 @@ export async function generateQuotePdf(params: QuoteParams): Promise<Blob> {
     thickness: 0.5,
     color: muted,
   });
+  y -= 28;
+  if (params.exportRevision) {
+    const er = params.exportRevision;
+    const bits = [
+      `client r${er.clientRevision}`,
+      er.serverRevision != null ? `server r${er.serverRevision}` : null,
+      er.designId ? `id ${er.designId.slice(0, 8)}…` : null,
+      er.versionId ? `ver ${er.versionId.slice(0, 8)}…` : null,
+    ].filter(Boolean) as string[];
+    page.drawText(`Revision: ${bits.join(' · ')}`, {
+      x: 40,
+      y,
+      size: 7,
+      font,
+      color: rgb(0.4, 0.45, 0.5),
+    });
+  }
 
   pdf.setTitle(`Quote — ${params.designState.designName}`);
   pdf.setProducer('Lamna Design');
@@ -213,7 +232,7 @@ export async function generateQuotePdf(params: QuoteParams): Promise<Blob> {
   return new Blob([new Uint8Array(bytes)], { type: 'application/pdf' });
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+ 
 function drawTableHeader(page: any, y: number, font: any, muted: any) {
   page.drawText('Description', { x: 40, y, size: 9, font, color: muted });
   page.drawText('Qty', { x: 320, y, size: 9, font, color: muted });
@@ -223,18 +242,18 @@ function drawTableHeader(page: any, y: number, font: any, muted: any) {
 }
 
 function drawTotalRow(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+   
   page: any,
   y: number,
   label: string,
   value: number,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+   
   labelFont: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+   
   valueFont: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+   
   labelColor: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+   
   valueColor: any
 ) {
   page.drawText(label, { x: 410, y, size: 10, font: labelFont, color: labelColor });
@@ -248,15 +267,15 @@ function drawTotalRow(
 }
 
 function drawMultiline(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+   
   page: any,
   text: string,
   x: number,
   y: number,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+   
   font: any,
   size: number,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+   
   color: any
 ) {
   const lines = text.split(/\r?\n/);

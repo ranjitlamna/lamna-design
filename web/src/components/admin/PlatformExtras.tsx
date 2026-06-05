@@ -3,11 +3,18 @@ import { toast } from 'sonner';
 import {
   useAdminCatalogItems,
   useAdminOrgSettings,
+  useAdminSalesChannels,
+  useAdminVendorRegistryPull,
+  useAdminVendorRegistryStatus,
+  useAdminVendorRegistrySyncCache,
   useAdminWebhookDeliveries,
   useAdminWebhooks,
+  useCreateAdminSalesChannel,
   useCreateWebhook,
+  useDeleteAdminSalesChannel,
   useDeleteWebhook,
   usePatchAdminOrgSettings,
+  usePatchAdminSalesChannel,
   usePatchCatalogItem,
   usePatchWebhook,
   useRetryWebhookDelivery,
@@ -49,7 +56,7 @@ function IesProfilesManager() {
       const res = await designApi.get<{ items: IesProfileRow[]; dir: string }>('/ies-profiles');
       setItems(res.data.items);
       setDir(res.data.dir);
-    } catch (e) {
+    } catch {
       toast.error('Failed to load IES profiles');
     }
   };
@@ -80,7 +87,7 @@ function IesProfilesManager() {
       await designApi.delete(`/ies-profiles/${encodeURIComponent(key)}`);
       toast.success('Removed');
       await refresh();
-    } catch (e) {
+    } catch {
       toast.error('Remove failed');
     } finally {
       setBusy(null);
@@ -316,6 +323,311 @@ function TemplatesManager() {
   );
 }
 
+function VendorRegistryAdminSection() {
+  const status = useAdminVendorRegistryStatus();
+  const syncCache = useAdminVendorRegistrySyncCache();
+  const pull = useAdminVendorRegistryPull();
+
+  return (
+    <section className="bg-white rounded-lg border border-slate-200 p-4 space-y-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="font-medium">Vendor registry (signed packs)</h2>
+          <p className="text-xs text-slate-500 mt-1 max-w-2xl">
+            Fetches Ed25519-signed manifests into the server cache, then you can <strong>Pull update</strong> to pin a
+            version for this org (hardware catalog). Configure <code className="font-mono">VENDOR_REGISTRY_URL</code>{' '}
+            and keys on the API host — see <code className="font-mono">docs/vendor-registry.md</code>.
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={syncCache.isPending}
+          onClick={() =>
+            syncCache.mutate(undefined, {
+              onSuccess: (d) => {
+                const ok = d.results.filter((r) => r.status === 'ok').length;
+                const err = d.results.filter((r) => r.status === 'error').length;
+                toast.success(`Registry sync: ${ok} ok, ${err} errors, ${d.results.filter((r) => r.status === 'skipped').length} skipped`);
+              },
+              onError: () => toast.error('Sync failed'),
+            })
+          }
+          className="text-sm px-3 py-1.5 rounded bg-sky-700 text-white hover:bg-sky-800 disabled:opacity-50 shrink-0"
+        >
+          {syncCache.isPending ? 'Syncing…' : 'Fetch registry (cache)'}
+        </button>
+      </div>
+      {status.isLoading ? (
+        <p className="text-sm text-slate-400">Loading registry status…</p>
+      ) : status.isError ? (
+        <p className="text-sm text-red-600">Could not load registry status.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs border-collapse">
+            <thead className="text-slate-500 border-b border-slate-200">
+              <tr>
+                <th className="text-left py-2 pr-2">Pack</th>
+                <th className="text-left py-2 pr-2">Bundled</th>
+                <th className="text-left py-2 pr-2">Remote cache</th>
+                <th className="text-left py-2 pr-2">Org applied</th>
+                <th className="text-right py-2">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(status.data?.packs ?? []).map((p) => (
+                <tr key={p.packFile} className="border-b border-slate-100 align-top">
+                  <td className="py-2 pr-2">
+                    <div className="font-medium text-slate-800">{p.vendor || '—'}</div>
+                    <div className="font-mono text-[10px] text-slate-500">{p.packFile}</div>
+                  </td>
+                  <td className="py-2 pr-2 text-slate-600">{p.bundledUpdated ?? '—'}</td>
+                  <td className="py-2 pr-2">
+                    {p.registry ? (
+                      <div>
+                        <div className="font-mono">{p.registry.version}</div>
+                        <div className="text-[10px] text-slate-400">{new Date(p.registry.checkedAt).toLocaleString()}</div>
+                        {p.registry.lastError && (
+                          <div className="text-[10px] text-amber-700 mt-0.5">{p.registry.lastError}</div>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="text-slate-400">—</span>
+                    )}
+                  </td>
+                  <td className="py-2 pr-2">{p.orgActive ? <span className="font-mono">{p.orgActive.version}</span> : <span className="text-slate-400">disk</span>}</td>
+                  <td className="py-2 text-right">
+                    <button
+                      type="button"
+                      disabled={pull.isPending || !p.registry || p.registry.version === '-'}
+                      onClick={() =>
+                        pull.mutate(p.packFile, {
+                          onSuccess: () => toast.success(`Applied ${p.packFile}`),
+                          onError: (e: unknown) => {
+                            const msg = e && typeof e === 'object' && 'message' in e ? String((e as Error).message) : 'Pull failed';
+                            toast.error(msg);
+                          },
+                        })
+                      }
+                      className="text-xs px-2 py-1 rounded border border-slate-300 hover:bg-slate-50 disabled:opacity-40"
+                    >
+                      Pull update
+                    </button>
+                    {p.updateAvailable && (
+                      <span className="ml-2 text-[10px] font-medium text-amber-700">Update available</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function SalesChannelsOrgAdminSection() {
+  const list = useAdminSalesChannels();
+  const create = useCreateAdminSalesChannel();
+  const patch = usePatchAdminSalesChannel();
+  const del = useDeleteAdminSalesChannel();
+  const [name, setName] = useState('');
+  const [slug, setSlug] = useState('');
+  const [regionCode, setRegionCode] = useState('IN');
+  const [currencyCode, setCurrencyCode] = useState('INR');
+
+  return (
+    <section className="bg-white rounded-lg border border-slate-200 p-4 space-y-3">
+      <h2 className="font-medium">Sales channels (BI-C3)</h2>
+      <p className="text-xs text-slate-500">
+        Per-org channels for catalog visibility, list-price overrides, and quote PDF footer. Designers pick a channel on
+        each design in the Catalog panel.
+      </p>
+      <div className="flex flex-wrap gap-2 items-end border border-slate-100 rounded p-2 bg-slate-50/80">
+        <label className="text-xs text-slate-600 flex flex-col gap-0.5">
+          Name
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="text-sm border border-slate-200 rounded px-2 py-1 w-40"
+            placeholder="Retail India"
+          />
+        </label>
+        <label className="text-xs text-slate-600 flex flex-col gap-0.5">
+          Slug
+          <input
+            value={slug}
+            onChange={(e) => setSlug(e.target.value.toLowerCase())}
+            className="text-sm border border-slate-200 rounded px-2 py-1 w-32 font-mono"
+            placeholder="retail-in"
+          />
+        </label>
+        <label className="text-xs text-slate-600 flex flex-col gap-0.5">
+          Region
+          <input
+            value={regionCode}
+            onChange={(e) => setRegionCode(e.target.value.toUpperCase())}
+            className="text-sm border border-slate-200 rounded px-2 py-1 w-16"
+          />
+        </label>
+        <label className="text-xs text-slate-600 flex flex-col gap-0.5">
+          Currency
+          <input
+            value={currencyCode}
+            onChange={(e) => setCurrencyCode(e.target.value.toUpperCase())}
+            className="text-sm border border-slate-200 rounded px-2 py-1 w-20"
+          />
+        </label>
+        <button
+          type="button"
+          disabled={create.isPending || !name.trim() || !slug.trim()}
+          onClick={() => {
+            create.mutate(
+              {
+                name: name.trim(),
+                slug: slug.trim(),
+                regionCode: regionCode.trim() || 'IN',
+                currencyCode: currencyCode.trim() || 'INR',
+              },
+              {
+                onSuccess: () => {
+                  toast.success('Sales channel created');
+                  setName('');
+                  setSlug('');
+                },
+                onError: () => toast.error('Create failed'),
+              }
+            );
+          }}
+          className="text-sm px-3 py-1.5 rounded bg-slate-800 text-white hover:bg-slate-700 disabled:opacity-40"
+        >
+          Add
+        </button>
+      </div>
+      {list.isLoading ? (
+        <p className="text-sm text-slate-400">Loading…</p>
+      ) : (
+        <div className="overflow-x-auto border border-slate-100 rounded">
+          <table className="w-full text-xs">
+            <thead className="bg-slate-50 text-left text-slate-600">
+              <tr>
+                <th className="p-2">Name</th>
+                <th className="p-2">Slug</th>
+                <th className="p-2">Region</th>
+                <th className="p-2">CCY</th>
+                <th className="p-2 w-24" />
+              </tr>
+            </thead>
+            <tbody>
+              {(list.data ?? []).map((row) => (
+                <SalesChannelAdminRow
+                  key={row.id}
+                  row={row}
+                  onPatch={(body) =>
+                    patch.mutate(
+                      { id: row.id, ...body },
+                      { onError: () => toast.error('Update failed') }
+                    )
+                  }
+                  onDelete={() => {
+                    if (!confirm(`Delete sales channel “${row.name}”?`)) return;
+                    del.mutate(row.id, { onError: () => toast.error('Delete failed') });
+                  }}
+                  busy={patch.isPending || del.isPending}
+                />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function SalesChannelAdminRow({
+  row,
+  onPatch,
+  onDelete,
+  busy,
+}: {
+  row: { id: string; name: string; slug: string; regionCode: string; currencyCode: string };
+  onPatch: (body: { name?: string; slug?: string; regionCode?: string; currencyCode?: string }) => void;
+  onDelete: () => void;
+  busy: boolean;
+}) {
+  const [name, setName] = useState(row.name);
+  const [slug, setSlug] = useState(row.slug);
+  const [regionCode, setRegionCode] = useState(row.regionCode);
+  const [currencyCode, setCurrencyCode] = useState(row.currencyCode);
+  useEffect(() => {
+    setName(row.name);
+    setSlug(row.slug);
+    setRegionCode(row.regionCode);
+    setCurrencyCode(row.currencyCode);
+  }, [row.name, row.slug, row.regionCode, row.currencyCode]);
+
+  const dirty =
+    name !== row.name || slug !== row.slug || regionCode !== row.regionCode || currencyCode !== row.currencyCode;
+
+  return (
+    <tr className="border-t border-slate-100">
+      <td className="p-1">
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          className="w-full text-xs border border-slate-200 rounded px-1 py-0.5"
+        />
+      </td>
+      <td className="p-1">
+        <input
+          value={slug}
+          onChange={(e) => setSlug(e.target.value.toLowerCase())}
+          className="w-full text-xs border border-slate-200 rounded px-1 py-0.5 font-mono"
+        />
+      </td>
+      <td className="p-1">
+        <input
+          value={regionCode}
+          onChange={(e) => setRegionCode(e.target.value.toUpperCase())}
+          className="w-full text-xs border border-slate-200 rounded px-1 py-0.5"
+        />
+      </td>
+      <td className="p-1">
+        <input
+          value={currencyCode}
+          onChange={(e) => setCurrencyCode(e.target.value.toUpperCase())}
+          className="w-full text-xs border border-slate-200 rounded px-1 py-0.5"
+        />
+      </td>
+      <td className="p-1 flex gap-1 justify-end">
+        <button
+          type="button"
+          disabled={busy || !dirty}
+          onClick={() =>
+            onPatch({
+              ...(name !== row.name ? { name: name.trim() } : {}),
+              ...(slug !== row.slug ? { slug: slug.trim() } : {}),
+              ...(regionCode !== row.regionCode ? { regionCode: regionCode.trim() } : {}),
+              ...(currencyCode !== row.currencyCode ? { currencyCode: currencyCode.trim() } : {}),
+            })
+          }
+          className="text-[10px] px-1.5 py-0.5 rounded border border-slate-300 hover:bg-slate-50 disabled:opacity-40"
+        >
+          Save
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onDelete}
+          className="text-[10px] px-1.5 py-0.5 rounded border border-red-200 text-red-700 hover:bg-red-50 disabled:opacity-40"
+        >
+          Del
+        </button>
+      </td>
+    </tr>
+  );
+}
+
 function CatalogMatrixManager() {
   const org = useAdminOrgSettings();
   const patchOrg = usePatchAdminOrgSettings();
@@ -359,6 +671,8 @@ function CatalogMatrixManager() {
 
   return (
     <div className="space-y-6">
+      <SalesChannelsOrgAdminSection />
+
       <section className="bg-white rounded-lg border border-slate-200 p-4 space-y-3">
         <h2 className="font-medium">Default catalog scope (org)</h2>
         <p className="text-xs text-slate-500">
@@ -440,6 +754,8 @@ function CatalogMatrixManager() {
           Save pins
         </button>
       </section>
+
+      <VendorRegistryAdminSection />
 
       <section className="bg-white rounded-lg border border-slate-200 p-4 space-y-3">
         <h2 className="font-medium">Org catalog presets</h2>
@@ -525,8 +841,7 @@ function CatalogMatrixManager() {
                         : Number.isFinite(Number(lpRaw))
                           ? Number(lpRaw)
                           : null;
-                    let matrix: Array<{ channel: string; region: string; price: number }> | null =
-                      null;
+                    let matrix: Array<{ channel: string; region: string; price: number }> | null;
                     try {
                       const parsed = JSON.parse(mxInput?.value ?? '[]') as unknown;
                       if (!Array.isArray(parsed)) throw new Error('expected array');
@@ -704,7 +1019,7 @@ function WebhooksManager() {
                             })
                           }
                         >
-                          Retry
+                          Replay
                         </button>
                       )}
                     </td>
@@ -717,4 +1032,9 @@ function WebhooksManager() {
       </section>
     </div>
   );
+}
+
+/** Standalone admin route — sales channels only (BI-A1 shell). */
+export function SalesChannelsAdminPanel() {
+  return <SalesChannelsOrgAdminSection />;
 }

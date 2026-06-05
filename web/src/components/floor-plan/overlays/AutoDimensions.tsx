@@ -49,7 +49,7 @@ export function AutoDimensions() {
         offsetY: ny * OFFSET_MM,
       };
     });
-  }, [room?.walls, showAuto]);
+  }, [room, showAuto]);
 
   if (!showAuto || dims.length === 0) return null;
 

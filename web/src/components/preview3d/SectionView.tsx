@@ -34,7 +34,7 @@ export function SectionView({ label }: { label?: string }) {
     let h = 0;
     for (const w of room.walls) h = Math.max(h, w.height ?? 0);
     return h || 2700;
-  }, [room?.walls]);
+  }, [room]);
 
   const sectionG = useMemo<SectionGeometry | null>(() => {
     if (!room || !active) return null;

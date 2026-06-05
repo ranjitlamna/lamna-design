@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -9,11 +9,13 @@ import {
   WrenchScrewdriverIcon,
 } from '@heroicons/react/24/outline';
 import { useDesignStore } from '../../../stores/design.store';
+import { useWorkspaceStore } from '../../../stores/workspace.store';
 import { newId } from '../../../lib/ids';
-import type { MfgEffect, MfgPredicate, MfgRule } from '@lamna/types';
+import type { MfgEffect, MfgRule } from '@lamna/types';
 import { PredicateEditor } from '../mfg/MfgPredicateEditor';
 
 const EDGES: Array<'front' | 'back' | 'left' | 'right'> = ['front', 'back', 'left', 'right'];
+const EMPTY_RULES: MfgRule[] = [];
 
 /**
  * Manufacturing rules editor. Rules are evaluated top-down by
@@ -22,12 +24,29 @@ const EDGES: Array<'front' | 'back' | 'left' | 'right'> = ['front', 'back', 'lef
  * effects (`then`) that patch the matching cutlist row.
  */
 export function MfgRulesPanel() {
-  const rules = useDesignStore((s) => s.state.mfgRules) ?? [];
+  const rules = useDesignStore((s) => s.state.mfgRules) ?? EMPTY_RULES;
   const addRule = useDesignStore((s) => s.addMfgRule);
   const updateRule = useDesignStore((s) => s.updateMfgRule);
   const removeRule = useDesignStore((s) => s.removeMfgRule);
   const reorder = useDesignStore((s) => s.reorderMfgRule);
+  const highlightRuleId = useWorkspaceStore((s) => s.mfgRulesHighlightRuleId);
+  const setHighlightRuleId = useWorkspaceStore((s) => s.setMfgRulesHighlightRuleId);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const listRef = useRef<HTMLUListElement>(null);
+
+  const ruleIdsKey = rules.map((r) => r.id).join('|');
+
+  useEffect(() => {
+    if (!highlightRuleId || !rules.some((r) => r.id === highlightRuleId)) return;
+    setExpanded((s) => new Set(s).add(highlightRuleId));
+    const t = window.setTimeout(() => {
+      listRef.current?.querySelector(`[data-rule-id="${highlightRuleId}"]`)?.scrollIntoView({
+        block: 'nearest',
+        behavior: 'smooth',
+      });
+    }, 80);
+    return () => window.clearTimeout(t);
+  }, [highlightRuleId, ruleIdsKey, rules]);
 
   const onAdd = () => {
     const id = newId('mfgrule');
@@ -82,21 +101,27 @@ export function MfgRulesPanel() {
           order — predicates can combine via AND / OR / NOT.
         </p>
       )}
-      <ul className="flex-1 overflow-auto divide-y divide-[color:var(--border)]">
+      <ul ref={listRef} className="flex-1 overflow-auto divide-y divide-[color:var(--border)]">
         {rules.map((rule, idx) => {
           const isOpen = expanded.has(rule.id);
+          const isHighlight = highlightRuleId === rule.id;
           return (
-            <li key={rule.id} className="px-2 py-1.5">
+            <li
+              key={rule.id}
+              data-rule-id={rule.id}
+              className={`px-2 py-1.5 ${isHighlight ? 'bg-amber-500/10 ring-1 ring-inset ring-amber-500/30' : ''}`}
+            >
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
                     setExpanded((s) => {
                       const next = new Set(s);
                       next.has(rule.id) ? next.delete(rule.id) : next.add(rule.id);
                       return next;
-                    })
-                  }
+                    });
+                    if (highlightRuleId === rule.id) setHighlightRuleId(null);
+                  }}
                   className="text-[color:var(--muted-foreground)]"
                   title={isOpen ? 'Collapse' : 'Expand'}
                 >

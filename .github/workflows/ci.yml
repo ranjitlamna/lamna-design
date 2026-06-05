@@ -15,8 +15,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: lamna
+          POSTGRES_PASSWORD: lamna
+          POSTGRES_DB: lamna_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U lamna -d lamna_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     env:
-      DATABASE_URL: file:./dev.db
+      DATABASE_URL: postgresql://lamna:lamna@localhost:5432/lamna_test?schema=public
+      TEST_DATABASE_URL: postgresql://lamna:lamna@localhost:5432/lamna_test?schema=public
       NODE_ENV: test
       JWT_SECRET: ci-test-secret-please-change
       CORS_ORIGINS: http://localhost:5173
@@ -39,11 +55,11 @@ jobs:
       - name: Generate Prisma client
         run: npm -w server exec prisma generate
 
-      - name: Migrate test database
-        run: npm -w server exec prisma migrate deploy
-
       - name: Typecheck
         run: npm run typecheck
+
+      - name: Lint web
+        run: npm run lint
 
       - name: Unit tests
         run: npm test --workspaces --if-present
@@ -76,8 +92,24 @@ jobs:
     needs: build-and-test
     timeout-minutes: 30
 
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: lamna
+          POSTGRES_PASSWORD: lamna
+          POSTGRES_DB: lamna_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U lamna -d lamna_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     env:
-      DATABASE_URL: file:./dev.db
+      DATABASE_URL: postgresql://lamna:lamna@localhost:5432/lamna_test?schema=public
+      TEST_DATABASE_URL: postgresql://lamna:lamna@localhost:5432/lamna_test?schema=public
       NODE_ENV: test
       JWT_SECRET: ci-test-secret-please-change
       CORS_ORIGINS: http://localhost:5173

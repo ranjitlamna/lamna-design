@@ -1,6 +1,14 @@
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { generateCutlist, applyMfgRules, summariseRuleApplication } from '@lamna/parametric';
+import {
+  generateCutlist,
+  applyMfgRules,
+  summariseRuleApplication,
+  type BoardLayout,
+  type BoardSpec,
+} from '@lamna/parametric';
+import { useOptionalDesignId } from './dock/DesignContext';
+import { downloadModuleAssemblyPdf } from '../../services/assemblyPdf';
 import type { EnrichedCutlistRow } from '@lamna/parametric';
 import type { CutlistRow } from '@lamna/types';
 import { useDesignStore, moduleSignature } from '../../stores/design.store';
@@ -13,6 +21,9 @@ import {
 } from '../../services/cnc';
 import type { CncVendor } from '@lamna/parametric';
 import { downloadLabelsPdf } from '../../services/labels';
+
+/** Standard full sheet defaults for nesting preview (mm). */
+const DEFAULT_BOARD = { width: 2440, length: 1220, kerf: 4 };
 import { downloadQuotePdf } from '../../services/quote';
 import {
   ArrowDownTrayIcon,
@@ -21,34 +32,298 @@ import {
   CloudArrowUpIcon,
 } from '@heroicons/react/24/outline';
 import { useWorkspaceStore } from '../../stores/workspace.store';
+import { useNesting } from '../../hooks/useNesting';
+
+type CutlistTab = 'lines' | 'nesting' | 'cnc';
+
+function RevisionBadge({
+  designId,
+  clientRevision,
+  serverRevision,
+}: {
+  designId: string | null;
+  clientRevision: number;
+  serverRevision: number;
+}) {
+  return (
+    <span
+      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[color:var(--border)] bg-[color:var(--muted)]/35 px-2 py-0.5 font-mono text-[10px] text-[color:var(--muted-foreground)]"
+      title={
+        designId
+          ? `Exports / nesting / CAM use design ${designId} at client rev ${clientRevision} (server ${serverRevision}).`
+          : `Client rev ${clientRevision} · server rev ${serverRevision}. Save the design for a stable designId on CSV headers.`
+      }
+    >
+      <span className="font-semibold text-[color:var(--foreground)]">rev</span>
+      <span>c{clientRevision}</span>
+      <span aria-hidden>·</span>
+      <span>s{serverRevision}</span>
+    </span>
+  );
+}
+
+function BoardPreview({ layout }: { layout: BoardLayout }) {
+  const W = 320;
+  const H = 160;
+  const sx = W / layout.board.length;
+  const sy = H / layout.board.width;
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="h-32 w-full border border-[color:var(--border)] bg-[color:var(--muted)]/20">
+      {layout.placed.map((r, i) => (
+        <g key={i}>
+          <rect
+            x={r.x * sx}
+            y={r.y * sy}
+            width={r.w * sx}
+            height={r.h * sy}
+            fill="#93c5fd"
+            stroke="#1d4ed8"
+            strokeWidth={0.5}
+          />
+          <text
+            x={r.x * sx + 2}
+            y={r.y * sy + 8}
+            fontSize="6"
+            fill="#1e3a8a"
+            style={{ pointerEvents: 'none' }}
+          >
+            {r.panel}
+          </text>
+        </g>
+      ))}
+    </svg>
+  );
+}
+
+function CutlistNestingTab({ rows }: { rows: CutlistRow[] }) {
+  const nesting = useNesting();
+  const [boardSize, setBoardSize] = useState(() => ({
+    width: DEFAULT_BOARD.width,
+    length: DEFAULT_BOARD.length,
+    kerf: DEFAULT_BOARD.kerf,
+  }));
+
+  const boards: BoardSpec[] = useMemo(() => {
+    const seen = new Map<string, BoardSpec>();
+    for (const r of rows) {
+      const k = `${r.material}|${r.thick}`;
+      if (!seen.has(k)) {
+        seen.set(k, { material: r.material, thick: r.thick, ...boardSize });
+      }
+    }
+    return Array.from(seen.values());
+  }, [rows, boardSize]);
+
+  const onNest = () => {
+    if (rows.length === 0) return;
+    nesting.mutate(
+      { rows, boards },
+      {
+        onError: () => toast.error('Nesting failed'),
+      }
+    );
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 text-[11px]">
+      <p className="text-[10px] leading-snug text-[color:var(--muted-foreground)]">
+        Sheet layouts per material/thickness. Uses the same server/local engine as Manufacturing → Board nesting.
+      </p>
+      <div className="grid grid-cols-3 gap-2">
+        <label className="space-y-0.5">
+          <span className="text-[10px] text-[color:var(--muted-foreground)]">Board W (mm)</span>
+          <input
+            type="number"
+            value={boardSize.width}
+            onChange={(e) => setBoardSize((b) => ({ ...b, width: Number(e.target.value) || 0 }))}
+            className="ws-input h-7 w-full text-[11px]"
+          />
+        </label>
+        <label className="space-y-0.5">
+          <span className="text-[10px] text-[color:var(--muted-foreground)]">Board L (mm)</span>
+          <input
+            type="number"
+            value={boardSize.length}
+            onChange={(e) => setBoardSize((b) => ({ ...b, length: Number(e.target.value) || 0 }))}
+            className="ws-input h-7 w-full text-[11px]"
+          />
+        </label>
+        <label className="space-y-0.5">
+          <span className="text-[10px] text-[color:var(--muted-foreground)]">Kerf (mm)</span>
+          <input
+            type="number"
+            value={boardSize.kerf}
+            onChange={(e) => setBoardSize((b) => ({ ...b, kerf: Number(e.target.value) || 0 }))}
+            className="ws-input h-7 w-full text-[11px]"
+          />
+        </label>
+      </div>
+      <button
+        type="button"
+        onClick={onNest}
+        disabled={rows.length === 0 || nesting.isPending}
+        className="inline-flex w-fit items-center justify-center rounded-md bg-[color:var(--primary)] px-3 py-1.5 text-[11px] font-semibold text-[color:var(--primary-foreground)] hover:bg-[color:var(--primary-dim)] disabled:opacity-50"
+      >
+        {nesting.isPending ? 'Computing…' : 'Run nesting'}
+      </button>
+      {nesting.data && (
+        <div className="space-y-3 border-t border-[color:var(--border)] pt-3">
+          <p className="text-[color:var(--foreground)]">
+            {nesting.data.boards.length} board(s)
+            {nesting.data.unplaced.length > 0
+              ? ` · ${nesting.data.unplaced.length} panel(s) didn’t fit`
+              : ' · all panels placed'}
+            .
+          </p>
+          {nesting.data.summary && (
+            <p className="rounded-md border border-[color:var(--border)] bg-[color:var(--muted)]/25 px-2 py-1.5 text-[10px]">
+              <strong>Sheet use:</strong> {(nesting.data.summary.overallUtilization * 100).toFixed(1)}% ·{' '}
+              <span className="text-[color:var(--muted-foreground)]">
+                {nesting.data.summary.placedRectCount} rects · waste ≈{' '}
+                {(
+                  (nesting.data.summary.totalBoardAreaMm2 - nesting.data.summary.totalPlacedAreaMm2) /
+                  1_000_000
+                ).toFixed(2)}{' '}
+                m²
+              </span>
+            </p>
+          )}
+          <ul className="space-y-2">
+            {nesting.data.boards.map((b, i) => (
+              <li key={i} className="rounded-md border border-[color:var(--border)] p-2">
+                <div className="mb-1 text-[10px] text-[color:var(--muted-foreground)]">
+                  Board {i + 1} · {b.board.material} · {b.board.thick}mm · {(b.utilization * 100).toFixed(1)}% ·{' '}
+                  {b.placed.length} panels
+                </div>
+                <BoardPreview layout={b} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CutlistCncTab({
+  rows,
+  designName,
+  designId,
+  clientRevision,
+  cncEnabled,
+  enabledFormats,
+}: {
+  rows: CutlistRow[];
+  designName: string;
+  designId: string | null;
+  clientRevision: number;
+  cncEnabled: boolean;
+  enabledFormats: string[];
+}) {
+  const [format, setFormat] = useState<string>('');
+  const [busy, setBusy] = useState(false);
+
+  const onExportBundle = async () => {
+    if (!format || rows.length === 0) {
+      toast.message('Pick a format first');
+      return;
+    }
+    if (format === 'tsv') {
+      exportCutlistCsv(rows, `${designName || 'cutlist'}.tsv`, 'machine');
+      toast.success('TSV downloaded');
+      return;
+    }
+    if (format === 'server') {
+      if (!cncEnabled) {
+        toast.error('Server CAM not enabled (CNC_EXPORT_FORMATS on server).');
+        return;
+      }
+      setBusy(true);
+      try {
+        await downloadServerCncBundle(rows, {
+          project: designName || undefined,
+          designId: designId ?? undefined,
+          designRevision: clientRevision,
+        });
+        toast.success('Server CAM bundle downloaded');
+      } catch {
+        toast.error('Server CAM bundle failed');
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    exportVendorBundle(rows, format as CncVendor, { project: designName, author: 'lamna' }, `${designName || 'cnc'}-${format}.txt`);
+    toast.success('Vendor bundle downloaded');
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 text-[11px]">
+      <p className="text-[10px] leading-snug text-[color:var(--muted-foreground)]">
+        One export control — pick a postprocessor or server pack (same rev as the badge above).
+      </p>
+      <label className="block space-y-1">
+        <span className="text-[10px] font-medium text-[color:var(--muted-foreground)]">Format</span>
+        <select
+          value={format}
+          onChange={(e) => setFormat(e.target.value)}
+          className="ws-input h-8 w-full max-w-md text-[11px]"
+          disabled={rows.length === 0}
+        >
+          <option value="">Choose format…</option>
+          <option value="tsv">TSV (machine · no headers)</option>
+          {VENDOR_OPTIONS.map((v) => (
+            <option key={v.id} value={v.id}>
+              {v.label}
+            </option>
+          ))}
+          <option value="server" disabled={!cncEnabled}>
+            Server CAM bundle{!cncEnabled ? ' (disabled)' : ` (${enabledFormats.join(', ') || 'formats'})`}
+          </option>
+        </select>
+      </label>
+      <button
+        type="button"
+        disabled={rows.length === 0 || !format || busy || (format === 'server' && !cncEnabled)}
+        onClick={() => void onExportBundle()}
+        className="inline-flex w-fit items-center gap-1 rounded-md border border-[color:var(--border)] bg-[color:var(--card)] px-3 py-1.5 text-[11px] font-semibold hover:bg-[color:var(--muted)] disabled:opacity-50"
+      >
+        <ArrowDownTrayIcon className="size-3.5" />
+        {busy ? '…' : 'Export bundle'}
+      </button>
+    </div>
+  );
+}
 
 export function CutlistPanel() {
-  // IMPORTANT: subscribe only with selectors that return stable values.
-  // Returning a fresh array (e.g. `rooms.flatMap(...)`) from a selector — even
-  // wrapped in `useShallow` — causes infinite re-renders because Zustand's
-  // shallow comparator does `Object.is` on each top-level value, and a freshly
-  // built array is never `Object.is`-equal to the previous one.
   const signature = useDesignStore((s) => moduleSignature(s.state));
   const designName = useDesignStore((s) => s.state.designName);
   const mfgRules = useDesignStore((s) => s.state.mfgRules);
   const displayLengthUnit = useWorkspaceStore((s) => s.displayLengthUnit);
+  const designId = useOptionalDesignId();
+  const clientRevision = useDesignStore((s) => s.revision);
+  const serverRevision = useDesignStore((s) => s.serverRevision);
+
+  const [tab, setTab] = useState<CutlistTab>('lines');
+  const [search, setSearch] = useState('');
+  const [materialFilter, setMaterialFilter] = useState('');
+  const [thickFilter, setThickFilter] = useState<number | ''>('');
 
   const baseRows = useMemo(
     () => {
       const modules = useDesignStore.getState().state.rooms.flatMap((r) => r.modules);
       return generateCutlist(modules);
     },
-    // signature is the actual dependency - only recompute when modules change shape
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [signature]
   );
 
-  // Run the mfg-rules pipeline over the cutlist whenever rules or rows
-  // change. Pure / cheap; rule evaluation is O(rows × rules).
   const rows: EnrichedCutlistRow[] = useMemo(
     () => applyMfgRules(baseRows, mfgRules ?? []),
     [baseRows, mfgRules]
   );
+  const cutRows = rows as CutlistRow[];
+
   const coverage = useMemo(() => summariseRuleApplication(rows), [rows]);
   const flaggedCount = useMemo(
     () => rows.filter((r) => r.reviewFlags && r.reviewFlags.length > 0).length,
@@ -64,12 +339,9 @@ export function CutlistPanel() {
     return map;
   }, [mfgRules]);
 
-  const [search, setSearch] = useState('');
-  const [materialFilter, setMaterialFilter] = useState('');
-  const [thickFilter, setThickFilter] = useState<number | ''>('');
-  const [cncBundleBusy, setCncBundleBusy] = useState(false);
   const cncFormats = useCncFormats();
   const cncEnabled = (cncFormats.data?.enabled?.length ?? 0) > 0;
+  const enabledFormats = cncFormats.data?.enabled ?? [];
 
   const materials = useMemo(() => {
     return Array.from(new Set(rows.map((r) => r.material))).sort();
@@ -96,293 +368,331 @@ export function CutlistPanel() {
 
   const totalPanels = filteredRows.reduce((sum, r) => sum + r.copies, 0);
 
+  const tabBtn = (id: CutlistTab, label: string) => (
+    <button
+      key={id}
+      type="button"
+      role="tab"
+      aria-selected={tab === id}
+      onClick={() => setTab(id)}
+      className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
+        tab === id
+          ? 'bg-[color:var(--primary)] text-[color:var(--primary-foreground)]'
+          : 'text-[color:var(--muted-foreground)] hover:bg-[color:var(--muted)]'
+      }`}
+    >
+      {label}
+    </button>
+  );
+
   return (
-    <div className="h-full flex flex-col">
-      <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-[color:var(--border)] bg-[color:var(--card)]">
-        <p className="text-[11px] text-[color:var(--muted-foreground)] tabular-nums">
-          {filteredRows.length}/{rows.length} panel(s) · {totalPanels} total
-        </p>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() =>
-              exportCutlistCsv(rows, `${designName || 'cutlist'}.csv`, 'human', {
-                displayUnit: displayLengthUnit,
-              })
-            }
-            disabled={rows.length === 0}
-            className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-md border border-[color:var(--border)] hover:bg-[color:var(--muted)] disabled:opacity-50"
-          >
-            <ArrowDownTrayIcon className="size-3" />
-            CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => exportCutlistCsv(rows, `${designName || 'cutlist'}.tsv`, 'machine')}
-            disabled={rows.length === 0}
-            className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-md border border-[color:var(--border)] hover:bg-[color:var(--muted)] disabled:opacity-50"
-            title="Tab-separated, no headers - for older CNC software"
-          >
-            <ArrowDownTrayIcon className="size-3" />
-            CNC TSV
-          </button>
-          <select
-            disabled={rows.length === 0}
-            defaultValue=""
-            onChange={(e) => {
-              const vendor = e.target.value as CncVendor | '';
-              if (!vendor) return;
-              exportVendorBundle(
-                rows,
-                vendor,
-                { project: designName, author: 'lamna' },
-                `${designName || 'cnc'}-${vendor}.txt`
-              );
-              e.currentTarget.value = '';
-            }}
-            className="text-[11px] px-2 py-1 rounded-md border border-[color:var(--border)] bg-[color:var(--background)] hover:bg-[color:var(--muted)] disabled:opacity-50"
-            title="Export CNC bundle for a specific machine vendor"
-          >
-            <option value="">CNC export…</option>
-            {VENDOR_OPTIONS.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.label}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            disabled={rows.length === 0 || cncBundleBusy || !cncEnabled}
-            title={
-              cncEnabled
-                ? `POST /cnc/bundle — allowed: ${(cncFormats.data?.enabled ?? []).join(', ')}`
-                : 'No CNC formats enabled (CNC_EXPORT_FORMATS on server).'
-            }
-            onClick={async () => {
-              setCncBundleBusy(true);
-              try {
-                await downloadServerCncBundle(rows as CutlistRow[], {
-                  project: designName ?? undefined,
-                });
-                toast.success('Server CAM bundle downloaded');
-              } catch {
-                toast.error('Server CAM bundle failed (check role or CNC_EXPORT_FORMATS)');
-              } finally {
-                setCncBundleBusy(false);
-              }
-            }}
-            className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-md border border-[color:var(--border)] hover:bg-[color:var(--muted)] disabled:opacity-50"
-          >
-            {cncBundleBusy ? '…' : 'API CAM'}
-          </button>
-          <button
-            type="button"
-            onClick={async () => {
-              try {
-                await downloadLabelsPdf(rows, `${designName || 'labels'}.pdf`, {
-                  project: designName,
-                  title: `${designName} labels`,
-                  displayUnit: displayLengthUnit,
-                });
-              } catch {
-                toast.error('Failed to generate labels');
-              }
-            }}
-            disabled={rows.length === 0}
-            className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-md border border-[color:var(--border)] hover:bg-[color:var(--muted)] disabled:opacity-50"
-            title="Printable A4 panel labels with QR codes"
-          >
-            <QrCodeIcon className="size-3" />
-            Labels
-          </button>
-          <button
-            type="button"
-            onClick={async () => {
-              try {
-                const ds = useDesignStore.getState();
-                await downloadQuotePdf(
-                  {
-                    designState: ds.state,
-                    rows,
-                    customer: { name: 'Customer' },
-                    org: { name: 'Lamna Design' },
-                    displayLengthNote:
-                      displayLengthUnit === 'mm'
-                        ? undefined
-                        : `Workspace length display: ${displayLengthUnit} (CSV/labels use this where shown; quantities remain mm / m²).`,
-                  },
-                  `${designName || 'quote'}.pdf`
-                );
-              } catch {
-                toast.error('Failed to generate quote');
-              }
-            }}
-            disabled={rows.length === 0}
-            className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-md border border-[color:var(--border)] hover:bg-[color:var(--muted)] disabled:opacity-50"
-            title="Client quote / presentation PDF"
-          >
-            <DocumentTextIcon className="size-3" />
-            Quote
-          </button>
-          <PushToLamnaPlusButton disabled={rows.length === 0} />
+    <div className="flex h-full flex-col">
+      <div
+        className="flex flex-wrap items-center gap-2 border-b border-[color:var(--border)] bg-[color:var(--card)] px-3 py-1.5"
+        role="tablist"
+        aria-label="Cutlist sections"
+      >
+        <div className="flex flex-wrap items-center gap-1">
+          {tabBtn('lines', 'Lines')}
+          {tabBtn('nesting', 'Nesting')}
+          {tabBtn('cnc', 'CNC')}
         </div>
+        <RevisionBadge designId={designId} clientRevision={clientRevision} serverRevision={serverRevision} />
       </div>
-      {(mfgRules?.length ?? 0) > 0 && rows.length > 0 && (
-        <div
-          className={`flex items-center justify-between gap-2 px-3 py-1 border-b border-[color:var(--border)] text-[11px] ${
-            publishBlockedCount > 0
-              ? 'bg-red-500/10 text-red-950'
-              : flaggedCount > 0
-                ? 'bg-amber-500/10 text-amber-900'
-                : 'bg-emerald-500/10 text-emerald-900'
-          }`}
-        >
-          <span>
-            <strong>{publishBlockedCount}</strong> WO-blocked · <strong>{flaggedCount}</strong> flagged ·{' '}
-            {Object.keys(coverage).length} rule
-            {Object.keys(coverage).length === 1 ? '' : 's'} fired
-          </span>
-          <span className="font-mono text-[10px] truncate max-w-[60%]" title={JSON.stringify(coverage)}>
-            {Object.entries(coverage)
-              .slice(0, 4)
-              .map(([id, n]) => `${ruleNameById[id] ?? id.slice(-6)}×${n}`)
-              .join(' · ')}
-            {Object.keys(coverage).length > 4 ? ' …' : ''}
-          </span>
-        </div>
-      )}
-      {rows.length > 0 && (
-        <div className="flex items-center gap-1 px-3 py-1 border-b border-[color:var(--border)] bg-[color:var(--card)]">
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search panel / material…"
-            className="ws-input h-6 text-[11px] flex-1"
-          />
-          <select
-            value={materialFilter}
-            onChange={(e) => setMaterialFilter(e.target.value)}
-            className="ws-input h-6 text-[11px] max-w-[120px]"
-          >
-            <option value="">All materials</option>
-            {materials.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </select>
-          <select
-            value={thickFilter}
-            onChange={(e) => setThickFilter(e.target.value === '' ? '' : Number(e.target.value))}
-            className="ws-input h-6 text-[11px]"
-          >
-            <option value="">All thk</option>
-            {thicknesses.map((t) => (
-              <option key={t} value={t}>
-                {t}mm
-              </option>
-            ))}
-          </select>
-          {(search || materialFilter || thickFilter !== '') && (
-            <button
-              type="button"
-              onClick={() => {
-                setSearch('');
-                setMaterialFilter('');
-                setThickFilter('');
-              }}
-              className="text-[10px] px-1.5 rounded hover:bg-[color:var(--muted)]"
-              title="Clear filters"
+
+      {tab === 'lines' && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[color:var(--border)] bg-[color:var(--card)] px-3 py-1.5">
+            <p className="text-[11px] text-[color:var(--muted-foreground)] tabular-nums">
+              {rows.length === 0
+                ? '0 panels'
+                : `${filteredRows.length}/${rows.length} panel(s) · ${totalPanels} total`}
+            </p>
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                onClick={() =>
+                  exportCutlistCsv(rows, `${designName || 'cutlist'}.csv`, 'human', {
+                    displayUnit: displayLengthUnit,
+                    headerPrefixLines: designId
+                      ? [
+                          `designId=${designId}`,
+                          `clientRevision=${clientRevision}`,
+                          `serverRevision=${serverRevision}`,
+                        ]
+                      : undefined,
+                  })
+                }
+                disabled={rows.length === 0}
+                className="inline-flex items-center gap-1 rounded-md border border-[color:var(--border)] px-2 py-1 text-[11px] hover:bg-[color:var(--muted)] disabled:opacity-50"
+              >
+                <ArrowDownTrayIcon className="size-3" />
+                CSV
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await downloadLabelsPdf(rows, `${designName || 'labels'}.pdf`, {
+                      project: designName,
+                      title: `${designName} labels`,
+                      displayUnit: displayLengthUnit,
+                      designId: designId ?? undefined,
+                      clientRevision,
+                    });
+                  } catch {
+                    toast.error('Failed to generate labels');
+                  }
+                }}
+                disabled={rows.length === 0}
+                className="inline-flex items-center gap-1 rounded-md border border-[color:var(--border)] px-2 py-1 text-[11px] hover:bg-[color:var(--muted)] disabled:opacity-50"
+                title="Printable A4 panel labels with QR codes"
+              >
+                <QrCodeIcon className="size-3" />
+                Labels
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const ds = useDesignStore.getState();
+                    await downloadQuotePdf(
+                      {
+                        designState: ds.state,
+                        rows,
+                        customer: { name: 'Customer' },
+                        org: { name: 'Lamna Design' },
+                        displayLengthNote:
+                          displayLengthUnit === 'mm'
+                            ? undefined
+                            : `Workspace length display: ${displayLengthUnit} (CSV/labels use this where shown; quantities remain mm / m²).`,
+                        exportRevision: designId
+                          ? {
+                              clientRevision: ds.revision,
+                              serverRevision: ds.serverRevision,
+                              designId,
+                            }
+                          : undefined,
+                      },
+                      `${designName || 'quote'}.pdf`
+                    );
+                  } catch {
+                    toast.error('Failed to generate quote');
+                  }
+                }}
+                disabled={rows.length === 0}
+                className="inline-flex items-center gap-1 rounded-md border border-[color:var(--border)] px-2 py-1 text-[11px] hover:bg-[color:var(--muted)] disabled:opacity-50"
+                title="Client quote / presentation PDF"
+              >
+                <DocumentTextIcon className="size-3" />
+                Quote
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const st = useDesignStore.getState().state;
+                  const mod = st.rooms[0]?.modules[0];
+                  if (!mod) {
+                    toast.error('Add a module in a room first.');
+                    return;
+                  }
+                  const sub = generateCutlist([mod]);
+                  if (sub.length === 0) {
+                    toast.error('No cutlist for that module yet.');
+                    return;
+                  }
+                  try {
+                    downloadModuleAssemblyPdf(mod, sub, st.designName || 'Design');
+                    toast.success('Assembly PDF (BI-Mf1) downloaded');
+                  } catch {
+                    toast.error('Assembly PDF failed');
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-[color:var(--border)] px-2 py-1 text-[11px] hover:bg-[color:var(--muted)]"
+                title="3-page handout: exploded math + BOM (uses first room’s first module)"
+              >
+                Assembly
+              </button>
+              <PushToLamnaPlusButton disabled={rows.length === 0} />
+            </div>
+          </div>
+          {(mfgRules?.length ?? 0) > 0 && rows.length > 0 && (
+            <div
+              className={`flex items-center justify-between gap-2 border-b border-[color:var(--border)] px-3 py-1 text-[11px] ${
+                publishBlockedCount > 0
+                  ? 'bg-red-500/10 text-red-950'
+                  : flaggedCount > 0
+                    ? 'bg-amber-500/10 text-amber-900'
+                    : 'bg-emerald-500/10 text-emerald-900'
+              }`}
             >
-              ×
-            </button>
+              <span>
+                <strong>{publishBlockedCount}</strong> WO-blocked · <strong>{flaggedCount}</strong> flagged ·{' '}
+                {Object.keys(coverage).length} rule
+                {Object.keys(coverage).length === 1 ? '' : 's'} fired
+              </span>
+              <span className="max-w-[60%] truncate font-mono text-[10px]" title={JSON.stringify(coverage)}>
+                {Object.entries(coverage)
+                  .slice(0, 4)
+                  .map(([id, n]) => `${ruleNameById[id] ?? id.slice(-6)}×${n}`)
+                  .join(' · ')}
+                {Object.keys(coverage).length > 4 ? ' …' : ''}
+              </span>
+            </div>
           )}
-        </div>
-      )}
-      {rows.length === 0 ? (
-        <p className="p-4 text-xs text-[color:var(--muted-foreground)]">
-          Add modules to see panels.
-        </p>
-      ) : (
-        <div className="flex-1 overflow-auto">
-          <table className="w-full text-[11px]">
-            <thead className="text-[color:var(--muted-foreground)] sticky top-0 bg-[color:var(--card)] border-b border-[color:var(--border)]">
-              <tr>
-                <th className="text-left px-3 py-1.5 font-semibold uppercase tracking-wider text-[10px]">Panel</th>
-                <th className="text-right px-3 py-1.5 font-semibold uppercase tracking-wider text-[10px]">Qty</th>
-                <th className="text-right px-3 py-1.5 font-semibold uppercase tracking-wider text-[10px]">Thk</th>
-                <th className="text-right px-3 py-1.5 font-semibold uppercase tracking-wider text-[10px]">W</th>
-                <th className="text-right px-3 py-1.5 font-semibold uppercase tracking-wider text-[10px]">L</th>
-                <th className="text-left px-3 py-1.5 font-semibold uppercase tracking-wider text-[10px]">Material</th>
-                <th className="text-left px-3 py-1.5 font-semibold uppercase tracking-wider text-[10px]">Edges</th>
-                <th className="text-left px-3 py-1.5 font-semibold uppercase tracking-wider text-[10px]">Mfg</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredRows.map((r, i) => {
-                const enriched = r as EnrichedCutlistRow;
-                const flagged = (enriched.reviewFlags?.length ?? 0) > 0;
-                const blocked = (enriched.publishBlockReasons?.length ?? 0) > 0;
-                return (
-                  <tr
-                    key={`${r.panel}-${i}`}
-                    className={`border-b border-[color:var(--border)]/40 hover:bg-[color:var(--muted)]/40 ${
-                      blocked ? 'bg-red-500/5' : flagged ? 'bg-amber-500/5' : ''
-                    }`}
-                  >
-                    <td className="px-3 py-1">{r.panel}</td>
-                    <td className="px-3 py-1 text-right font-mono">{r.copies}</td>
-                    <td className="px-3 py-1 text-right font-mono">{r.thick}</td>
-                    <td className="px-3 py-1 text-right font-mono">{r.width}</td>
-                    <td className="px-3 py-1 text-right font-mono">{r.length}</td>
-                    <td className="px-3 py-1">{r.material}</td>
-                    <td className="px-3 py-1 font-mono text-[color:var(--muted-foreground)]">
-                      {r.f}/{r.b}/{r.l}/{r.r}
-                    </td>
-                    <td className="px-3 py-1 text-[10px] text-[color:var(--muted-foreground)]">
-                      {enriched.premillMm !== undefined && (
-                        <span className="mr-1" title="Premill">PM:{enriched.premillMm}</span>
-                      )}
-                      {enriched.connectorSku && (
-                        <span className="mr-1" title="Connector">{enriched.connectorSku}</span>
-                      )}
-                      {enriched.hardwareSku && (
-                        <span className="mr-1" title="Hardware">{enriched.hardwareSku}</span>
-                      )}
-                      {enriched.cncTags?.map((t) => (
-                        <span key={t} className="mr-1 rounded bg-[color:var(--muted)] px-1">{t}</span>
-                      ))}
-                      {blocked && (
-                        <span
-                          className="rounded bg-red-500/30 px-1 text-red-900 mr-1"
-                          title={enriched.publishBlockReasons?.join(', ')}
-                        >
-                          ⛔ WO block
-                        </span>
-                      )}
-                      {flagged && (
-                        <span className="rounded bg-amber-500/30 px-1 text-amber-900" title={enriched.reviewFlags?.join(', ')}>
-                          ⚑ review
-                        </span>
-                      )}
-                    </td>
+          {rows.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1 border-b border-[color:var(--border)] bg-[color:var(--card)] px-3 py-1">
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search panel / material…"
+                className="ws-input h-6 flex-1 text-[11px]"
+              />
+              <select
+                value={materialFilter}
+                onChange={(e) => setMaterialFilter(e.target.value)}
+                className="ws-input h-6 max-w-[120px] text-[11px]"
+              >
+                <option value="">All materials</option>
+                {materials.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={thickFilter}
+                onChange={(e) => setThickFilter(e.target.value === '' ? '' : Number(e.target.value))}
+                className="ws-input h-6 text-[11px]"
+              >
+                <option value="">All thk</option>
+                {thicknesses.map((t) => (
+                  <option key={t} value={t}>
+                    {t}mm
+                  </option>
+                ))}
+              </select>
+              {(search || materialFilter || thickFilter !== '') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch('');
+                    setMaterialFilter('');
+                    setThickFilter('');
+                  }}
+                  className="rounded px-1.5 text-[10px] hover:bg-[color:var(--muted)]"
+                  title="Clear filters"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          )}
+          {rows.length === 0 ? (
+            <p className="p-4 text-xs text-[color:var(--muted-foreground)]">Add modules to see panels.</p>
+          ) : (
+            <div className="min-h-0 flex-1 overflow-auto">
+              <table className="w-full text-[11px]">
+                <thead className="sticky top-0 border-b border-[color:var(--border)] bg-[color:var(--card)] text-[color:var(--muted-foreground)]">
+                  <tr>
+                    <th className="px-3 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider">Panel</th>
+                    <th className="px-3 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider">Qty</th>
+                    <th className="px-3 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider">Thk</th>
+                    <th className="px-3 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider">W</th>
+                    <th className="px-3 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider">L</th>
+                    <th className="px-3 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider">Material</th>
+                    <th className="px-3 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider">Edges</th>
+                    <th className="px-3 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider">Mfg</th>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                </thead>
+                <tbody>
+                  {filteredRows.map((r, i) => {
+                    const enriched = r as EnrichedCutlistRow;
+                    const flagged = (enriched.reviewFlags?.length ?? 0) > 0;
+                    const blocked = (enriched.publishBlockReasons?.length ?? 0) > 0;
+                    return (
+                      <tr
+                        key={`${r.panel}-${i}`}
+                        className={`border-b border-[color:var(--border)]/40 hover:bg-[color:var(--muted)]/40 ${
+                          blocked ? 'bg-red-500/5' : flagged ? 'bg-amber-500/5' : ''
+                        }`}
+                      >
+                        <td className="px-3 py-1">{r.panel}</td>
+                        <td className="px-3 py-1 text-right font-mono">{r.copies}</td>
+                        <td className="px-3 py-1 text-right font-mono">{r.thick}</td>
+                        <td className="px-3 py-1 text-right font-mono">{r.width}</td>
+                        <td className="px-3 py-1 text-right font-mono">{r.length}</td>
+                        <td className="px-3 py-1">{r.material}</td>
+                        <td className="px-3 py-1 font-mono text-[color:var(--muted-foreground)]">
+                          {r.f}/{r.b}/{r.l}/{r.r}
+                        </td>
+                        <td className="px-3 py-1 text-[10px] text-[color:var(--muted-foreground)]">
+                          {enriched.premillMm !== undefined && (
+                            <span className="mr-1" title="Premill">
+                              PM:{enriched.premillMm}
+                            </span>
+                          )}
+                          {enriched.connectorSku && (
+                            <span className="mr-1" title="Connector">
+                              {enriched.connectorSku}
+                            </span>
+                          )}
+                          {enriched.hardwareSku && (
+                            <span className="mr-1" title="Hardware">
+                              {enriched.hardwareSku}
+                            </span>
+                          )}
+                          {enriched.cncTags?.map((t) => (
+                            <span key={t} className="mr-1 rounded bg-[color:var(--muted)] px-1">
+                              {t}
+                            </span>
+                          ))}
+                          {blocked && (
+                            <span
+                              className="mr-1 rounded bg-red-500/30 px-1 text-red-900"
+                              title={enriched.publishBlockReasons?.join(', ')}
+                            >
+                              ⛔ WO block
+                            </span>
+                          )}
+                          {flagged && (
+                            <span className="rounded bg-amber-500/30 px-1 text-amber-900" title={enriched.reviewFlags?.join(', ')}>
+                              ⚑ review
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+
+      {tab === 'nesting' &&
+        (rows.length === 0 ? (
+          <p className="p-4 text-xs text-[color:var(--muted-foreground)]">Add modules to run nesting.</p>
+        ) : (
+          <CutlistNestingTab rows={cutRows} />
+        ))}
+
+      {tab === 'cnc' && (
+        <CutlistCncTab
+          rows={cutRows}
+          designName={designName || 'Design'}
+          designId={designId}
+          clientRevision={clientRevision}
+          cncEnabled={cncEnabled}
+          enabledFormats={enabledFormats}
+        />
       )}
     </div>
   );
 }
 
-/**
- * Quick shortcut: opens the dedicated LamnaPlus dock panel where the user can
- * link their project/space, map materials, and push the current cutlist into
- * LamnaPlus's `/cutlists` endpoint.
- */
 function PushToLamnaPlusButton({ disabled }: { disabled: boolean }) {
   const setPanelVisible = useWorkspaceStore((s) => s.setPanelVisible);
   const setPanelCollapsed = useWorkspaceStore((s) => s.setPanelCollapsed);
@@ -394,7 +704,7 @@ function PushToLamnaPlusButton({ disabled }: { disabled: boolean }) {
         setPanelCollapsed('lamnaplus', false);
       }}
       disabled={disabled}
-      className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-md border border-[color:var(--border)] hover:bg-[color:var(--muted)] disabled:opacity-50"
+      className="inline-flex items-center gap-1 rounded-md border border-[color:var(--border)] px-2 py-1 text-[11px] hover:bg-[color:var(--muted)] disabled:opacity-50"
       title="Push this cutlist to LamnaPlus"
     >
       <CloudArrowUpIcon className="size-3" />

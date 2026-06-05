@@ -27,6 +27,8 @@ const RatesQuery = z.object({
   catalogChannel: z.string().min(1).max(64).optional(),
   /** Catalog region for matrix pricing (optional). */
   catalogRegion: z.string().min(1).max(64).optional(),
+  /** BI-C3 — explicit sales channel id (wins over catalogChannel slug when resolving). */
+  salesChannelId: z.string().min(1).max(128).optional(),
   /** Tertiary price axis inside a channel (e.g. list / dealer / msp). */
   catalogPriceField: z.string().min(1).max(64).optional(),
   /** JSON-encoded `Record<string, number>` overrides for material rates. */
@@ -37,6 +39,8 @@ const RatesQuery = z.object({
   addons: z.string().optional(),
   /** JSON-encoded `QuoteRule[]`. */
   rules: z.string().optional(),
+  /** JSON-encoded `QuoteRuleNode[]` (nested quote rule tree). */
+  ruleNodes: z.string().optional(),
   /** Comma-separated currency codes for multi-currency display (USD,AED). */
   display: z.string().optional(),
   /** JSON-encoded {@link FxRateTable} override. */
@@ -70,6 +74,8 @@ function parseQuery(q: z.infer<typeof RatesQuery>): QuoteRequest {
   if (Array.isArray(addons)) out.addons = addons;
   const rules = parseJson<QuoteRequest['rules']>(q.rules);
   if (Array.isArray(rules)) out.rules = rules;
+  const ruleNodes = parseJson<QuoteRequest['ruleNodes']>(q.ruleNodes);
+  if (Array.isArray(ruleNodes)) out.ruleNodes = ruleNodes as QuoteRequest['ruleNodes'];
   if (q.display) {
     const codes = q.display
       .split(',')
@@ -82,6 +88,7 @@ function parseQuery(q: z.infer<typeof RatesQuery>): QuoteRequest {
   if (q.catalogChannel) out.catalogChannel = q.catalogChannel;
   if (q.catalogRegion) out.catalogRegion = q.catalogRegion;
   if (q.catalogPriceField) out.catalogPriceField = q.catalogPriceField;
+  if (q.salesChannelId) out.salesChannelId = q.salesChannelId;
   return out;
 }
 
@@ -140,12 +147,19 @@ const SaveBody = z.object({
       taxPct: z.number().min(0).max(1).optional(),
       region: z.string().max(16).optional(),
       currency: z.string().min(3).max(8).optional(),
+      salesChannelId: z.string().min(1).max(128).optional(),
+      catalogChannel: z.string().min(1).max(64).optional(),
+      catalogRegion: z.string().min(1).max(64).optional(),
+      catalogPriceField: z.string().min(1).max(64).optional(),
+      displayCurrencies: z.array(z.string().min(3).max(8)).max(12).optional(),
       materials: z.record(z.string(), z.number()).optional(),
       edges: z.record(z.string(), z.number()).optional(),
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       addons: z.array(z.any()).optional() as any,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       rules: z.array(z.any()).optional() as any,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      ruleNodes: z.array(z.any()).optional() as any,
     })
     .default({}),
 });
@@ -202,12 +216,14 @@ router.post(
       subjectId: req.params.id!,
       meta: { revision: nextRev, total: quote.summary.total, label: body.label ?? null },
     });
-    void scheduleWebhookDeliveries(user.orgId, 'quote.saved', {
+    const revPayload = {
       designId: req.params.id,
       revision: nextRev,
       total: quote.summary.total,
       currency: quote.summary.currency,
-    });
+    };
+    void scheduleWebhookDeliveries(user.orgId, 'quote.saved', revPayload);
+    void scheduleWebhookDeliveries(user.orgId, 'quote.revision.sent', revPayload);
     logOpsEvent('quote', 'revision_saved', {
       designId: req.params.id!,
       revision: nextRev,
@@ -456,6 +472,7 @@ router.get(
       select: { signaturePng: true },
     });
     if (!row) throw NotFound('Acceptance not found');
+    if (!row.signaturePng) throw NotFound('No PNG signature on file for this acceptance');
     const png = Buffer.from(row.signaturePng, 'base64');
     res.setHeader('Content-Type', 'image/png');
     res.setHeader('Content-Length', String(png.length));
@@ -480,6 +497,8 @@ interface PaymentSession {
   amount: number;
   currency: string;
   checkoutUrl: string;
+  /** `mock` until a real Stripe/Razorpay adapter ships. */
+  provider: 'mock';
   status: 'pending' | 'processing' | 'paid' | 'cancelled';
   createdAt: Date;
   pollCount: number;
@@ -496,6 +515,7 @@ function mintPaymentSession(designId: string, revision: number, amount: number, 
     amount,
     currency,
     checkoutUrl: `https://pay.lamna.test/checkout/${sessionId}`,
+    provider: 'mock',
     status: 'pending',
     createdAt: new Date(),
     pollCount: 0,

@@ -152,10 +152,9 @@ export function CatalogTaxonomyManage() {
       (g) => g.groupSlug === groupSlug && (g.appendSections ?? []).some((s) => s.slug === sectionSlug)
     );
 
-  const mergedGroups = taxQ.data?.taxonomy ?? [];
   const groupOptions = useMemo(
-    () => mergedGroups.map((g) => ({ slug: g.slug, label: g.label })),
-    [mergedGroups]
+    () => (taxQ.data?.taxonomy ?? []).map((g) => ({ slug: g.slug, label: g.label })),
+    [taxQ.data?.taxonomy]
   );
 
   const [extGroup, setExtGroup] = useState('');

@@ -1,4 +1,4 @@
-import type { Dimension, Module, Room, Wall } from '@lamna/types';
+import type { Dimension, Module, Space } from '@lamna/types';
 import { isArcWall, sampleWall } from '@lamna/parametric';
 
 export type WorldRect = { minX: number; minY: number; maxX: number; maxY: number };
@@ -98,7 +98,7 @@ function dimensionSegments(dim: Dimension): Array<[number, number, number, numbe
 }
 
 export interface MarqueePickContext {
-  room: Room;
+  room: Space;
   rect: WorldRect;
   /** Skip entities on hidden CAD layers. */
   layerVisible: (layerId?: string) => boolean;

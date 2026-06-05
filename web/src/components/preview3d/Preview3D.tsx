@@ -6,7 +6,6 @@ import {
   Environment,
   Grid,
   PointerLockControls,
-  useGLTF,
   ContactShadows,
 } from '@react-three/drei';
 import { XR, createXRStore } from '@react-three/xr';
@@ -33,9 +32,20 @@ export function enterVR() {
 export function enterAR() {
   xrStore.enterAR();
 }
+import { PresenceLayer3D } from './PresenceLayer3D';
 import { useDesignStore } from '../../stores/design.store';
-import { useWorkspaceStore } from '../../stores/workspace.store';
+import {
+  useWorkspaceStore,
+  isCabinetFaceKey,
+  type CabinetFaceKey,
+} from '../../stores/workspace.store';
+import {
+  registerPreviewCameraCapture,
+  saveCameraViewFromActivePreview,
+} from '../../lib/previewCameraBookmark';
+import { ensureThreeMeshBVH } from '../../lib/threeBvh';
 import { MassingGizmo } from './MassingGizmo';
+import { GltfCatalogModule } from './GltfCatalogModule';
 import { Sketch3DLayer, Sketch3DToolbar } from './Sketch3DLayer';
 import { useLayerVisibility } from '../../hooks/useLayerVisibility';
 import { useCatalog } from '../../hooks/useCatalog';
@@ -64,6 +74,7 @@ import type {
 import {
   arcGeometry,
   buildRoof,
+  catalogCandelaRatio,
   computeLuxGrid,
   computeStair,
   DECOR_SEED,
@@ -397,6 +408,22 @@ export function Preview3D() {
     return s.state.rooms.find((r) => r.id === id);
   });
   const viewMode = useWorkspaceStore((s) => s.viewMode);
+
+  useEffect(() => {
+    registerPreviewCameraCapture(() => {
+      const cam = cameraRefs.camera as THREE.PerspectiveCamera | null;
+      if (!cam) return null;
+      const tgt = cameraRefs.controls?.target ?? new THREE.Vector3(0, 0, 0);
+      const vm = useWorkspaceStore.getState().viewMode;
+      return {
+        position: [cam.position.x, cam.position.y, cam.position.z] as [number, number, number],
+        target: [tgt.x, tgt.y, tgt.z] as [number, number, number],
+        fov: cam.fov ?? 45,
+        viewMode: vm === 'walkthrough' ? 'walk' : 'perspective',
+      };
+    });
+    return () => registerPreviewCameraCapture(null);
+  }, []);
   const daylightHour = useWorkspaceStore((s) => s.daylightHour);
   const lightsOn = useWorkspaceStore((s) => s.lightsOn);
   const qualityFxRaw = useWorkspaceStore((s) => s.qualityFx);
@@ -419,6 +446,7 @@ export function Preview3D() {
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%' }}>
     <CameraBookmarksOverlay />
+    <PresenceLayer3D />
     <Sketch3DToolbar />
     <Canvas
       camera={{ position: isWalk ? [1.6, 1.7, 1.6] : [4, 4, 4], fov: isWalk ? 75 : 45 }}
@@ -432,6 +460,7 @@ export function Preview3D() {
         outputColorSpace: THREE.SRGBColorSpace,
       }}
       onCreated={({ camera }) => {
+        ensureThreeMeshBVH();
         cameraRefs.camera = camera;
       }}
     >
@@ -519,23 +548,9 @@ export function Preview3D() {
 function CameraBookmarksOverlay() {
   const bookmarksRaw = useDesignStore((s) => s.state.cameraBookmarks);
   const bookmarks = bookmarksRaw ?? EMPTY_CAMERA_BOOKMARKS;
-  const addBookmark = useDesignStore((s) => s.addCameraBookmark);
   const removeBookmark = useDesignStore((s) => s.removeCameraBookmark);
-  const viewMode = useWorkspaceStore((s) => s.viewMode);
   const onSave = () => {
-    const cam = cameraRefs.camera;
-    if (!cam) return;
-    const tgt = cameraRefs.controls?.target ?? new THREE.Vector3(0, 0, 0);
-    const fov = (cam as THREE.PerspectiveCamera).fov ?? 45;
-    addBookmark({
-      id: `cam_${Date.now().toString(36)}`,
-      name: `View ${bookmarks.length + 1}`,
-      position: [cam.position.x, cam.position.y, cam.position.z],
-      target: [tgt.x, tgt.y, tgt.z],
-      fov,
-      viewMode: viewMode === 'walkthrough' ? 'walk' : 'perspective',
-      createdAt: new Date().toISOString(),
-    });
+    if (saveCameraViewFromActivePreview() !== 'ok') return;
   };
   const onApply = (b: import('@lamna/types').CameraBookmark) => {
     const cam = cameraRefs.camera as THREE.PerspectiveCamera | null;
@@ -671,7 +686,7 @@ function WalkthroughControls() {
 
 export function RoomScene({ room }: { room: Space }) {
   const layerViz = useLayerVisibility();
-  const wallSegments = useMemo(() => buildWallSegments(room), [room.walls, room.doors, room.windows]);
+  const wallSegments = useMemo(() => buildWallSegments(room), [room]);
   const visibleWallIds = useMemo(
     () =>
       new Set(
@@ -701,7 +716,7 @@ export function RoomScene({ room }: { room: Space }) {
       ),
     [room.windows, room.walls, layerViz]
   );
-  const openingFrames = useMemo(() => buildOpeningFrames(room), [room.walls, room.doors, room.windows]);
+  const openingFrames = useMemo(() => buildOpeningFrames(room), [room]);
   const treatmentsByWall = useMemo(() => {
     const m = new Map<string, WallTreatment>();
     for (const t of room.wallTreatments ?? []) {
@@ -718,6 +733,31 @@ export function RoomScene({ room }: { room: Space }) {
     return h || 2700;
   }, [room.walls]);
   const ceilingHeightMm = wallHeightMm - (room.falseCeiling?.dropMm ?? 0);
+
+  const highlightWallId = useWorkspaceStore((s) => {
+    if (s.selection.kind !== 'wall' || !s.selection.id) return null;
+    if (s.selection.parentId && s.selection.parentId !== room.id) return null;
+    return visibleWallIds.has(s.selection.id) ? s.selection.id : null;
+  });
+  const wallHighlightMat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#38bdf8',
+        emissive: '#0ea5e9',
+        emissiveIntensity: 0.35,
+        transparent: true,
+        opacity: 0.22,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    []
+  );
+  useEffect(
+    () => () => {
+      wallHighlightMat.dispose();
+    },
+    [wallHighlightMat]
+  );
 
   return (
     <group>
@@ -890,6 +930,21 @@ export function RoomScene({ room }: { room: Space }) {
           walls={room.walls}
         />
       )}
+
+      {highlightWallId &&
+        wallSegments
+          .filter((seg) => seg.wallId === highlightWallId && visibleWallIds.has(seg.wallId))
+          .map((seg, i) => (
+            <mesh
+              key={`wall-sel-${highlightWallId}-${i}`}
+              position={seg.position}
+              rotation={seg.rotation}
+              material={wallHighlightMat}
+              renderOrder={8}
+            >
+              <boxGeometry args={[seg.size[0] * 1.02, seg.size[1] * 1.02, seg.size[2] * 1.05]} />
+            </mesh>
+          ))}
     </group>
   );
 }
@@ -1872,9 +1927,11 @@ function LuxHeatmap({ room }: { room: Space }) {
     const merged = [...fixtures, ...wardrobeLeds];
     if (merged.length === 0) return null;
     const aabb = roomAabb(room);
+    const useCandela = merged.some((f) => f.iesPreset || f.iesUrl);
     return computeLuxGrid(merged, {
       cell: 250,
       bounds: { minX: aabb.minX, minY: aabb.minZ, maxX: aabb.maxX, maxY: aabb.maxZ },
+      candelaAt: useCandela ? catalogCandelaRatio : undefined,
     });
   }, [enabled, room]);
   const tex = useMemo(() => {
@@ -2702,7 +2759,7 @@ function defaultStyleForModule(mod: Module): ModuleStyle {
     moduleId: mod.id,
     doorStyle: isOpen ? 'open' : 'slab',
     revealMm: 2,
-    pull: { kind: 'bar', size: 128, finish: 'satin', placement: 'edge', position: 'center' },
+    pull: { kind: 'bar', size: 128, finish: 'satin', position: 'center' },
     leaves: Array.from({ length: leaves }, (_, i) => ({
       hingeSide: i === 0 ? 'left' : 'right',
     })),
@@ -2729,7 +2786,17 @@ function kelvinToRgbHex(k: number): number {
   return (clamp(r) << 16) | (clamp(g) << 8) | clamp(b);
 }
 
-/** Visible door / drawer fascia opening on +Z, aligned with {@link DoorStyleOverlay}. */
+/** Map a unit box face normal (mesh-local) to a carcass face id (+Z = front). */
+function cabinetFaceFromBoxNormal(n: THREE.Vector3): CabinetFaceKey {
+  const ax = Math.abs(n.x),
+    ay = Math.abs(n.y),
+    az = Math.abs(n.z);
+  if (ax >= ay && ax >= az) return n.x > 0 ? 'right' : 'left';
+  if (ay >= az) return n.y > 0 ? 'top' : 'bottom';
+  return n.z > 0 ? 'front' : 'back';
+}
+
+/** Visible door / drawer fascia opening on local front (+Z), aligned with {@link DoorStyleOverlay}. */
 function shutterOpeningBounds(
   mod: Module,
   style: ModuleStyle,
@@ -2832,12 +2899,16 @@ function WardrobeInsertsInModule({
               return mat('#9ca3af', { metalness: 0.55, roughness: 0.35 });
             case 'led-strip': {
               const k = wi.ledKelvin ?? 4000;
-              const hex = kelvinToRgbHex(k);
-              const r = (hex >> 16) & 255;
-              const g = (hex >> 8) & 255;
-              const b = hex & 255;
-              const col = new THREE.Color(r / 255, g / 255, b / 255);
-              return mat(col, { emissive: col, emissiveIntensity: 1.2, toneMapped: false });
+              const hexInt = kelvinToRgbHex(k);
+              const r = (hexInt >> 16) & 255;
+              const g = (hexInt >> 8) & 255;
+              const b = hexInt & 255;
+              const hexStr = `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)}`;
+              const m = mat(hexStr, { roughness: 0.35, metalness: 0.05 }).clone();
+              m.emissive = new THREE.Color(hexStr);
+              m.emissiveIntensity = 1.2;
+              m.toneMapped = false;
+              return m;
             }
             default:
               return mat('#94a3b8', { roughness: 0.7 });
@@ -3060,6 +3131,22 @@ function ModuleMesh({
       ? highlightPick.id
       : null;
 
+  const selectedModuleId = useDesignStore((s) => s.selectedModuleId);
+  const selection = useWorkspaceStore((s) => s.selection);
+  const modulePartHover = useWorkspaceStore((s) => s.modulePartHover);
+
+  const facePickId = useMemo((): CabinetFaceKey | null => {
+    if (selectedModuleId !== mod.id) return null;
+    if (selection.kind !== 'module-face' || selection.parentId !== roomId) return null;
+    return isCabinetFaceKey(selection.id) ? selection.id : null;
+  }, [selectedModuleId, mod.id, selection.kind, selection.id, selection.parentId, roomId]);
+
+  const faceHover = useMemo((): CabinetFaceKey | null => {
+    const h = modulePartHover;
+    if (!h || h.moduleId !== mod.id || h.roomId !== roomId || h.part !== 'face') return null;
+    return h.face;
+  }, [modulePartHover, mod.id, roomId]);
+
   const wardrobeKit = (
     <WardrobeInsertsInModule
       inserts={wardrobeInternals}
@@ -3074,7 +3161,7 @@ function ModuleMesh({
     />
   );
 
-  /** Clicks on carcass / doors (not stopped by wardrobe kit meshes) select the module in 3D. */
+  /** Fallback when we cannot resolve a carcass face (e.g. GLB shell). */
   const selectThisModuleIn3d = useCallback(
     (e: ThreeEvent<MouseEvent>) => {
       e.stopPropagation();
@@ -3084,6 +3171,69 @@ function ModuleMesh({
     },
     [roomId, mod.id]
   );
+
+  const onCarcassBoxClick = useCallback(
+    (e: ThreeEvent<MouseEvent>) => {
+      e.stopPropagation();
+      const n = e.face?.normal;
+      if (!n) return;
+      const face = cabinetFaceFromBoxNormal(n);
+      useDesignStore.getState().selectRoom(roomId);
+      useDesignStore.getState().selectModule(mod.id);
+      useWorkspaceStore.getState().select({ kind: 'module-face', id: face, parentId: roomId });
+    },
+    [roomId, mod.id]
+  );
+
+  const pickExplodedFace =
+    (face: CabinetFaceKey) =>
+    (e: ThreeEvent<MouseEvent>) => {
+      e.stopPropagation();
+      useDesignStore.getState().selectRoom(roomId);
+      useDesignStore.getState().selectModule(mod.id);
+      useWorkspaceStore.getState().select({ kind: 'module-face', id: face, parentId: roomId });
+    };
+
+  const onToeClick = useCallback(
+    (e: ThreeEvent<MouseEvent>) => {
+      e.stopPropagation();
+      useDesignStore.getState().selectRoom(roomId);
+      useDesignStore.getState().selectModule(mod.id);
+      useWorkspaceStore.getState().select({ kind: 'module-face', id: 'bottom', parentId: roomId });
+    },
+    [roomId, mod.id]
+  );
+
+  const bodyMaterial = useMemo(() => {
+    const m = mat(color, { roughness: 0.65, metalness: 0.05 });
+    if (facePickId || faceHover) {
+      m.emissive = new THREE.Color('#0ea5e9');
+      const match = facePickId && faceHover && facePickId === faceHover;
+      m.emissiveIntensity = match ? 0.22 : facePickId ? 0.16 : 0.1;
+    }
+    return m;
+  }, [color, facePickId, faceHover]);
+
+  const toeMaterial = useMemo(() => {
+    const m = mat('#1f2937', { roughness: 0.85 });
+    if (facePickId === 'bottom' || faceHover === 'bottom') {
+      m.emissive = new THREE.Color('#0ea5e9');
+      m.emissiveIntensity = facePickId === 'bottom' && faceHover === 'bottom' ? 0.2 : 0.12;
+    }
+    return m;
+  }, [facePickId, faceHover]);
+
+  const explodedMats = useMemo(() => {
+    const faces: CabinetFaceKey[] = ['left', 'right', 'top', 'bottom', 'back'];
+    return faces.map((face) => {
+      const m = mat(color, { roughness: 0.65, metalness: 0.05 });
+      if (facePickId === face || faceHover === face) {
+        m.emissive = new THREE.Color('#0ea5e9');
+        m.emissiveIntensity = facePickId === face ? 0.24 : 0.12;
+      }
+      return m;
+    });
+  }, [color, facePickId, faceHover]);
 
   if (isMassing) {
     const profile = mod.massingProfile;
@@ -3124,7 +3274,14 @@ function ModuleMesh({
   if (catalogMatch?.modelUrl && exploded === 0) {
     return (
       <group onClick={selectThisModuleIn3d}>
-        <GltfModule url={catalogMatch.modelUrl} position={pos} rotation={rot} />
+        <GltfCatalogModule
+          url={catalogMatch.modelUrl}
+          position={pos}
+          rotation={rot}
+          roomId={roomId}
+          mod={mod}
+          material={mat(color, { roughness: 0.65, metalness: 0.05 })}
+        />
         <group position={pos} rotation={rot}>
           {wardrobeKit}
         </group>
@@ -3138,23 +3295,52 @@ function ModuleMesh({
   if (exploded > 0 && bodyH > 0) {
     const t = (mod.thick || 18) * M;
     const off = exploded * 0.4;
-    const panelMat = mat(color, { roughness: 0.65, metalness: 0.05 });
     const cy = toeH / 2;
     return (
-      <group position={pos} rotation={rot} onClick={selectThisModuleIn3d}>
-        <mesh position={[-w / 2 - off, cy, 0]} material={panelMat} castShadow receiveShadow>
+      <group position={pos} rotation={rot}>
+        <mesh
+          position={[-w / 2 - off, cy, 0]}
+          material={explodedMats[0]!}
+          castShadow
+          receiveShadow
+          onClick={pickExplodedFace('left')}
+        >
           <boxGeometry args={[t, bodyH, d]} />
         </mesh>
-        <mesh position={[w / 2 + off, cy, 0]} material={panelMat} castShadow receiveShadow>
+        <mesh
+          position={[w / 2 + off, cy, 0]}
+          material={explodedMats[1]!}
+          castShadow
+          receiveShadow
+          onClick={pickExplodedFace('right')}
+        >
           <boxGeometry args={[t, bodyH, d]} />
         </mesh>
-        <mesh position={[0, cy + bodyH / 2 + off, 0]} material={panelMat} castShadow receiveShadow>
+        <mesh
+          position={[0, cy + bodyH / 2 + off, 0]}
+          material={explodedMats[2]!}
+          castShadow
+          receiveShadow
+          onClick={pickExplodedFace('top')}
+        >
           <boxGeometry args={[w - 2 * t, t, d]} />
         </mesh>
-        <mesh position={[0, cy - bodyH / 2 - off, 0]} material={panelMat} castShadow receiveShadow>
+        <mesh
+          position={[0, cy - bodyH / 2 - off, 0]}
+          material={explodedMats[3]!}
+          castShadow
+          receiveShadow
+          onClick={pickExplodedFace('bottom')}
+        >
           <boxGeometry args={[w - 2 * t, t, d]} />
         </mesh>
-        <mesh position={[0, cy, -d / 2 - off]} material={panelMat} castShadow receiveShadow>
+        <mesh
+          position={[0, cy, -d / 2 - off]}
+          material={explodedMats[4]!}
+          castShadow
+          receiveShadow
+          onClick={pickExplodedFace('back')}
+        >
           <boxGeometry args={[w - 4, bodyH - 4, t]} />
         </mesh>
         {wardrobeKit}
@@ -3163,21 +3349,23 @@ function ModuleMesh({
   }
 
   return (
-    <group position={pos} rotation={rot} onClick={selectThisModuleIn3d}>
+    <group position={pos} rotation={rot}>
       <mesh
         position={[0, toeH / 2, 0]}
-        material={mat(color, { roughness: 0.65, metalness: 0.05 })}
+        material={bodyMaterial}
         castShadow
         receiveShadow
+        onClick={onCarcassBoxClick}
       >
         <boxGeometry args={[w, bodyH, d]} />
       </mesh>
       {toeEnabled && bodyH > 0 && (
         <mesh
           position={[0, -bodyH / 2 + toeH / 2, -toeD / 2]}
-          material={mat('#1f2937', { roughness: 0.85 })}
+          material={toeMaterial}
           castShadow
           receiveShadow
+          onClick={onToeClick}
         >
           <boxGeometry args={[w, toeH, d - toeD]} />
         </mesh>
@@ -3206,6 +3394,8 @@ function ModuleMesh({
         {(mod.drawers ?? 0) === 0 || (mod.shelves ?? 0) > 0 ? (
           <group position={[0, (mod.drawers ?? 0) > 0 ? -bodyH * 0.175 : 0, 0]}>
             <DoorStyleOverlay
+              roomId={roomId}
+              moduleId={mod.id}
               w={w}
               h={(mod.drawers ?? 0) > 0 ? bodyH * 0.65 : bodyH}
               d={d}
@@ -3221,7 +3411,7 @@ function ModuleMesh({
 }
 
 /**
- * Vertical stack of N drawer fascias on the +Z face of the body. Each band
+ * Vertical stack of N drawer fascias on the local front (+Z) face of the body. Each band
  * gets a centred horizontal bar pull (drawer = horizontal handle) and a
  * 2 mm reveal between bands. Used by `ModuleMesh` whenever the underlying
  * `Module.drawers` is > 0 so the cabinet reads as drawers, not a slab.
@@ -3266,7 +3456,7 @@ function DrawerStackOverlay({
 }
 
 /**
- * Procedural door front for cabinet-like modules. Painted on the +Z face of
+ * Procedural door front for cabinet-like modules. Painted on the local front (+Z) face of
  * the body so it reads as a real door from the walkthrough camera. Uses
  * `style.revealMm` to inset the door panel and to draw a narrow gap around
  * each leaf. Two leaves above 800mm wide, single below.
@@ -3277,13 +3467,58 @@ function DoorStyleOverlay({
   d,
   style,
   bodyColor,
+  roomId,
+  moduleId,
 }: {
   w: number;
   h: number;
   d: number;
   style: ModuleStyle;
   bodyColor: string;
+  roomId: string;
+  moduleId: string;
 }) {
+  const selectedModuleId = useDesignStore((s) => s.selectedModuleId);
+  const selection = useWorkspaceStore((s) => s.selection);
+  const partHover = useWorkspaceStore((s) => s.modulePartHover);
+
+  const pickedLeaf = useMemo(() => {
+    if (selectedModuleId !== moduleId) return null;
+    if (selection.kind !== 'module-door-leaf' || selection.parentId !== roomId) return null;
+    const n = parseInt(selection.id, 10);
+    return Number.isFinite(n) ? n : null;
+  }, [selectedModuleId, moduleId, selection.kind, selection.id, selection.parentId, roomId]);
+
+  const hoverLeaf = useMemo(() => {
+    if (!partHover || partHover.moduleId !== moduleId || partHover.roomId !== roomId) return null;
+    if (partHover.part !== 'doorLeaf') return null;
+    return partHover.leafIndex;
+  }, [partHover, moduleId, roomId]);
+
+  const pickLeaf = useCallback(
+    (leafIndex: number) => (e: ThreeEvent<MouseEvent>) => {
+      e.stopPropagation();
+      useDesignStore.getState().selectRoom(roomId);
+      useDesignStore.getState().selectModule(moduleId);
+      useWorkspaceStore.getState().select({
+        kind: 'module-door-leaf',
+        id: String(leafIndex),
+        parentId: roomId,
+      });
+    },
+    [roomId, moduleId]
+  );
+
+  const pickFrontFace = useCallback(
+    (e: ThreeEvent<MouseEvent>) => {
+      e.stopPropagation();
+      useDesignStore.getState().selectRoom(roomId);
+      useDesignStore.getState().selectModule(moduleId);
+      useWorkspaceStore.getState().select({ kind: 'module-face', id: 'front', parentId: roomId });
+    },
+    [roomId, moduleId]
+  );
+
   const reveal = (style.revealMm ?? 2) * M;
   const front = d / 2 + 0.001; // 1mm proud so we don't z-fight the body
   const leaves = style.leaves?.length ?? (w > 0.8 ? 2 : 1);
@@ -3295,7 +3530,7 @@ function DoorStyleOverlay({
     // Open shelving: draw a darker rectangle to suggest a recess + a single
     // mid-height shelf line.
     return (
-      <group position={[0, 0, front]}>
+      <group position={[0, 0, front]} onClick={pickFrontFace}>
         <mesh>
           <planeGeometry args={[w - reveal * 2, leafH]} />
           <meshStandardMaterial color="#0f172a" roughness={0.9} />
@@ -3323,10 +3558,15 @@ function DoorStyleOverlay({
         const effectiveDoorStyle = isDrawer && style.drawerFrontStyle ? style.drawerFrontStyle : style.doorStyle;
         const auto = i === 0 ? 'left' : i === leaves - 1 ? 'right' : 'left';
         const hingeSide = leaf?.hingeSide && leaf.hingeSide !== 'auto' ? leaf.hingeSide : auto;
+        const panelMat = mat(panelColor, panelOpts);
+        if (pickedLeaf === i || hoverLeaf === i) {
+          panelMat.emissive = new THREE.Color('#0ea5e9');
+          panelMat.emissiveIntensity = pickedLeaf === i ? 0.26 : 0.12;
+        }
         return (
-          <group key={i} position={[x, 0, 0]}>
+          <group key={i} position={[x, 0, 0]} onClick={pickLeaf(i)}>
             {/* Leaf face */}
-            <mesh material={mat(panelColor, panelOpts)} castShadow>
+            <mesh material={panelMat} castShadow>
               <boxGeometry args={[leafW, leafH, 0.003]} />
             </mesh>
             {effectiveDoorStyle === 'shaker' && !isDrawer && (
@@ -3352,7 +3592,7 @@ function DoorStyleOverlay({
               leafH={leafH}
               hingeSide={hingeSide}
               isDrawer={isDrawer}
-              pull={style.pull}
+              pull={leaf?.pull ?? style.pull}
               fallbackZ={Math.min(leafH / 2 - 0.05, 1.0 - h / 2)}
               color={handleColor}
             />
@@ -3410,11 +3650,21 @@ function PullMesh({
   const lengthM = Math.min(((pull?.size ?? 128) / 1000), Math.min(leafW, leafH) - 0.04);
   const width = 0.012;
   const proud = 0.012;
+  const position = pull?.position ?? (isDrawer ? 'top' : 'side');
+  const margin = 0.06;
+  const yForPosition =
+    position === 'top'
+      ? leafH / 2 - margin
+      : position === 'bottom'
+        ? -leafH / 2 + margin
+        : position === 'side'
+          ? fallbackZ
+          : 0;
   // Drawer: centred horizontal bar near the top.
   if (isDrawer) {
     if (kind === 'knob') {
       return (
-        <mesh position={[0, leafH / 2 - 0.04, 0.006]} material={mat(finishColor, finishMat)}>
+        <mesh position={[0, yForPosition, 0.006]} material={mat(finishColor, finishMat)}>
           <sphereGeometry args={[0.014, 16, 16]} />
         </mesh>
       );
@@ -3427,7 +3677,7 @@ function PullMesh({
       );
     }
     return (
-      <mesh position={[0, leafH / 2 - 0.06, 0.004]} material={mat(finishColor, finishMat)}>
+      <mesh position={[0, yForPosition, 0.004]} material={mat(finishColor, finishMat)}>
         <boxGeometry args={[lengthM, width, proud]} />
       </mesh>
     );
@@ -3436,7 +3686,7 @@ function PullMesh({
   const edgeX = hingeSide === 'left' ? leafW / 2 - 0.025 : -leafW / 2 + 0.025;
   if (kind === 'knob') {
     return (
-      <mesh position={[edgeX, fallbackZ, 0.006]} material={mat(finishColor, finishMat)}>
+      <mesh position={[edgeX, yForPosition, 0.006]} material={mat(finishColor, finishMat)}>
         <sphereGeometry args={[0.014, 16, 16]} />
       </mesh>
     );
@@ -3453,32 +3703,9 @@ function PullMesh({
   }
   // Bar: vertical on the swing edge.
   return (
-    <mesh position={[edgeX, fallbackZ, 0.004]} material={mat(finishColor, finishMat)}>
+    <mesh position={[edgeX, yForPosition, 0.004]} material={mat(finishColor, finishMat)}>
       <boxGeometry args={[width, lengthM, proud]} />
     </mesh>
-  );
-}
-
-function GltfModule({
-  url,
-  position,
-  rotation,
-}: {
-  url: string;
-  position: [number, number, number];
-  rotation: [number, number, number];
-}) {
-  // useGLTF handles caching; if the URL fails we silently fall back to a box
-  // via the parent's catch (see RoomScene's <Suspense fallback={null}/>).
-  const { scene } = useGLTF(url);
-  return (
-    <primitive
-      object={scene.clone(true)}
-      position={position}
-      rotation={rotation}
-      castShadow
-      receiveShadow
-    />
   );
 }
 

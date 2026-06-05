@@ -16,6 +16,8 @@ import {
 } from '../hooks/useWorkOrders';
 import { useWorkspaceStore } from '../stores/workspace.store';
 import { downloadLabelsPdf } from '../services/labels';
+import { PortalSwitcher } from '../components/layout/PortalSwitcher';
+import { useProductionDesigns, useVerifyPublishProductionDesign } from '../hooks/useProductionDesigns';
 
 const STATE_TONE: Record<WorkOrderState, string> = {
   draft: 'bg-slate-100 text-slate-700',
@@ -32,6 +34,8 @@ const STATE_TONE: Record<WorkOrderState, string> = {
  * touching the design canvas.
  */
 export default function ProductionRoute() {
+  const pendingPdQ = useProductionDesigns('pending');
+  const verifyPd = useVerifyPublishProductionDesign();
   const woQ = useWorkOrders();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [coverageSearch, setCoverageSearch] = useState('');
@@ -49,26 +53,100 @@ export default function ProductionRoute() {
     };
     for (const w of woQ.data ?? []) (map[w.state] ??= [])!.push(w);
     return map;
-  }, [woQ.data]);
+  }, [woQ]);
 
   const wo = woDetail.data ?? null;
   const allowedNext = wo ? TRANSITIONS[wo.state] : [];
 
   return (
     <div className="min-h-screen bg-[color:var(--background)] text-[color:var(--foreground)]">
-      <header className="border-b border-[color:var(--border)] px-6 py-3 flex items-center justify-between">
-        <div>
-          <h1 className="text-lg font-semibold">Production</h1>
-          <p className="text-xs text-[color:var(--muted-foreground)]">
-            Work-order kanban + manufacturing rule coverage
-          </p>
+      <header className="border-b border-[color:var(--border)] px-6 py-3 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <PortalSwitcher tone="workspace" />
+          <div className="min-w-0">
+            <h1 className="text-lg font-semibold">Production</h1>
+            <p className="text-xs text-[color:var(--muted-foreground)]">
+              Work-order kanban + manufacturing rule coverage
+            </p>
+          </div>
         </div>
-        <Link to="/projects" className="text-xs underline">
+        <Link to="/projects" className="text-xs underline shrink-0">
           ← Projects
         </Link>
       </header>
 
-      <main className="grid grid-cols-1 lg:grid-cols-[1fr_400px] gap-4 p-4">
+      <main className="p-4 space-y-4">
+        <section className="rounded-lg border border-[color:var(--border)] bg-[color:var(--card)] p-3">
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <h2 className="text-sm font-semibold">Pending production designs</h2>
+            <span className="text-[10px] text-[color:var(--muted-foreground)]">
+              Verify pinned snapshot, then publish draft work order
+            </span>
+          </div>
+          {pendingPdQ.isLoading ? (
+            <p className="text-xs text-[color:var(--muted-foreground)]">Loading…</p>
+          ) : (pendingPdQ.data?.length ?? 0) === 0 ? (
+            <p className="text-xs text-[color:var(--muted-foreground)]">No handoffs awaiting review.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-[11px] border-collapse">
+                <thead>
+                  <tr className="border-b border-[color:var(--border)] text-[color:var(--muted-foreground)]">
+                    <th className="py-1.5 pr-3 font-medium">Design</th>
+                    <th className="py-1.5 pr-3 font-medium">Pin rev</th>
+                    <th className="py-1.5 pr-3 font-medium">Live rev</th>
+                    <th className="py-1.5 pr-3 font-medium">Drift</th>
+                    <th className="py-1.5 pr-3 font-medium">Mode</th>
+                    <th className="py-1.5 font-medium text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pendingPdQ.data!.map((row) => (
+                    <tr key={row.id} className="border-b border-[color:var(--border)]/60">
+                      <td className="py-2 pr-3 font-medium">{row.designName}</td>
+                      <td className="py-2 pr-3 font-mono">r{row.pinnedRevision}</td>
+                      <td className="py-2 pr-3 font-mono">
+                        {row.liveRevision != null ? `r${row.liveRevision}` : '—'}
+                      </td>
+                      <td className="py-2 pr-3">
+                        {row.drift ? (
+                          <span className="text-amber-700 font-medium">Yes</span>
+                        ) : (
+                          <span className="text-[color:var(--muted-foreground)]">No</span>
+                        )}
+                      </td>
+                      <td className="py-2 pr-3 capitalize">{row.mode}</td>
+                      <td className="py-2 text-right">
+                        <button
+                          type="button"
+                          disabled={verifyPd.isPending}
+                          onClick={() => {
+                            void (async () => {
+                              try {
+                                const r = await verifyPd.mutateAsync({ id: row.id });
+                                toast.success(`Work order ${r.workOrder.id.slice(-6)} created`);
+                                setSelectedId(r.workOrder.id);
+                              } catch (err) {
+                                 
+                                const msg = (err as any)?.response?.data?.error?.message;
+                                toast.error(typeof msg === 'string' ? msg : 'Verify & publish failed');
+                              }
+                            })();
+                          }}
+                          className="rounded-md border border-[color:var(--border)] px-2 py-1 font-medium hover:bg-[color:var(--muted)] disabled:opacity-50"
+                        >
+                          Verify & publish
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        <div className="grid grid-cols-1 lg:grid-cols-[1fr_400px] gap-4">
         {/* Kanban */}
         <section className="grid grid-cols-2 lg:grid-cols-5 gap-3">
           {(Object.keys(grouped) as WorkOrderState[]).map((state) => (
@@ -213,6 +291,7 @@ export default function ProductionRoute() {
             </>
           )}
         </aside>
+        </div>
       </main>
     </div>
   );

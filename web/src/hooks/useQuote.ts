@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { designApi } from '../lib/api';
+import type { QuoteRuleNode } from '@lamna/parametric';
 
 export interface QuoteLine {
   label: string;
@@ -94,10 +95,14 @@ export interface QuoteParams {
   rules?: QuoteRule[];
   /** Comma-separated currency codes for multi-currency display. */
   displayCurrencies?: string[];
+  /** Nested quote rules (AND/OR groups). */
+  ruleNodes?: QuoteRuleNode[];
   /** Passed to server for catalog matrix pricing on modules with `catalogItemId`. */
   catalogChannel?: string;
   catalogRegion?: string;
   catalogPriceField?: string;
+  /** BI-C3 / BI-W11 — explicit org sales channel; sets list pricing + default currency. */
+  salesChannelId?: string;
 }
 
 export function useQuote(designId: string | undefined | null, params: QuoteParams) {
@@ -116,10 +121,12 @@ export function useQuote(designId: string | undefined | null, params: QuoteParam
       JSON.stringify(params.edges ?? {}),
       JSON.stringify(params.addons ?? []),
       JSON.stringify(params.rules ?? []),
+      JSON.stringify(params.ruleNodes ?? []),
       (params.displayCurrencies ?? []).join(','),
       params.catalogChannel ?? '',
       params.catalogRegion ?? '',
       params.catalogPriceField ?? '',
+      params.salesChannelId ?? '',
     ],
     [designId, params]
   );
@@ -139,6 +146,7 @@ export function useQuote(designId: string | undefined | null, params: QuoteParam
           edges: params.edges ? JSON.stringify(params.edges) : undefined,
           addons: params.addons && params.addons.length ? JSON.stringify(params.addons) : undefined,
           rules: params.rules && params.rules.length ? JSON.stringify(params.rules) : undefined,
+          ruleNodes: params.ruleNodes && params.ruleNodes.length ? JSON.stringify(params.ruleNodes) : undefined,
           display:
             params.displayCurrencies && params.displayCurrencies.length
               ? params.displayCurrencies.join(',')
@@ -146,6 +154,7 @@ export function useQuote(designId: string | undefined | null, params: QuoteParam
           catalogChannel: params.catalogChannel?.trim() || undefined,
           catalogRegion: params.catalogRegion?.trim() || undefined,
           catalogPriceField: params.catalogPriceField?.trim() || undefined,
+          salesChannelId: params.salesChannelId?.trim() || undefined,
         },
       });
       return res.data;
@@ -223,6 +232,8 @@ export interface PaymentSession {
   amount: number;
   currency: string;
   checkoutUrl: string;
+  /** `mock` until a real payment provider is wired on the server. */
+  provider?: 'mock';
   status: 'pending' | 'processing' | 'paid' | 'cancelled';
   createdAt: string;
   pollCount: number;

@@ -79,7 +79,18 @@ guards against this for the workspace store.
 - Always scope queries by `req.user.orgId`. There are no admin bypasses
   outside of `requireRole('admin')` routes.
 
-## 6. Working with the editor shell
+## 6. ESLint
+
+- Config: `web/eslint.config.js` (flat config, ESLint 9+).
+- Scope: `src/**/*.{ts,tsx}` only (`npm run lint` / `npm run lint:fix`).
+- Rules: TypeScript recommended + classic `react-hooks` (`rules-of-hooks` error,
+  `exhaustive-deps` warn) + `react-refresh/only-export-components` warn.
+- React Compiler lint rules (`set-state-in-effect`, `refs-during-render`, …) are
+  intentionally off until the codebase is ready for that migration.
+- `npm run lint` fails on warnings (`--max-warnings 0`). Use `npm run lint:fix` for auto-fixes.
+- React Refresh is off for tool/registry/route boilerplate (see `REACT_REFRESH_OFF` in `eslint.config.js`).
+
+## 7. Working with the editor shell
 
 - `routes/design.tsx` is the only place that wires the shell together. Add
   new global overlays (modals, palettes, tours) here so they sit above the

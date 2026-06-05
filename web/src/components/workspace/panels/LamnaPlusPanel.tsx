@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { toast } from 'sonner';
 import {
   ArrowPathIcon,
@@ -190,7 +189,7 @@ function LamnaPlusPanelInner({ designId }: { designId: string }) {
                   const res = await legacyPush.mutateAsync({});
                   toast.success(`Pushed ${res.panelCount} panels`);
                 } catch (err) {
-                  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                   
                   toast.error(`Push failed: ${(err as any)?.message ?? 'unknown'}`);
                 }
               }}

@@ -1,38 +1,66 @@
-import { useEffect, useRef, useState } from 'react';
-import { BellIcon } from '@heroicons/react/24/outline';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { BellIcon, CheckCircleIcon } from '@heroicons/react/24/outline';
 import { useNavigate } from 'react-router-dom';
 import { useMarkNotificationsRead, useNotifications, type NotificationItem } from '../../hooks/useNotifications';
 import { useWebPush } from '../../hooks/useWebPush';
 
+function noticeKindLabel(kind: string): string {
+  if (kind.startsWith('render.')) return 'Renders';
+  if (kind.includes('lock')) return 'Design locks';
+  if (kind.includes('quote')) return 'Quotes';
+  if (kind === 'design.handoff') return 'Production handoff';
+  if (kind.includes('wo') || kind.toLowerCase().includes('work-order')) return 'Production';
+  return kind.replace(/\./g, ' ');
+}
+
 /**
- * Notification bell — polled. Click to open a flyout listing the most recent
- * 30 notifications; clicking an item navigates to its href and marks it read.
+ * T-W12a — polled bell + flyout: unread grouped by `kind`, mark-all / per-row
+ * mark read, row opens `href` when present.
  */
 export function NotificationBell() {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
-  const { data } = useNotifications();
+  const { data } = useNotifications({ limit: 60 });
   const markRead = useMarkNotificationsRead();
   const push = useWebPush();
   const unread = data?.unread ?? 0;
-  const items = data?.items ?? [];
+  const feedItems = data?.items;
+
+  const { unreadByKind, readItems } = useMemo(() => {
+    const items = feedItems ?? [];
+    const unreadList = items.filter((n) => !n.readAt);
+    const readList = items.filter((n) => n.readAt);
+    const map = new Map<string, NotificationItem[]>();
+    for (const n of unreadList) {
+      const k = n.kind || 'other';
+      if (!map.has(k)) map.set(k, []);
+      map.get(k)!.push(n);
+    }
+    const unreadByKind = Array.from(map.entries()).sort(([a], [b]) => a.localeCompare(b));
+    return { unreadByKind, readItems: readList };
+  }, [feedItems]);
 
   useEffect(() => {
     if (!open) return;
-    const onClick = (e: MouseEvent) => {
+    const onDocClick = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
-    document.addEventListener('mousedown', onClick);
-    return () => document.removeEventListener('mousedown', onClick);
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
   }, [open]);
 
-  const handleClick = (n: NotificationItem) => {
+  const onRowOpen = (n: NotificationItem) => {
     if (!n.readAt) markRead.mutate([n.id]);
     if (n.href) {
       setOpen(false);
       navigate(n.href);
     }
+  };
+
+  const onMarkReadOnly = (e: React.MouseEvent, id: string) => {
+    e.stopPropagation();
+    markRead.mutate([id]);
   };
 
   return (
@@ -64,7 +92,6 @@ export function NotificationBell() {
               </button>
             )}
           </div>
-          {/* WS-D-26 — browser push toggle. Hidden when the platform / server lacks support. */}
           {push.isSupported && push.state !== 'unsupported' && push.state !== 'not-configured' && (
             <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-[color:var(--border)] text-[11px]">
               <div className="flex flex-col">
@@ -98,35 +125,93 @@ export function NotificationBell() {
           )}
           {items.length === 0 ? (
             <p className="px-3 py-6 text-xs text-center text-[color:var(--muted-foreground)]">
-              You're all caught up.
+              You&apos;re all caught up.
             </p>
           ) : (
-            <ul>
-              {items.map((n) => (
-                <li
-                  key={n.id}
-                  className={`px-3 py-2 border-b border-[color:var(--border)] last:border-0 cursor-pointer hover:bg-[color:var(--muted)] ${
-                    !n.readAt ? 'bg-[color:var(--muted)]/40' : ''
-                  }`}
-                  onClick={() => handleClick(n)}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="text-xs font-medium leading-tight flex-1">
-                      {n.title}
-                      {!n.readAt && <span className="ml-1 inline-block size-1.5 rounded-full bg-[color:var(--primary)] align-middle" />}
-                    </span>
-                    <span className="text-[10px] text-[color:var(--muted-foreground)] shrink-0">{formatTime(n.createdAt)}</span>
+            <div className="pb-2">
+              {unreadByKind.map(([kind, rows]) => (
+                <div key={kind} className="border-b border-[color:var(--border)] last:border-0">
+                  <div className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-[color:var(--muted-foreground)]">
+                    {noticeKindLabel(kind)}
                   </div>
-                  {n.body && (
-                    <p className="text-[11px] text-[color:var(--muted-foreground)] mt-0.5 line-clamp-2">{n.body}</p>
-                  )}
-                </li>
+                  <ul>
+                    {rows.map((n) => (
+                      <NotificationRow
+                        key={n.id}
+                        n={n}
+                        onOpen={() => onRowOpen(n)}
+                        onMarkRead={(e) => onMarkReadOnly(e, n.id)}
+                      />
+                    ))}
+                  </ul>
+                </div>
               ))}
-            </ul>
+              {readItems.length > 0 && (
+                <div>
+                  <div className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-[color:var(--muted-foreground)]">
+                    Read
+                  </div>
+                  <ul>
+                    {readItems.map((n) => (
+                      <NotificationRow key={n.id} n={n} onOpen={() => onRowOpen(n)} onMarkRead={undefined} />
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
           )}
         </div>
       )}
     </div>
+  );
+}
+
+function NotificationRow({
+  n,
+  onOpen,
+  onMarkRead,
+}: {
+  n: NotificationItem;
+  onOpen: () => void;
+  onMarkRead: ((e: React.MouseEvent) => void) | undefined;
+}) {
+  return (
+    <li
+      className={`border-b border-[color:var(--border)] last:border-0 ${
+        !n.readAt ? 'bg-[color:var(--muted)]/40' : ''
+      }`}
+    >
+      <div className="flex items-stretch gap-0.5">
+        <button
+          type="button"
+          onClick={onOpen}
+          className="min-w-0 flex-1 px-3 py-2 text-left hover:bg-[color:var(--muted)] cursor-pointer"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <span className="text-xs font-medium leading-tight flex-1">
+              {n.title}
+              {!n.readAt && (
+                <span className="ml-1 inline-block size-1.5 rounded-full bg-[color:var(--primary)] align-middle" />
+              )}
+            </span>
+            <span className="text-[10px] text-[color:var(--muted-foreground)] shrink-0">{formatTime(n.createdAt)}</span>
+          </div>
+          {n.body && (
+            <p className="text-[11px] text-[color:var(--muted-foreground)] mt-0.5 line-clamp-2">{n.body}</p>
+          )}
+        </button>
+        {!n.readAt && onMarkRead && (
+          <button
+            type="button"
+            title="Mark read"
+            onClick={onMarkRead}
+            className="shrink-0 px-2 text-[color:var(--muted-foreground)] hover:text-[color:var(--foreground)] hover:bg-[color:var(--muted)]"
+          >
+            <CheckCircleIcon className="size-4" />
+          </button>
+        )}
+      </div>
+    </li>
   );
 }
 

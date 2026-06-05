@@ -13,6 +13,10 @@ This monorepo contains:
 | `e2e/`                  | Playwright specs for the canvas, station UI, admin, etc. |
 | `comparison/`           | Dated capability audits vs. competitors. |
 
+### Product portals (web)
+
+Lamna Design is organized as four portals—**Designer**, **Production**, **MES (Station)**, and **Admin**—each with its own route prefix and top-bar identity. Use the in-app **portal switcher** to move between them. Role requirements and API ownership are summarized in [`docs/portals.md`](docs/portals.md).
+
 ---
 
 ## Quick start (development)
@@ -32,6 +36,29 @@ npm --workspace web run dev
 ```
 
 The web app talks to the design-server on `http://localhost:3000/api/v1` and uses LamnaPlus (separate service) for auth + business data.
+
+### Verification (local)
+
+```bash
+# Typecheck + lint + unit tests (parametric, dwg, web; server needs Postgres below)
+npm run typecheck
+npm run lint
+npm -w @lamna/parametric test
+npm -w web test
+
+# Server integration tests (disposable Postgres; URL must contain "test")
+docker compose -f docker-compose.test.yml up -d
+# or: docker compose up -d postgres   # also creates lamna_test on first init
+TEST_DATABASE_URL=postgresql://lamna:lamna@localhost:5432/lamna_test?schema=public \
+  npm test --workspace server
+docker compose -f docker-compose.test.yml down
+
+# Production bundles
+npm run build:web
+npm run build:server
+```
+
+CI runs the same gates on every push/PR (Postgres service + typecheck + tests + build).
 
 ---
 

@@ -1,9 +1,14 @@
-import { Suspense, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrthographicCamera, Environment } from '@react-three/drei';
 import * as THREE from 'three';
 import { useDesignStore } from '../../stores/design.store';
-import { pickWallForView, type ElevationView as Facing } from '../../lib/geometry';
+import {
+  bestElevationFacingForWall,
+  pickWallForView,
+  type ElevationView as Facing,
+} from '../../lib/geometry';
+import { useWorkspaceStore } from '../../stores/workspace.store';
 import { RoomScene } from './Preview3D';
 import type { Wall } from '@lamna/types';
 
@@ -18,12 +23,62 @@ const FACINGS: Facing[] = ['front', 'right', 'back', 'left'];
  * existing `RoomScene` 3D content. A dimension scale-bar overlay sits on top
  * of the canvas so the user can read heights in mm at a glance.
  */
-export function ElevationView({ label }: { label?: string }) {
+export function ElevationView({
+  label,
+  syncWallSelection = false,
+}: {
+  label?: string;
+  /** When true, elevation follows a wall selected in the workspace for this room. */
+  syncWallSelection?: boolean;
+}) {
   const room = useDesignStore((s) => {
     const id = s.selectedRoomId ?? s.state.rooms[0]?.id;
     return s.state.rooms.find((r) => r.id === id);
   });
+  const selection = useWorkspaceStore((s) => s.selection);
   const [facing, setFacing] = useState<Facing>('front');
+  /** User picked a facing tab; cleared when the selected wall id changes. */
+  const facingLocked = useRef(false);
+  const prevWallSel = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!syncWallSelection || !room) return;
+    const wid = selection.kind === 'wall' ? selection.id : null;
+    const roomOk = !selection.parentId || selection.parentId === room.id;
+    if (wid && roomOk && room.walls.some((w) => w.id === wid)) {
+      if (prevWallSel.current !== wid) {
+        prevWallSel.current = wid;
+        facingLocked.current = false;
+      }
+      if (!facingLocked.current) {
+        const w = room.walls.find((x) => x.id === wid)!;
+        setFacing(bestElevationFacingForWall(w));
+      }
+    } else {
+      prevWallSel.current = null;
+    }
+  }, [syncWallSelection, room, selection.kind, selection.id, selection.parentId]);
+
+  const wallFromWorkspace =
+    room &&
+    syncWallSelection &&
+    selection.kind === 'wall' &&
+    selection.id &&
+    (!selection.parentId || selection.parentId === room.id)
+      ? room.walls.find((w) => w.id === selection.id) ?? null
+      : null;
+  const wall = room
+    ? wallFromWorkspace && !facingLocked.current
+      ? wallFromWorkspace
+      : pickWallForView(room, facing)
+    : null;
+  const roomHeightMm = useMemo(() => {
+    if (!room) return 2700;
+    let h = 0;
+    for (const w of room.walls) h = Math.max(h, w.height ?? 0);
+    return h || 2700;
+  }, [room]);
+  const view = useMemo(() => (wall ? buildElevationView(wall, roomHeightMm) : null), [wall, roomHeightMm]);
 
   if (!room) {
     return (
@@ -33,14 +88,6 @@ export function ElevationView({ label }: { label?: string }) {
     );
   }
 
-  const wall = pickWallForView(room, facing);
-  const roomHeightMm = useMemo(() => {
-    let h = 0;
-    for (const w of room.walls) h = Math.max(h, w.height ?? 0);
-    return h || 2700;
-  }, [room.walls]);
-  const view = useMemo(() => (wall ? buildElevationView(wall, roomHeightMm) : null), [wall, roomHeightMm]);
-
   return (
     <div className="relative h-full w-full" style={{ background: 'var(--ws-canvas-3d, #0f172a)' }}>
       {/* Facing picker */}
@@ -49,7 +96,10 @@ export function ElevationView({ label }: { label?: string }) {
           <button
             key={f}
             type="button"
-            onClick={() => setFacing(f)}
+            onClick={() => {
+              facingLocked.current = true;
+              setFacing(f);
+            }}
             className={`px-2 py-0.5 text-[10px] uppercase tracking-wider rounded ${
               facing === f
                 ? 'bg-white/20 text-white'
