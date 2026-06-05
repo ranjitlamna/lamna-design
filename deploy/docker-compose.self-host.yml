@@ -1,0 +1,43 @@
+# Single-host reference stack — set secrets via .env (not committed).
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: lamna
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lamna}
+      POSTGRES_DB: lamna
+    ports:
+      - '5432:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - '6379:6379'
+
+  server:
+    image: ${LAMNA_SERVER_IMAGE:-lamna-server:local}
+    depends_on:
+      - postgres
+      - redis
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      DATABASE_URL: postgresql://lamna:${POSTGRES_PASSWORD:-lamna}@postgres:5432/lamna
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-dev-change-me}
+    ports:
+      - '4000:4000'
+
+  web:
+    image: ${LAMNA_WEB_IMAGE:-lamna-web:local}
+    depends_on:
+      - server
+    environment:
+      VITE_API_URL: http://server:4000
+    ports:
+      - '8080:80'
+
+volumes:
+  pgdata: {}

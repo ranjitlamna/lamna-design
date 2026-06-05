@@ -80,12 +80,16 @@ export function computeSection(
   const midY = (plane.start.y + plane.end.y) / 2;
   const halfH = (roomHeightMm + 1000) / 2;
   const halfW = (len + 2000) / 2;
+  const off =
+    plane.clipDistanceMm != null && Number.isFinite(plane.clipDistanceMm) && plane.clipDistanceMm > 0
+      ? Math.min(100_000, Math.max(500, plane.clipDistanceMm))
+      : CAMERA_OFFSET_MM;
 
   return {
     wallSegments,
     moduleSegments,
     cameraPose: {
-      position: { x: midX + nx * CAMERA_OFFSET_MM, y: midY + ny * CAMERA_OFFSET_MM, z: roomHeightMm / 2 },
+      position: { x: midX + nx * off, y: midY + ny * off, z: roomHeightMm / 2 },
       target: { x: midX, y: midY, z: roomHeightMm / 2 },
       halfW,
       halfH,

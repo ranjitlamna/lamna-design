@@ -4,6 +4,7 @@ import { useDesignStore } from '../../../stores/design.store';
 import { newId } from '../../../lib/ids';
 import type { ToolHandler, WorldPoint } from './types';
 import { distance } from './geometry';
+import { snapHudFromResult } from '../../../lib/planSnaps';
 
 /**
  * Three-click angular dimension authoring tool.
@@ -26,20 +27,24 @@ export const angularTool: ToolHandler = {
   cursor: 'crosshair',
   onPointerDown: (world, ctx) => {
     const ds = useDesignStore.getState();
-    const p = ctx.snap(world);
     if (!vertex) {
+      const p = ctx.snapDetail(world).point;
       vertex = p;
       cursor = p;
       emit();
       return;
     }
     if (!from) {
+      const d = ctx.snapDetail(world, { from: vertex, angleLockDeg: 15 });
+      const p = d.point;
       if (distance(vertex, p) < 50) return; // ignore double-click on vertex
       from = p;
       cursor = p;
       emit();
       return;
     }
+    const d = ctx.snapDetail(world, { from: vertex, angleLockDeg: 15 });
+    const p = d.point;
     if (distance(vertex, p) < 50) return;
     ds.addAngularDim(ctx.roomId, {
       id: newId('ang'),
@@ -51,18 +56,29 @@ export const angularTool: ToolHandler = {
     vertex = null;
     from = null;
     cursor = null;
-    ctx.setHud({ length: null, angle: null, snap: null });
+    ctx.setHud({ length: null, angle: null, snap: null, snapBadge: null });
     emit();
   },
   onPointerMove: (world, ctx) => {
-    cursor = ctx.snap(world);
     if (vertex && from) {
-      // Show live sweep angle in the HUD as the user closes the third click
+      const d = ctx.snapDetail(world, { from: vertex, angleLockDeg: 15 });
+      cursor = d.point;
       const a1 = Math.atan2(from.y - vertex.y, from.x - vertex.x);
       const a2 = Math.atan2(cursor.y - vertex.y, cursor.x - vertex.x);
       let sweep = ((a2 - a1) * 180) / Math.PI;
       if (sweep < 0) sweep += 360;
-      ctx.setHud({ length: null, angle: sweep, snap: 'angle' });
+      const hud = snapHudFromResult(d);
+      ctx.setHud({ length: null, angle: sweep, snap: hud.snap, snapBadge: hud.snapBadge });
+    } else if (vertex) {
+      const d = ctx.snapDetail(world, { from: vertex });
+      cursor = d.point;
+      const hud = snapHudFromResult(d);
+      ctx.setHud({ length: null, angle: null, snap: hud.snap, snapBadge: hud.snapBadge });
+    } else {
+      const d = ctx.snapDetail(world);
+      cursor = d.point;
+      const hud = snapHudFromResult(d);
+      ctx.setHud({ length: null, angle: null, snap: hud.snap, snapBadge: hud.snapBadge });
     }
     emit();
   },

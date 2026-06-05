@@ -4,6 +4,7 @@ import { useDesignStore } from '../../../stores/design.store';
 import { newId } from '../../../lib/ids';
 import type { ToolHandler, WorldPoint } from './types';
 import { angleDeg, distance } from './geometry';
+import { snapHudFromResult } from '../../../lib/planSnaps';
 
 /**
  * Two-click section-plane authoring tool. First click anchors the cut-line
@@ -22,43 +23,59 @@ export const sectionTool: ToolHandler = {
   cursor: 'crosshair',
   onPointerDown: (world, ctx) => {
     const ds = useDesignStore.getState();
-    const p = ctx.snap(world);
     if (!start) {
-      start = p;
-      cursor = p;
+      const d0 = ctx.snapDetail(world);
+      start = d0.point;
+      cursor = d0.point;
+      const h0 = snapHudFromResult(d0);
+      ctx.setHud({ length: null, angle: null, snap: h0.snap, snapBadge: h0.snapBadge });
       emit();
       return;
     }
+    const d = ctx.snapDetail(world, { from: start });
+    const p = d.point;
     if (distance(start, p) < 100) {
       // Too short to be a meaningful cut — abort.
       start = null;
       cursor = null;
+      ctx.setHud({ length: null, angle: null, snap: null, snapBadge: null });
       emit();
       return;
     }
     // Default the camera to the right-hand side of the directed line; users
     // can flip it from the Structure panel or by dragging the section
     // plane's endpoint handles.
+    const n = (ds.state.rooms.find((r) => r.id === ctx.roomId)?.sectionPlanes?.length ?? 0) + 1;
+    const label = `Section ${n}`;
     ds.addSectionPlane(ctx.roomId, {
       id: newId('sec'),
       start: { ...start },
       end: { ...p },
       viewDirection: 'right',
-      label: `Section ${(ds.state.rooms.find((r) => r.id === ctx.roomId)?.sectionPlanes?.length ?? 0) + 1}`,
+      name: label,
+      label,
     });
     start = null;
     cursor = null;
-    ctx.setHud({ length: null, angle: null, snap: null });
+    ctx.setHud({ length: null, angle: null, snap: null, snapBadge: null });
     emit();
   },
   onPointerMove: (world, ctx) => {
-    cursor = ctx.snap(world);
     if (start) {
+      const d = ctx.snapDetail(world, { from: start });
+      cursor = d.point;
+      const hud = snapHudFromResult(d);
       ctx.setHud({
         length: distance(start, cursor),
         angle: angleDeg(start, cursor),
-        snap: 'section',
+        snap: hud.snap,
+        snapBadge: hud.snapBadge,
       });
+    } else {
+      const d = ctx.snapDetail(world);
+      cursor = world;
+      const hud = snapHudFromResult(d);
+      ctx.setHud({ length: null, angle: null, snap: hud.snap, snapBadge: hud.snapBadge });
     }
     emit();
   },

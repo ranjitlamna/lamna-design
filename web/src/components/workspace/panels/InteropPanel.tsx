@@ -4,7 +4,13 @@ import {
   ArrowUpTrayIcon,
   ArrowsRightLeftIcon,
 } from '@heroicons/react/24/outline';
-import { emitDxf, emitDrawingPack, parseDxf, dxfToSpace } from '@lamna/dwg';
+import {
+  emitDxf,
+  emitDrawingPack,
+  parseDxf,
+  dxfToSpace,
+  type DxfLayerConvention,
+} from '@lamna/dwg';
 import { designApi } from '../../../lib/api';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
@@ -30,11 +36,13 @@ export function InteropPanel() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<{ kind: 'ok' | 'err'; msg: string } | null>(null);
+  const [dwgFallbackBanner, setDwgFallbackBanner] = useState<string | null>(null);
+  const [layerConvention, setLayerConvention] = useState<DxfLayerConvention>('lamna');
 
   const exportLocal = () => {
     setBusy('export');
     try {
-      const text = emitDxf(state, { displayLengthUnit });
+      const text = emitDxf(state, { displayLengthUnit, layerConvention });
       const blob = new Blob([text], { type: 'application/dxf' });
       const url = URL.createObjectURL(blob);
       const safe = (state.designName || 'design').replace(/[^a-z0-9-_]+/gi, '_').slice(0, 80);
@@ -58,13 +66,14 @@ export function InteropPanel() {
     setBusy('export-server');
     try {
       const res = await designApi.get(`/designs/${designId}/dxf`, {
-        params: { displayLengthUnit },
+        params: { displayLengthUnit, layerConvention },
         responseType: 'blob',
       });
       const url = URL.createObjectURL(res.data as Blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${designId}.dxf`;
+      const safe = (state.designName || designId).replace(/[^a-z0-9-_]+/gi, '_').slice(0, 80);
+      a.download = `${safe}.dxf`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -78,14 +87,76 @@ export function InteropPanel() {
     }
   };
 
+  const exportServerDwg = async () => {
+    if (!designId) return;
+    setBusy('export-dwg');
+    setDwgFallbackBanner(null);
+    try {
+      const res = await designApi.get(`/designs/${designId}/dwg`, {
+        params: { displayLengthUnit, layerConvention },
+        responseType: 'blob',
+        validateStatus: (s) => s === 200 || s === 503,
+      });
+      if (res.status === 503) {
+        const raw = await (res.data as Blob).text();
+        let msg = 'Native DWG export is not configured on this server.';
+        try {
+          const j = JSON.parse(raw) as { message?: string };
+          if (j.message) msg = j.message;
+        } catch {
+          /* ignore */
+        }
+        setDwgFallbackBanner(msg);
+        const dxfRes = await designApi.get(`/designs/${designId}/dxf`, {
+          params: { displayLengthUnit, layerConvention },
+          responseType: 'blob',
+        });
+        const url = URL.createObjectURL(dxfRes.data as Blob);
+        const a = document.createElement('a');
+        a.href = url;
+        const safe = (state.designName || designId).replace(/[^a-z0-9-_]+/gi, '_').slice(0, 80);
+        a.download = `${safe}.dxf`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        setStatus({
+          kind: 'ok',
+          msg: 'DWG unavailable — downloaded DXF instead. Configure DWG_EXPORT_ODA_CMD for binary DWG.',
+        });
+        return;
+      }
+      const url = URL.createObjectURL(res.data as Blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const safe = (state.designName || designId).replace(/[^a-z0-9-_]+/gi, '_').slice(0, 80);
+      a.download = `${safe}.dwg`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setStatus({ kind: 'ok', msg: 'Server DWG downloaded.' });
+    } catch (err) {
+      const m = err instanceof Error ? err.message : 'DWG export failed';
+      setStatus({ kind: 'err', msg: m });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const onFile = async (file: File) => {
     setBusy('import');
     setStatus(null);
     try {
       const text = await file.text();
       const parsed = parseDxf(text);
-      if (parsed.walls.length === 0 && parsed.modules.length === 0) {
-        throw new Error('No LINE or LWPOLYLINE entities on a recognised wall/cabinet layer.');
+      if (
+        parsed.walls.length === 0 &&
+        parsed.modules.length === 0 &&
+        parsed.dimensionHints.length === 0 &&
+        parsed.hatchLoops.length === 0
+      ) {
+        throw new Error('No walls, cabinets, dimensions, or hatches on a recognised layer.');
       }
       const space = dxfToSpace(text, {
         name: file.name.replace(/\.dxf$/i, '') || 'Imported',
@@ -94,7 +165,7 @@ export function InteropPanel() {
       addRoom(space);
       setStatus({
         kind: 'ok',
-        msg: `Imported ${space.walls.length} walls + ${space.modules.length} cabinets into "${space.name}".`,
+        msg: `Imported ${space.walls.length} walls, ${space.modules.length} cabinets, ${space.dimensions?.length ?? 0} dims, ${space.drafts?.length ?? 0} drafts into "${space.name}".`,
       });
     } catch (err) {
       setStatus({ kind: 'err', msg: err instanceof Error ? err.message : 'Import failed' });
@@ -115,11 +186,27 @@ export function InteropPanel() {
         through AutoCAD R12 ASCII DXF. Imports add a new room — they
         never overwrite existing geometry.
       </p>
+      {dwgFallbackBanner && (
+        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[10px] text-amber-900">
+          {dwgFallbackBanner}
+        </div>
+      )}
 
       <section className="space-y-1.5">
         <div className="text-[10px] uppercase tracking-wide text-[color:var(--muted-foreground)]">
           Export
         </div>
+        <label className="flex items-center gap-2 text-[10px] text-[color:var(--muted-foreground)]">
+          <span className="shrink-0">DXF layers</span>
+          <select
+            value={layerConvention}
+            onChange={(e) => setLayerConvention(e.target.value as DxfLayerConvention)}
+            className="min-w-0 flex-1 rounded border border-[color:var(--border)] bg-[color:var(--background)] px-1.5 py-1 text-[10px]"
+          >
+            <option value="lamna">Lamna (LMN_*)</option>
+            <option value="aia">AIA-style (A-WALL, A-DOOR, …)</option>
+          </select>
+        </label>
         <button
           type="button"
           disabled={busy !== null}
@@ -135,7 +222,7 @@ export function InteropPanel() {
           onClick={() => {
             setBusy('export-pack');
             try {
-              const text = emitDrawingPack(state, { displayLengthUnit });
+              const text = emitDrawingPack(state, { displayLengthUnit, layerConvention });
               const blob = new Blob([text], { type: 'application/dxf' });
               const url = URL.createObjectURL(blob);
               const safe = (state.designName || 'design').replace(/[^a-z0-9-_]+/gi, '_').slice(0, 80);
@@ -160,15 +247,27 @@ export function InteropPanel() {
           Drawing pack (plan + elev + cutlist)
         </button>
         {designId && (
-          <button
-            type="button"
-            disabled={busy !== null}
-            onClick={exportServer}
-            className="w-full inline-flex items-center justify-center gap-1.5 rounded-md border border-[color:var(--border)] px-2 py-1.5 hover:bg-[color:var(--muted)] disabled:opacity-50"
-          >
-            <ArrowDownTrayIcon className="size-3.5" />
-            Download from server (logged)
-          </button>
+          <>
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void exportServer()}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-md border border-[color:var(--border)] px-2 py-1.5 hover:bg-[color:var(--muted)] disabled:opacity-50"
+            >
+              <ArrowDownTrayIcon className="size-3.5" />
+              Download from server (logged DXF)
+            </button>
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void exportServerDwg()}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-md border border-[color:var(--border)] px-2 py-1.5 hover:bg-[color:var(--muted)] disabled:opacity-50"
+              title="Binary DWG when the server has DWG_EXPORT_ODA_CMD configured; otherwise falls back to DXF with a banner."
+            >
+              <ArrowDownTrayIcon className="size-3.5" />
+              Download DWG from server
+            </button>
+          </>
         )}
       </section>
 

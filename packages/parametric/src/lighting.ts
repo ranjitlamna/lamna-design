@@ -70,6 +70,25 @@ export interface BlenderLight {
 }
 
 const M = 0.001;
+/**
+ * Angular falloff multiplier for {@link computeLuxGrid} `candelaAt` (angle from nadir, degrees).
+ * When `iesUrl` is set we bias toward a tighter lobe; presets map through {@link LIGHT_DEFAULTS} beam.
+ */
+export function catalogCandelaRatio(fixture: LightFixture, angleFromNadirDeg: number): number {
+  const iso = Math.max(0, Math.cos((angleFromNadirDeg * Math.PI) / 180));
+  const def = (fixture.iesPreset ? LIGHT_DEFAULTS[fixture.iesPreset] : undefined) ?? {
+    beamDeg: fixture.beamDeg ?? 55,
+    lumens: 800,
+    kelvin: 3000,
+  };
+  const beam = fixture.beamDeg ?? def.beamDeg;
+  const t = angleFromNadirDeg / Math.max(4, beam * 0.55);
+  const gaussian = Math.exp(-1.15 * t * t);
+  const base = 0.5 * gaussian + 0.5 * iso;
+  if (fixture.iesUrl) return 0.72 * gaussian + 0.28 * iso;
+  return base;
+}
+
 export function toBlenderLights(fixtures: LightFixture[]): BlenderLight[] {
   return fixtures
     .filter((f) => f.on !== false)

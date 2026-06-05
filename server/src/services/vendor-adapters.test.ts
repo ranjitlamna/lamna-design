@@ -10,7 +10,7 @@ describe('vendor-adapters baseline fallback', () => {
     expect(pack!.packId).toBe('hettich-runners');
     // Bundled hettich.json has 20+ items.
     expect(pack!.skus.length).toBeGreaterThan(5);
-    const sample = pack!.skus[0];
+    const sample = pack!.skus[0]!;
     expect(sample.sku).toBeTruthy();
     expect(sample.vendor).toBe('hettich');
     expect(typeof sample.description).toBe('string');
@@ -51,14 +51,15 @@ describe('vendor-adapters baseline fallback', () => {
       expect(pack).not.toBeNull();
       expect(pack!.version).toBe('2026.04');
       expect(pack!.etag).toBe('W/"abc"');
-      expect(pack!.skus[0]).toMatchObject({
+      const first = pack!.skus[0]!;
+      expect(first).toMatchObject({
         sku: '9259347',
         vendor: 'hettich',
         family: 'Quadro V6+',
         listPrice: 940,
         currency: 'EUR',
       });
-      expect(pack!.skus[0].attrs.lengthMm).toBe(450);
+      expect(first.attrs.lengthMm).toBe(450);
     } finally {
       global.fetch = realFetch;
     }

@@ -45,6 +45,12 @@ const EnvSchema = z.object({
   LAMNAPLUS_API_URL: z.string().url().default('http://localhost:5000/api'),
   LAMNAPLUS_PROFILE_TTL_MS: z.coerce.number().int().min(1_000).max(3_600_000).default(300_000),
 
+  /**
+   * Optional command for native DWG export (T-W9b). Placeholders `{inDxf}` and `{outDwg}`.
+   * See `docs/dwg.md`. When empty, `GET /designs/:id/dwg` returns 503 JSON with DXF fallback hint.
+   */
+  DWG_EXPORT_ODA_CMD: z.string().optional().or(z.literal('')),
+
   /** Design edit-lock: non-admin take-over allowed only after this many minutes of lock holder inactivity (Phase A). */
   DESIGN_LOCK_STALE_MINUTES: z.coerce.number().int().min(1).max(24 * 60).default(5),
 
@@ -60,8 +66,64 @@ const EnvSchema = z.object({
     .string()
     .optional()
     .transform((v) => (v ? v === '1' || /^true$/i.test(v) || /^yes$/i.test(v) : false)),
+
+  /** T-W11c — render credit debits (HD / EEVEE still is free by default). */
+  RENDER_CREDIT_FHD: z.coerce.number().int().min(0).max(10_000).default(0),
+  RENDER_CREDIT_4K: z.coerce.number().int().min(0).max(10_000).default(5),
+  RENDER_CREDIT_PANO_4K: z.coerce.number().int().min(0).max(10_000).default(10),
+  RENDER_CREDIT_PANO_6K: z.coerce.number().int().min(0).max(10_000).default(12),
+  RENDER_CREDIT_PANO_8K: z.coerce.number().int().min(0).max(10_000).default(20),
+  /** Product banner: "100 free / month" for `GET /render/credits` (org-level, marketing). */
+  RENDER_FREE_CREDITS_PER_MONTH: z.coerce.number().int().min(0).max(10_000).default(100),
+
+  /**
+   * BI-X3 — AI assist (`POST /ai/*`). `none` = adapters return 503; otherwise used as provider key.
+   */
+  AI_PROVIDER: z.enum(['none', 'openai', 'anthropic', 'ollama']).default('none'),
+
+  /**
+   * BI-P2 — when true, `POST /work-orders` must include a valid pending
+   * ProductionDesign id so every WO is tied to a verified pinned snapshot.
+   */
+  REQUIRE_PRODUCTION_DESIGN_FOR_WO: z
+    .string()
+    .optional()
+    .transform((v) => !!(v && (v === '1' || /^true$/i.test(v.trim()) || /^yes$/i.test(v.trim())))),
+
+  /** BI-C2 — signed remote vendor pack registry (optional). */
+  VENDOR_REGISTRY_URL: z.string().optional().or(z.literal('')),
+  /** JSON object: pack filename → absolute manifest URL. */
+  VENDOR_REGISTRY_PACK_URLS: z.string().optional().or(z.literal('')),
+  /** Default Ed25519 public key (32-byte base64 or 64-char hex). */
+  VENDOR_REGISTRY_ED25519_PUBLIC_KEY: z.string().optional().or(z.literal('')),
+  /** JSON object: pack filename → public key (overrides default). */
+  VENDOR_REGISTRY_PUBLIC_KEYS: z.string().optional().or(z.literal('')),
+  /** Background sync interval (ms) when registry URLs exist; default 6h. */
+  VENDOR_REGISTRY_SYNC_INTERVAL_MS: z
+    .string()
+    .optional()
+    .transform((s) => {
+      if (!s?.trim()) return 21_600_000;
+      const n = Number(s);
+      if (!Number.isFinite(n)) return 21_600_000;
+      return Math.min(86_400_000, Math.max(120_000, Math.floor(n)));
+    }),
 });
 
+function parseJsonStringRecord(raw: string | undefined): Record<string, string> {
+  if (!raw?.trim()) return {};
+  try {
+    const v = JSON.parse(raw) as unknown;
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+      if (typeof k === 'string' && k && typeof val === 'string' && val.trim()) out[k] = val.trim();
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
 const parsed = EnvSchema.safeParse(process.env);
 if (!parsed.success) {
   // eslint-disable-next-line no-console
@@ -75,5 +137,10 @@ export const env = {
   isProd: raw.NODE_ENV === 'production',
   isTest: raw.NODE_ENV === 'test',
   corsOrigins: raw.CORS_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean),
+  DWG_EXPORT_ODA_CMD: raw.DWG_EXPORT_ODA_CMD?.trim() || undefined,
+  VENDOR_REGISTRY_URL: raw.VENDOR_REGISTRY_URL?.trim() || undefined,
+  VENDOR_REGISTRY_ED25519_PUBLIC_KEY: raw.VENDOR_REGISTRY_ED25519_PUBLIC_KEY?.trim() || undefined,
+  vendorRegistryPackUrls: parseJsonStringRecord(raw.VENDOR_REGISTRY_PACK_URLS),
+  vendorRegistryPublicKeys: parseJsonStringRecord(raw.VENDOR_REGISTRY_PUBLIC_KEYS),
 };
 export type AppEnv = typeof env;

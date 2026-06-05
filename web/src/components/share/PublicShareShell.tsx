@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react';
+import { useEffect, type CSSProperties, type ReactNode } from 'react';
 
 /**
  * Org branding as returned on public share payloads (`getBranding` → sanitize).
@@ -13,6 +13,8 @@ export interface PublicOrgBranding {
   supportEmail?: string;
   tagline?: string;
   fontFamily?: string;
+  /** Public favicon URL (png/ico) for the share tab. */
+  faviconUrl?: string;
 }
 
 export interface ShareBrandTokens {
@@ -55,9 +57,11 @@ export function ShareBrandChip({
 }) {
   const t = shareBrandTokens(branding);
   const b = branding ?? {};
+  const ac = b.accentColor;
   return (
     <div
-      className={`bg-slate-900/80 backdrop-blur px-3 py-2 rounded-md text-xs flex items-center gap-2 max-w-[60%] ${className}`}
+      className={`bg-slate-900/80 backdrop-blur px-3 py-2 rounded-md text-xs flex items-center gap-2 max-w-[60%] border ${className}`}
+      style={ac ? { borderColor: `${ac}66`, boxShadow: `0 0 0 1px ${ac}22 inset` } : undefined}
     >
       {b.logoUrl ? (
         <img src={b.logoUrl} alt={t.orgName} className="h-6 w-auto object-contain" />
@@ -116,6 +120,18 @@ export function SharePublicPageFrame({
   className?: string;
 }) {
   const tokens = shareBrandTokens(branding);
+  const fav = branding?.faviconUrl;
+  useEffect(() => {
+    if (!fav || !/^https?:\/\//i.test(fav)) return;
+    const l =
+      document.querySelector("link[rel~='icon']") ?? (() => {
+        const n = document.createElement('link');
+        n.setAttribute('rel', 'icon');
+        document.head.appendChild(n);
+        return n;
+      })();
+    l.setAttribute('href', fav);
+  }, [fav]);
   return (
     <div className={`fixed inset-0 text-slate-100 ${className}`} style={shareShellStyle(tokens)}>
       {children}

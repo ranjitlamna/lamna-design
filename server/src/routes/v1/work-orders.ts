@@ -14,20 +14,15 @@ import * as notifications from '../../services/notifications.service.js';
 import { logOpsEvent, logOpsWarn } from '../../services/observability.service.js';
 import { scheduleWebhookDeliveries } from '../../services/webhook-delivery.service.js';
 import { recordMesUsage } from '../../services/mes-usage.service.js';
+import { validateWorkOrderProductionDesignGate } from '../../services/production-design-gate.js';
 import {
   buildCncBundleText,
   normalizeBundleFormats,
   parseCncExportFormats,
 } from '../../services/cnc/cnc-bundle.service.js';
-import {
-  applyMfgRules,
-  generateCutlist,
-  isCncBundleFormat,
-  summariseRuleApplication,
-  type CncBundleFormat,
-  type EnrichedCutlistRow,
-} from '@lamna/parametric';
-import type { CutlistRow, DesignState, Module } from '@lamna/types';
+import { isCncBundleFormat, type CncBundleFormat, type EnrichedCutlistRow } from '@lamna/parametric';
+import type { CutlistRow, DesignState } from '@lamna/types';
+import { evaluateRulesForDesign } from '../../services/mfg-workorder-eval.service.js';
 
 const router = Router();
 const IdParam = z.object({ id: z.string().min(1).max(128) });
@@ -45,41 +40,12 @@ const WorkOrderState = z.enum(WORK_ORDER_STATES);
 
 const CreateSchema = z.object({
   designId: z.string().min(1).max(128),
+  /** BI-P2: formal Production Design review row this WO is being created from. */
+  productionDesignId: z.string().min(1).max(128).optional(),
   notes: z.string().max(2000).optional(),
   /** Bypass the manufacturing-rule review gate. Audited. */
   force: z.boolean().optional(),
 });
-
-function collectModules(state: DesignState): Module[] {
-  const out: Module[] = [];
-  for (const r of state.rooms ?? []) for (const m of r.modules ?? []) out.push(m);
-  for (const f of state.floors ?? []) {
-    for (const r of f.rooms ?? []) for (const m of r.modules ?? []) out.push(m);
-  }
-  return out;
-}
-
-/**
- * Run mfg-rules against the design's current cutlist and return the rows
- * that were flagged for review along with per-rule hit counts. Pure helper,
- * also used by the production-portal endpoint.
- */
-function evaluateRulesForDesign(state: DesignState) {
-  const modules = collectModules(state);
-  const rows = generateCutlist(modules);
-  const enriched = applyMfgRules(rows, state.mfgRules ?? []);
-  const flagged = enriched.filter((r) => r.reviewFlags && r.reviewFlags.length > 0);
-  const publishBlocked = enriched.filter(
-    (r) => r.publishBlockReasons && r.publishBlockReasons.length > 0
-  );
-  return {
-    rowCount: rows.length,
-    enriched,
-    flagged,
-    publishBlocked,
-    coverage: summariseRuleApplication(enriched),
-  };
-}
 
 /** WS-P0-02 — derive a stable searchable id + material tag for the coverage UI. */
 function deriveMaterialTags(material: string): string[] {
@@ -351,10 +317,34 @@ router.post(
     const user = req.user;
     if (!user) throw Unauthorized();
     const body = CreateSchema.parse(req.body);
-    const design = await prisma.design.findFirst({
-      where: { id: body.designId, orgId: user.orgId },
-      include: { currentVersion: true },
+    const productionDesign = body.productionDesignId
+      ? await prisma.productionDesign.findFirst({
+          where: { id: body.productionDesignId, orgId: user.orgId },
+          include: {
+            version: true,
+            design: { include: { currentVersion: true } },
+          },
+        })
+      : null;
+    if (body.productionDesignId && !productionDesign) {
+      throw NotFound('Production design not found');
+    }
+    const productionDesignGateError = validateWorkOrderProductionDesignGate({
+      requireProductionDesign: env.REQUIRE_PRODUCTION_DESIGN_FOR_WO,
+      requestedDesignId: body.designId,
+      requestedProductionDesignId: body.productionDesignId,
+      productionDesign,
     });
+    if (productionDesignGateError) {
+      throw BadRequest(productionDesignGateError);
+    }
+
+    const design = productionDesign
+      ? productionDesign.design
+      : await prisma.design.findFirst({
+          where: { id: body.designId, orgId: user.orgId },
+          include: { currentVersion: true },
+        });
     if (!design) throw NotFound('Design not found');
 
     // Publish gate: refuse when the design's mfg-rule pass flags any panel
@@ -363,9 +353,10 @@ router.post(
     let coverage: Record<string, number> = {};
     let flaggedCount = 0;
     let publishBlockedCount = 0;
-    if (design.currentVersion) {
+    const evaluationStateJson = productionDesign?.version.state ?? design.currentVersion?.state;
+    if (evaluationStateJson) {
       try {
-        const state = JSON.parse(design.currentVersion.state) as DesignState;
+        const state = JSON.parse(evaluationStateJson) as DesignState;
         const result = evaluateRulesForDesign(state);
         coverage = result.coverage;
         flaggedCount = result.flagged.length;
@@ -395,14 +386,29 @@ router.post(
       }
     }
 
-    const pinnedDesignRevision = design.currentVersion?.revision ?? 0;
-    const wo = await prisma.workOrder.create({
-      data: {
-        orgId: user.orgId,
-        designId: design.id,
-        notes: body.notes ?? null,
-        pinnedDesignRevision,
-      },
+    const pinnedDesignRevision =
+      productionDesign?.version.revision ?? design.currentVersion?.revision ?? 0;
+    const wo = await prisma.$transaction(async (tx) => {
+      const created = await tx.workOrder.create({
+        data: {
+          orgId: user.orgId,
+          designId: design.id,
+          notes: body.notes ?? null,
+          pinnedDesignRevision,
+        },
+      });
+      if (productionDesign) {
+        await tx.productionDesign.update({
+          where: { id: productionDesign.id },
+          data: {
+            workOrderId: created.id,
+            status: 'verified',
+            verifiedAt: new Date(),
+            verifiedByUserId: user.id,
+          },
+        });
+      }
+      return created;
     });
     await audit.record({
       orgId: user.orgId,
@@ -410,19 +416,38 @@ router.post(
       action: 'workOrder.create',
       subjectType: 'WorkOrder',
       subjectId: wo.id,
-      meta: { coverage, flaggedCount, publishBlockedCount, forced: !!body.force },
+      meta: {
+        coverage,
+        flaggedCount,
+        publishBlockedCount,
+        forced: !!body.force,
+        productionDesignId: productionDesign?.id ?? null,
+        source: productionDesign ? 'productionDesign.workOrderCreate' : 'direct',
+      },
     });
     void scheduleWebhookDeliveries(user.orgId, 'work_order.updated', {
       workOrderId: wo.id,
       designId: wo.designId,
       state: wo.state,
       kind: 'created',
+      productionDesignId: productionDesign?.id ?? null,
     });
     logOpsEvent('work_order', 'created', {
       orgId: user.orgId,
       workOrderId: wo.id,
       designId: wo.designId,
       pinnedDesignRevision,
+    });
+    void recordMesUsage({
+      orgId: user.orgId,
+      kind: 'wo.created',
+      subjectId: wo.id,
+      meta: {
+        designId: wo.designId,
+        productionDesignId: productionDesign?.id ?? null,
+        billing: 'per_wo',
+        source: productionDesign ? 'productionDesign.workOrderCreate' : 'direct',
+      },
     });
     res.status(201).json({ ...wo, coverage, flaggedCount, publishBlockedCount });
   })
@@ -531,6 +556,13 @@ router.put(
       subjectType: 'WorkOrder',
       subjectId: wo.id,
       meta: { count: stamped.length },
+    });
+    void scheduleWebhookDeliveries(user.orgId, 'work_order.updated', {
+      workOrderId: updated.id,
+      designId: updated.designId,
+      state: updated.state,
+      kind: 'artifacts_attached',
+      artifactCount: stamped.length,
     });
     res.json(updated);
   })
@@ -731,6 +763,14 @@ router.post(
       workOrderId: wo.id,
       designId: wo.designId,
       formatCount: formats.length,
+    });
+    void scheduleWebhookDeliveries(user.orgId, 'work_order.updated', {
+      workOrderId: updated.id,
+      designId: updated.designId,
+      state: updated.state,
+      kind: 'cnc_bundle_attached',
+      formatCount: formats.length,
+      filename,
     });
 
     res.status(201).json(updated);

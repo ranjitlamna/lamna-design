@@ -1,4 +1,4 @@
-import { Group, Mesh, Scene } from 'three';
+import { Group, Mesh, Scene, type Object3D } from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 
@@ -9,7 +9,7 @@ export const CATALOG_MODEL_MAX_BYTES = CATALOG_MODEL_MAX_MB * 1024 * 1024;
 /** Hard cap so conversion stays responsive in the browser. */
 export const CATALOG_MODEL_MAX_TRIANGLES = 350_000;
 
-export const CATALOG_MODEL_ACCEPT = '.glb,.gltf,.obj';
+export const CATALOG_MODEL_ACCEPT = '.glb,.gltf,.obj,.skp,.blend';
 
 function assertFileSize(file: File): void {
   if (file.size <= 0) {
@@ -27,6 +27,11 @@ export function isObjFileName(name: string): boolean {
 export function isGltfBinaryFileName(name: string): boolean {
   const n = name.toLowerCase();
   return n.endsWith('.glb') || n.endsWith('.gltf');
+}
+
+export function isSketchupOrBlendFileName(name: string): boolean {
+  const n = name.toLowerCase();
+  return n.endsWith('.skp') || n.endsWith('.blend');
 }
 
 function countTriangles(root: Scene | Group): number {
@@ -84,7 +89,7 @@ export async function convertObjFileToGlbFile(file: File): Promise<File> {
   }
   try {
     const exporter = new GLTFExporter();
-    const out = await exporter.parseAsync(scene, { binary: true });
+    const out = await exporter.parseAsync(scene as unknown as Object3D, { binary: true });
     if (!(out instanceof ArrayBuffer)) {
       throw new Error('Exporter did not return binary GLB data.');
     }
@@ -105,8 +110,11 @@ export async function prepareCatalogModelFile(file: File): Promise<File> {
   if (isObjFileName(name)) {
     return convertObjFileToGlbFile(file);
   }
+  if (isSketchupOrBlendFileName(name)) {
+    return file;
+  }
   if (!isGltfBinaryFileName(name)) {
-    throw new Error('Unsupported model format. Use .glb, .gltf, or .obj.');
+    throw new Error('Unsupported model format. Use .glb, .gltf, .obj, .skp, or .blend.');
   }
   return file;
 }

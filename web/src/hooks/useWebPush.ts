@@ -91,9 +91,11 @@ export function useWebPush() {
         (await navigator.serviceWorker.getRegistration('/sw.js')) ??
         (await navigator.serviceWorker.register('/sw.js'));
       await navigator.serviceWorker.ready;
+      const rawKey = urlBase64ToUint8Array(config.publicKey);
+      const applicationServerKey = new Uint8Array(rawKey);
       const sub = await reg.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(config.publicKey),
+        applicationServerKey,
       });
       const json = sub.toJSON() as { endpoint: string; keys: { p256dh: string; auth: string } };
       await designApi.post('/me/push-subscriptions', {

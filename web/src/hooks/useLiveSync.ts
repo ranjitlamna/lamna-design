@@ -118,6 +118,8 @@ export function useLiveSync(opts: UseLiveSyncOptions): {
   const lpProjectIdRef = useRef<number | null>(lpProjectId);
   const designIdRef = useRef<string | null>(designId);
   const enabledRef = useRef<boolean>(enabled);
+  const onActivityRef = useRef<typeof onActivity>(onActivity);
+  const onMissingMaterialRef = useRef<typeof onMissingMaterial>(onMissingMaterial);
   const missingReportedRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -135,6 +137,12 @@ export function useLiveSync(opts: UseLiveSyncOptions): {
   useEffect(() => {
     enabledRef.current = enabled;
   }, [enabled]);
+  useEffect(() => {
+    onActivityRef.current = onActivity;
+  }, [onActivity]);
+  useEffect(() => {
+    onMissingMaterialRef.current = onMissingMaterial;
+  }, [onMissingMaterial]);
 
   useEffect(() => {
     if (!designId) return;
@@ -260,7 +268,7 @@ export function useLiveSync(opts: UseLiveSyncOptions): {
         }
       }
 
-      onActivity?.(activity);
+      onActivityRef.current?.(activity);
       await Promise.allSettled(writes);
       // Refresh the cached link state so the next reconcile sees the new ids.
       void refreshLinks();
@@ -317,11 +325,11 @@ export function useLiveSync(opts: UseLiveSyncOptions): {
         );
         if (newOnes.length > 0) {
           newOnes.forEach((n) => missingReportedRef.current.add(n));
-          onMissingMaterial?.([...missingMaterials]);
+          onMissingMaterialRef.current?.([...missingMaterials]);
         }
       }
 
-      onActivity?.(activity);
+      onActivityRef.current?.(activity);
       await Promise.allSettled(writes);
       void refreshLinks();
     }
@@ -362,7 +370,7 @@ export function useLiveSync(opts: UseLiveSyncOptions): {
       void pendingStructural;
       void pendingCutlist;
     };
-  }, [designId, qc, onActivity, onMissingMaterial]);
+  }, [designId, qc]);
 
   return {
     enabled,

@@ -94,7 +94,9 @@ describe('DXF panel manifest', () => {
     let n = 0;
     const id = () => `id-${++n}`;
     const parsed = parseDxf(miniDxfWithManifest());
-    const { modules, walls } = dxfToRoomPatch(parsed, { idFactory: id });
+    const { modules, walls, dimensions, drafts } = dxfToRoomPatch(parsed, { idFactory: id });
+    expect(dimensions).toHaveLength(0);
+    expect(drafts).toHaveLength(0);
     expect(walls).toHaveLength(0);
     expect(modules).toHaveLength(1);
     const mod = modules[0]!;

@@ -1,14 +1,16 @@
 import type { ReactNode } from 'react';
 import { Group, Rect, Text } from 'react-konva';
 import { useDesignStore } from '../../stores/design.store';
+import { useWorkspace } from '../../stores/workspace.store';
 
 /**
  * WS-D-21 — constraint glyphs on the plan (parallel / perpendicular / equal / lockDim).
  * Extracted from `FloorPlan` so the solver overlay can evolve independently.
  */
 export function ConstraintsLayer({ roomId }: { roomId: string }) {
+  const show = useWorkspace((s) => s.showConstraintOverlays);
   const room = useDesignStore((s) => s.state.rooms.find((r) => r.id === roomId));
-  if (!room) return null;
+  if (!show || !room) return null;
   const constraints = room.constraints ?? [];
   if (constraints.length === 0) return null;
   const wallById = new Map(room.walls.map((w) => [w.id, w]));

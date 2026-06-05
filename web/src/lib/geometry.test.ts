@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { pickWallForView, pointInPolygon, pointInRoom, roomPolygon } from './geometry';
+import {
+  bestElevationFacingForWall,
+  pickWallForView,
+  pointInPolygon,
+  pointInRoom,
+  roomPolygon,
+} from './geometry';
 import type { Space } from '@lamna/types';
 
 const rect: Space = {
@@ -46,5 +52,16 @@ describe('pickWallForView', () => {
   it('picks the opposing wall for the back view', () => {
     const w = pickWallForView(rect, 'back');
     expect(w?.id).toBe('w3');
+  });
+});
+
+describe('bestElevationFacingForWall', () => {
+  it('returns front for the north wall of the rectangle', () => {
+    const w1 = rect.walls[0]!;
+    expect(bestElevationFacingForWall(w1)).toBe('front');
+  });
+  it('returns back for the south wall', () => {
+    const w3 = rect.walls[2]!;
+    expect(bestElevationFacingForWall(w3)).toBe('back');
   });
 });

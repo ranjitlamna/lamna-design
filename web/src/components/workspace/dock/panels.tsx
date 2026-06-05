@@ -16,6 +16,8 @@ import {
   CubeTransparentIcon,
   BuildingStorefrontIcon,
   MegaphoneIcon,
+  CpuChipIcon,
+  RectangleStackIcon,
 } from '@heroicons/react/24/outline';
 import { panelRegistry } from './PanelRegistry';
 import { Inspector } from '../inspector/Inspector';
@@ -45,6 +47,7 @@ import { KitchenWardrobePrefsPanel } from '../panels/KitchenWardrobePrefsPanel';
 import { DesignTemplatesPanel } from '../panels/DesignTemplatesPanel';
 import { BakeViewPanel } from '../panels/BakeViewPanel';
 import { DesignToursPanel } from '../panels/DesignToursPanel';
+import { AiAssistPanel } from '../panels/AiAssistPanel';
 import { FilmIcon } from '@heroicons/react/24/outline';
 import { QuotePanel } from '../panels/QuotePanel';
 import { StylepacksPanel } from '../panels/StylepacksPanel';
@@ -53,6 +56,7 @@ import { StructurePanel } from '../panels/StructurePanel';
 import { LightingPanel } from '../panels/LightingPanel';
 import { PhotometricReportPanel } from '../panels/PhotometricReportPanel';
 import { SheetsPanel } from '../panels/SheetsPanel';
+import { OutputsHubPanel } from '../panels/OutputsHubPanel';
 import {
   CurrencyRupeeIcon,
   SparklesIcon,
@@ -93,6 +97,14 @@ export function registerWorkspacePanels() {
     icon: ArchiveBoxIcon,
     Component: CutlistPanel,
     description: 'Manufacturing cutlist for the current design',
+  });
+
+  panelRegistry.register({
+    id: 'outputs-hub',
+    title: 'Outputs hub',
+    icon: RectangleStackIcon,
+    Component: OutputsHubPanel,
+    description: 'Quote, sheets, cutlist, render, production verify, WO publish, MES',
   });
 
   panelRegistry.register({
@@ -340,6 +352,14 @@ export function registerWorkspacePanels() {
     icon: FilmIcon,
     Component: DesignToursPanel,
     description: 'Stitch baked panoramas into a hotspot-linked walkthrough',
+  });
+
+  panelRegistry.register({
+    id: 'ai-assist',
+    title: 'AI assist',
+    icon: CpuChipIcon,
+    Component: AiAssistPanel,
+    description: 'BI-X3 — sketch, layout, and quote actions (server-stub until AI_PROVIDER is set)',
   });
 
   panelRegistry.register({

@@ -1,3 +1,4 @@
+import type { ReactElement } from 'react';
 import type { CatalogItem } from '@lamna/types';
 
 /**
@@ -110,7 +111,7 @@ function DrawerFronts({
 }) {
   const bandH = h / drawers;
   const reveal = Math.max(bandH * 0.04, 0.4);
-  const out: JSX.Element[] = [];
+  const out: ReactElement[] = [];
   for (let i = 0; i < drawers; i++) {
     const y0 = i * bandH + reveal;
     const yh = bandH - reveal * 2;
@@ -155,7 +156,7 @@ function DoorFronts({
 }) {
   const reveal = 0.5;
   const leafW = (w - reveal * (leaves + 1)) / leaves;
-  const out: JSX.Element[] = [];
+  const out: ReactElement[] = [];
   const p = (x: number, y: number, z: number) =>
     project(ox + x, oy + y, oz + z).join(',');
   for (let i = 0; i < leaves; i++) {
@@ -196,7 +197,7 @@ function OpenShelves({
   w: number; h: number; d: number; shelves: number;
   ox?: number; oy?: number; oz?: number;
 }) {
-  const out: JSX.Element[] = [];
+  const out: ReactElement[] = [];
   const p = (x: number, y: number, z: number) =>
     project(ox + x, oy + y, oz + z);
   // Background recess.

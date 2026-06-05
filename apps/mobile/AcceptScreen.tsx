@@ -79,6 +79,13 @@ export function AcceptScreen(props: {
         Alert.alert('Signature too small', 'Draw your signature on the pad.');
         return;
       }
+      const polyLines = merged
+        .map(
+          (pts) =>
+            `<polyline points="${pts.trim().split(/\s+/).join(' ')}" fill="none" stroke="#0f172a" stroke-width="2" />`
+        )
+        .join('');
+      const signatureSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200">${polyLines}</svg>`;
       const url = `${designApi.replace(/\/$/, '')}/share/designs/${encodeURIComponent(designId)}/accept?t=${encodeURIComponent(token)}`;
       const res = await fetch(url, {
         method: 'POST',
@@ -91,6 +98,7 @@ export function AcceptScreen(props: {
           signerName: signerName.trim(),
           signerEmail: signerEmail.trim() || undefined,
           signaturePng: b64,
+          signatureSvg,
         }),
       });
       const json = (await res.json()) as { id?: string; digest?: string; error?: string };

@@ -10,6 +10,12 @@ import { getBranding } from '../../services/branding.service.js';
 import { prisma } from '../../db.js';
 import * as notifications from '../../services/notifications.service.js';
 import { DesignTourSchema } from '@lamna/types';
+import { buildQuote, type QuoteResponse } from '../../services/quote.service.js';
+import {
+  findFirstBakedGlbPath,
+  readGlbFileIfExists,
+  siblingUsdzPath,
+} from '../../services/ar-share-assets.service.js';
 import { logOpsEvent, logOpsWarn } from '../../services/observability.service.js';
 
 const router = Router();
@@ -20,6 +26,34 @@ const DesignTourShareParams = z.object({
   tourId: z.string().min(1).max(128),
 });
 const TokenQuery = z.object({ t: z.string().min(8).max(2048) });
+const LabelVerifyQuery = z.object({ atRevision: z.coerce.number().int().min(0) });
+
+/**
+ * BI-Doc3 — light-weight read-only check for "was this label printed at or before rev N?".
+ * No org secret; only returns non-secret metadata for a valid design id.
+ */
+router.get(
+  '/public/label-verify/:id',
+  validateParams(IdParam),
+  validateQuery(LabelVerifyQuery),
+  asyncHandler(async (req, res) => {
+    const { atRevision } = LabelVerifyQuery.parse(req.query);
+    const d = await prisma.design.findFirst({
+      where: { id: req.params.id! },
+      select: { name: true, orgId: true, currentVersion: { select: { id: true, revision: true } } },
+    });
+    if (!d) throw NotFound('Design not found');
+    const currentRevision = d.currentVersion?.revision ?? 0;
+    res.setHeader('Cache-Control', 'public, max-age=30');
+    res.json({
+      designName: d.name,
+      atRevision,
+      currentRevision,
+      currentVersionId: d.currentVersion?.id ?? null,
+      isStale: currentRevision > atRevision,
+    });
+  })
+);
 
 /**
  * Tour-only payload: verifies a `scope: tour` token and returns a single tour
@@ -112,6 +146,99 @@ router.get(
   })
 );
 
+/**
+ * Read-only quote summary for the share link (no auth). Used by `/share/:id/quote`.
+ */
+router.get(
+  '/share/designs/:id/quote',
+  validateParams(IdParam),
+  validateQuery(TokenQuery),
+  asyncHandler(async (req, res) => {
+    const q = TokenQuery.parse(req.query);
+    const payload = verifyShareToken(q.t);
+    if (!payload) {
+      logOpsWarn('share', 'invalid_token', { route: 'quote', designId: req.params.id });
+      throw Forbidden('Invalid or expired share token');
+    }
+    if (payload.designId !== req.params.id) throw Forbidden('Token does not match design');
+    if (payload.scope === 'tour') throw Forbidden('Tour share tokens cannot be used for quote preview');
+    const quote: QuoteResponse = await buildQuote(payload.orgId, payload.designId, {});
+    const detail = await designs.getDetail(payload.orgId, payload.designId);
+    const branding = await getBranding(payload.orgId);
+    res.setHeader('Cache-Control', 'private, max-age=15');
+    res.json({
+      designId: detail.id,
+      name: detail.name,
+      currentRevision: detail.currentRevision,
+      generatedAt: quote.generatedAt,
+      salesChannel: quote.salesChannel ?? null,
+      summary: quote.summary,
+      rooms: quote.rooms,
+      branding,
+    });
+  })
+);
+
+/**
+ * BI-V3 — AR: token-gated download of a baked design `.glb` (first room) for
+ * `<model-viewer>` and Scene Viewer. iOS can use a parallel `.usdz` when
+ * the bake worker has placed it next to the glb.
+ */
+function verifyArShareToken(
+  t: string,
+  designId: string
+): { orgId: string; designId: string; scope: string } {
+  const payload = verifyShareToken(t);
+  if (!payload) {
+    logOpsWarn('share', 'invalid_token', { route: 'ar', designId });
+    throw Forbidden('Invalid or expired share token');
+  }
+  if (payload.designId !== designId) throw Forbidden('Token does not match design');
+  if (payload.scope !== 'tour' && payload.scope !== 'preview') {
+    throw Forbidden('This token cannot be used for AR');
+  }
+  return payload;
+}
+
+router.get(
+  '/share/designs/:id/ar.glb',
+  validateParams(IdParam),
+  validateQuery(TokenQuery),
+  asyncHandler(async (req, res) => {
+    const q = TokenQuery.parse(req.query);
+    const ctx = verifyArShareToken(q.t, req.params.id!);
+    const detail = await designs.getDetail(ctx.orgId, ctx.designId);
+    const glb = findFirstBakedGlbPath(detail.state);
+    if (!glb) throw NotFound('No baked .glb available for this design');
+    const buf = await readGlbFileIfExists(glb);
+    if (!buf) throw NotFound('Baked file missing on disk');
+    res.setHeader('Content-Type', 'model/gltf-binary');
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    res.setHeader('Content-Length', String(buf.length));
+    res.end(buf);
+  })
+);
+
+router.get(
+  '/share/designs/:id/ar.usdz',
+  validateParams(IdParam),
+  validateQuery(TokenQuery),
+  asyncHandler(async (req, res) => {
+    const q = TokenQuery.parse(req.query);
+    const p = verifyArShareToken(q.t, req.params.id!);
+    const detail = await designs.getDetail(p.orgId, p.designId);
+    const glb = findFirstBakedGlbPath(detail.state);
+    if (!glb) throw NotFound('No baked .glb available for this design');
+    const usdzP = siblingUsdzPath(glb);
+    const buf = await readGlbFileIfExists(usdzP);
+    if (!buf) throw NotFound('USDZ not available — use .glb with model-viewer');
+    res.setHeader('Content-Type', 'model/vnd.usdz+zip');
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    res.setHeader('Content-Length', String(buf.length));
+    res.end(buf);
+  })
+);
+
 // ---------------------------------------------------------------------------
 // Anonymous acceptance / e-signature (Phase 11 — r2). Token-gated like the
 // payload above. Body carries name + (optional) email + signature PNG +
@@ -121,20 +248,25 @@ router.get(
 
 const PNG_PREFIX = 'data:image/png;base64,';
 const MAX_PNG_BYTES = 250_000; // ~330 KB base64
+const MAX_SVG_CHARS = 120_000;
 
-const AcceptBody = z.object({
+const RawAcceptBody = z.object({
   signerName: z.string().min(1).max(120).trim(),
   signerEmail: z.string().email().max(200).optional(),
   note: z.string().max(2000).optional(),
-  /** Either a raw base64 PNG or a data URL — we strip the prefix. */
-  signaturePng: z
-    .string()
-    .min(64)
-    .transform((s) => (s.startsWith(PNG_PREFIX) ? s.slice(PNG_PREFIX.length) : s))
-    .refine((s) => /^[A-Za-z0-9+/=\r\n]+$/.test(s), 'Signature must be base64-encoded PNG')
-    .refine((s) => s.length <= MAX_PNG_BYTES, 'Signature too large'),
+  /** Raw base64 PNG or data-URL; optional if `signatureSvg` is sent. */
+  signaturePng: z.string().max(MAX_PNG_BYTES * 2).optional(),
+  /** Inline SVG (stroke path capture). */
+  signatureSvg: z.string().max(MAX_SVG_CHARS).optional(),
   revision: z.coerce.number().int().min(1).optional(),
 });
+
+const AcceptBody = RawAcceptBody.refine(
+  (b) =>
+    (b.signaturePng != null && b.signaturePng.length >= 64) ||
+    (b.signatureSvg != null && b.signatureSvg.trim().length > 8),
+  { message: 'Provide signaturePng and/or signatureSvg' }
+);
 
 router.post(
   '/share/designs/:id/accept',
@@ -150,7 +282,19 @@ router.post(
     }
     if (payload.designId !== req.params.id) throw Forbidden('Token does not match design');
     if (payload.scope === 'tour') throw Forbidden('Tour share tokens cannot be used to accept quotes');
-    const body = AcceptBody.parse(req.body);
+    const raw = AcceptBody.parse(req.body);
+    let signaturePng: string | null = null;
+    if (raw.signaturePng) {
+      const s = raw.signaturePng.startsWith(PNG_PREFIX) ? raw.signaturePng.slice(PNG_PREFIX.length) : raw.signaturePng;
+      if (s.length < 64) throw BadRequest('signaturePng is too small');
+      if (!/^[A-Za-z0-9+/=\r\n]+$/.test(s)) throw BadRequest('Signature must be base64-encoded PNG');
+      if (s.length > MAX_PNG_BYTES) throw BadRequest('Signature too large');
+      signaturePng = s;
+    }
+    const signatureSvg =
+      raw.signatureSvg?.trim() && raw.signatureSvg.includes('<svg') ? raw.signatureSvg.trim() : null;
+    if (!signaturePng && !signatureSvg) throw BadRequest('Valid signaturePng and/or signatureSvg required');
+    const body = { ...raw, signaturePng, signatureSvg };
 
     let design;
     try {
@@ -175,7 +319,8 @@ router.post(
       body.revision ?? '',
       body.signerName,
       body.signerEmail ?? '',
-      body.signaturePng,
+      signaturePng ?? '',
+      signatureSvg ?? '',
       signedAt.toISOString(),
     ].join('|');
     const digest = createHash('sha256').update(digestSource).digest('hex');
@@ -189,7 +334,8 @@ router.post(
         signerName: body.signerName,
         signerEmail: body.signerEmail ?? null,
         note: body.note ?? null,
-        signaturePng: body.signaturePng,
+        signaturePng: signaturePng,
+        signatureSvg: signatureSvg,
         digest,
         ipAddress: clientIp(req),
         userAgent: (req.headers['user-agent'] ?? '').toString().slice(0, 400),

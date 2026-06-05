@@ -2,12 +2,16 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
 import {
+  CATALOG_SCOPE_KEYS,
   useCatalog,
   useCatalogTaxonomy,
   useDeleteCatalogItem,
   useHiddenBuiltIns,
+  usePromoteCatalogToOrg,
   usePutHiddenBuiltIns,
+  useSalesChannels,
 } from '../../../hooks/useCatalog';
+import { useDesign, usePatchDesignSalesChannel } from '../../../hooks/useDesigns';
 import { newId } from '../../../lib/ids';
 import { buildDoorStyleMap, placeModule } from '../../../lib/modulePlacement';
 import { roomPolygon } from '../../../lib/geometry';
@@ -23,7 +27,7 @@ import {
   categoryForCatalogItem,
   getKwPrefs,
 } from '@lamna/parametric';
-import type { CatalogItem, DecorInstance, LightFixture, Module } from '@lamna/types';
+import type { CatalogItem, CatalogScope, DecorInstance, LightFixture, Module } from '@lamna/types';
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -44,6 +48,7 @@ import { CatalogTaxonomyManage } from './CatalogTaxonomyManage';
 import { toast } from 'sonner';
 import { usePromoteCatalogToStockModule, useLpDesignLinks } from '../../../hooks/useLamnaPlus';
 import { useOptionalDesignId } from '../dock/DesignContext';
+import { useAuthStore } from '../../../stores/auth.store';
 
 /**
  * Drag-and-drop / click-and-place catalog. Cards expose two ways to add a
@@ -75,11 +80,17 @@ export function CatalogPanel() {
   const addModule = useDesignStore((s) => s.addModule);
   const setModuleStyle = useDesignStore((s) => s.setModuleStyle);
   const setTool = useWorkspaceStore((s) => s.setTool);
+  const catalogSalesChannelId = useWorkspaceStore((s) => s.catalogSalesChannelId);
+  const setCatalogSalesChannelId = useWorkspaceStore((s) => s.setCatalogSalesChannelId);
   const setPending = useFurnishQueue((s) => s.setPending);
   const taxQ = useCatalogTaxonomy();
   const delCatalog = useDeleteCatalogItem();
   const hiddenQ = useHiddenBuiltIns();
   const putHidden = usePutHiddenBuiltIns();
+  const designId = useOptionalDesignId();
+  const designDetail = useDesign(designId);
+  const salesChannelsQ = useSalesChannels();
+  const patchDesignSalesChannel = usePatchDesignSalesChannel();
   const [filter, setFilter] = useState<string>('');
   const [showUpload, setShowUpload] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
@@ -95,6 +106,11 @@ export function CatalogPanel() {
   const [category, setCategory] = useState<string>('all');
   /** 5th-level Infurnia-style group filter under the selected category leaf. */
   const [groupFilterSlug, setGroupFilterSlug] = useState<string>('all');
+  /** BI-C4 — multi-select scope chips; all selected = no `scopes` query (server + client show full library). */
+  const [scopeKeys, setScopeKeys] = useState<CatalogScope[]>(() => [...CATALOG_SCOPE_KEYS]);
+  const user = useAuthStore((s) => s.user);
+  const canAdminCatalog = Boolean(user && useAuthStore.getState().hasRole('admin'));
+  const promoteToOrg = usePromoteCatalogToOrg();
 
   const taxonomy = taxQ.data?.taxonomy ?? BUILTIN_CATALOG_TAXONOMY;
   const categoryLabels = useMemo(
@@ -121,7 +137,55 @@ export function CatalogPanel() {
   );
 
   const catalogDomain = activeGroup.catalogDomain ?? 'module';
-  const catalog = useCatalog(catalogDomain);
+  const scopesForCatalog = useMemo(
+    () => (scopeKeys.length === CATALOG_SCOPE_KEYS.length ? undefined : scopeKeys),
+    [scopeKeys]
+  );
+  const effectiveSalesChannelId = useMemo(() => {
+    const fromDesign = (designDetail.data?.salesChannelId ?? '').trim();
+    if (fromDesign) return fromDesign;
+    return catalogSalesChannelId.trim();
+  }, [designDetail.data?.salesChannelId, catalogSalesChannelId]);
+
+  const catalogQueryOpts = useMemo(
+    () => ({
+      scopes: scopesForCatalog,
+      ...(effectiveSalesChannelId ? { salesChannelId: effectiveSalesChannelId } : {}),
+    }),
+    [scopesForCatalog, effectiveSalesChannelId]
+  );
+  const catalog = useCatalog(catalogDomain, catalogQueryOpts);
+
+  const activePricingChannel = useMemo(() => {
+    if (!effectiveSalesChannelId) return null;
+    return (salesChannelsQ.data ?? []).find((c) => c.id === effectiveSalesChannelId) ?? null;
+  }, [effectiveSalesChannelId, salesChannelsQ.data]);
+
+  const priceFormatter = useMemo(() => {
+    const code = activePricingChannel?.currencyCode?.trim() || 'INR';
+    try {
+      return new Intl.NumberFormat(undefined, {
+        style: 'currency',
+        currency: code,
+        maximumFractionDigits: 0,
+      });
+    } catch {
+      return new Intl.NumberFormat(undefined, {
+        style: 'currency',
+        currency: 'INR',
+        maximumFractionDigits: 0,
+      });
+    }
+  }, [activePricingChannel?.currencyCode]);
+
+  const toggleCatalogScope = (key: CatalogScope) => {
+    setScopeKeys((prev) => {
+      const has = prev.includes(key);
+      let next = has ? prev.filter((k) => k !== key) : [...prev, key];
+      if (next.length === 0) next = [...CATALOG_SCOPE_KEYS];
+      return next;
+    });
+  };
 
   // Always include the built-in decor seed so designers have furniture
   // immediately available without relying on server-seeded SKUs.
@@ -138,24 +202,29 @@ export function CatalogPanel() {
       for (const d of BUILTIN_CATALOG) {
         const key = d.id ?? d.name;
         if (!have.has(key)) {
-          merged.push(d);
+          merged.push(d.scope ? d : { ...d, scope: 'default' as const });
           have.add(key);
         }
       }
       for (const d of DECOR_SEED) {
         const key = d.id ?? d.name;
         if (!have.has(key)) {
-          merged.push(d);
+          merged.push(d.scope ? d : { ...d, scope: 'default' as const });
           have.add(key);
         }
       }
     }
-    if (showHidden) return merged;
+    let out = merged;
+    if (scopeKeys.length < CATALOG_SCOPE_KEYS.length) {
+      const allow = new Set(scopeKeys);
+      out = out.filter((i) => allow.has(i.scope ?? 'default'));
+    }
+    if (showHidden) return out;
     // Drop built-ins that admins have hidden platform-wide. The server already
     // filters them out of /catalog, but BUILTIN_CATALOG / DECOR_SEED are merged
     // client-side too, so we also need to apply the gate here.
-    return merged.filter((i) => !(i.id && hiddenSet.has(i.id)));
-  }, [catalog.data, catalogDomain, hiddenSet, showHidden]);
+    return out.filter((i) => !(i.id && hiddenSet.has(i.id)));
+  }, [catalog.data, catalogDomain, hiddenSet, showHidden, scopeKeys]);
   // Categories surfaced inside the active section's chip strip.
   const sectionCategories = useMemo(() => {
     if (!activeSection) {
@@ -170,8 +239,8 @@ export function CatalogPanel() {
     [sectionCategories, category]
   );
 
-  const filtered = useMemo(() => {
-    // Build the set of category slugs that pass the group/section gate.
+  /** Items matching area + type + search — used for 5th-level group chips (BI-C1: hide empty groups). */
+  const baseFilteredForGroups = useMemo(() => {
     let catGate: Set<string> | null = null;
     if (activeSection) {
       catGate = new Set(activeSection.categories.map((c) => c.slug));
@@ -181,15 +250,39 @@ export function CatalogPanel() {
     return items.filter((i) => {
       if (catGate && !catGate.has(i.category ?? '')) return false;
       if (category !== 'all' && (i.category ?? '') !== category) return false;
-      const leafGroups = activeCategoryLeaf?.groups;
-      if (leafGroups && leafGroups.length > 0 && groupFilterSlug !== 'all') {
-        const gslug = (i as { catalogGroupSlug?: string }).catalogGroupSlug;
-        if (gslug !== groupFilterSlug) return false;
-      }
       if (filter && !i.name.toLowerCase().includes(filter.toLowerCase())) return false;
       return true;
     });
-  }, [items, filter, category, activeGroup, activeSection, activeCategoryLeaf, groupFilterSlug]);
+  }, [items, filter, category, activeGroup, activeSection]);
+
+  const stockLeafGroups = useMemo(() => {
+    const leaf = activeCategoryLeaf;
+    if (!leaf?.groups?.length) return [];
+    const slugs = new Set(
+      baseFilteredForGroups
+        .map((i) => (i as { catalogGroupSlug?: string }).catalogGroupSlug)
+        .filter((x): x is string => Boolean(x))
+    );
+    return leaf.groups.filter((g) => slugs.has(g.slug));
+  }, [activeCategoryLeaf, baseFilteredForGroups]);
+
+  useEffect(() => {
+    if (groupFilterSlug === 'all') return;
+    if (!stockLeafGroups.some((g) => g.slug === groupFilterSlug)) {
+      setGroupFilterSlug('all');
+    }
+  }, [groupFilterSlug, stockLeafGroups]);
+
+  const filtered = useMemo(() => {
+    const leafGroups = activeCategoryLeaf?.groups;
+    let list = baseFilteredForGroups;
+    if (leafGroups && leafGroups.length > 0 && groupFilterSlug !== 'all') {
+      list = list.filter(
+        (i) => (i as { catalogGroupSlug?: string }).catalogGroupSlug === groupFilterSlug
+      );
+    }
+    return list;
+  }, [baseFilteredForGroups, activeCategoryLeaf, groupFilterSlug]);
 
   const addLight = useDesignStore((s) => s.addLight);
   const addDecor = useDesignStore((s) => s.addDecor);
@@ -370,7 +463,6 @@ export function CatalogPanel() {
     e.dataTransfer.effectAllowed = 'copy';
   };
 
-  const designId = useOptionalDesignId();
   const linksQ = useLpDesignLinks(designId);
   const promote = usePromoteCatalogToStockModule();
   const lpProjectId = linksQ.data?.design?.lamnaPlusProjectId
@@ -439,8 +531,8 @@ export function CatalogPanel() {
     <div className="h-full min-h-0 flex flex-col">
       {/* Inline glyphs are rendered alongside catalog cards via DoorStyleGlyph */}
       {/* Top-level tabs: Modular Furniture / Appliances / Decor */}
-      <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 border-b border-[color:var(--border)] bg-[color:var(--muted)]/40 shrink-0">
-        <div className="flex items-center gap-1 shrink-0">
+      <div className="flex shrink-0 flex-col gap-2 border-b border-[color:var(--border)] bg-[color:var(--muted)]/40 px-3 py-2 sm:flex-row sm:flex-wrap sm:items-center">
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
           {taxonomy.map((g) => (
             <button
               key={g.slug}
@@ -451,7 +543,7 @@ export function CatalogPanel() {
                 setCategory('all');
                 setGroupFilterSlug('all');
               }}
-              className={`text-xs px-2.5 py-1 rounded-md font-medium transition ${
+              className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
                 groupSlug === g.slug
                   ? 'bg-[color:var(--primary)] text-[color:var(--primary-foreground)]'
                   : 'text-[color:var(--muted-foreground)] hover:bg-[color:var(--muted)]'
@@ -461,18 +553,46 @@ export function CatalogPanel() {
             </button>
           ))}
         </div>
+        <div
+          className="flex w-full flex-wrap items-center gap-1 sm:w-auto sm:max-w-[min(100%,520px)]"
+          aria-label="Catalog scope"
+        >
+          <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-[color:var(--muted-foreground)]">
+            Scope
+          </span>
+          {CATALOG_SCOPE_KEYS.map((k) => {
+            const on = scopeKeys.includes(k);
+            const label =
+              k === 'default' ? 'Library' : k === 'vendor' ? 'Vendor' : k === 'org' ? 'Org' : 'Personal';
+            return (
+              <button
+                key={k}
+                type="button"
+                onClick={() => toggleCatalogScope(k)}
+                title={`${on ? 'Hide' : 'Show'} ${label} SKUs`}
+                className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] ${
+                  on
+                    ? 'border-[color:var(--primary)] bg-[color:var(--primary)]/10 text-[color:var(--foreground)]'
+                    : 'border-[color:var(--border)] text-[color:var(--muted-foreground)] opacity-60'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
         <div className="relative w-full min-w-[140px] max-w-xs sm:ml-auto sm:w-48">
-          <MagnifyingGlassIcon className="absolute left-2 top-1/2 -translate-y-1/2 size-3.5 text-[color:var(--muted-foreground)]" />
+          <MagnifyingGlassIcon className="absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-[color:var(--muted-foreground)]" />
           <input
             type="text"
             placeholder="Search…"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            className="ws-input pl-7 h-7 text-xs w-full"
+            className="ws-input h-7 w-full pl-7 text-xs"
           />
         </div>
         {!selectedRoomId && (
-          <span className="text-[11px] text-amber-600 shrink-0 w-full sm:w-auto">Select a room first</span>
+          <span className="w-full shrink-0 text-[11px] text-amber-600 sm:w-auto">Select a room first</span>
         )}
       </div>
 
@@ -511,7 +631,34 @@ export function CatalogPanel() {
             </option>
           ))}
         </select>
-        {activeCategoryLeaf?.groups && activeCategoryLeaf.groups.length > 0 && (
+        {(salesChannelsQ.data?.length ?? 0) > 0 && (
+          <select
+            value={(designDetail.data?.salesChannelId ?? catalogSalesChannelId) || ''}
+            onChange={(e) => {
+              const v = e.target.value;
+              setCatalogSalesChannelId(v);
+              if (designId) {
+                patchDesignSalesChannel.mutate(
+                  { designId, salesChannelId: v === '' ? null : v },
+                  {
+                    onError: () => toast.error('Could not update sales channel'),
+                  }
+                );
+              }
+            }}
+            disabled={salesChannelsQ.isLoading || (Boolean(designId) && patchDesignSalesChannel.isPending)}
+            className="ws-input h-7 min-w-[120px] max-w-[220px] flex-1 text-[11px]"
+            title="Sales channel — list pricing on tiles (IV-C3); last choice is remembered"
+          >
+            <option value="">Sales channel · default</option>
+            {(salesChannelsQ.data ?? []).map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name} · {c.currencyCode}
+              </option>
+            ))}
+          </select>
+        )}
+        {stockLeafGroups.length > 0 && (
           <select
             value={groupFilterSlug}
             onChange={(e) => setGroupFilterSlug(e.target.value)}
@@ -519,7 +666,7 @@ export function CatalogPanel() {
             title="SKU group (5th level)"
           >
             <option value="all">All groups</option>
-            {[...activeCategoryLeaf.groups]
+            {[...stockLeafGroups]
               .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
               .map((g) => (
                 <option key={g.slug} value={g.slug}>
@@ -628,6 +775,22 @@ export function CatalogPanel() {
                           <DoorStyleGlyph style={item.defaultDoorStyle} compact />
                         </div>
                       )}
+                      {effectiveSalesChannelId && (
+                        <div
+                          className="pointer-events-none absolute left-0.5 top-0.5 z-[2] max-w-[calc(100%-6px)] truncate rounded bg-black/75 px-1 py-px text-[8px] font-semibold tabular-nums text-white shadow-sm"
+                          title={
+                            activePricingChannel
+                              ? `${activePricingChannel.name} — list price`
+                              : 'Channel list price'
+                          }
+                        >
+                          {(() => {
+                            const lp = (item as { listPrice?: number | null }).listPrice;
+                            if (lp != null && Number.isFinite(lp) && lp > 0) return priceFormatter.format(lp);
+                            return '—';
+                          })()}
+                        </div>
+                      )}
                     </div>
                     <div className="px-1.5 py-1 space-y-0">
                       <div className="text-[10px] font-medium text-[color:var(--foreground)] line-clamp-2 leading-tight">
@@ -694,6 +857,18 @@ export function CatalogPanel() {
                       onHide={() => void onHideBuiltIn(item)}
                       onUnhide={() => void onUnhideBuiltIn(item)}
                       disabled={delCatalog.isPending || putHidden.isPending}
+                      showPromoteToOrg={
+                        canAdminCatalog &&
+                        item.scope === 'personal' &&
+                        !(item as { promotedToOrgCatalog?: boolean }).promotedToOrgCatalog
+                      }
+                      onPromoteToOrg={() => {
+                        if (!item.id) return;
+                        promoteToOrg.mutate(item.id, {
+                          onSuccess: () => toast.success('SKU is now org-wide in the catalog'),
+                          onError: () => toast.error('Promote failed (admin only, personal custom SKUs)'),
+                        });
+                      }}
                     />
                   )}
                   {item.id && !item.id.startsWith('built-in:') && lpProjectId && (
@@ -729,12 +904,16 @@ function CardMenu({
   onHide,
   onUnhide,
   disabled,
+  showPromoteToOrg,
+  onPromoteToOrg,
 }: {
   kind: 'db' | 'builtin' | 'hidden';
   onDelete: () => void;
   onHide: () => void;
   onUnhide: () => void;
   disabled?: boolean;
+  showPromoteToOrg?: boolean;
+  onPromoteToOrg?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -777,19 +956,36 @@ function CardMenu({
           onClick={(e) => e.stopPropagation()}
         >
           {kind === 'db' && (
-            <button
-              type="button"
-              role="menuitem"
-              disabled={disabled}
-              onClick={() => {
-                setOpen(false);
-                onDelete();
-              }}
-              className="flex w-full items-center gap-1.5 px-2 py-1 text-[11px] text-red-600 hover:bg-red-500/10 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <TrashIcon className="size-3" />
-              Delete
-            </button>
+            <>
+              {showPromoteToOrg && onPromoteToOrg && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={disabled}
+                  onClick={() => {
+                    setOpen(false);
+                    onPromoteToOrg();
+                  }}
+                  className="flex w-full items-center gap-1.5 px-2 py-1 text-[11px] text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10 disabled:opacity-50 disabled:cursor-not-allowed"
+                  title="Org-wide catalog (BI-C4)"
+                >
+                  Promote to org
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                disabled={disabled}
+                onClick={() => {
+                  setOpen(false);
+                  onDelete();
+                }}
+                className="flex w-full items-center gap-1.5 px-2 py-1 text-[11px] text-red-600 hover:bg-red-500/10 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <TrashIcon className="size-3" />
+                Delete
+              </button>
+            </>
           )}
           {kind === 'builtin' && (
             <button

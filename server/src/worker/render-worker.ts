@@ -17,6 +17,7 @@ import { convertWithBlender } from '../services/blender-convert.js';
 import { prisma } from '../db.js';
 import path from 'node:path';
 import { recordMesUsage } from '../services/mes-usage.service.js';
+import { scheduleWebhookDeliveries } from '../services/webhook-delivery.service.js';
 
 async function main() {
   if (!env.REDIS_URL) {
@@ -104,6 +105,12 @@ async function main() {
           quantity: finished.creditCost ?? 1,
           meta: { designId: finished.designId, kind: job.data.kind, engine: job.data.engine },
         });
+        void scheduleWebhookDeliveries(finished.orgId, 'render.done', {
+          jobId: finished.id,
+          designId: finished.designId,
+          kind: job.data.kind,
+          outputUrl,
+        });
       }
       return { outputUrl };
     },
@@ -126,6 +133,12 @@ async function main() {
           subjectId: failed.id,
           quantity: 0,
           meta: { designId: failed.designId, error: String(err).slice(0, 200) },
+        });
+        void scheduleWebhookDeliveries(failed.orgId, 'render.failed', {
+          jobId: failed.id,
+          designId: failed.designId,
+          kind: failed.kind,
+          error: String(err).slice(0, 200),
         });
       }
     }

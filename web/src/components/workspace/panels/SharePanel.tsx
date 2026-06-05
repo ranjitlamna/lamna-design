@@ -156,6 +156,12 @@ function BrandingEditor() {
         <div className="p-2 space-y-2 border-t border-[color:var(--border)]">
           <Input label="Display name" value={draft.displayName ?? ''} onChange={(v) => setDraft({ ...draft, displayName: v })} />
           <Input label="Logo URL" value={draft.logoUrl ?? ''} onChange={(v) => setDraft({ ...draft, logoUrl: v })} placeholder="https://…" />
+          <Input
+            label="Favicon URL"
+            value={draft.faviconUrl ?? ''}
+            onChange={(v) => setDraft({ ...draft, faviconUrl: v })}
+            placeholder="https://…/favicon.png"
+          />
           <Input label="Tagline" value={draft.tagline ?? ''} onChange={(v) => setDraft({ ...draft, tagline: v })} />
           <div className="grid grid-cols-2 gap-2">
             <ColorInput label="Primary" value={draft.primaryColor ?? '#2563eb'} onChange={(v) => setDraft({ ...draft, primaryColor: v })} />

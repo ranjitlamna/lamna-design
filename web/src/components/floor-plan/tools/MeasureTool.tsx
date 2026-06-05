@@ -39,13 +39,13 @@ export const measureTool: ToolHandler = {
     });
     start = null;
     cursor = null;
-    ctx.setHud({ length: null, angle: null, snap: null });
+    ctx.setHud({ length: null, angle: null, snap: null, snapBadge: null });
     emit();
   },
   onPointerMove: (world, ctx) => {
     cursor = world;
     if (start) {
-      ctx.setHud({ length: distance(start, world), angle: angleDeg(start, world), snap: null });
+      ctx.setHud({ length: distance(start, world), angle: angleDeg(start, world), snap: null, snapBadge: null });
     }
     emit();
   },

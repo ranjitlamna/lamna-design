@@ -420,18 +420,26 @@ export function exportCutlist(
   return rows.map((row, i) => post.generate(row, i + 1, opts));
 }
 
-export function rowsToLabels(rows: CutlistRow[], project: string): PanelLabel[] {
+export function rowsToLabels(
+  rows: CutlistRow[],
+  project: string,
+  rev?: { designId?: string; clientRevision?: number; versionId?: string; verifyUrl?: string }
+): PanelLabel[] {
   const out: PanelLabel[] = [];
-  let i = 0;
+  let j = 0;
   for (const r of rows) {
     for (let c = 1; c <= r.copies; c++) {
-      i++;
+      j++;
       const qrPayload = JSON.stringify({
         p: project,
         n: r.panel,
-        i,
+        i: j,
         d: `${r.length}x${r.width}x${r.thick}`,
         m: r.material,
+        ...(rev?.designId ? { did: rev.designId } : {}),
+        ...(rev?.clientRevision != null ? { cr: rev.clientRevision } : {}),
+        ...(rev?.versionId ? { vid: rev.versionId } : {}),
+        ...(rev?.verifyUrl ? { vurl: rev.verifyUrl } : {}),
       });
       out.push({
         panel: r.panel,

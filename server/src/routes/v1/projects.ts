@@ -7,6 +7,7 @@ import {
 import { asyncHandler } from '../../middleware/error-handler.js';
 import { validateBody, validateParams, validateQuery } from '../../middleware/validate.js';
 import * as projects from '../../services/project.service.js';
+import { BadRequest } from '../../errors.js';
 import { Unauthorized } from '../../errors.js';
 import { prisma } from '../../db.js';
 
@@ -44,19 +45,39 @@ router.post(
   })
 );
 
+const PatchProjectSchema = z.object({
+  name: z.string().min(1).max(200).optional(),
+  salesChannelId: z.union([z.string().min(1).max(128), z.null()]).optional(),
+});
+
 router.patch(
   '/:id',
   validateParams(IdParam),
-  validateBody(CreateProjectRequestSchema),
+  validateBody(PatchProjectSchema),
   asyncHandler(async (req, res) => {
     const user = req.user;
     if (!user) throw Unauthorized();
-    const body = CreateProjectRequestSchema.parse(req.body);
-    const updated = await projects.rename(user.orgId, user.id, req.params.id!, body.name);
+    const body = PatchProjectSchema.parse(req.body);
+    if (!body.name?.trim() && body.salesChannelId === undefined) {
+      throw BadRequest('Provide name and/or salesChannelId');
+    }
+    let updated = await projects.getOrThrow(user.orgId, req.params.id!);
+    if (body.name?.trim()) {
+      updated = await projects.rename(user.orgId, user.id, req.params.id!, body.name.trim());
+    }
+    if (body.salesChannelId !== undefined) {
+      updated = await projects.patchProjectSalesChannel(
+        user.orgId,
+        user.id,
+        req.params.id!,
+        body.salesChannelId
+      );
+    }
     res.json({
       id: updated.id,
       orgId: updated.orgId,
       name: updated.name,
+      salesChannelId: updated.salesChannelId ?? null,
       createdAt: updated.createdAt.toISOString(),
       updatedAt: updated.updatedAt.toISOString(),
     });

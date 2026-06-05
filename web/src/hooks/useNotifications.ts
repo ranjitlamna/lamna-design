@@ -22,14 +22,15 @@ export interface NotificationsResponse {
  * Polled notification feed. We don't push via websocket so the bell can work
  * even when the realtime socket is disabled (e.g. server worker pods).
  */
-export function useNotifications(opts: { enabled?: boolean; intervalMs?: number } = {}) {
+export function useNotifications(opts: { enabled?: boolean; intervalMs?: number; limit?: number } = {}) {
   const qc = useQueryClient();
+  const limit = opts.limit ?? 30;
   const q = useQuery({
-    queryKey: ['notifications'],
+    queryKey: ['notifications', limit],
     enabled: opts.enabled ?? true,
     queryFn: async () => {
       const res = await designApi.get<NotificationsResponse>('/notifications', {
-        params: { limit: 30 },
+        params: { limit },
       });
       return res.data;
     },
@@ -40,7 +41,7 @@ export function useNotifications(opts: { enabled?: boolean; intervalMs?: number 
   useEffect(() => {
     const onVis = () => {
       if (document.visibilityState === 'visible') {
-        void qc.invalidateQueries({ queryKey: ['notifications'] });
+        void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'notifications' });
       }
     };
     document.addEventListener('visibilitychange', onVis);
@@ -61,6 +62,8 @@ export function useMarkNotificationsRead() {
       const res = await designApi.post<{ updated: number }>('/notifications/read', { ids });
       return res.data.updated;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['notifications'] }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'notifications' });
+    },
   });
 }

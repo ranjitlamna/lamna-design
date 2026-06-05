@@ -15,7 +15,7 @@ const queryClient = new QueryClient({
     queries: {
       retry: (failureCount, error) => {
         // Never retry 4xx
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+         
         const status = (error as any)?.response?.status;
         if (status && status >= 400 && status < 500) return false;
         return failureCount < 2;

@@ -1,4 +1,5 @@
 import type { CatalogItem } from '@lamna/types';
+import { catalogThumbWebPath } from './catalogThumbSlug.js';
 
 /**
  * Built-in decor / furniture / appliance catalog seed.
@@ -43,19 +44,26 @@ const make = (
   width: number,
   depth: number,
   height: number
-): CatalogItem => ({
-  id: `built-in:decor:${slug}`,
-  type: 'open',
-  name,
-  defaultWidth: width,
-  defaultHeight: height,
-  defaultDepth: depth,
-  defaultThick: 18,
-  defaultShelves: 0,
-  defaultDrawers: 0,
-  category,
-  decorKind,
-});
+): CatalogItem => {
+  const id = `built-in:decor:${slug}`;
+  return {
+    id,
+    type: 'open',
+    name,
+    defaultWidth: width,
+    defaultHeight: height,
+    defaultDepth: depth,
+    defaultThick: 18,
+    defaultShelves: 0,
+    defaultDrawers: 0,
+    category,
+    /** BI-C1 — second taxonomy level (same slug as leaf for decor seed). */
+    subCategory: category,
+    decorKind,
+    catalogGroupSlug: category,
+    thumbnailUrl: catalogThumbWebPath(id),
+  };
+};
 
 // ---------------------------------------------------------------------------
 // SEATING — sofas, lounge chairs, armchairs, benches

@@ -25,7 +25,7 @@ function validateIdentifier(value: string): true | string {
 }
 
 function getFriendlyError(err: unknown): string {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+   
   const e = err as any;
   if (!e?.response) return 'Network error. Check your connection.';
   if (e.response.status === 401) return 'Invalid credentials.';

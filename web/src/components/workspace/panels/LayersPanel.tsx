@@ -10,6 +10,7 @@ import {
   TrashIcon,
 } from '@heroicons/react/24/outline';
 import { useDesignStore } from '../../../stores/design.store';
+import { useWorkspaceStore } from '../../../stores/workspace.store';
 import { newId } from '../../../lib/ids';
 
 /**
@@ -33,6 +34,8 @@ export function LayersPanel() {
   const setActive = useDesignStore((s) => s.setActiveLayerSet);
   const updateSet = useDesignStore((s) => s.updateLayerSet);
   const [editingName, setEditingName] = useState<string | null>(null);
+  const showConstraintOverlays = useWorkspaceStore((s) => s.showConstraintOverlays);
+  const toggleConstraintOverlays = useWorkspaceStore((s) => s.toggleConstraintOverlays);
 
   useEffect(() => {
     if (!layers || layers.length === 0) ensureDefaults();
@@ -119,6 +122,18 @@ export function LayersPanel() {
             Unisolate
           </button>
         )}
+      </div>
+
+      <div className="border-b border-[color:var(--border)] px-3 py-2">
+        <label className="flex items-center gap-2 text-[10px] text-[color:var(--muted-foreground)] cursor-pointer select-none">
+          <input
+            type="checkbox"
+            className="rounded border-[color:var(--border)]"
+            checked={showConstraintOverlays}
+            onChange={() => toggleConstraintOverlays()}
+          />
+          Show wall constraints on plan
+        </label>
       </div>
 
       <div className="border-b border-[color:var(--border)] px-3 py-2 space-y-1.5">

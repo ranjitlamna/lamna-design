@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { designApi } from '../lib/api';
 
 export interface AdminOverview {
@@ -55,6 +55,22 @@ export function useAdminAudit(filter?: { action?: string; subjectType?: string }
       });
       return res.data;
     },
+    staleTime: 15_000,
+  });
+}
+
+/** T-B5 — cursor-paged audit log for admin UI (flatten with `pages.flatMap`). */
+export function useAdminAuditInfinite(filter?: { action?: string; subjectType?: string }) {
+  return useInfiniteQuery({
+    queryKey: ['admin-audit-inf', filter],
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam }) => {
+      const res = await designApi.get<{ items: AuditEntry[]; nextCursor?: string }>('/admin/audit', {
+        params: { ...filter, limit: 80, cursor: pageParam },
+      });
+      return res.data;
+    },
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
     staleTime: 15_000,
   });
 }
@@ -228,7 +244,7 @@ export function useAdminWebhookDeliveries(filter?: { subscriptionId?: string; st
     queryKey: ['admin-webhook-deliveries', filter],
     queryFn: async () => {
       const res = await designApi.get<{ items: WebhookDeliveryRow[] }>('/admin/webhook-deliveries', {
-        params: { limit: 80, ...filter },
+        params: { limit: 50, ...filter },
       });
       return res.data.items;
     },
@@ -281,6 +297,8 @@ export function usePatchCatalogItem() {
       catalogChannels?: string[] | null;
       catalogRegions?: string[] | null;
       channelPriceMatrix?: Array<{ channel: string; region: string; price: number }> | null;
+      /** BI-C4 — admin: promote personal custom-module SKU to org scope. */
+      promotedToOrgCatalog?: boolean;
     }) => {
       const { id, ...body } = input;
       const res = await designApi.patch(`/catalog/${id}`, body);
@@ -301,5 +319,131 @@ export function useAdminLpSync() {
       return res.data;
     },
     refetchInterval: 10_000,
+  });
+}
+
+/** BI-C2 — signed remote vendor pack registry status (bundled vs cache vs org-applied). */
+export type VendorRegistryPackRow = {
+  packFile: string;
+  vendor: string;
+  bundledUpdated: string | null;
+  registry: { version: string; checkedAt: string; lastError: string | null } | null;
+  orgActive: { version: string; id: string } | null;
+  updateAvailable: boolean;
+};
+
+export function useAdminVendorRegistryStatus() {
+  return useQuery({
+    queryKey: ['admin-vendor-registry'],
+    queryFn: async () => {
+      const res = await designApi.get<{ packs: VendorRegistryPackRow[] }>('/admin/vendor-registry/status');
+      return res.data;
+    },
+    staleTime: 10_000,
+  });
+}
+
+export function useAdminVendorRegistrySyncCache() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const res = await designApi.post<{
+        results: Array<{ packFile: string; status: string; version?: string; error?: string }>;
+      }>('/admin/vendor-registry/sync-cache');
+      return res.data;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin-vendor-registry'] });
+      void qc.invalidateQueries({ queryKey: ['vendor-hardware-store'] });
+    },
+  });
+}
+
+export function useAdminVendorRegistryPull() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (packFile: string) => {
+      const res = await designApi.post<{ ok: boolean; version: string; vendor: string }>(
+        '/admin/vendor-registry/pull',
+        { packFile }
+      );
+      return res.data;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin-vendor-registry'] });
+      void qc.invalidateQueries({ queryKey: ['vendor-hardware-store'] });
+      void qc.invalidateQueries({ queryKey: ['catalog'] });
+    },
+  });
+}
+
+/** BI-C3 — org-scoped sales channels (admin CRUD). */
+export type AdminSalesChannelRow = {
+  id: string;
+  orgId: string;
+  name: string;
+  regionCode: string;
+  currencyCode: string;
+  slug: string;
+  createdAt: Date | string;
+  updatedAt: Date | string;
+};
+
+export function useAdminSalesChannels() {
+  return useQuery({
+    queryKey: ['admin-sales-channels'],
+    queryFn: async () => {
+      const res = await designApi.get<{ items: AdminSalesChannelRow[] }>('/admin/sales-channels');
+      return res.data.items ?? [];
+    },
+    staleTime: 30_000,
+  });
+}
+
+export function useCreateAdminSalesChannel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: { name: string; regionCode: string; currencyCode: string; slug: string }) => {
+      const res = await designApi.post<AdminSalesChannelRow>('/admin/sales-channels', body);
+      return res.data;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin-sales-channels'] });
+      void qc.invalidateQueries({ queryKey: ['org-sales-channels'] });
+    },
+  });
+}
+
+export function usePatchAdminSalesChannel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: {
+      id: string;
+      name?: string;
+      regionCode?: string;
+      currencyCode?: string;
+      slug?: string;
+    }) => {
+      const { id, ...body } = input;
+      const res = await designApi.patch<AdminSalesChannelRow>(`/admin/sales-channels/${id}`, body);
+      return res.data;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin-sales-channels'] });
+      void qc.invalidateQueries({ queryKey: ['org-sales-channels'] });
+    },
+  });
+}
+
+export function useDeleteAdminSalesChannel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      await designApi.delete(`/admin/sales-channels/${id}`);
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin-sales-channels'] });
+      void qc.invalidateQueries({ queryKey: ['org-sales-channels'] });
+    },
   });
 }

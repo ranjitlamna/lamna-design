@@ -7,7 +7,9 @@ export type OpsDomain =
   | 'render'
   | 'cnc'
   | 'design'
-  | 'quote';
+  | 'quote'
+  | 'mes_usage'
+  | 'vendor_pack';
 
 /**
  * Structured ops breadcrumbs (no secrets). Prefer small string keys; avoid

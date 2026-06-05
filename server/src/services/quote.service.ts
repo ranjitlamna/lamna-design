@@ -7,10 +7,15 @@ import {
   type PricingRates,
   type QuoteAddon,
   type QuoteRule,
+  type QuoteRuleNode,
   type QuoteSummary,
 } from '@lamna/parametric';
 import { getDetail } from './design.service.js';
 import { prisma } from '../db.js';
+import {
+  parseChannelOverrides,
+  resolveCatalogChannelContext,
+} from './catalog-channel.service.js';
 
 /**
  * Default Indian-market starter rates (₹). Orgs override per-quote via the
@@ -83,6 +88,8 @@ export interface QuoteRequest {
   addons?: QuoteAddon[];
   /** Conditional rules evaluated against the cutlist (Phase 11). */
   rules?: QuoteRule[];
+  /** Nested AND/OR style rule groups (Quote DSL v3). */
+  ruleNodes?: QuoteRuleNode[];
   /** Phase 11 — r6 — Optional FX table for multi-currency totals. */
   fx?: { base: string; rates: Record<string, number>; asOf?: string; source?: string };
   /** Subset of `fx.rates` to expose; defaults to all known currencies. */
@@ -90,6 +97,8 @@ export interface QuoteRequest {
   /** When set with org catalog matrix / `listPrice`, adds per-SKU catalog line items. */
   catalogChannel?: string;
   catalogRegion?: string;
+  /** BI-C3 — explicit sales channel id (overrides `catalogChannel` slug when set). */
+  salesChannelId?: string;
   /** Infurnia-style tertiary price axis (e.g. `list`, `dealer`, `msp`). */
   catalogPriceField?: string;
 }
@@ -107,6 +116,14 @@ export interface QuoteResponse {
   rows: CutlistRow[];
   /** WS-P1-06 — provenance for every catalog-priced line in `summary.addons`. */
   catalogProvenance?: CatalogProvenance[];
+  /** BI-C3 — resolved sales channel for PDF / audit. */
+  salesChannel?: {
+    id: string;
+    name: string;
+    slug: string;
+    regionCode: string;
+    currencyCode: string;
+  } | null;
 }
 
 function collectModules(state: DesignState, spaceId?: string): Module[] {
@@ -242,9 +259,11 @@ async function catalogPricingAddons(
   modules: Module[],
   channel?: string,
   region?: string,
-  priceField?: string
+  priceField?: string,
+  channelId?: string | null
 ): Promise<CatalogAddonResult> {
-  if (!channel?.trim() && !region?.trim() && !priceField?.trim()) return { addons: [], provenance: [] };
+  if (!channel?.trim() && !region?.trim() && !priceField?.trim() && !channelId)
+    return { addons: [], provenance: [] };
 
   const primaryIds = [...new Set(modules.map((m) => m.catalogItemId).filter(Boolean))] as string[];
   const accessoryQty = new Map<string, number>();
@@ -261,7 +280,7 @@ async function catalogPricingAddons(
 
   const items = await prisma.catalogItem.findMany({
     where: { id: { in: allIds } },
-    select: { id: true, name: true, listPrice: true, catalogPriceMatrix: true },
+    select: { id: true, name: true, listPrice: true, catalogPriceMatrix: true, channelOverrides: true },
   });
   const byId = new Map(items.map((i) => [i.id, i]));
   const seenPrimary = new Set<string>();
@@ -276,6 +295,26 @@ async function catalogPricingAddons(
     seenPrimary.add(cid);
     const it = byId.get(cid);
     if (!it) continue;
+    const overrides = parseChannelOverrides(it.channelOverrides);
+    if (channelId) {
+      const o = overrides.find((x) => x.channelId === channelId);
+      if (o?.visible === false) continue;
+      if (o?.priceMinor != null && Number.isFinite(o.priceMinor)) {
+        const amount = Math.round(Number(o.priceMinor)) / 100;
+        addons.push({
+          label: `Catalog · ${it.name} (${[chLabel, regLabel].join(' / ')}) [channelOverride]`,
+          amount,
+          category: 'Catalog',
+        });
+        provenance.push({
+          catalogItemId: it.id,
+          pricedFromMatrix: false,
+          listPrice: it.listPrice ?? null,
+          resolvedPrice: amount,
+        });
+        continue;
+      }
+    }
     const matrix = parseChannelPriceMatrix(it.catalogPriceMatrix);
     const resolved = resolveCatalogListPriceWithProvenance(it.listPrice ?? null, matrix, channel, region, priceField);
     if (resolved.price == null) continue;
@@ -299,6 +338,27 @@ async function catalogPricingAddons(
   for (const [cid, qty] of accessoryQty) {
     const it = byId.get(cid);
     if (!it) continue;
+    const overrides = parseChannelOverrides(it.channelOverrides);
+    if (channelId) {
+      const o = overrides.find((x) => x.channelId === channelId);
+      if (o?.visible === false) continue;
+      if (o?.priceMinor != null && Number.isFinite(o.priceMinor)) {
+        const unit = Math.round(Number(o.priceMinor)) / 100;
+        addons.push({
+          label: `Catalog · ${it.name} · linked ×${qty} (${[chLabel, regLabel].join(' / ')}) [channelOverride]`,
+          amount: unit * qty,
+          category: 'Catalog',
+        });
+        provenance.push({
+          catalogItemId: it.id,
+          pricedFromMatrix: false,
+          listPrice: it.listPrice ?? null,
+          resolvedPrice: unit * qty,
+          quantity: qty,
+        });
+        continue;
+      }
+    }
     const matrix = parseChannelPriceMatrix(it.catalogPriceMatrix);
     const resolved = resolveCatalogListPriceWithProvenance(it.listPrice ?? null, matrix, channel, region, priceField);
     if (resolved.price == null) continue;
@@ -330,6 +390,16 @@ export async function buildQuote(
   req: QuoteRequest = {}
 ): Promise<QuoteResponse> {
   const detail = await getDetail(orgId, designId);
+  const orgRow = await prisma.org.findUnique({
+    where: { id: orgId },
+    select: { orgSettings: true },
+  });
+  const resolved = await resolveCatalogChannelContext(orgId, orgRow?.orgSettings, {
+    querySalesChannelId: req.salesChannelId,
+    queryChannelSlug: req.catalogChannel,
+    queryRegion: req.catalogRegion,
+    designId,
+  });
   const modules = collectModules(detail.state, req.spaceId);
   const internals = collectWardrobeInternals(detail.state, req.spaceId);
   const rows = aggregateRows([
@@ -346,21 +416,25 @@ export async function buildQuote(
 
   const catalog = await catalogPricingAddons(
     modules,
-    req.catalogChannel,
-    req.catalogRegion,
-    req.catalogPriceField
+    resolved.channelSlug ?? req.catalogChannel,
+    resolved.region ?? req.catalogRegion,
+    req.catalogPriceField,
+    resolved.channelId
   );
   const mergedAddons = [...(req.addons ?? []), ...catalog.addons];
 
+  const baseCurrency = (req.currency?.trim() || resolved.salesChannel?.currencyCode || 'INR') as string;
+
   const summary = priceCutlist(rows, {
     rates,
-    currency: req.currency ?? 'INR',
+    currency: baseCurrency,
     overheadPct: req.overheadPct ?? 0.1,
     marginPct: req.marginPct ?? 0.2,
     taxPct: req.taxPct ?? 0.18,
     ...(req.region !== undefined ? { region: req.region } : {}),
     ...(mergedAddons.length > 0 ? { addons: mergedAddons } : {}),
     ...(req.rules !== undefined ? { rules: req.rules } : {}),
+    ...(req.ruleNodes !== undefined && req.ruleNodes.length > 0 ? { ruleNodes: req.ruleNodes } : {}),
     ...(req.fx ? { fx: req.fx } : DEFAULT_FX_TABLE ? { fx: DEFAULT_FX_TABLE } : {}),
     ...(req.displayCurrencies ? { displayCurrencies: req.displayCurrencies } : {}),
   });
@@ -369,6 +443,7 @@ export async function buildQuote(
     designId: detail.id,
     designName: detail.name,
     generatedAt: new Date().toISOString(),
+    ...(resolved.salesChannel ? { salesChannel: resolved.salesChannel } : {}),
     rooms: detail.state.rooms
       .filter((r) => !req.spaceId || r.id === req.spaceId)
       .map((r) => ({

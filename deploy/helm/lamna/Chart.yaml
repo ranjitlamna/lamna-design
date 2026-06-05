@@ -1,0 +1,7 @@
+apiVersion: v2
+name: lamna
+description: Lamna design + API (skeleton; wire your registry images)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+dependencies: []

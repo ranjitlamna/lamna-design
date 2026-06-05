@@ -2,6 +2,11 @@ import type { DesignState, Layer, Module, Space } from '@lamna/types';
 import { DEFAULT_LAYERS } from '@lamna/types';
 import { encodeTags, type DxfTag } from './format.js';
 import { formatDxfExportLengthMmCompact, type DxfDisplayLengthUnit } from './exportDisplayLength.js';
+import {
+  builtInLayerRows,
+  semanticLayerName,
+  type DxfLayerConvention,
+} from './layerConvention.js';
 
 export type { DxfDisplayLengthUnit } from './exportDisplayLength.js';
 
@@ -23,10 +28,15 @@ export interface DxfEmitOptions {
    * Also written to HEADER `$COMMENT` for CAD metadata.
    */
   displayLengthUnit?: DxfDisplayLengthUnit;
+  /**
+   * Layer naming: `lamna` (default `LMN_*`) or `aia` (`A-WALL`, `A-DOOR`, …).
+   */
+  layerConvention?: DxfLayerConvention;
 }
 
 export interface DxfDrawingPackOptions {
   displayLengthUnit?: DxfDisplayLengthUnit;
+  layerConvention?: DxfLayerConvention;
 }
 
 /**
@@ -34,12 +44,9 @@ export interface DxfDrawingPackOptions {
  * only depends on the schema types in `@lamna/types`, so it's safe to use
  * on the server (no DOM, no Konva).
  *
- * Layer mapping:
- *  - Walls   → `LMN_WALLS`        (or the layer's own name when set)
- *  - Doors   → `LMN_OPENINGS`
- *  - Windows → `LMN_OPENINGS`
- *  - Modules → `LMN_CABINETS`
- *  - Dims    → `LMN_DIMS`
+ * Layer mapping (see `layerConvention`):
+ *  - **`lamna`** — `LMN_WALLS`, `LMN_OPENINGS`, `LMN_CABINETS`, `LMN_DIMS`, `LMN_NOTES`
+ *  - **`aia`** — `A-WALL`, `A-DOOR`, `A-GLAZ`, `A-FURN`, `A-DIMS`, `A-ANNO`, `A-ROOM`
  *
  * Drawing-layer ids that exist in `state.layers` produce a LAYER table
  * entry so AutoCAD picks up colour + line weight on import.
@@ -49,6 +56,7 @@ export function emitDxf(state: DesignState, options: DxfEmitOptions = {}): strin
   const includeModules = options.includeModules !== false;
   const includeDimensions = options.includeDimensions !== false;
   const dimLabelUnit = options.displayLengthUnit ?? 'mm';
+  const convention = options.layerConvention ?? 'lamna';
   const layers = mergedLayers(state.layers ?? []);
 
   const out: string[] = [];
@@ -61,33 +69,58 @@ export function emitDxf(state: DesignState, options: DxfEmitOptions = {}): strin
       )
     )
   );
-  out.push(encodeTags(tablesSection(layers)));
+  out.push(encodeTags(tablesSection(layers, convention)));
 
   const entityTags: DxfTag[] = [[0, 'SECTION'], [2, 'ENTITIES']];
   for (const room of rooms) {
     for (const wall of room.walls) {
-      pushLine(entityTags, layerName('LMN_WALLS', wall.layerId, layers), wall.start.x, -wall.start.y, wall.end.x, -wall.end.y);
+      pushLine(
+        entityTags,
+        layerName(semanticLayerName(convention, 'wall'), wall.layerId, layers),
+        wall.start.x,
+        -wall.start.y,
+        wall.end.x,
+        -wall.end.y
+      );
     }
     for (const door of room.doors ?? []) {
       const wall = room.walls.find((w) => w.id === door.wallId);
       if (!wall) continue;
       const seg = openingEndpoints(wall, door.position, door.width);
-      pushLine(entityTags, layerName('LMN_OPENINGS', door.layerId, layers), seg.x1, -seg.y1, seg.x2, -seg.y2);
+      pushLine(
+        entityTags,
+        layerName(semanticLayerName(convention, 'door'), door.layerId, layers),
+        seg.x1,
+        -seg.y1,
+        seg.x2,
+        -seg.y2
+      );
     }
     for (const win of room.windows ?? []) {
       const wall = room.walls.find((w) => w.id === win.wallId);
       if (!wall) continue;
       const seg = openingEndpoints(wall, win.position, win.width);
-      pushLine(entityTags, layerName('LMN_OPENINGS', win.layerId, layers), seg.x1, -seg.y1, seg.x2, -seg.y2);
+      pushLine(
+        entityTags,
+        layerName(semanticLayerName(convention, 'window'), win.layerId, layers),
+        seg.x1,
+        -seg.y1,
+        seg.x2,
+        -seg.y2
+      );
     }
     if (includeModules) {
       for (const m of room.modules) {
-        pushModuleRect(entityTags, layerName('LMN_CABINETS', m.layerId, layers), m);
+        pushModuleRect(
+          entityTags,
+          layerName(semanticLayerName(convention, 'cabinet'), m.layerId, layers),
+          m
+        );
       }
     }
     if (includeDimensions) {
       for (const dim of room.dimensions ?? []) {
-        const layer = layerName('LMN_DIMS', dim.layerId, layers);
+        const layer = layerName(semanticLayerName(convention, 'dim'), dim.layerId, layers);
         pushLine(entityTags, layer, dim.start.x, -dim.start.y, dim.end.x, -dim.end.y);
         const midX = (dim.start.x + dim.end.x) / 2;
         const midY = -(dim.start.y + dim.end.y) / 2;
@@ -105,7 +138,7 @@ export function emitDxf(state: DesignState, options: DxfEmitOptions = {}): strin
     // up its own `layerId` (so user-named layers travel through the file)
     // or falls back to a sane built-in (`LMN_NOTES`).
     for (const d of room.drafts ?? []) {
-      const layer = layerName('LMN_NOTES', d.layerId, layers);
+      const layer = layerName(semanticLayerName(convention, 'notes'), d.layerId, layers);
       if (d.kind === 'line') {
         pushLine(entityTags, layer, d.start.x, -d.start.y, d.end.x, -d.end.y);
       } else if (d.kind === 'polyline') {
@@ -134,6 +167,18 @@ export function emitDxf(state: DesignState, options: DxfEmitOptions = {}): strin
         entityTags.push([51, d.endAngle]);
       }
     }
+    if (convention === 'aia') {
+      const c = roomPlanCentroid(room);
+      if (c) {
+        pushText(
+          entityTags,
+          layerName(semanticLayerName(convention, 'roomLabel'), undefined, layers),
+          c.x,
+          -c.y,
+          room.name
+        );
+      }
+    }
   }
   entityTags.push([0, 'ENDSEC']);
   out.push(encodeTags(entityTags));
@@ -160,6 +205,7 @@ export function emitDrawingPack(state: DesignState, packOptions: DxfDrawingPackO
   const rooms = state.rooms ?? [];
   const layers = mergedLayers(state.layers ?? []);
   const labelUnit = packOptions.displayLengthUnit ?? 'mm';
+  const convention = packOptions.layerConvention ?? 'lamna';
 
   const out: string[] = [];
   out.push(
@@ -171,21 +217,23 @@ export function emitDrawingPack(state: DesignState, packOptions: DxfDrawingPackO
       )
     )
   );
-  out.push(encodeTags(tablesSection(layers)));
+  out.push(encodeTags(tablesSection(layers, convention)));
 
   const entityTags: DxfTag[] = [[0, 'SECTION'], [2, 'ENTITIES']];
+  const notesLayer = layerName(semanticLayerName(convention, 'notes'), undefined, layers);
+  const cabinetLayer = layerName(semanticLayerName(convention, 'cabinet'), undefined, layers);
 
   // ----- PLAN sheet (world coords) ---------------------------------
   const planBbox = roomsBbox(rooms);
-  pushText(entityTags, 'LMN_NOTES', planBbox.minX, -planBbox.minY + 200, 'PLAN');
-  emitRoomsTo(entityTags, rooms, layers, 0, 0);
+  pushText(entityTags, notesLayer, planBbox.minX, -planBbox.minY + 200, 'PLAN');
+  emitRoomsTo(entityTags, rooms, layers, 0, 0, convention);
 
   // ----- ELEVATIONS sheet (translated below plan) ------------------
   const margin = 1500;
   const elevationY = -planBbox.maxY - margin;
   const wallHeight = (state as { wallHeight?: number }).wallHeight ?? 2700;
   let elevationCursor = planBbox.minX;
-  pushText(entityTags, 'LMN_NOTES', planBbox.minX, -(elevationY + wallHeight + 200), 'ELEVATIONS');
+  pushText(entityTags, notesLayer, planBbox.minX, -(elevationY + wallHeight + 200), 'ELEVATIONS');
   for (const room of rooms) {
     const stripWidth = emitElevationStrip(
       entityTags,
@@ -193,11 +241,12 @@ export function emitDrawingPack(state: DesignState, packOptions: DxfDrawingPackO
       layers,
       elevationCursor,
       elevationY,
-      wallHeight
+      wallHeight,
+      convention
     );
     pushText(
       entityTags,
-      'LMN_NOTES',
+      notesLayer,
       elevationCursor,
       -(elevationY + wallHeight + 80),
       `${room.name}`
@@ -209,16 +258,16 @@ export function emitDrawingPack(state: DesignState, packOptions: DxfDrawingPackO
   const cutlistX = planBbox.maxX + margin;
   const lineHeight = 140;
   let cy = -planBbox.minY;
-  pushText(entityTags, 'LMN_NOTES', cutlistX, cy + 200, 'CUTLIST');
+  pushText(entityTags, notesLayer, cutlistX, cy + 200, 'CUTLIST');
   for (const room of rooms) {
-    pushText(entityTags, 'LMN_NOTES', cutlistX, cy, `# ${room.name}`);
+    pushText(entityTags, notesLayer, cutlistX, cy, `# ${room.name}`);
     cy -= lineHeight;
     for (const m of room.modules) {
       const label = `${m.type} ${formatDxfExportLengthMmCompact(m.width, labelUnit)}×${formatDxfExportLengthMmCompact(
         m.depth,
         labelUnit
       )}×${formatDxfExportLengthMmCompact(m.height, labelUnit)} ${m.material ?? ''}`;
-      pushText(entityTags, 'LMN_CABINETS', cutlistX, cy, label);
+      pushText(entityTags, cabinetLayer, cutlistX, cy, label);
       cy -= lineHeight;
     }
     cy -= lineHeight;
@@ -236,13 +285,14 @@ function emitRoomsTo(
   rooms: Space[],
   layers: Layer[],
   tx: number,
-  ty: number
+  ty: number,
+  convention: DxfLayerConvention
 ): void {
   for (const room of rooms) {
     for (const wall of room.walls) {
       pushLine(
         tags,
-        layerName('LMN_WALLS', wall.layerId, layers),
+        layerName(semanticLayerName(convention, 'wall'), wall.layerId, layers),
         wall.start.x + tx,
         -(wall.start.y + ty),
         wall.end.x + tx,
@@ -255,7 +305,7 @@ function emitRoomsTo(
       const seg = openingEndpoints(wall, door.position, door.width);
       pushLine(
         tags,
-        layerName('LMN_OPENINGS', door.layerId, layers),
+        layerName(semanticLayerName(convention, 'door'), door.layerId, layers),
         seg.x1 + tx,
         -(seg.y1 + ty),
         seg.x2 + tx,
@@ -268,7 +318,7 @@ function emitRoomsTo(
       const seg = openingEndpoints(wall, win.position, win.width);
       pushLine(
         tags,
-        layerName('LMN_OPENINGS', win.layerId, layers),
+        layerName(semanticLayerName(convention, 'window'), win.layerId, layers),
         seg.x1 + tx,
         -(seg.y1 + ty),
         seg.x2 + tx,
@@ -276,7 +326,7 @@ function emitRoomsTo(
       );
     }
     for (const m of room.modules) {
-      pushModuleRect(tags, layerName('LMN_CABINETS', m.layerId, layers), {
+      pushModuleRect(tags, layerName(semanticLayerName(convention, 'cabinet'), m.layerId, layers), {
         ...m,
         x: m.x + tx,
         y: m.y + ty,
@@ -296,13 +346,14 @@ function emitElevationStrip(
   layers: Layer[],
   x: number,
   y: number,
-  height: number
+  height: number,
+  convention: DxfLayerConvention
 ): number {
   let cursor = 0;
   for (const wall of room.walls) {
     const wlen = Math.hypot(wall.end.x - wall.start.x, wall.end.y - wall.start.y);
     if (wlen < 1) continue;
-    const wallLayer = layerName('LMN_WALLS', wall.layerId, layers);
+    const wallLayer = layerName(semanticLayerName(convention, 'wall'), wall.layerId, layers);
     // Floor + ceiling baseline + verticals.
     pushLine(tags, wallLayer, x + cursor, -y, x + cursor + wlen, -y);
     pushLine(tags, wallLayer, x + cursor, -(y + height), x + cursor + wlen, -(y + height));
@@ -313,23 +364,31 @@ function emitElevationStrip(
       const dh = (door as { height?: number }).height ?? 2100;
       const x0 = x + cursor + door.position;
       const x1 = x0 + door.width;
-      pushLine(tags, 'LMN_OPENINGS', x0, -y, x0, -(y + dh));
-      pushLine(tags, 'LMN_OPENINGS', x1, -y, x1, -(y + dh));
-      pushLine(tags, 'LMN_OPENINGS', x0, -(y + dh), x1, -(y + dh));
+      const doorLayer = layerName(semanticLayerName(convention, 'door'), door.layerId, layers);
+      pushLine(tags, doorLayer, x0, -y, x0, -(y + dh));
+      pushLine(tags, doorLayer, x1, -y, x1, -(y + dh));
+      pushLine(tags, doorLayer, x0, -(y + dh), x1, -(y + dh));
     }
     for (const win of (room.windows ?? []).filter((w) => w.wallId === wall.id)) {
       const wh = (win as { height?: number }).height ?? 1200;
       const sill = (win as { sill?: number }).sill ?? 900;
       const x0 = x + cursor + win.position;
       const x1 = x0 + win.width;
-      pushLine(tags, 'LMN_OPENINGS', x0, -(y + sill), x0, -(y + sill + wh));
-      pushLine(tags, 'LMN_OPENINGS', x1, -(y + sill), x1, -(y + sill + wh));
-      pushLine(tags, 'LMN_OPENINGS', x0, -(y + sill), x1, -(y + sill));
-      pushLine(tags, 'LMN_OPENINGS', x0, -(y + sill + wh), x1, -(y + sill + wh));
+      const winLayer = layerName(semanticLayerName(convention, 'window'), win.layerId, layers);
+      pushLine(tags, winLayer, x0, -(y + sill), x0, -(y + sill + wh));
+      pushLine(tags, winLayer, x1, -(y + sill), x1, -(y + sill + wh));
+      pushLine(tags, winLayer, x0, -(y + sill), x1, -(y + sill));
+      pushLine(tags, winLayer, x0, -(y + sill + wh), x1, -(y + sill + wh));
     }
     cursor += wlen;
   }
   return cursor;
+}
+
+function roomPlanCentroid(room: Space): { x: number; y: number } | null {
+  const bb = roomsBbox([room]);
+  if (!Number.isFinite(bb.minX)) return null;
+  return { x: (bb.minX + bb.maxX) / 2, y: (bb.minY + bb.maxY) / 2 };
 }
 
 function roomsBbox(rooms: Space[]): { minX: number; minY: number; maxX: number; maxY: number } {
@@ -366,21 +425,18 @@ function headerSection(comment?: string): DxfTag[] {
   return tags;
 }
 
-function tablesSection(layers: Layer[]): DxfTag[] {
+function tablesSection(layers: Layer[], convention: DxfLayerConvention): DxfTag[] {
+  const builtin = builtInLayerRows(convention);
   const tags: DxfTag[] = [
     [0, 'SECTION'],
     [2, 'TABLES'],
     [0, 'TABLE'],
     [2, 'LAYER'],
-    [70, layers.length + 5],
+    [70, layers.length + builtin.length],
   ];
-  // Built-in destination layers always exist so primitives without a
-  // layerId still validate against an existing LAYER record.
-  pushLayer(tags, 'LMN_WALLS', '#1f2937');
-  pushLayer(tags, 'LMN_OPENINGS', '#7c3aed');
-  pushLayer(tags, 'LMN_CABINETS', '#0e7490');
-  pushLayer(tags, 'LMN_DIMS', '#dc2626');
-  pushLayer(tags, 'LMN_NOTES', '#ea580c');
+  for (const { name, hex } of builtin) {
+    pushLayer(tags, name, hex);
+  }
   for (const l of layers) {
     pushLayer(tags, sanitizeName(l.name), l.color);
   }
@@ -502,6 +558,10 @@ function hexToAciColour(hex: string): number {
     ['#facc15', 2],
     ['#0ea5e9', 5],
     ['#94a3b8', 8],
+    ['#b45309', 30],
+    ['#0369a1', 5],
+    ['#64748b', 8],
+    ['#15803d', 3],
   ];
   const lower = hex.toLowerCase();
   for (const [h, c] of mapping) if (h === lower) return c;

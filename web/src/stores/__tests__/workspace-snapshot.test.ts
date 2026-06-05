@@ -1,5 +1,9 @@
 import { describe, expect, it, beforeEach } from 'vitest';
-import { useWorkspaceStore, PRESET_LAYOUTS } from '../workspace.store';
+import {
+  useWorkspaceStore,
+  PRESET_LAYOUTS,
+  resolveWidePanelPresentation,
+} from '../workspace.store';
 
 /**
  * Regression: switching workspace layout presets must not cause an
@@ -13,7 +17,11 @@ import { useWorkspaceStore, PRESET_LAYOUTS } from '../workspace.store';
  */
 describe('workspace store snapshot stability', () => {
   beforeEach(() => {
-    useWorkspaceStore.setState({ layout: PRESET_LAYOUTS.design });
+    useWorkspaceStore.setState({
+      layout: PRESET_LAYOUTS.design,
+      activeStage: 'design',
+      stageLayouts: {},
+    });
   });
 
   it('emits exactly one snapshot per loadPreset call', () => {
@@ -74,5 +82,27 @@ describe('workspace store snapshot stability', () => {
     useWorkspaceStore.getState().toggleLayer('showAutoDimensions');
     const after = useWorkspaceStore.getState().showAutoDimensions;
     expect(after).toBe(!before);
+  });
+
+  it('openPanel opens catalog in right dock by default (tray, IV-C1)', () => {
+    useWorkspaceStore.getState().openPanel('catalog', { toggle: false });
+    const s = useWorkspaceStore.getState();
+    expect(s.widePanel).toBeNull();
+    expect(s.layout.slots.catalog.zone).toBe('right');
+    expect(s.layout.slots.catalog.visible).toBe(true);
+    expect(resolveWidePanelPresentation(s.widePanelPresentation, 'catalog')).toBe('tray');
+    expect(resolveWidePanelPresentation({ materials: 'dialog' }, 'materials', 'customize')).toBe('tray');
+    expect(resolveWidePanelPresentation({ materials: 'dialog' }, 'materials', 'design')).toBe('dialog');
+  });
+
+  it('setActiveStage saves outgoing layout and restores site tracing default', () => {
+    useWorkspaceStore.getState().setActiveStage('site');
+    expect(useWorkspaceStore.getState().activeStage).toBe('site');
+    expect(useWorkspaceStore.getState().layout.slots.tracing.visible).toBe(true);
+    expect(useWorkspaceStore.getState().layout.slots.inspector.visible).toBe(false);
+
+    useWorkspaceStore.getState().setActiveStage('design');
+    expect(useWorkspaceStore.getState().activeStage).toBe('design');
+    expect(useWorkspaceStore.getState().layout.slots.inspector.visible).toBe(true);
   });
 });

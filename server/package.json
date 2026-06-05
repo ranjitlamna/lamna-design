@@ -22,12 +22,14 @@
     "data:seed-catalog": "node prisma/seed-scripts/seed-catalog.mjs",
     "data:drop-legacy": "node prisma/migration-scripts/drop-legacy-models.mjs",
     "auth:mint-service-jwt": "node scripts/mint-service-jwt.mjs",
-    "render:worker": "tsx src/worker/render-worker.ts"
+    "render:worker": "tsx src/worker/render-worker.ts",
+    "vendor-pack-registry:sync": "tsx src/jobs/vendor-pack-sync.ts"
   },
   "dependencies": {
     "@lamna/dwg": "0.1.0",
     "@lamna/parametric": "0.1.0",
     "@lamna/types": "0.1.0",
+    "@noble/ed25519": "^2.3.0",
     "@node-projects/acad-ts": "^2.3.0",
     "@prisma/client": "^6.0.0",
     "@types/cookie-parser": "^1.4.10",

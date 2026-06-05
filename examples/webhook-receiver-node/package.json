@@ -1,0 +1,6 @@
+{
+  "name": "lamna-webhook-receiver-node",
+  "private": true,
+  "type": "module",
+  "main": "server.mjs"
+}

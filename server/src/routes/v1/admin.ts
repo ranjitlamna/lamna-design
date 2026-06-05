@@ -3,12 +3,17 @@ import { z } from 'zod';
 import { asyncHandler } from '../../middleware/error-handler.js';
 import { validateBody, validateParams, validateQuery } from '../../middleware/validate.js';
 import { prisma } from '../../db.js';
-import { Unauthorized } from '../../errors.js';
+import { NotFound, Unauthorized } from '../../errors.js';
 import { requireRole } from '../../middleware/auth.js';
 import * as audit from '../../services/audit.service.js';
 import { mergeOrgSettings, OrgSettingsSchema, parseOrgSettings } from '../../services/org-settings.service.js';
-import { generateWebhookSecret } from '../../services/webhook.service.js';
+import { WEBHOOK_EVENT_IDS, generateWebhookSecret } from '../../services/webhook.service.js';
 import { syncVendorPacksForOrg } from '../../services/vendor-pack-sync.service.js';
+import {
+  getVendorRegistryAdminStatus,
+  pullVendorRegistryPackToOrg,
+  syncVendorRegistryCaches,
+} from '../../services/vendor-registry-sync.service.js';
 import {
   processWebhookDelivery,
   scheduleWebhookDeliveries,
@@ -112,6 +117,51 @@ router.get(
         createdAt: a.createdAt.toISOString(),
       })),
       nextCursor: hasMore ? trimmed[trimmed.length - 1]?.id : undefined,
+    });
+  })
+);
+
+const MesUsageQuery = z.object({
+  month: z
+    .string()
+    .regex(/^\d{4}-\d{2}$/)
+    .optional(),
+  limit: z.coerce.number().int().min(1).max(2000).default(500),
+});
+
+/**
+ * BI-Mf2 — MES usage ledger (per-WO, per-panel, render, etc.) for invoicing exports.
+ */
+router.get(
+  '/mes-usage',
+  validateQuery(MesUsageQuery),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const q = MesUsageQuery.parse(req.query);
+    const from = q.month
+      ? new Date(`${q.month}-01T00:00:00.000Z`)
+      : new Date(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1);
+    const to = q.month
+      ? new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + 1, 1))
+      : new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + 1, 1));
+    const rows = await prisma.mesUsageRecord.findMany({
+      where: { orgId: user.orgId, recordedAt: { gte: from, lt: to } },
+      orderBy: { recordedAt: 'desc' },
+      take: q.limit,
+    });
+    res.json({
+      from: from.toISOString(),
+      to: to.toISOString(),
+      items: rows.map((r) => ({
+        id: r.id,
+        kind: r.kind,
+        subjectId: r.subjectId,
+        quantity: r.quantity,
+        unitCost: r.unitCost,
+        meta: r.meta,
+        recordedAt: r.recordedAt.toISOString(),
+      })),
     });
   })
 );
@@ -271,12 +321,7 @@ router.patch(
   })
 );
 
-const WebhookEventEnum = z.enum([
-  'work_order.updated',
-  'quote.saved',
-  'design.updated',
-  'mes.usage.recorded',
-]);
+const WebhookEventEnum = z.enum(WEBHOOK_EVENT_IDS);
 
 const WebhookCreateBody = z.object({
   url: z
@@ -449,7 +494,7 @@ router.post(
 const WebhookDeliveryQuery = z.object({
   subscriptionId: z.string().optional(),
   status: z.string().max(32).optional(),
-  limit: z.coerce.number().int().min(1).max(200).default(80),
+  limit: z.coerce.number().int().min(1).max(50).default(50),
 });
 
 router.get(
@@ -690,6 +735,170 @@ router.post(
       meta: { results: result },
     });
     res.json({ results: result });
+  })
+);
+
+/** BI-C2 — signed remote registry: bundled vs cached remote vs org-applied versions. */
+router.get(
+  '/vendor-registry/status',
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const data = await getVendorRegistryAdminStatus(user.orgId);
+    res.json(data);
+  })
+);
+
+/** BI-C2 — fetch signed manifests (env + org `vendorRegistryPackUrls`) into global cache. */
+router.post(
+  '/vendor-registry/sync-cache',
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const org = await prisma.org.findUnique({
+      where: { id: user.orgId },
+      select: { orgSettings: true },
+    });
+    const s = parseOrgSettings(org?.orgSettings);
+    const results = await syncVendorRegistryCaches(s.vendorRegistryPackUrls);
+    await audit.record({
+      orgId: user.orgId,
+      actorId: user.id,
+      action: 'vendor_registry.sync_cache',
+      subjectType: 'Org',
+      subjectId: user.orgId,
+      meta: { results },
+    });
+    res.json({ results });
+  })
+);
+
+const SalesChannelBody = z.object({
+  name: z.string().min(1).max(120),
+  regionCode: z.string().min(1).max(16),
+  currencyCode: z.string().min(3).max(8),
+  slug: z.string().min(1).max(64).regex(/^[a-z0-9][a-z0-9_-]*$/),
+});
+const SalesChannelPatchBody = SalesChannelBody.partial();
+const SalesChannelIdParam = z.object({ id: z.string().min(1).max(128) });
+
+router.get(
+  '/sales-channels',
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const rows = await prisma.salesChannel.findMany({
+      where: { orgId: user.orgId },
+      orderBy: [{ name: 'asc' }],
+    });
+    res.json({ items: rows });
+  })
+);
+
+router.post(
+  '/sales-channels',
+  validateBody(SalesChannelBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const body = SalesChannelBody.parse(req.body);
+    const created = await prisma.salesChannel.create({
+      data: {
+        orgId: user.orgId,
+        name: body.name.trim(),
+        regionCode: body.regionCode.trim(),
+        currencyCode: body.currencyCode.trim().toUpperCase(),
+        slug: body.slug.trim().toLowerCase(),
+      },
+    });
+    await audit.record({
+      orgId: user.orgId,
+      actorId: user.id,
+      action: 'sales_channel.create',
+      subjectType: 'SalesChannel',
+      subjectId: created.id,
+      meta: { slug: created.slug },
+    });
+    res.status(201).json(created);
+  })
+);
+
+router.patch(
+  '/sales-channels/:id',
+  validateParams(SalesChannelIdParam),
+  validateBody(SalesChannelPatchBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const { id } = SalesChannelIdParam.parse(req.params);
+    const body = SalesChannelPatchBody.parse(req.body);
+    const existing = await prisma.salesChannel.findFirst({ where: { id, orgId: user.orgId } });
+    if (!existing) throw NotFound('Sales channel not found');
+    const updated = await prisma.salesChannel.update({
+      where: { id },
+      data: {
+        ...(body.name !== undefined ? { name: body.name.trim() } : {}),
+        ...(body.regionCode !== undefined ? { regionCode: body.regionCode.trim() } : {}),
+        ...(body.currencyCode !== undefined
+          ? { currencyCode: body.currencyCode.trim().toUpperCase() }
+          : {}),
+        ...(body.slug !== undefined ? { slug: body.slug.trim().toLowerCase() } : {}),
+      },
+    });
+    await audit.record({
+      orgId: user.orgId,
+      actorId: user.id,
+      action: 'sales_channel.update',
+      subjectType: 'SalesChannel',
+      subjectId: id,
+    });
+    res.json(updated);
+  })
+);
+
+router.delete(
+  '/sales-channels/:id',
+  validateParams(SalesChannelIdParam),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const { id } = SalesChannelIdParam.parse(req.params);
+    const existing = await prisma.salesChannel.findFirst({ where: { id, orgId: user.orgId } });
+    if (!existing) throw NotFound('Sales channel not found');
+    await prisma.salesChannel.delete({ where: { id } });
+    await audit.record({
+      orgId: user.orgId,
+      actorId: user.id,
+      action: 'sales_channel.delete',
+      subjectType: 'SalesChannel',
+      subjectId: id,
+    });
+    res.status(204).end();
+  })
+);
+
+const VendorRegistryPullBody = z.object({
+  packFile: z.string().min(1).max(240).regex(/^[a-zA-Z0-9._-]+\.json$/),
+});
+
+/** BI-C2 — apply cached signed manifest to this org (creates active VendorPackVersion). */
+router.post(
+  '/vendor-registry/pull',
+  validateBody(VendorRegistryPullBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const { packFile } = VendorRegistryPullBody.parse(req.body);
+    const applied = await pullVendorRegistryPackToOrg(user.orgId, packFile);
+    await audit.record({
+      orgId: user.orgId,
+      actorId: user.id,
+      action: 'vendor_registry.pull',
+      subjectType: 'VendorPack',
+      subjectId: packFile,
+      meta: applied,
+    });
+    res.json({ ok: true, ...applied });
   })
 );
 

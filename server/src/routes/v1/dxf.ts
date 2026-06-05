@@ -8,12 +8,15 @@ import { validateParams } from '../../middleware/validate.js';
 import { BadRequest, PayloadTooLarge, Unauthorized } from '../../errors.js';
 import * as designs from '../../services/design.service.js';
 import { env } from '../../config/env.js';
+import * as dwgExport from '../../services/dwg-export.service.js';
 
 const router = Router();
 const IdParam = z.object({ id: z.string().min(1).max(128) });
 
 const ExportDisplayQuery = z.object({
   displayLengthUnit: z.enum(['mm', 'cm', 'm', 'ft-in']).optional(),
+  /** `aia` — A-WALL / A-DOOR / … ; default `lamna` — LMN_* layers */
+  layerConvention: z.enum(['lamna', 'aia']).optional(),
 });
 
 const upload = multer({
@@ -36,11 +39,46 @@ router.get(
     if (!user) throw Unauthorized();
     const detail = await designs.getDetail(user.orgId, req.params.id!);
     const q = ExportDisplayQuery.parse(req.query);
-    const text = emitDxf(detail.state, { displayLengthUnit: q.displayLengthUnit });
+    const text = emitDxf(detail.state, {
+      displayLengthUnit: q.displayLengthUnit,
+      layerConvention: q.layerConvention,
+    });
     const safe = (detail.name || 'design').replace(/[^a-z0-9-_]+/gi, '_').slice(0, 80);
     res.setHeader('Content-Type', 'application/dxf');
     res.setHeader('Content-Disposition', `attachment; filename="${safe}.dxf"`);
     res.send(text);
+  })
+);
+
+/**
+ * Native DWG export when `DWG_EXPORT_ODA_CMD` is configured; otherwise **503**
+ * JSON with a DXF fallback path (T-W9b).
+ */
+router.get(
+  '/:id/dwg',
+  validateParams(IdParam),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const detail = await designs.getDetail(user.orgId, req.params.id!);
+    const q = ExportDisplayQuery.parse(req.query);
+    const text = emitDxf(detail.state, {
+      displayLengthUnit: q.displayLengthUnit,
+      layerConvention: q.layerConvention,
+    });
+    const safe = (detail.name || 'design').replace(/[^a-z0-9-_]+/gi, '_').slice(0, 80);
+    const result = await dwgExport.tryExportDwgFromDxfText(text, safe);
+    if (result.ok) {
+      res.setHeader('Content-Type', 'application/acad');
+      res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
+      res.send(result.buffer);
+      return;
+    }
+    res.status(503).json({
+      code: result.code,
+      message: result.message,
+      dxfPath: `/designs/${req.params.id}/dxf`,
+    });
   })
 );
 
@@ -72,8 +110,15 @@ router.post(
       throw BadRequest('File does not look like an ASCII DXF (missing ENTITIES section)');
     }
     const parsed = parseDxf(text);
-    if (parsed.walls.length === 0 && parsed.modules.length === 0) {
-      throw BadRequest('DXF contained no LINE/LWPOLYLINE entities on a recognised layer');
+    if (
+      parsed.walls.length === 0 &&
+      parsed.modules.length === 0 &&
+      parsed.dimensionHints.length === 0 &&
+      parsed.hatchLoops.length === 0
+    ) {
+      throw BadRequest(
+        'DXF contained no walls, cabinets, dimensions, or hatches on a recognised layer'
+      );
     }
     const space = dxfToSpace(text, {
       name: (req.body?.roomName as string | undefined)?.trim() || `Imported ${new Date().toISOString().slice(0, 10)}`,
@@ -90,13 +135,15 @@ router.post(
     const updated = await designs.update(user.orgId, user.id, req.params.id!, {
       state: nextState,
       expectedRevision,
-      message: `DXF import: ${space.walls.length} walls, ${space.modules.length} module(s)`,
+      message: `DXF import: ${space.walls.length} walls, ${space.modules.length} module(s), ${space.dimensions?.length ?? 0} dim(s), ${space.drafts?.length ?? 0} draft(s)`,
     });
     res.setHeader('ETag', `W/"${updated.currentRevision}"`).status(201).json({
       design: updated,
       summary: {
         walls: space.walls.length,
         modules: space.modules.length,
+        dimensions: space.dimensions?.length ?? 0,
+        drafts: space.drafts?.length ?? 0,
         layers: parsed.layers,
         roomId: space.id,
       },

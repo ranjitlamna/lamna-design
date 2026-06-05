@@ -1,12 +1,14 @@
 import type { Server as HttpServer, IncomingMessage } from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
 import jwt from 'jsonwebtoken';
+import { randomUUID } from 'node:crypto';
 import * as Y from 'yjs';
 import { JwtPayloadSchema } from '@lamna/types';
 import { env } from '../config/env.js';
 import { logger } from '../logger.js';
 import { prisma } from '../db.js';
 import { resolveOrgIdFromProfile } from '../services/lamnaplus.service.js';
+import { verifyShareToken } from '../services/share.service.js';
 
 /**
  * Presence + collaboration layer.
@@ -32,6 +34,7 @@ interface Peer {
   userId: string;
   orgId: string;
   designId: string;
+  readOnly?: boolean;
   name?: string;
 }
 
@@ -146,12 +149,23 @@ function tokenFromCookie(header?: string): string | null {
 
 async function authFromUrl(
   req: IncomingMessage
-): Promise<{ userId: string; orgId: string; designId: string } | null> {
+): Promise<{ userId: string; orgId: string; designId: string; readOnly?: boolean } | null> {
   try {
     const url = new URL(req.url ?? '/', 'ws://localhost');
     if (!url.pathname.startsWith('/ws/design/')) return null;
     const designId = url.pathname.replace('/ws/design/', '');
     if (!designId) return null;
+    const shareToken = url.searchParams.get('shareToken') ?? url.searchParams.get('t');
+    if (shareToken) {
+      const payload = verifyShareToken(shareToken);
+      if (!payload || payload.designId !== designId) return null;
+      return {
+        userId: `share:${randomUUID()}`,
+        orgId: payload.orgId,
+        designId,
+        readOnly: true,
+      };
+    }
     const token =
       url.searchParams.get('token') ?? tokenFromCookie(req.headers.cookie);
     if (!token) return null;
@@ -227,7 +241,11 @@ export function attachPresence(server: HttpServer) {
 
   wss.on(
     'connection',
-    (ws: WebSocket, _req: IncomingMessage, auth: { userId: string; orgId: string; designId: string }) => {
+    (
+      ws: WebSocket,
+      _req: IncomingMessage,
+      auth: { userId: string; orgId: string; designId: string; readOnly?: boolean }
+    ) => {
       const peer: Peer = { ws, ...auth };
       const set = rooms.get(auth.designId) ?? new Set<Peer>();
       set.add(peer);
@@ -260,12 +278,17 @@ export function attachPresence(server: HttpServer) {
 
         switch (msg.type) {
           case 'cursor':
-          case 'op':
+          case 'selection':
+          case 'selection_clear':
             broadcast(
               auth.designId,
               { ...msg, peerId: auth.userId },
               ws
             );
+            break;
+          case 'op':
+            if (auth.readOnly) break;
+            broadcast(auth.designId, { ...msg, peerId: auth.userId }, ws);
             if (msg.type === 'op') {
               const n = (opCounters.get(auth.designId) ?? 0) + 1;
               opCounters.set(auth.designId, n);
@@ -276,12 +299,14 @@ export function attachPresence(server: HttpServer) {
             }
             break;
           case 'snapshot':
+            if (auth.readOnly) break;
             if (msg.state) {
               await persistSnapshot(auth.designId, auth.orgId, auth.userId, msg.state);
               opCounters.set(auth.designId, 0);
             }
             break;
           case 'yjs-update': {
+            if (auth.readOnly) break;
             // Apply update to the authoritative server doc, rebroadcast to
             // peers, then schedule a debounced persist. We deliberately keep
             // origin tagging minimal — the wire payload already carries

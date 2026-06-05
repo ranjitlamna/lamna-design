@@ -4,6 +4,7 @@ import { designApi } from '../lib/api';
 export interface OrgBranding {
   displayName?: string;
   logoUrl?: string;
+  faviconUrl?: string;
   primaryColor?: string;
   accentColor?: string;
   expiryNotice?: string;

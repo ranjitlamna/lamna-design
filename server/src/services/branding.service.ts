@@ -10,6 +10,8 @@ export interface OrgBranding {
   displayName?: string;
   /** Public URL for a logo PNG/SVG. We don't host uploads here yet. */
   logoUrl?: string;
+  /** Favicon (png/ico) URL for share pages and public tabs. */
+  faviconUrl?: string;
   /** Hex `#rrggbb` for primary buttons / link accents. */
   primaryColor?: string;
   /** Hex `#rrggbb` for the page background gradient. */
@@ -49,6 +51,8 @@ export function sanitize(input: unknown): OrgBranding {
   if (typeof i.displayName === 'string' && i.displayName.length <= 80) out.displayName = i.displayName;
   if (typeof i.logoUrl === 'string' && i.logoUrl.length <= 1024 && /^https?:\/\//.test(i.logoUrl))
     out.logoUrl = i.logoUrl;
+  if (typeof i.faviconUrl === 'string' && i.faviconUrl.length <= 1024 && /^https?:\/\//.test(i.faviconUrl))
+    out.faviconUrl = i.faviconUrl;
   if (typeof i.primaryColor === 'string' && HEX_RE.test(i.primaryColor)) out.primaryColor = i.primaryColor;
   if (typeof i.accentColor === 'string' && HEX_RE.test(i.accentColor)) out.accentColor = i.accentColor;
   if (typeof i.expiryNotice === 'string' && i.expiryNotice.length <= 240) out.expiryNotice = i.expiryNotice;

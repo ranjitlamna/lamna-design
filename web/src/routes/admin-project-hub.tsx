@@ -1,29 +1,24 @@
-import { useNavigate } from 'react-router-dom';
 import { useAdminProjectHub } from '../hooks/useAdmin';
 
-/** WS-P2-12 — admin-only project hub (counts + LP link). */
-export default function AdminProjectHubRoute() {
-  const nav = useNavigate();
+/** WS-P2-12 — admin-only project hub (counts + LP link). Nested under BI-A1 admin shell. */
+export default function AdminProjectHubPage() {
   const q = useAdminProjectHub();
 
   return (
-    <div className="min-h-screen bg-slate-50 p-6">
-      <header className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-xl font-semibold">Project hub</h1>
-          <p className="text-xs text-slate-500">Designs per project · LamnaPlus bridge id</p>
-        </div>
-        <button
-          type="button"
-          className="text-sm px-3 py-1.5 rounded border border-slate-200 hover:bg-white"
-          onClick={() => nav('/admin')}
-        >
-          ← Admin home
-        </button>
-      </header>
+    <div className="max-w-7xl space-y-4">
+      <div>
+        <h2 className="text-lg font-semibold text-slate-900">Project hub</h2>
+        <p className="text-xs text-slate-500 mt-1">Designs per project · LamnaPlus bridge id</p>
+      </div>
       {q.isLoading ? <p className="text-sm text-slate-500">Loading…</p> : null}
       {q.isError ? <p className="text-sm text-red-600">Failed to load hub.</p> : null}
-      {q.data && (
+      {q.data && q.data.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-slate-200 bg-white p-8 text-center text-sm text-slate-600">
+          No projects yet. Create a project from the designer workspace; LamnaPlus ids appear after you link an
+          external programme.
+        </div>
+      ) : null}
+      {q.data && q.data.length > 0 ? (
         <div className="bg-white rounded-lg border border-slate-200 overflow-auto">
           <table className="w-full text-sm">
             <thead className="text-left text-slate-500 border-b border-slate-100">
@@ -46,7 +41,7 @@ export default function AdminProjectHubRoute() {
             </tbody>
           </table>
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

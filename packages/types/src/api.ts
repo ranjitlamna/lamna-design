@@ -30,6 +30,7 @@ export const ProjectSchema = z.object({
   id: z.string(),
   orgId: z.string(),
   name: z.string().min(1).max(200),
+  salesChannelId: z.string().nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string().optional(),
 });
@@ -46,6 +47,9 @@ export const ListProjectsResponseSchema = z.object({
 });
 
 // Designs
+export const PipelineStageSchema = z.enum(['concept', 'design', 'review', 'production', 'completed']);
+export type PipelineStage = z.infer<typeof PipelineStageSchema>;
+
 export const DesignSummarySchema = z.object({
   id: z.string(),
   projectId: z.string().optional(),
@@ -54,6 +58,11 @@ export const DesignSummarySchema = z.object({
   currentRevision: z.number().int().nonnegative(),
   createdAt: z.string(),
   updatedAt: z.string(),
+  pipelineStage: PipelineStageSchema.optional(),
+  /** BI-C3 — design-level sales channel (optional). */
+  salesChannelId: z.string().optional(),
+  /** BI-C3 — project default when design has none. */
+  projectSalesChannelId: z.string().optional(),
 });
 export type DesignSummary = z.infer<typeof DesignSummarySchema>;
 
@@ -81,6 +90,22 @@ export const UpdateDesignRequestSchema = z.object({
   versionLabel: z.string().min(1).max(120).optional(),
 });
 export type UpdateDesignRequest = z.infer<typeof UpdateDesignRequestSchema>;
+
+export const PatchDesignPipelineStageSchema = z.object({
+  pipelineStage: PipelineStageSchema,
+});
+export type PatchDesignPipelineStage = z.infer<typeof PatchDesignPipelineStageSchema>;
+
+export const DesignWipItemSchema = z.object({
+  designId: z.string(),
+  name: z.string(),
+  pipelineStage: PipelineStageSchema,
+  editCount: z.number().int().nonnegative(),
+  lastEditedAt: z.string(),
+  /** One bucket per day (oldest → newest) for the requested window. */
+  activityHeatmap: z.array(z.number().int().nonnegative()),
+});
+export type DesignWipItem = z.infer<typeof DesignWipItemSchema>;
 
 export const DesignVersionSummarySchema = z.object({
   id: z.string(),

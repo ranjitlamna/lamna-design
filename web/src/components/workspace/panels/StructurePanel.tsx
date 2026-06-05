@@ -21,6 +21,7 @@ export function StructurePanel() {
   const updateStair = useDesignStore((s) => s.updateStair);
   const addSection = useDesignStore((s) => s.addSectionPlane);
   const removeSection = useDesignStore((s) => s.removeSectionPlane);
+  const updateSectionPlane = useDesignStore((s) => s.updateSectionPlane);
   const replaceRoomLinearDimensions = useDesignStore((s) => s.replaceRoomLinearDimensions);
   const addConstraint = useDesignStore((s) => s.addConstraint);
   const removeConstraint = useDesignStore((s) => s.removeConstraint);
@@ -55,12 +56,15 @@ export function StructurePanel() {
 
   const onAddSection = () => {
     // Default plane: 4m horizontal cut at y=0 - users will drag end-points later.
+    const n = (room.sectionPlanes?.length ?? 0) + 1;
+    const label = `Section ${n}`;
     addSection(room.id, {
       id: newId('sec'),
       start: { x: 0, y: 0 },
       end: { x: 4000, y: 0 },
       viewDirection: 'right',
-      label: `Section ${(room.sectionPlanes?.length ?? 0) + 1}`,
+      name: label,
+      label,
     });
   };
 
@@ -221,20 +225,39 @@ export function StructurePanel() {
               {(room.sectionPlanes ?? []).map((p) => (
                 <li
                   key={p.id}
-                  className="flex items-center gap-2 rounded border border-[color:var(--border)] px-2 py-1"
+                  className="flex flex-col gap-1 rounded border border-[color:var(--border)] px-2 py-1"
                 >
-                  <span className="text-[11px] flex-1 truncate">{p.label ?? p.id.slice(0, 6)}</span>
-                  <span className="text-[10px] text-[color:var(--muted-foreground)] tabular-nums">
-                    {Math.round(Math.hypot(p.end.x - p.start.x, p.end.y - p.start.y))}mm
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => removeSection(room.id, p.id)}
-                    className="text-[color:var(--muted-foreground)] hover:text-red-600"
-                    title="Delete section plane"
-                  >
-                    <TrashIcon className="size-3.5" />
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] flex-1 truncate">{p.name ?? p.label ?? p.id.slice(0, 6)}</span>
+                    <span className="text-[10px] text-[color:var(--muted-foreground)] tabular-nums">
+                      {Math.round(Math.hypot(p.end.x - p.start.x, p.end.y - p.start.y))}mm
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => removeSection(room.id, p.id)}
+                      className="text-[color:var(--muted-foreground)] hover:text-red-600"
+                      title="Delete section plane"
+                    >
+                      <TrashIcon className="size-3.5" />
+                    </button>
+                  </div>
+                  <label className="flex items-center gap-1.5 text-[9px] text-[color:var(--muted-foreground)]">
+                    clip
+                    <input
+                      type="number"
+                      className="w-16 rounded border border-[color:var(--border)] bg-[color:var(--background)] px-0.5 py-0.5"
+                      value={p.clipDistanceMm ?? ''}
+                      min={500}
+                      max={100000}
+                      placeholder="5000"
+                      onChange={(e) => {
+                        const v = e.target.value === '' ? undefined : Number(e.target.value);
+                        if (v !== undefined && (!Number.isFinite(v) || v < 500)) return;
+                        updateSectionPlane(room.id, p.id, { clipDistanceMm: v });
+                      }}
+                    />
+                    <span>mm 3D</span>
+                  </label>
                 </li>
               ))}
             </ul>

@@ -39,6 +39,7 @@ const safeName = z.string().min(1).max(200);
 const positiveDim = z.number().positive().max(100_000); // 100m hard ceiling
 const nonNegativeDim = z.number().nonnegative().max(100_000);
 
+const bandSkuOrNone = z.union([z.string().max(64), z.literal('none')]);
 export const PanelDefinitionSchema = z.object({
   id: idString,
   type: PanelTypeSchema,
@@ -60,6 +61,19 @@ export const PanelDefinitionSchema = z.object({
   b: z.string().max(64),
   l: z.string().max(64),
   r: z.string().max(64),
+  /**
+   * Per-edge band SKU in flat 2D panel view (top/bottom/left/right of the
+   * blank). When a field is set it overrides the corresponding f/b/l/r
+   * slot (see `resolvePanelDefinitionEdges` in `@lamna/parametric` cutlist).
+   */
+  edgeBands: z
+    .object({
+      top: bandSkuOrNone.optional(),
+      bottom: bandSkuOrNone.optional(),
+      left: bandSkuOrNone.optional(),
+      right: bandSkuOrNone.optional(),
+    })
+    .optional(),
 });
 export type PanelDefinition = z.infer<typeof PanelDefinitionSchema>;
 
@@ -251,6 +265,25 @@ export const ModuleSchema = z.object({
    * in the inspector + manufacturing rules (T-W7a).
    */
   placementWarnings: z.array(z.string().max(64)).max(8).optional(),
+  /**
+   * Tessellated mesh override for imported catalog GLB modules (SketchUp-style
+   * push/pull in 3D). Vertices are in **module local space in metres** (same
+   * units as the Three.js preview). Optional `index` is triangle indices
+   * (multiple of 3); if omitted, `positions` is a non-indexed triangle soup
+   * (length multiple of 9). At most 200k triangles.
+   */
+  importMeshGeometry: z
+    .object({
+      positions: z.array(z.number().finite()).max(900000),
+      index: z.array(z.number().int().nonnegative()).max(600000).optional(),
+    })
+    .refine((g) => g.positions.length % 3 === 0, { message: 'positions length must be a multiple of 3' })
+    .refine((g) => !g.index || g.index.length % 3 === 0, { message: 'index length must be a multiple of 3' })
+    .refine((g) => {
+      const tri = g.index ? g.index.length / 3 : g.positions.length / 9;
+      return tri >= 1 && tri <= 200000;
+    }, { message: 'Triangle count must be between 1 and 200000' })
+    .optional(),
   /** Quick-hide / isolate — omitted from plan + 3D until unhidden. */
   hidden: z.boolean().optional(),
 });
@@ -665,6 +698,8 @@ export const LightFixtureSchema = z.object({
   beamDeg: z.number().min(1).max(180).optional(),
   lumens: z.number().positive().max(50_000).optional(),
   kelvin: z.number().min(1500).max(8000).optional(),
+  /** Color rendering index 0–100 (optional; used in photometric reporting). */
+  cri: z.number().min(0).max(100).optional(),
   /** Optional aim target (mm). For spot/wall-wash. */
   target: Point2DSchema.optional(),
   /** Strip / track length in mm. Only meaningful for `strip`/`track`/`cove`. */
@@ -759,10 +794,30 @@ export type Leaf = z.infer<typeof LeafSchema>;
 export const ModuleStyleSchema = z.object({
   moduleId: idString,
   doorStyle: DoorStyleSchema,
+  /** Per-module-face door style; wins over `doorStyle` for that face. */
+  doorStyleBySide: z
+    .object({
+      top: DoorStyleSchema.optional(),
+      bottom: DoorStyleSchema.optional(),
+      left: DoorStyleSchema.optional(),
+      right: DoorStyleSchema.optional(),
+    })
+    .partial()
+    .optional(),
   /** Optional separate style for drawer fronts when the module mixes doors and drawers. */
   drawerFrontStyle: DoorStyleSchema.optional(),
   /** Hardware SKU id from the catalog (see server/scripts/seed-hardware). */
   handleSku: z.string().max(120).optional(),
+  /** Per-side handle / pull SKU; wins over `handleSku` for that side. */
+  handleSkuBySide: z
+    .object({
+      top: z.string().max(120).optional(),
+      bottom: z.string().max(120).optional(),
+      left: z.string().max(120).optional(),
+      right: z.string().max(120).optional(),
+    })
+    .partial()
+    .optional(),
   /** Optional override of the door reveal/gap, mm. */
   revealMm: z.number().min(0).max(20).optional(),
   /** Default pull rendered on every leaf unless overridden in `leaves[i].pull`. */
@@ -840,6 +895,14 @@ export const SectionPlaneSchema = z.object({
   start: Point2DSchema,
   end: Point2DSchema,
   viewDirection: z.enum(['left', 'right']).default('right'),
+  /**
+   * Display name for sheets; defaults to `label` in the UI if omitted.
+   * Plan line segment still uses `start` / `end` (equivalent to a vertical
+   * section plane: origin in plan = chord midpoint, normal = perpendicular).
+   */
+  name: z.string().max(80).optional(),
+  /** 3D camera stand-off in mm; defaults in `computeSection` if omitted. */
+  clipDistanceMm: z.number().min(500).max(100_000).optional(),
   label: z.string().max(60).optional(),
   hidden: z.boolean().optional(),
 });
@@ -986,6 +1049,10 @@ export const TitleBlockSchema = z.object({
   scale: z.string().max(40).optional(),
   sheetNumber: z.string().max(40).optional(),
   notes: z.string().max(2000).optional(),
+  /** HTTPS or data-URL image for the org logo on exported PDFs (T-W9a). */
+  orgLogoUrl: z.string().max(500_000).optional(),
+  /** Design revision number printed on the title block. */
+  revisionStamp: z.string().max(40).optional(),
 });
 export type TitleBlock = z.infer<typeof TitleBlockSchema>;
 
@@ -1014,7 +1081,9 @@ export const SheetViewportSchema = z.object({
   /** Optional viewport title shown above the frame. */
   title: z.string().max(120).optional(),
   /** Schedule kind for `kind === 'schedule'`. */
-  scheduleKind: z.enum(['door', 'window', 'light', 'module', 'finish', 'filler', 'worktop']).optional(),
+  scheduleKind: z
+    .enum(['door', 'window', 'light', 'module', 'finish', 'filler', 'worktop', 'hardware', 'appliance'])
+    .optional(),
   /**
    * For `kind === 'elevation'`: explicit wall id to elevate. Falls back
    * to the room's longest wall when missing so older sheets keep their
@@ -1071,6 +1140,8 @@ export const SheetSchema = z.object({
   titleBlock: TitleBlockSchema.optional(),
   revisions: z.array(RevisionSchema).max(50).optional(),
   viewports: z.array(SheetViewportSchema).max(40),
+  /** When set, working-drawing export groups sheets into per-floor ZIP entries (T-W9c). */
+  exportTag: z.string().max(80).optional(),
 });
 export type Sheet = z.infer<typeof SheetSchema>;
 
@@ -1494,6 +1565,11 @@ export const DesignTourStopSchema = z.object({
   /** Initial yaw / pitch for the viewer (degrees). */
   initialYawDeg: z.number().min(-180).max(180).optional(),
   initialPitchDeg: z.number().min(-90).max(90).optional(),
+  /**
+   * One line of narration (shown in the share tour player under the org chip).
+   * Complements `name` (per-stop title).
+   */
+  narration: z.string().max(200).optional(),
   /** Hotspot links to other stops. `targetId` references another stop's id. */
   hotspots: z
     .array(
@@ -1609,6 +1685,10 @@ export type Comment = z.infer<typeof CommentSchema>;
 export const CatalogDomainSchema = z.enum(['module', 'hardware', 'finish', 'core', 'shutter']);
 export type CatalogDomain = z.infer<typeof CatalogDomainSchema>;
 
+/** BI-C4 — catalog origin bucket for scope chips (server + client vendor rows). */
+export const CatalogScopeSchema = z.enum(['default', 'org', 'personal', 'vendor']);
+export type CatalogScope = z.infer<typeof CatalogScopeSchema>;
+
 export const CatalogItemSchema = z.object({
   /** Stable id (server cuid for org-uploaded items, `built-in:<slug>` for the
    *  hardcoded set). Modules carry this in `catalogItemId` so the 3D viewer
@@ -1633,7 +1713,8 @@ export const CatalogItemSchema = z.object({
   customModuleId: idString.optional(),
   customPanels: z.array(CutlistRowSchema).max(500).optional(),
   modelUrl: z.string().url().optional(), // Phase 5: server-backed catalog
-  thumbnailUrl: z.string().url().optional(),
+  /** Absolute `https://…` URL or root-relative `/…` path (e.g. built-in `/catalog-thumbs/*.webp`). */
+  thumbnailUrl: z.string().max(2000).optional(),
   /** Coarse category for the catalog filter (kitchen, wardrobe, bath, …). */
   category: z.string().max(60).optional(),
   /** Second-level label (mirrors DB `subCategory`). */
@@ -1695,6 +1776,10 @@ export const CatalogItemSchema = z.object({
   decorKind: z
     .enum(['sofa', 'bed', 'dining', 'chair', 'rug', 'plant', 'art', 'appliance'])
     .optional(),
+  /** BI-C4 — `default` = platform / built-ins; `vendor` = merged hardware vendor JSON. */
+  scope: CatalogScopeSchema.optional(),
+  /** BI-C4 — custom-module SKU promoted to org-wide (admin). */
+  promotedToOrgCatalog: z.boolean().optional(),
 });
 export type CatalogItem = z.infer<typeof CatalogItemSchema>;
 

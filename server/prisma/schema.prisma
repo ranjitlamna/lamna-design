@@ -31,6 +31,7 @@ model Org {
   updatedAt DateTime @updatedAt
 
   users                 User[]
+  salesChannels         SalesChannel[]
   projects              Project[]
   designs               Design[]
   materials             Material[]
@@ -38,6 +39,7 @@ model Org {
   catalogItems          CatalogItem[]
   auditLogs             AuditLog[]
   workOrders            WorkOrder[]
+  productionDesigns     ProductionDesign[]
   webhookSubscriptions  WebhookSubscription[]
 }
 
@@ -64,10 +66,34 @@ model User {
   @@index([orgId])
 }
 
+/**
+ * BI-C3 — org-scoped sales channel (region + currency + stable slug for matrix keys).
+ */
+model SalesChannel {
+  id           String   @id @default(cuid())
+  orgId        String
+  name         String
+  regionCode   String
+  currencyCode String
+  /** Stable key for `catalogPriceMatrix` rows and `?channel=` (unique per org). */
+  slug         String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  org      Org       @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  projects Project[]
+  designs  Design[]
+
+  @@unique([orgId, slug])
+  @@index([orgId])
+}
+
 model Project {
   id        String   @id @default(cuid())
   orgId     String
   name      String
+  /** BI-C3 — default sales channel for designs in this project (design may override). */
+  salesChannelId String?
   /** Optional cross-system link to a LamnaPlus `Project.id` (numeric in LP, stored
    * as string here). When set, cutlists pushed from this project's designs land
    * under this LamnaPlus project. */
@@ -75,8 +101,9 @@ model Project {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  org     Org      @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  designs Design[]
+  org            Org            @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  salesChannel   SalesChannel?  @relation(fields: [salesChannelId], references: [id], onDelete: SetNull)
+  designs        Design[]
 
   @@index([orgId])
   @@index([orgId, updatedAt])
@@ -88,6 +115,8 @@ model Design {
   projectId        String?
   orgId            String
   name             String   @default("Untitled Design")
+  /** Project hub pipeline: concept → design → review → production → completed (T-W10a). */
+  pipelineStage    String   @default("concept")
   currentVersionId String?  @unique
   /** Edit-lock owner. When non-null, only this user (and admins) may PATCH
    * the design state. Set via POST /designs/:id/lock and cleared with
@@ -117,18 +146,22 @@ model Design {
   lamnaPlusLastPushAt DateTime?
   /** ISO timestamp of the last successful live-sync flush. */
   lamnaPlusLastSyncAt DateTime?
+  /** BI-C3 — optional sales channel for catalog / quote pricing (overrides project default). */
+  salesChannelId String?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
   org             Org             @relation(fields: [orgId], references: [id], onDelete: Cascade)
   project         Project?        @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  salesChannel    SalesChannel?   @relation(fields: [salesChannelId], references: [id], onDelete: SetNull)
   versions        DesignVersion[] @relation("DesignVersions")
   currentVersion  DesignVersion?  @relation("CurrentVersion", fields: [currentVersionId], references: [id], onDelete: SetNull)
   workOrders      WorkOrder[]
   spaceLinks      LamnaPlusSpaceLink[]
   moduleLinks     LamnaPlusModuleLink[]
   cutlistLinks    LamnaPlusCutlistLink[]
-  outboxEntries   LamnaPlusOutbox[]
+  outboxEntries        LamnaPlusOutbox[]
+  productionDesigns    ProductionDesign[]
 
   @@index([orgId, updatedAt])
   @@index([projectId])
@@ -150,9 +183,36 @@ model DesignVersion {
   design  Design @relation("DesignVersions", fields: [designId], references: [id], onDelete: Cascade)
   author  User   @relation("VersionAuthor", fields: [authorId], references: [id], onDelete: Restrict)
   current Design? @relation("CurrentVersion")
+  productionDesignPins ProductionDesign[]
 
   @@unique([designId, revision])
   @@index([designId, createdAt])
+}
+
+/** BI-P2 — designer → production gate: pinned snapshot before a work order exists. */
+model ProductionDesign {
+  id               String   @id @default(cuid())
+  orgId            String
+  designId         String
+  /** Immutable snapshot the production team reviews (not necessarily `currentVersion`). */
+  designVersionId  String
+  /** `shared` = WO tracks live design with drift signals; `cloned` = same pin semantics today (reserved). */
+  mode             String   @default("shared")
+  status           String   @default("pending") // pending | verified
+  workOrderId      String?  @unique
+  createdByUserId  String?
+  verifiedByUserId String?
+  verifiedAt       DateTime?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  org       Org             @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  design    Design          @relation(fields: [designId], references: [id], onDelete: Cascade)
+  version   DesignVersion   @relation(fields: [designVersionId], references: [id], onDelete: Restrict)
+  workOrder WorkOrder?      @relation(fields: [workOrderId], references: [id], onDelete: SetNull)
+
+  @@index([orgId, status])
+  @@index([designId, status])
 }
 
 model Material {
@@ -272,6 +332,16 @@ model CatalogItem {
    */
   catalogPriceMatrix String?
   /**
+   * BI-C3 — JSON array of `{ channelId, priceMinor?, visible? }` per {@link SalesChannel}
+   * (minor units = cents/paise). When `visible` is false, SKU is hidden for that channel.
+   */
+  channelOverrides Json?
+  /**
+   * BI-C4 — when true, a custom-module-backed SKU (`customModuleId` set) is
+   * treated as org-wide for catalog scope chips (was “personal” only).
+   */
+  promotedToOrgCatalog Boolean @default(false)
+  /**
    * When set, placing this catalog row loads panel geometry from the org’s
    * {@link CustomModule} (Infurnia-style “save cabinet to personal catalog”).
    */
@@ -302,7 +372,7 @@ model WebhookSubscription {
   url       String
   /** Shared secret for HMAC-SHA256 (hex `v1` in `X-Lamna-Signature` header). */
   secret    String
-  /** Comma-separated event ids: `work_order.updated`, `quote.saved`, `design.updated`. */
+  /** Comma-separated event ids from `WEBHOOK_EVENT_IDS` in `webhook.service.ts`. */
   events    String
   enabled   Boolean  @default(true)
   createdAt DateTime @default(now())
@@ -371,8 +441,9 @@ model WorkOrder {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  org    Org    @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  design Design @relation(fields: [designId], references: [id], onDelete: Cascade)
+  org                Org                 @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  design             Design              @relation(fields: [designId], references: [id], onDelete: Cascade)
+  productionDesign   ProductionDesign?
 
   @@index([orgId, state])
 }
@@ -415,8 +486,10 @@ model QuoteAcceptance {
   /** Free-text acceptance note. */
   note            String?
   /** PNG bytes (base64, no data URL prefix). Capped at ~250 KB by route. */
-  signaturePng    String
-  /** SHA-256 hex digest of (designId|revision|signerName|signerEmail|signaturePng|signedAt). */
+  signaturePng    String?
+  /** Optional vector trace of the same stroke (inline SVG). */
+  signatureSvg    String? @db.Text
+  /** SHA-256 hex digest of (designId|revision|signerName|signerEmail|signaturePng|signatureSvg|signedAt). */
   digest          String
   /** Trail metadata. */
   ipAddress       String?
@@ -516,6 +589,22 @@ model VendorPackVersion {
   @@unique([orgId, vendor, packId, version])
   @@index([orgId, vendor, active])
   @@index([orgId, syncedAt])
+}
+
+/**
+ * BI-C2 — global cache of the latest **signed** remote vendor pack manifest per
+ * `packFile` (JSON filename under `integrations/vendor-hardware`). Verified
+ * with Ed25519 before insert; orgs "pull" from this cache into VendorPackVersion.
+ */
+model VendorRegistryManifestCache {
+  packFile  String   @id
+  version   String
+  etag      String?
+  payload   String
+  checkedAt DateTime @default(now())
+  lastError String?
+
+  @@index([checkedAt])
 }
 
 // Phase 7 - render jobs (queue rows persisted; worker picks them up).

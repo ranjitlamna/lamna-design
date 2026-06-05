@@ -58,7 +58,7 @@ export function CommandPalette() {
   const setOpen = useWorkspaceStore((s) => s.setPaletteOpen);
   const setTool = useWorkspaceStore((s) => s.setTool);
   const setViewMode = useWorkspaceStore((s) => s.setViewMode);
-  const togglePanelVisible = useWorkspaceStore((s) => s.togglePanelVisible);
+  const openPanel = useWorkspaceStore((s) => s.openPanel);
   const loadPreset = useWorkspaceStore((s) => s.loadPreset);
   const setPresentMode = useWorkspaceStore((s) => s.setPresentMode);
   const setShortcutsOpen = useWorkspaceStore((s) => s.setShortcutsOpen);
@@ -97,6 +97,7 @@ export function CommandPalette() {
     { id: 'plan', label: 'Plan view', Icon: Square2StackIcon, shortcut: '1' },
     { id: '3d', label: '3D view', Icon: CubeTransparentIcon, shortcut: '2' },
     { id: 'split', label: 'Split view', Icon: ViewColumnsIcon, shortcut: '3' },
+    { id: 'triple', label: 'Triple view (plan + 3D + elevation)', Icon: RectangleStackIcon, shortcut: '8' },
     { id: 'split-pe', label: 'Plan + elevation', Icon: ArrowsRightLeftIcon, shortcut: '0' },
     { id: 'elevation', label: 'Elevation view', Icon: ChevronUpDownIcon, shortcut: '4' },
     { id: 'section', label: 'Section view', Icon: ViewfinderCircleIcon, shortcut: '5' },
@@ -104,14 +105,45 @@ export function CommandPalette() {
     { id: 'walkthrough', label: 'Walk-through view', Icon: VideoCameraIcon, shortcut: '7' },
   ];
 
+  // UX-G22: every panel registered in `PanelId` should be reachable from
+  // the palette so the palette is a true keyboard index of the product.
   const panels: { id: PanelId; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'inspector', label: 'Inspector panel', Icon: AdjustmentsHorizontalIcon },
     { id: 'catalog', label: 'Catalog panel', Icon: Squares2X2Icon },
     { id: 'structure', label: 'Structure panel', Icon: WrenchScrewdriverIcon },
+    { id: 'outputs-hub', label: 'Outputs hub panel', Icon: RectangleStackIcon },
     { id: 'cutlist', label: 'Cutlist panel', Icon: ArchiveBoxIcon },
     { id: 'render', label: 'Render panel', Icon: PaintBrushIcon },
     { id: 'rooms', label: 'Rooms panel', Icon: HomeIcon },
     { id: 'tracing', label: 'Tracing panel', Icon: PhotoIcon },
+    { id: 'materials', label: 'Materials panel', Icon: PaintBrushIcon },
+    { id: 'stylepacks', label: 'Stylepacks panel', Icon: PaintBrushIcon },
+    { id: 'hardware', label: 'Hardware panel', Icon: WrenchScrewdriverIcon },
+    { id: 'quote', label: 'Quote panel', Icon: PresentationChartLineIcon },
+    { id: 'sheets', label: 'Sheets panel', Icon: PresentationChartLineIcon },
+    { id: 'lighting', label: 'Lighting panel', Icon: PaintBrushIcon },
+    { id: 'photometric', label: 'Photometric report panel', Icon: PresentationChartLineIcon },
+    { id: 'layers', label: 'Layers panel', Icon: ArchiveBoxIcon },
+    { id: 'mfg-rules', label: 'Manufacturing rules panel', Icon: Cog6ToothIcon },
+    { id: 'kw-prefs', label: 'K&W defaults panel', Icon: Cog6ToothIcon },
+    { id: 'project-hub', label: 'Project hub panel', Icon: HomeIcon },
+    { id: 'world-site', label: 'World / site panel', Icon: HomeIcon },
+    { id: 'buildings', label: 'Buildings panel', Icon: HomeIcon },
+    { id: 'floors', label: 'Floors panel', Icon: HomeIcon },
+    { id: 'minimap', label: 'Minimap panel', Icon: ViewfinderCircleIcon },
+    { id: 'comments', label: 'Comments panel', Icon: AdjustmentsHorizontalIcon },
+    { id: 'history', label: 'History panel', Icon: AdjustmentsHorizontalIcon },
+    { id: 'lamnaplus', label: 'LamnaPlus panel', Icon: AdjustmentsHorizontalIcon },
+    { id: 'share', label: 'Share panel', Icon: AdjustmentsHorizontalIcon },
+    { id: 'design-templates', label: 'Design templates panel', Icon: ArchiveBoxIcon },
+    { id: 'design-tours', label: 'Design tours panel', Icon: VideoCameraIcon },
+    { id: 'bake-views', label: 'Bake views panel', Icon: PaintBrushIcon },
+    { id: 'asset-packs', label: 'Asset packs panel', Icon: ArchiveBoxIcon },
+    { id: 'vendor-store', label: 'Vendor store panel', Icon: ArchiveBoxIcon },
+    { id: 'sales-channels', label: 'Sales channels panel', Icon: PresentationChartLineIcon },
+    { id: 'component-designer', label: 'Component designer panel', Icon: CodeBracketSquareIcon },
+    { id: 'interop', label: 'Interop / IFC / DWG panel', Icon: CodeBracketSquareIcon },
+    { id: 'ai-assist', label: 'AI assist panel', Icon: AdjustmentsHorizontalIcon },
   ];
 
   const actions: PaletteAction[] = [
@@ -260,7 +292,7 @@ export function CommandPalette() {
                     key={p.id}
                     value={`panel ${p.label}`}
                     onSelect={() => {
-                      togglePanelVisible(p.id);
+                      openPanel(p.id);
                       close();
                     }}
                   >

@@ -113,6 +113,11 @@ describe('pilot smoke (G1 gate)', () => {
       await sleep(2100);
       const j2 = await prisma.renderJob.findUnique({ where: { id: job2Id } });
       expect(j2?.status).toBe('done');
+
+      // IV-V0 — Outputs Hub uses the same production-designs list as verify/publish.
+      const pdList = await request(app).get('/api/v1/production-designs').set(auth);
+      expect(pdList.status).toBe(200);
+      expect(Array.isArray(pdList.body.items)).toBe(true);
     },
     25_000
   );

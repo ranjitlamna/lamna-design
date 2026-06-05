@@ -2,11 +2,18 @@ import { useState, useRef, useEffect, type ReactNode } from 'react';
 import {
   ChevronDownIcon,
   ChevronUpIcon,
+  ArrowsPointingInIcon,
   ArrowsPointingOutIcon,
   XMarkIcon,
   EllipsisHorizontalIcon,
 } from '@heroicons/react/24/outline';
-import { useWorkspace, useWorkspaceStore, type DockZone, type PanelId } from '../../../stores/workspace.store';
+import {
+  useWorkspace,
+  useWorkspaceStore,
+  WIDE_PANEL_IDS,
+  type DockZone,
+  type PanelId,
+} from '../../../stores/workspace.store';
 import { panelRegistry } from './PanelRegistry';
 
 interface PanelHostProps {
@@ -92,6 +99,17 @@ export function PanelHost({ panelId, children, minimal = false }: PanelHostProps
                 <ChevronDownIcon className="size-3.5" />
               )}
             </button>
+            {WIDE_PANEL_IDS.has(panelId) && slot?.zone === 'right' && slot?.visible && (
+              <button
+                type="button"
+                onClick={() => useWorkspaceStore.getState().setWidePanelPresentation(panelId, 'dialog')}
+                title="Open as centered sheet"
+                aria-label="Open as centered sheet"
+                className="rounded p-1 hover:bg-[color:var(--muted)]"
+              >
+                <ArrowsPointingInIcon className="size-3.5" />
+              </button>
+            )}
             <div className="relative" ref={menuRef}>
               <button
                 type="button"

@@ -1,0 +1,25 @@
+# Override with your registry. Postgres/Redis can be in-cluster (Bitnami) or
+# external URLs in server.env.
+server:
+  image:
+    repository: ghcr.io/example/lamna-server
+    tag: latest
+  replicas: 1
+  env:
+    NODE_ENV: production
+    PORT: "4000"
+    # DATABASE_URL: set via ExternalSecret in prod
+    # REDIS_URL:
+
+web:
+  image:
+    repository: ghcr.io/example/lamna-web
+    tag: latest
+  replicas: 1
+
+postgis:
+  enabled: false
+redis:
+  enabled: false
+blenderWorker:
+  enabled: false

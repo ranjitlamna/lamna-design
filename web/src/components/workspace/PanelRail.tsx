@@ -1,22 +1,20 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AdjustmentsHorizontalIcon,
-  ArchiveBoxIcon,
-  ChatBubbleLeftEllipsisIcon,
-  ClockIcon,
-  CloudArrowUpIcon,
-  CurrencyRupeeIcon,
-  HomeIcon,
-  PaintBrushIcon,
-  PhotoIcon,
-  QrCodeIcon,
-  SparklesIcon,
-  Squares2X2Icon,
-  SwatchIcon,
-  WrenchScrewdriverIcon,
-} from '@heroicons/react/24/outline';
-import { useWorkspace, useWorkspaceStore, type PanelId } from '../../stores/workspace.store';
+  useWorkspace,
+  useWorkspaceStore,
+  type PanelId,
+  type WorkspaceStage,
+} from '../../stores/workspace.store';
 import { WIDE_PANEL_IDS } from './WidePanelDialog';
+import {
+  ALL_RAIL_PANEL_IDS,
+  STAGE_PANEL_DEFAULT_TAB,
+  categoryForPanelOnStage,
+  panelCategoriesForStage,
+  type PanelCategory,
+  type PanelCategoryId,
+  type RailItem,
+} from './panelRailConfig';
 
 /**
  * The right-edge "panel rail" — a vertical icon strip that mirrors the
@@ -25,114 +23,151 @@ import { WIDE_PANEL_IDS } from './WidePanelDialog';
  * Clicking the active icon hides the panel entirely so the canvas stretches
  * full-width.
  *
- * This replaces the previous "stack of 11 collapsed cards" layout, which
- * was both crowded and forced every panel to render at once.
+ * Stage-curated tabs (IV-D1): items and three columns come from
+ * `panelRailConfig`; each stage remembers its last-selected tab in the workspace store.
  */
 
-interface RailItem {
-  id: PanelId;
-  label: string;
-  Icon: React.ComponentType<{ className?: string }>;
-  /** Optional shortcut hint for the tooltip. */
-  shortcut?: string;
+function pickTabForStage(
+  stage: WorkspaceStage,
+  categories: PanelCategory[],
+  saved: Partial<Record<WorkspaceStage, PanelCategoryId>>
+): PanelCategoryId {
+  const validIds = new Set(categories.map((c) => c.id));
+  const fromSaved = saved[stage];
+  if (fromSaved && validIds.has(fromSaved)) return fromSaved;
+  const def = STAGE_PANEL_DEFAULT_TAB[stage];
+  if (validIds.has(def)) return def;
+  return categories[0]!.id;
 }
-
-// Order matters — primary editing panels at the top, more occasional tools
-// (sharing, pricing, integrations) lower down.
-const PRIMARY: RailItem[] = [
-  { id: 'inspector', label: 'Inspector', Icon: AdjustmentsHorizontalIcon, shortcut: 'I' },
-  { id: 'catalog', label: 'Catalog', Icon: Squares2X2Icon, shortcut: 'C' },
-  { id: 'rooms', label: 'Rooms', Icon: HomeIcon },
-  { id: 'materials', label: 'Materials', Icon: SwatchIcon },
-  { id: 'stylepacks', label: 'Stylepacks', Icon: SparklesIcon },
-  { id: 'tracing', label: 'Tracing', Icon: PhotoIcon },
-];
-
-const SECONDARY: RailItem[] = [
-  { id: 'cutlist', label: 'Cutlist', Icon: ArchiveBoxIcon },
-  { id: 'render', label: 'Render', Icon: PaintBrushIcon },
-  { id: 'hardware', label: 'Hardware', Icon: WrenchScrewdriverIcon },
-  { id: 'quote', label: 'Quote', Icon: CurrencyRupeeIcon },
-];
-
-const COLLAB: RailItem[] = [
-  { id: 'comments', label: 'Comments', Icon: ChatBubbleLeftEllipsisIcon },
-  { id: 'history', label: 'History', Icon: ClockIcon },
-  { id: 'lamnaplus', label: 'LamnaPlus', Icon: CloudArrowUpIcon },
-  { id: 'share', label: 'Share', Icon: QrCodeIcon },
-];
-
-const ALL_RAIL_PANELS: PanelId[] = [...PRIMARY, ...SECONDARY, ...COLLAB].map((i) => i.id);
 
 export function PanelRail() {
   const slots = useWorkspace((s) => s.layout.slots);
   const widePanel = useWorkspace((s) => s.widePanel);
-  const setPanelVisible = useWorkspaceStore((s) => s.setPanelVisible);
-  const setPanelZone = useWorkspaceStore((s) => s.setPanelZone);
-  const toggleWidePanel = useWorkspaceStore((s) => s.toggleWidePanel);
-  const closeWidePanel = useWorkspaceStore((s) => s.closeWidePanel);
+  const activeStage = useWorkspace((s) => s.activeStage);
+  const panelRailTabByStage = useWorkspace((s) => s.panelRailTabByStage);
+  const openPanel = useWorkspaceStore((s) => s.openPanel);
+  const setPanelRailTabForStage = useWorkspaceStore((s) => s.setPanelRailTabForStage);
 
-  // Derive the currently-active right-zone panel (if any) so the rail can
-  // highlight it and the toggle works as "click again to hide".
+  const categories = useMemo(() => panelCategoriesForStage(activeStage), [activeStage]);
+  const [category, setCategory] = useState<PanelCategoryId>(() =>
+    pickTabForStage(
+      activeStage,
+      panelCategoriesForStage(activeStage),
+      useWorkspaceStore.getState().panelRailTabByStage
+    )
+  );
+
+  const prevStageRef = useRef(activeStage);
+  const prevActivePanelIdRef = useRef<PanelId | null>(null);
+
   const activeDockId = useMemo<PanelId | null>(() => {
-    for (const id of ALL_RAIL_PANELS) {
+    for (const id of ALL_RAIL_PANEL_IDS) {
       const slot = slots[id];
       if (slot?.visible && slot.zone === 'right') return id;
     }
     return null;
   }, [slots]);
 
-  const isActive = (id: PanelId): boolean =>
-    WIDE_PANEL_IDS.has(id) ? widePanel === id : activeDockId === id;
+  const isActive = (id: PanelId): boolean => {
+    if (!WIDE_PANEL_IDS.has(id)) return activeDockId === id;
+    const s = useWorkspaceStore.getState();
+    if (s.widePanel === id) return true;
+    return activeDockId === id;
+  };
+  const activePanelId = widePanel ?? activeDockId;
 
-  const open = (id: PanelId) => {
-    // Wide panels open as a centered sheet so big tables / chip grids
-    // never need horizontal scroll. We close any docked rail panel that
-    // would otherwise sit half-hidden behind the dialog.
-    if (WIDE_PANEL_IDS.has(id)) {
-      toggleWidePanel(id);
-      return;
-    }
-    // Opening a dock panel implicitly dismisses any open wide dialog so
-    // focus / context don't get muddled.
-    if (widePanel) closeWidePanel();
-    if (activeDockId === id) {
-      setPanelVisible(id, false);
-      return;
-    }
-    for (const p of ALL_RAIL_PANELS) {
-      if (p !== id && slots[p]?.visible && slots[p]?.zone === 'right') {
-        setPanelVisible(p, false);
+  const activeCategory = useMemo(() => {
+    const c = categories.find((x) => x.id === category);
+    return c ?? categories[0]!;
+  }, [categories, category]);
+
+  useEffect(() => {
+    const stageChanged = prevStageRef.current !== activeStage;
+    const prevPanel = prevActivePanelIdRef.current;
+    const panelChanged = prevPanel !== activePanelId;
+    prevStageRef.current = activeStage;
+    prevActivePanelIdRef.current = activePanelId;
+
+    const cats = panelCategoriesForStage(activeStage);
+    const validIds = new Set(cats.map((c) => c.id));
+
+    if (panelChanged && activePanelId) {
+      const tab = categoryForPanelOnStage(activePanelId, activeStage);
+      if (tab && validIds.has(tab)) {
+        setCategory(tab);
+        setPanelRailTabForStage(activeStage, tab);
+        return;
       }
     }
-    setPanelZone(id, 'right');
-    setPanelVisible(id, true);
+
+    if (stageChanged) {
+      const next = pickTabForStage(activeStage, cats, panelRailTabByStage);
+      setCategory(next);
+    }
+  }, [activeStage, activePanelId, panelRailTabByStage, setPanelRailTabForStage]);
+
+  const selectTab = (id: PanelCategoryId) => {
+    setCategory(id);
+    setPanelRailTabForStage(activeStage, id);
   };
+
+  const open = (id: PanelId) => openPanel(id);
 
   return (
     <aside
-      className="flex flex-col items-center py-2 px-1.5 gap-0.5 border-l border-[color:var(--border)] bg-[color:var(--ws-rail)]"
-      style={{ width: 52 }}
+      className="flex flex-col items-center gap-1 border-l border-[color:var(--border)] bg-[color:var(--ws-rail)] px-1.5 py-2"
+      style={{ width: 64 }}
       aria-label="Workspace panels"
       data-tour="panel-rail"
     >
-      {PRIMARY.map((it) => (
-        <RailButton key={it.id} item={it} active={isActive(it.id)} onClick={() => open(it.id)} />
-      ))}
+      <div className="grid w-full grid-cols-1 gap-1" aria-label="Panel categories">
+        {categories.map((c) => (
+          <PanelCategoryButton key={c.id} category={c} active={category === c.id} onSelect={() => selectTab(c.id)} />
+        ))}
+      </div>
       <Divider />
-      {SECONDARY.map((it) => (
-        <RailButton key={it.id} item={it} active={isActive(it.id)} onClick={() => open(it.id)} />
-      ))}
-      <Divider />
-      {COLLAB.map((it) => (
-        <RailButton key={it.id} item={it} active={isActive(it.id)} onClick={() => open(it.id)} />
-      ))}
+      <div className="w-full px-0.5 text-center text-[10px] font-semibold uppercase tracking-wider text-[color:var(--muted-foreground)]">
+        {activeCategory.shortLabel}
+      </div>
+      <div className="ws-scrollbar-none flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto overflow-x-hidden pr-0.5">
+        {activeCategory.items.map((it) => (
+          <RailButton key={it.id} item={it} active={isActive(it.id)} onClick={() => open(it.id)} />
+        ))}
+      </div>
     </aside>
   );
 }
 
 function Divider() {
-  return <div className="my-1 h-px w-7 bg-[color:var(--border)]" />;
+  return <div className="my-1 h-px w-9 bg-[color:var(--border)]" />;
+}
+
+function PanelCategoryButton({
+  category,
+  active,
+  onSelect,
+}: {
+  category: PanelCategory;
+  active: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={`flex h-9 items-center justify-center gap-1 rounded-lg text-[10px] font-semibold transition ${
+        active
+          ? 'bg-[color:var(--ws-rail-active-bg)] text-[color:var(--ws-rail-active-fg)]'
+          : 'text-[color:var(--muted-foreground)] hover:bg-[color:var(--muted)] hover:text-[color:var(--foreground)]'
+      }`}
+      onClick={onSelect}
+      title={category.label}
+      aria-label={`Show ${category.label}`}
+      aria-pressed={active}
+    >
+      <category.Icon className="size-3.5" />
+      {category.shortLabel}
+    </button>
+  );
 }
 
 function RailButton({
@@ -178,4 +213,4 @@ function RailButton({
 
 /** Exposed so other parts of the app (palette, keyboard shortcuts) can use
  *  the same single-active toggle behaviour. */
-export const RAIL_PANEL_IDS = ALL_RAIL_PANELS;
+export const RAIL_PANEL_IDS = ALL_RAIL_PANEL_IDS;

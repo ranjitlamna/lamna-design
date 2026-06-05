@@ -8,6 +8,7 @@ import {
   startWebhookDeliveryWorker,
   stopWebhookDeliveryWorker,
 } from './services/webhook-delivery.service.js';
+import { runVendorRegistrySyncJob } from './jobs/vendor-pack-sync.js';
 
 const app = createApp();
 
@@ -17,6 +18,17 @@ const server = app.listen(env.PORT, () => {
 attachPresence(server);
 startOutboxWorker();
 startWebhookDeliveryWorker();
+
+const registryConfigured =
+  !!(env.VENDOR_REGISTRY_URL?.trim() || Object.keys(env.vendorRegistryPackUrls).length > 0);
+if (!env.isTest && registryConfigured) {
+  const tick = () => {
+    void runVendorRegistrySyncJob().catch((err) =>
+      logger.error({ err }, 'vendor registry background sync failed')
+    );
+  };
+  setInterval(tick, env.VENDOR_REGISTRY_SYNC_INTERVAL_MS).unref?.();
+}
 
 const shutdown = async (signal: string) => {
   logger.info({ signal }, 'shutdown signal received');

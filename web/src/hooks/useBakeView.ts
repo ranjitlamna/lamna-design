@@ -41,3 +41,17 @@ export function useEnqueueBake(designId: string | null | undefined) {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['bake-status', designId] }),
   });
 }
+
+export function useEnqueueBakeAll(designId: string | null | undefined) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const res = await designApi.post<{
+        count: number;
+        jobs: Array<{ id: string; status: string; roomId: string; createdAt: string }>;
+      }>(`/designs/${designId}/bake/all`);
+      return res.data;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['bake-status', designId] }),
+  });
+}

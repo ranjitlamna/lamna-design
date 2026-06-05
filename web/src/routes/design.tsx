@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { TopRibbon } from '../components/workspace/TopRibbon';
 import { ToolRail } from '../components/workspace/ToolRail';
 import { PanelRail } from '../components/workspace/PanelRail';
@@ -20,6 +20,8 @@ import { toast } from 'sonner';
 import { OnboardingTour } from '../components/workspace/OnboardingTour';
 import { WidePanelDialog } from '../components/workspace/WidePanelDialog';
 import { KwDefaultsWizard } from '../components/workspace/panels/KwDefaultsWizard';
+import { DesignPresenceProvider } from '../components/collab/DesignPresenceContext';
+import { isWorkspaceStage, useWorkspaceStore } from '../stores/workspace.store';
 
 // Register the panels exactly once at module load time. Doing this here keeps
 // the registry coupled to the design route bundle so panel implementations
@@ -28,22 +30,26 @@ registerWorkspacePanels();
 
 export default function DesignRoute() {
   const { id } = useParams<{ id: string }>();
+  const [searchParams] = useSearchParams();
+  const stageFromUrl = searchParams.get('stage');
+
   const designQ = useDesign(id ?? null);
   const hydrate = useDesignStore((s) => s.hydrateFromServer);
   const designName = useDesignStore((s) => s.state.designName);
   const [kwWizardOpen, setKwWizardOpen] = useState(false);
+  const handleMissingMaterial = useCallback((names: string[]) => {
+    toast.warning(
+      `Material${names.length === 1 ? '' : 's'} not in LamnaPlus: ${names.slice(0, 3).join(', ')}${names.length > 3 ? '…' : ''}. Open Materials panel to create.`,
+      { id: 'lp-missing-materials', duration: 6000 }
+    );
+  }, []);
 
   useKeyboardShortcuts();
   useLayoutSync();
   useAutosave(id);
   useLiveSync({
     designId: id ?? null,
-    onMissingMaterial: (names) => {
-      toast.warning(
-        `Material${names.length === 1 ? '' : 's'} not in LamnaPlus: ${names.slice(0, 3).join(', ')}${names.length > 3 ? '…' : ''}. Open Materials panel to create.`,
-        { id: 'lp-missing-materials', duration: 6000 }
-      );
-    },
+    onMissingMaterial: handleMissingMaterial,
   });
 
   useEffect(() => {
@@ -52,14 +58,13 @@ export default function DesignRoute() {
     }
   }, [designQ.data, hydrate]);
 
+  // Deep-link stage (?stage=site|design|…) — URL wins over persisted default on load.
   useEffect(() => {
-    if (!designQ.data || !id) return;
-    const p = designQ.data.state.kwPrefs;
-    if (!p || p.length === 0) {
-      const key = `lamna-kw-wizard-dismissed-${id}`;
-      if (!sessionStorage.getItem(key)) setKwWizardOpen(true);
-    }
-  }, [designQ.data, id]);
+    if (!id) return;
+    if (!stageFromUrl || !isWorkspaceStage(stageFromUrl)) return;
+    const cur = useWorkspaceStore.getState().activeStage;
+    if (cur !== stageFromUrl) useWorkspaceStore.getState().setActiveStage(stageFromUrl);
+  }, [id, stageFromUrl]);
 
   useEffect(() => {
     const fn = () => setKwWizardOpen(true);
@@ -90,6 +95,7 @@ export default function DesignRoute() {
 
   return (
     <DesignIdContext.Provider value={id}>
+      <DesignPresenceProvider>
       <DockManager
         topBar={<TopRibbon designId={id} designName={designName} />}
         leftRail={<ToolRail />}
@@ -102,6 +108,7 @@ export default function DesignRoute() {
       <PresentMode />
       <OnboardingTour />
       {id ? <KwDefaultsWizard open={kwWizardOpen} onClose={() => setKwWizardOpen(false)} designId={id} /> : null}
+      </DesignPresenceProvider>
     </DesignIdContext.Provider>
   );
 }

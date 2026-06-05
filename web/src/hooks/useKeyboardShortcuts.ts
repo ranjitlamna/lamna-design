@@ -3,25 +3,28 @@ import { temporalStore, useDesignStore } from '../stores/design.store';
 import {
   useWorkspaceStore,
   selectionKey,
+  type PanelId,
   type Tool,
   type ViewMode,
   type Selection,
 } from '../stores/workspace.store';
-import type { Room } from '@lamna/types';
+import type { Space } from '@lamna/types';
 
 function removeDesignItem(
   ds: ReturnType<typeof useDesignStore.getState>,
   item: Selection,
   roomId: string,
-  room: Room
+  room: Space
 ): void {
   const { kind, id } = item;
   switch (kind) {
     case 'module':
       if (room.modules.some((m) => m.id === id)) ds.removeModule(roomId, id);
-      else if (room.stairs?.some((s) => s.id === id)) ds.removeStair(roomId, id);
       else if (room.sectionPlanes?.some((p) => p.id === id)) ds.removeSectionPlane(roomId, id);
       else if (room.lights?.some((l) => l.id === id)) ds.removeLight(roomId, id);
+      break;
+    case 'stair':
+      if (room.stairs?.some((s) => s.id === id)) ds.removeStair(roomId, id);
       break;
     case 'wall':
       ds.removeWall(roomId, id);
@@ -65,6 +68,9 @@ const DELETE_KIND_ORDER: Partial<Record<Selection['kind'], number>> = {
   filler: 4,
   worktop: 4,
   module: 5,
+  'module-face': 5,
+  'module-door-leaf': 5,
+  stair: 5,
   column: 6,
   beam: 7,
   wall: 10,
@@ -94,12 +100,15 @@ export const SHORTCUTS: ShortcutEntry[] = [
   { combo: '5', description: 'Section view', scope: 'view' },
   { combo: '6', description: 'Quad view', scope: 'view' },
   { combo: '7', description: 'Walk-through view', scope: 'view' },
+  { combo: '8', description: 'Triple view (plan + 3D + elevation)', scope: 'view' },
   { combo: 'C', description: 'Column tool', scope: 'tool' },
   { combo: 'Q', description: 'Beam tool', scope: 'tool' },
   { combo: 'B', description: 'Massing (3D push/pull)', scope: 'tool' },
   { combo: 'E', description: '3D sketch on face → massing', scope: 'tool' },
   { combo: 'Ctrl+K / ⌘K', description: 'Command palette', scope: 'global' },
-  { combo: 'L', description: 'Toggle Floors panel', scope: 'panel' },
+  { combo: 'Shift+L', description: 'Toggle Floors panel', scope: 'panel' },
+  { combo: 'Shift+I', description: 'Toggle Inspector panel', scope: 'panel' },
+  { combo: 'Shift+C', description: 'Toggle Catalog panel', scope: 'panel' },
   { combo: 'O', description: 'Worktop tool', scope: 'tool' },
   { combo: 'Y', description: 'Comment tool', scope: 'tool' },
   { combo: 'I', description: 'CAD Line tool', scope: 'tool' },
@@ -161,7 +170,14 @@ const VIEW_KEYS: Record<string, ViewMode> = {
   '5': 'section',
   '6': 'quad',
   '7': 'walkthrough',
+  '8': 'triple',
 };
+
+// Defer to the unified workspace opener so rail / palette / shortcut all
+// produce the same surface (wide dialog vs right dock) for a given panel.
+function togglePanelById(ws: ReturnType<typeof useWorkspaceStore.getState>, id: PanelId) {
+  ws.openPanel(id);
+}
 
 export function useKeyboardShortcuts() {
   useEffect(() => {
@@ -237,8 +253,19 @@ export function useKeyboardShortcuts() {
         const id = sel.id || ds.selectedModuleId;
         if (!id || !roomId) return;
 
+        if (sel.kind === 'module-face' || sel.kind === 'module-door-leaf') {
+          const modId = ds.selectedModuleId;
+          if (modId && roomId) {
+            e.preventDefault();
+            ds.removeModule(roomId, modId);
+            ws.clearSelection();
+          }
+          return;
+        }
+
         const removers: Partial<Record<typeof sel.kind, (rid: string, x: string) => void>> = {
           module: ds.removeModule,
+          stair: ds.removeStair,
           wall: ds.removeWall,
           door: ds.removeDoor,
           window: ds.removeWindow,
@@ -303,6 +330,9 @@ export function useKeyboardShortcuts() {
           const planHideKinds = new Set<Selection['kind']>([
             'wall',
             'module',
+            'module-face',
+            'module-door-leaf',
+            'stair',
             'door',
             'window',
             'tiling',
@@ -333,6 +363,28 @@ export function useKeyboardShortcuts() {
         }
       }
 
+      // Panel toggles use Shift+letter so they never collide with the
+      // single-key tool map below. (UX-G21 fix: previously plain 'L' was
+      // advertised for Floors but the Filler tool always won.)
+      if (e.shiftKey && !meta && !e.altKey) {
+        const k = e.key.toLowerCase();
+        if (k === 'l') {
+          e.preventDefault();
+          ws.openPanel('floors');
+          return;
+        }
+        if (k === 'i') {
+          e.preventDefault();
+          togglePanelById(ws, 'inspector');
+          return;
+        }
+        if (k === 'c') {
+          e.preventDefault();
+          togglePanelById(ws, 'catalog');
+          return;
+        }
+      }
+
       // Tool single-key shortcuts (only when no modifier)
       if (!meta && !e.shiftKey && !e.altKey) {
         const tool = TOOL_KEYS[e.key.toLowerCase()];
@@ -345,15 +397,6 @@ export function useKeyboardShortcuts() {
         if (view) {
           e.preventDefault();
           ws.setViewMode(view);
-          return;
-        }
-        // Panel toggles. Keep this list small and unambiguous so we don't
-        // collide with the tool key map above.
-        if (e.key.toLowerCase() === 'l') {
-          e.preventDefault();
-          // Floors lives as a wide centered dialog now (cards are too wide
-          // for a 22%-zone dock). The shortcut just flips the dialog.
-          ws.toggleWidePanel('floors');
           return;
         }
       }

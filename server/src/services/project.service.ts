@@ -1,5 +1,5 @@
 import { prisma } from '../db.js';
-import { NotFound } from '../errors.js';
+import { BadRequest, NotFound } from '../errors.js';
 import * as audit from './audit.service.js';
 
 export async function listForOrg(orgId: string, cursor?: string, limit = 50) {
@@ -17,6 +17,7 @@ export async function listForOrg(orgId: string, cursor?: string, limit = 50) {
       id: p.id,
       orgId: p.orgId,
       name: p.name,
+      salesChannelId: p.salesChannelId ?? null,
       createdAt: p.createdAt.toISOString(),
       updatedAt: p.updatedAt.toISOString(),
     })),
@@ -54,6 +55,30 @@ export async function rename(orgId: string, actorId: string, id: string, name: s
     subjectType: 'Project',
     subjectId: id,
     meta: { name },
+  });
+  return updated;
+}
+
+/** BI-C3 — set default sales channel for designs under this project. */
+export async function patchProjectSalesChannel(
+  orgId: string,
+  actorId: string,
+  id: string,
+  salesChannelId: string | null
+) {
+  await getOrThrow(orgId, id);
+  if (salesChannelId) {
+    const ch = await prisma.salesChannel.findFirst({ where: { id: salesChannelId, orgId } });
+    if (!ch) throw BadRequest('Unknown sales channel');
+  }
+  const updated = await prisma.project.update({ where: { id }, data: { salesChannelId } });
+  await audit.record({
+    orgId,
+    actorId,
+    action: 'project.sales_channel.update',
+    subjectType: 'Project',
+    subjectId: id,
+    meta: { salesChannelId },
   });
   return updated;
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import {
   PlusIcon,
@@ -106,7 +106,7 @@ export function ComponentDesignerPanel() {
     } catch {
       // Invalid dims → leave the existing panel list, the form will warn.
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [
     draft.width,
     draft.height,
@@ -438,7 +438,8 @@ export function ComponentDesignerPanel() {
             </thead>
             <tbody>
               {draft.panels.map((p, i) => (
-                <tr key={p.id} className="border-t border-[color:var(--border)]">
+                <Fragment key={p.id}>
+                <tr className="border-t border-[color:var(--border)]">
                   <td className="px-1 py-0.5">
                     <select
                       value={p.type}
@@ -513,6 +514,38 @@ export function ComponentDesignerPanel() {
                     </button>
                   </td>
                 </tr>
+                <tr className="bg-[color:var(--card)]/80 text-[9px]">
+                  <td colSpan={2} className="px-2 py-0.5 text-[color:var(--muted-foreground)] align-top">
+                    edge bands
+                  </td>
+                  <td colSpan={6} className="px-1 py-0.5">
+                    <div className="grid grid-cols-4 gap-0.5">
+                      {(['top', 'left', 'bottom', 'right'] as const).map((edge) => (
+                        <label key={edge} className="min-w-0">
+                          <span className="block text-[8px] uppercase text-[color:var(--muted-foreground)]">
+                            {edge[0]!.toUpperCase()}
+                          </span>
+                          <input
+                            type="text"
+                            className="w-full rounded border border-[color:var(--border)] bg-[color:var(--background)] px-0.5 py-0.5"
+                            value={p.edgeBands?.[edge] ?? ''}
+                            placeholder="inherit"
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              updatePanel(i, {
+                                edgeBands: {
+                                  ...(p.edgeBands ?? {}),
+                                  [edge]: v || undefined,
+                                },
+                              });
+                            }}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </td>
+                </tr>
+                </Fragment>
               ))}
               {draft.panels.length === 0 && (
                 <tr>

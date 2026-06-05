@@ -1,10 +1,12 @@
 import { toast } from 'sonner';
-import { autoDimensionRoom } from '@lamna/parametric';
+import type { Module } from '@lamna/types';
+import { autoDimensionRoom, DEFAULT_STYLEPACKS, getStylepack, stylepackModulePatch } from '@lamna/parametric';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
 import { TextField, SectionHeader, ToggleField } from './Field';
 import { TrashIcon, HomeIcon, ArrowsPointingOutIcon } from '@heroicons/react/24/outline';
 import { newId } from '../../../lib/ids';
+import { buildDecorRowAlongLongestWall } from '../../../lib/decorAutoplace';
 
 export function RoomInspector() {
   const roomId = useDesignStore((s) => s.selectedRoomId);
@@ -13,6 +15,7 @@ export function RoomInspector() {
   const removeRoom = useDesignStore((s) => s.removeRoom);
   const setFalseCeiling = useDesignStore((s) => s.setFalseCeiling);
   const replaceRoomLinearDimensions = useDesignStore((s) => s.replaceRoomLinearDimensions);
+  const addModule = useDesignStore((s) => s.addModule);
   const select = useWorkspaceStore((s) => s.select);
 
   const handleAutoDimension = () => {
@@ -83,6 +86,65 @@ export function RoomInspector() {
       >
         <ArrowsPointingOutIcon className="size-3.5" />
         Auto-dimension walls
+      </button>
+
+      <SectionHeader title="Stylepack" />
+      <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug -mt-1 mb-1">
+        Curated palette + carcass material; runs the same open-bay autoplace with pack dimensions.
+      </p>
+      <div className="flex flex-wrap gap-1 mb-2">
+        {DEFAULT_STYLEPACKS.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            onClick={() => {
+              if (!room || !roomId) return;
+              const sp = getStylepack(p.id);
+              if (!sp) return;
+              const specs = buildDecorRowAlongLongestWall(room, {
+                count: sp.openBayCount,
+                width: sp.defaultWidth,
+                depth: sp.defaultDepth,
+                height: sp.defaultHeight,
+              });
+              if (specs.length === 0) {
+                toast.message('No suitable wall for a style row — add longer walls first.');
+                return;
+              }
+              const patch = stylepackModulePatch(sp);
+              for (const s of specs) {
+                const full = { ...s, ...patch } as Omit<Module, 'id'>;
+                addModule(roomId, { ...full, id: newId('mod') });
+              }
+              toast.success(`Applied “${sp.name}” (${specs.length} bays)`);
+            }}
+            className="text-[10px] rounded border border-[color:var(--border)] px-2 py-1 hover:bg-[color:var(--muted)]"
+            title={p.palette.join(' · ')}
+          >
+            {p.name}
+          </button>
+        ))}
+      </div>
+
+      <SectionHeader title="Decor (beta)" />
+      <button
+        type="button"
+        onClick={() => {
+          if (!room || !roomId) return;
+          const specs = buildDecorRowAlongLongestWall(room, { count: 3 });
+          if (specs.length === 0) {
+            toast.message('No suitable wall for a decor row — add longer walls first.');
+            return;
+          }
+          for (const s of specs) {
+            addModule(roomId, { ...s, id: newId('mod') });
+          }
+          toast.success(`Placed ${specs.length} open bays along the longest wall`);
+        }}
+        className="my-1 inline-flex w-full items-center justify-center gap-1 rounded-md border border-dashed border-amber-500/50 bg-amber-500/5 px-2 py-1.5 text-[11px] font-medium text-amber-900 dark:text-amber-200 hover:bg-amber-500/10"
+        title="T-B3: rule-based row of shallow display modules using the placement solver"
+      >
+        Suggest decor row (longest wall)
       </button>
 
       <SectionHeader title="False ceiling" />

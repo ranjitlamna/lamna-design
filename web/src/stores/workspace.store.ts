@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { useStore } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import type { DisplayLengthUnit } from '../lib/lengthDisplay';
+import { SNAP_CYCLE_MODE_COUNT } from '../lib/planSnaps';
 
 /**
  * Workspace store: holds the *editor shell* state — active tool, view mode,
@@ -72,6 +73,8 @@ export type ViewMode =
   | '3d'
   | 'split'
   | 'split-pe'
+  /** Plan + perspective 3D + elevation (three resizable panes). */
+  | 'triple'
   | 'quad'
   | 'elevation'
   | 'section'
@@ -82,6 +85,11 @@ export type SelectionKind =
   | 'room'
   | 'wall'
   | 'module'
+  /** Carcass face in module local space (+Z = front). `id` is a {@link CabinetFaceKey}. */
+  | 'module-face'
+  /** Procedural door leaf index on the front opening (`0` = left, `1` = right when double). */
+  | 'module-door-leaf'
+  | 'stair'
   | 'door'
   | 'window'
   | 'tiling'
@@ -93,6 +101,19 @@ export type SelectionKind =
   | 'filler'
   | 'worktop'
   | 'wardrobe-internal';
+
+/** Carcass box faces (matches `Module.faceFinish` keys). */
+export const CABINET_FACE_KEYS = ['front', 'back', 'left', 'right', 'top', 'bottom'] as const;
+export type CabinetFaceKey = (typeof CABINET_FACE_KEYS)[number];
+
+export function isCabinetFaceKey(s: string): s is CabinetFaceKey {
+  return (CABINET_FACE_KEYS as readonly string[]).includes(s);
+}
+
+/** Transient highlight driven from the inspector so Preview3D can tint the matching mesh. */
+export type ModulePartHover =
+  | { roomId: string; moduleId: string; part: 'face'; face: CabinetFaceKey }
+  | { roomId: string; moduleId: string; part: 'doorLeaf'; leafIndex: number };
 
 export interface Selection {
   kind: SelectionKind;
@@ -167,9 +188,41 @@ export type PanelId =
   | 'kw-prefs'
   | 'design-templates'
   | 'bake-views'
-  | 'design-tours';
+  | 'design-tours'
+  | 'ai-assist'
+  | 'outputs-hub';
 
 export type DockZone = 'left' | 'right' | 'bottom' | 'floating';
+
+/** How {@link WIDE_PANEL_IDS} panels attach: right dock tray vs centered sheet. */
+export type WidePanelPresentation = 'dialog' | 'tray';
+
+/**
+ * UX redesign — six designer-stages mirroring the workflow Infurnia teaches.
+ * `activeStage` drives dock `layout` swaps via `setActiveStage` (per-stage
+ * snapshots in `stageLayouts`) plus rail category defaults in `ToolRail` /
+ * `PanelRail`.
+ */
+export type WorkspaceStage =
+  | 'site'
+  | 'design'
+  | 'customize'
+  | 'visualize'
+  | 'present'
+  | 'produce';
+
+export const WORKSPACE_STAGES: WorkspaceStage[] = [
+  'site',
+  'design',
+  'customize',
+  'visualize',
+  'present',
+  'produce',
+];
+
+export function isWorkspaceStage(value: string): value is WorkspaceStage {
+  return (WORKSPACE_STAGES as readonly string[]).includes(value);
+}
 
 export interface DockSlot {
   /** Which dock zone this panel currently lives in. */
@@ -223,20 +276,34 @@ export interface WorkspaceState {
   hudLength: number | null;
   hudAngle: number | null;
   hudSnapTarget: string | null;
+  /** BI-D4 — world position + engine kind for the on-plan snap chip. */
+  hudSnapBadge: { x: number; y: number; kind: string } | null;
+  /** BI-D4 — `S` cycles, `Tab` resets; fed into parametric `snap()` `enabled` mask. */
+  planSnapModeIndex: number;
   /** Dock layout. */
   layout: WorkspaceLayout;
   /** Modal/palette state (kept here so any component can open them). */
   paletteOpen: boolean;
   presentMode: boolean;
+  /** Snapshot of `layout` taken when entering Present mode; session-only. */
+  layoutBeforePresent: WorkspaceLayout | null;
   shortcutsOpen: boolean;
   /** Phase 11 UX — id of the panel currently shown as a wide centered dialog
    *  (overrides the dock for data-dense panels like Catalog, Cutlist, Quote
    *  that need horizontal room). `null` means no dialog is open. */
   widePanel: PanelId | null;
+  /**
+   * Per-panel presentation for {@link WIDE_PANEL_IDS}: `tray` docks in the
+   * right column (Infurnia-style); `dialog` uses the centered sheet. Keys
+   * omitted default via {@link resolveWidePanelPresentation}.
+   */
+  widePanelPresentation: Partial<Record<PanelId, WidePanelPresentation>>;
   /** Toggleable visual layers on the 2D canvas. */
   showAutoDimensions: boolean;
   showSnapGuides: boolean;
   showGrid: boolean;
+  /** When false, wall constraint glyphs on the plan canvas are hidden. */
+  showConstraintOverlays: boolean;
   /** 3D scene lighting controls. `daylightHour` is 0-24 (12 = noon).
    * `lightsOn` toggles all interior fixtures in the walkthrough. */
   daylightHour: number;
@@ -280,15 +347,45 @@ export interface WorkspaceState {
    */
   catalogChannel: string;
   catalogRegion: string;
+  /**
+   * Last-selected org sales channel for catalog list pricing (IV-C3).
+   * Used when the open design has no `salesChannelId`; also updated whenever
+   * the user picks a channel in the catalog panel.
+   */
+  catalogSalesChannelId: string;
   /** Percent width (0–100) of the plan pane in split view; 3D gets the remainder. */
   viewportSplitPct: number;
+  /** Horizontal sizes for triple view (plan / 3D / elevation). Must sum to 100. */
+  viewportTriplePct: { plan: number; three: number; elevation: number };
   /** Active footprint primitive for {@link Tool} `sketch-3d`. */
   sketch3dShape: Sketch3dShape;
   /** In-progress 3D sketch session (face pick + UV points). Not persisted. */
   sketch3d: Sketch3dSession | null;
+  /** UX redesign — current designer stage (Site → Produce). */
+  activeStage: WorkspaceStage;
+  /**
+   * Per-stage dock snapshots (local only). Switching stages saves the
+   * current `layout` under the outgoing stage and restores the incoming
+   * stage's last snapshot — or a curated default when none exists yet.
+   */
+  stageLayouts: Partial<Record<WorkspaceStage, WorkspaceLayout>>;
+  /**
+   * When set, {@link MfgRulesPanel} expands and scrolls to this rule id
+   * (e.g. opened from Outputs Hub “Fix in Manufacturing rules”). Session-only.
+   */
+  mfgRulesHighlightRuleId: string | null;
+  /**
+   * Last-selected PanelRail tab (1·2·3 columns) per designer stage (IV-D1).
+   * Keys use {@link WorkspaceStage}; values are `edit` | `output` | `team`.
+   */
+  panelRailTabByStage: Partial<Record<WorkspaceStage, 'edit' | 'output' | 'team'>>;
+  /** Inspector-driven 3D highlight (face row hover, door-leaf row hover). */
+  modulePartHover: ModulePartHover | null;
 
   setTool: (tool: Tool) => void;
+  setActiveStage: (stage: WorkspaceStage) => void;
   toggleLayer: (layer: 'showAutoDimensions' | 'showSnapGuides' | 'showGrid') => void;
+  toggleConstraintOverlays: () => void;
   setDaylightHour: (h: number) => void;
   toggleLights: () => void;
   toggleLuxHeatmap: () => void;
@@ -299,7 +396,9 @@ export interface WorkspaceState {
   toggleBakeView: () => void;
   setDisplayLengthUnit: (u: DisplayLengthUnit) => void;
   setCatalogPricingScope: (channel: string, region: string) => void;
+  setCatalogSalesChannelId: (id: string) => void;
   setViewportSplitPct: (pct: number) => void;
+  setViewportTriplePct: (layout: { plan: number; three: number; elevation: number }) => void;
   setSketch3dShape: (shape: Sketch3dShape) => void;
   setSketch3d: (session: Sketch3dSession | null) => void;
   updateSketch3d: (patch: Partial<Sketch3dSession>) => void;
@@ -314,7 +413,13 @@ export interface WorkspaceState {
   setMarqueeSelection: (items: Selection[], opts?: { additive?: boolean }) => void;
   clearSelection: () => void;
   setCursorWorld: (x: number, y: number) => void;
-  setHud: (h: { length?: number | null; angle?: number | null; snap?: string | null }) => void;
+  setHud: (h: {
+    length?: number | null;
+    angle?: number | null;
+    snap?: string | null;
+    snapBadge?: { x: number; y: number; kind: string } | null;
+  }) => void;
+  setPlanSnapModeIndex: (n: number) => void;
   setPanelZone: (panel: PanelId, zone: DockZone) => void;
   setPanelCollapsed: (panel: PanelId, collapsed: boolean) => void;
   togglePanelVisible: (panel: PanelId) => void;
@@ -330,7 +435,37 @@ export interface WorkspaceState {
   openWidePanel: (id: PanelId) => void;
   closeWidePanel: () => void;
   toggleWidePanel: (id: PanelId) => void;
+  setWidePanelPresentation: (panelId: PanelId, mode: WidePanelPresentation) => void;
+  /**
+   * Open a panel using the same rules everywhere (rail, palette, presets):
+   *   • Wide-by-policy panels open as tray or centered dialog per prefs
+   *     ({@link widePanelPresentation} + defaults).
+   *   • Otherwise, the panel is moved to the right dock zone, made visible,
+   *     and any other currently visible right-zone panel is hidden so we
+   *     keep the single-active pattern the right rail enforces.
+   * If `toggle` is true (default) and the panel is already the active
+   * surface, calling again hides it.
+   */
+  openPanel: (id: PanelId, opts?: { toggle?: boolean }) => void;
+  setMfgRulesHighlightRuleId: (id: string | null) => void;
+  setPanelRailTabForStage: (stage: WorkspaceStage, tab: 'edit' | 'output' | 'team') => void;
+  setModulePartHover: (h: ModulePartHover | null) => void;
 }
+
+/**
+ * Panels that support a wide presentation (tray in the right dock or a
+ * centered sheet). Defaults: catalog / materials / hardware → tray; cutlist /
+ * quote / floors → dialog. Mirrored in `WidePanelDialog.tsx` (re-export).
+ */
+export const WIDE_PANEL_ID_LIST: PanelId[] = [
+  'catalog',
+  'materials',
+  'hardware',
+  'cutlist',
+  'quote',
+  'floors',
+];
+export const WIDE_PANEL_IDS: ReadonlySet<PanelId> = new Set<PanelId>(WIDE_PANEL_ID_LIST);
 
 function selectionPairUpdate(
   s: Pick<WorkspaceState, 'layout' | 'selection' | 'selectionMulti'>,
@@ -338,7 +473,7 @@ function selectionPairUpdate(
 ): Pick<WorkspaceState, 'selection' | 'selectionMulti' | 'layout'> {
   const nextSel = syncPrimarySelectionFromMulti(nextMulti);
   if (nextMulti.length === 0) {
-    return { selection: NO_SELECTION, selectionMulti: [] };
+    return { selection: NO_SELECTION, selectionMulti: [], layout: s.layout };
   }
   const slots = s.layout.slots;
   const anyRightVisible = (Object.keys(slots) as PanelId[]).some(
@@ -357,7 +492,7 @@ function selectionPairUpdate(
       },
     };
   }
-  return { selection: nextSel, selectionMulti: nextMulti };
+  return { selection: nextSel, selectionMulti: nextMulti, layout: s.layout };
 }
 
 // Phase 11 — UX declutter. Right zone now uses the "single-active" pattern
@@ -403,6 +538,8 @@ const DESIGN_PRESET: WorkspaceLayout = {
     'design-templates': { zone: 'right', collapsed: false, visible: false, order: 25 },
     'bake-views': { zone: 'right', collapsed: false, visible: false, order: 26 },
     'design-tours': { zone: 'right', collapsed: false, visible: false, order: 27 },
+    'ai-assist': { zone: 'right', collapsed: false, visible: false, order: 28 },
+    'outputs-hub': { zone: 'right', collapsed: false, visible: false, order: 29 },
   },
 };
 
@@ -444,6 +581,8 @@ const MANUFACTURE_PRESET: WorkspaceLayout = {
     'design-templates': { zone: 'right', collapsed: false, visible: false, order: 25 },
     'bake-views': { zone: 'right', collapsed: false, visible: false, order: 26 },
     'design-tours': { zone: 'right', collapsed: false, visible: false, order: 27 },
+    'ai-assist': { zone: 'right', collapsed: false, visible: false, order: 28 },
+    'outputs-hub': { zone: 'right', collapsed: false, visible: false, order: 29 },
   },
 };
 
@@ -485,6 +624,8 @@ const PRESENT_PRESET: WorkspaceLayout = {
     'design-templates': { zone: 'right', collapsed: false, visible: false, order: 23 },
     'bake-views': { zone: 'right', collapsed: false, visible: false, order: 24 },
     'design-tours': { zone: 'right', collapsed: false, visible: false, order: 25 },
+    'ai-assist': { zone: 'right', collapsed: false, visible: false, order: 26 },
+    'outputs-hub': { zone: 'right', collapsed: false, visible: false, order: 27 },
   },
 };
 
@@ -493,6 +634,123 @@ const PRESETS: Record<'design' | 'manufacture' | 'present', WorkspaceLayout> = {
   manufacture: MANUFACTURE_PRESET,
   present: PRESENT_PRESET,
 };
+
+function cloneWorkspaceLayout(layout: WorkspaceLayout): WorkspaceLayout {
+  return structuredClone(layout);
+}
+
+/** Ensure every panel slot from the canonical preset exists (handles older persisted layouts). */
+function mergeLayoutBaselines(overlay: WorkspaceLayout): WorkspaceLayout {
+  const base = cloneWorkspaceLayout(DESIGN_PRESET);
+  for (const id of Object.keys(base.slots) as PanelId[]) {
+    const o = overlay.slots[id];
+    if (o) base.slots[id] = { ...base.slots[id], ...o };
+  }
+  base.sizes = { ...base.sizes, ...overlay.sizes };
+  if (overlay.name != null) base.name = overlay.name;
+  return base;
+}
+
+/** Right-dock: hide every panel except `focus` (single-active pattern). */
+function hideAllRightExcept(layout: WorkspaceLayout, focus: PanelId): WorkspaceLayout {
+  const next = cloneWorkspaceLayout(layout);
+  for (const id of Object.keys(next.slots) as PanelId[]) {
+    const sl = next.slots[id];
+    if (!sl || sl.zone !== 'right') continue;
+    next.slots[id] = { ...sl, visible: id === focus };
+  }
+  const fs = next.slots[focus];
+  if (fs) next.slots[focus] = { ...fs, zone: 'right', visible: true };
+  return next;
+}
+
+/** Curated defaults from `comparison/lamna-ux-redesign.md` § Stage curation. */
+function buildCuratedStageLayout(stage: WorkspaceStage): WorkspaceLayout {
+  switch (stage) {
+    case 'site':
+      return hideAllRightExcept(cloneWorkspaceLayout(DESIGN_PRESET), 'tracing');
+    case 'visualize':
+      return hideAllRightExcept(cloneWorkspaceLayout(DESIGN_PRESET), 'render');
+    case 'present':
+      return hideAllRightExcept(cloneWorkspaceLayout(DESIGN_PRESET), 'sheets');
+    case 'produce':
+      return cloneWorkspaceLayout(MANUFACTURE_PRESET);
+    case 'design':
+    case 'customize':
+    default:
+      return cloneWorkspaceLayout(DESIGN_PRESET);
+  }
+}
+
+const TRAY_DEFAULT_WIDE_PANELS = new Set<PanelId>(['catalog', 'materials', 'hardware']);
+
+const TRAY_RIGHT_DOCK_MIN = 28;
+const TRAY_RIGHT_DOCK_TARGET = 34;
+
+export function resolveWidePanelPresentation(
+  prefs: Partial<Record<PanelId, WidePanelPresentation>>,
+  panelId: PanelId,
+  /** When set, Customize-stage Materials always uses the tray (IV-C2). */
+  activeStage?: WorkspaceStage | null
+): WidePanelPresentation {
+  if (panelId === 'materials' && activeStage === 'customize') return 'tray';
+  const v = prefs[panelId];
+  if (v === 'dialog' || v === 'tray') return v;
+  return TRAY_DEFAULT_WIDE_PANELS.has(panelId) ? 'tray' : 'dialog';
+}
+
+function hidePanelFromDock(layout: WorkspaceLayout, id: PanelId): WorkspaceLayout {
+  const slot = layout.slots[id] ?? DESIGN_PRESET.slots[id];
+  if (!slot?.visible) return layout;
+  return {
+    ...layout,
+    slots: { ...layout.slots, [id]: { ...slot, visible: false } },
+  };
+}
+
+/** Before opening a wide dialog, hide every wide-policy panel docked on the right. */
+function layoutHideWidePanelsOnRight(layout: WorkspaceLayout): WorkspaceLayout {
+  let next = layout;
+  for (const pid of WIDE_PANEL_ID_LIST) {
+    const sl = next.slots[pid];
+    if (sl?.zone === 'right' && sl.visible) {
+      next = {
+        ...next,
+        slots: { ...next.slots, [pid]: { ...sl, visible: false } },
+      };
+    }
+  }
+  return next;
+}
+
+function dockWideAsTray(layout: WorkspaceLayout, id: PanelId): WorkspaceLayout {
+  const slots = layout.slots;
+  const base = slots[id] ?? DESIGN_PRESET.slots[id];
+  if (!base) return layout;
+  const nextSlots = { ...slots } as typeof slots;
+  for (const key of Object.keys(nextSlots) as PanelId[]) {
+    if (key === id) continue;
+    const sl = nextSlots[key];
+    if (sl?.visible && sl.zone === 'right') {
+      nextSlots[key] = { ...sl, visible: false };
+    }
+  }
+  const presetSlot = DESIGN_PRESET.slots[id];
+  nextSlots[id] = {
+    ...base,
+    zone: 'right',
+    visible: true,
+    collapsed: base.collapsed ?? false,
+    order: base.order ?? presetSlot?.order ?? 0,
+  };
+  const right =
+    layout.sizes.right < TRAY_RIGHT_DOCK_MIN ? TRAY_RIGHT_DOCK_TARGET : layout.sizes.right;
+  return {
+    ...layout,
+    slots: nextSlots,
+    sizes: { ...layout.sizes, right },
+  };
+}
 
 export const useWorkspaceStore = create<WorkspaceState>()(
   persist(
@@ -507,14 +765,19 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       hudLength: null,
       hudAngle: null,
       hudSnapTarget: null,
+      hudSnapBadge: null,
+      planSnapModeIndex: 0,
       layout: DESIGN_PRESET,
       paletteOpen: false,
       presentMode: false,
+      layoutBeforePresent: null,
       shortcutsOpen: false,
       widePanel: null,
+      widePanelPresentation: {},
       showAutoDimensions: true,
       showSnapGuides: true,
       showGrid: true,
+      showConstraintOverlays: true,
       daylightHour: 12,
       lightsOn: true,
       lights: { heatmap: false },
@@ -526,11 +789,27 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       displayLengthUnit: 'mm',
       catalogChannel: '',
       catalogRegion: '',
+      catalogSalesChannelId: '',
       viewportSplitPct: 50,
+      viewportTriplePct: { plan: 34, three: 33, elevation: 33 },
       sketch3dShape: 'rect',
       sketch3d: null,
+      activeStage: 'design',
+      stageLayouts: {},
+      mfgRulesHighlightRuleId: null,
+      panelRailTabByStage: {},
+      modulePartHover: null,
+
+      setMfgRulesHighlightRuleId: (id) => set({ mfgRulesHighlightRuleId: id }),
+      setModulePartHover: (h) => set({ modulePartHover: h }),
+      setPanelRailTabForStage: (stage, tab) =>
+        set((s) => ({
+          panelRailTabByStage: { ...s.panelRailTabByStage, [stage]: tab },
+        })),
 
       toggleLayer: (layer) => set((s) => ({ [layer]: !s[layer] } as Partial<WorkspaceState>)),
+      toggleConstraintOverlays: () =>
+        set((s) => ({ showConstraintOverlays: !s.showConstraintOverlays })),
       setDaylightHour: (h) => set({ daylightHour: Math.max(0, Math.min(24, h)) }),
       toggleLights: () => set((s) => ({ lightsOn: !s.lightsOn })),
       toggleLuxHeatmap: () => set((s) => ({ lights: { ...s.lights, heatmap: !s.lights.heatmap } })),
@@ -542,13 +821,56 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       setDisplayLengthUnit: (u) => set({ displayLengthUnit: u }),
       setCatalogPricingScope: (channel, region) =>
         set({ catalogChannel: channel, catalogRegion: region }),
+      setCatalogSalesChannelId: (id) => set({ catalogSalesChannelId: id }),
       setViewportSplitPct: (pct) =>
         set({ viewportSplitPct: Math.min(85, Math.max(15, Math.round(pct))) }),
+      setViewportTriplePct: (layout) =>
+        set(() => {
+          let p = Math.round(layout.plan);
+          let t = Math.round(layout.three);
+          let e = Math.round(layout.elevation);
+          const sum = p + t + e;
+          if (sum <= 0) return { viewportTriplePct: { plan: 34, three: 33, elevation: 33 } };
+          const scale = 100 / sum;
+          p = Math.max(15, Math.round(p * scale));
+          t = Math.max(15, Math.round(t * scale));
+          e = 100 - p - t;
+          if (e < 15) {
+            const d = 15 - e;
+            e = 15;
+            if (p >= t) p = Math.max(15, p - d);
+            else t = Math.max(15, t - d);
+          }
+          return { viewportTriplePct: { plan: p, three: t, elevation: e } };
+        }),
+
+      setActiveStage: (stage) =>
+        set((s) => {
+          if (s.activeStage === stage) return s;
+          const savedOutgoing = cloneWorkspaceLayout(s.layout);
+          const nextStageLayouts: Partial<Record<WorkspaceStage, WorkspaceLayout>> = {
+            ...s.stageLayouts,
+            [s.activeStage]: savedOutgoing,
+          };
+          const incoming = nextStageLayouts[stage];
+          const nextLayout = incoming
+            ? mergeLayoutBaselines(incoming)
+            : buildCuratedStageLayout(stage);
+          return {
+            activeStage: stage,
+            stageLayouts: nextStageLayouts,
+            layout: nextLayout,
+            widePanel: null,
+            activeTool: 'select',
+            sketch3d: null,
+            hudSnapBadge: null,
+          };
+        }),
 
       setTool: (tool) =>
         set((s) => {
           if (s.activeTool === tool) return s;
-          return { activeTool: tool, previousTool: tool, sketch3d: null };
+          return { activeTool: tool, previousTool: tool, sketch3d: null, hudSnapBadge: null };
         }),
       setSketch3dShape: (shape) =>
         set((s) => ({
@@ -564,9 +886,9 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       clearSketch3d: () => set({ sketch3d: null }),
       pushTool: (tool) =>
         set((s) =>
-          s.activeTool === tool ? s : { previousTool: s.activeTool, activeTool: tool }
+          s.activeTool === tool ? s : { previousTool: s.activeTool, activeTool: tool, hudSnapBadge: null }
         ),
-      popTool: () => set((s) => ({ activeTool: s.previousTool })),
+      popTool: () => set((s) => ({ activeTool: s.previousTool, hudSnapBadge: null })),
       setViewMode: (mode) => set((s) => (s.viewMode === mode ? s : { viewMode: mode })),
       select: (sel) =>
         set((s) => {
@@ -580,7 +902,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
           ) {
             return s;
           }
-          return selectionPairUpdate(s, nextMulti);
+          return { ...selectionPairUpdate(s, nextMulti), modulePartHover: null };
         }),
       toggleSelect: (sel) =>
         set((s) => {
@@ -599,7 +921,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
           ) {
             return s;
           }
-          return selectionPairUpdate(s, nextMulti);
+          return { ...selectionPairUpdate(s, nextMulti), modulePartHover: null };
         }),
       setMarqueeSelection: (items, opts) =>
         set((s) => {
@@ -616,31 +938,49 @@ export const useWorkspaceStore = create<WorkspaceState>()(
           ) {
             return s;
           }
-          return selectionPairUpdate(s, nextMulti);
+          return { ...selectionPairUpdate(s, nextMulti), modulePartHover: null };
         }),
       clearSelection: () =>
         set((s) =>
-          s.selection.kind === 'none' && s.selectionMulti.length === 0
+          s.selection.kind === 'none' && s.selectionMulti.length === 0 && s.modulePartHover === null
             ? s
-            : { selection: NO_SELECTION, selectionMulti: [] }
+            : { selection: NO_SELECTION, selectionMulti: [], modulePartHover: null }
         ),
       setCursorWorld: (x, y) =>
         set((s) =>
           s.cursorWorldX === x && s.cursorWorldY === y ? s : { cursorWorldX: x, cursorWorldY: y }
         ),
-      setHud: ({ length, angle, snap }) =>
+      setHud: ({ length, angle, snap, snapBadge }) =>
         set((s) => {
           const nextLength = length === undefined ? s.hudLength : length;
           const nextAngle = angle === undefined ? s.hudAngle : angle;
           const nextSnap = snap === undefined ? s.hudSnapTarget : snap;
+          const nextBadge = snapBadge === undefined ? s.hudSnapBadge : snapBadge;
+          const badgeEqual =
+            nextBadge === s.hudSnapBadge ||
+            (nextBadge != null &&
+              s.hudSnapBadge != null &&
+              nextBadge.x === s.hudSnapBadge.x &&
+              nextBadge.y === s.hudSnapBadge.y &&
+              nextBadge.kind === s.hudSnapBadge.kind);
           if (
             nextLength === s.hudLength &&
             nextAngle === s.hudAngle &&
-            nextSnap === s.hudSnapTarget
+            nextSnap === s.hudSnapTarget &&
+            badgeEqual
           ) {
             return s;
           }
-          return { hudLength: nextLength, hudAngle: nextAngle, hudSnapTarget: nextSnap };
+          return {
+            hudLength: nextLength,
+            hudAngle: nextAngle,
+            hudSnapTarget: nextSnap,
+            hudSnapBadge: nextBadge,
+          };
+        }),
+      setPlanSnapModeIndex: (n) =>
+        set({
+          planSnapModeIndex: ((n % SNAP_CYCLE_MODE_COUNT) + SNAP_CYCLE_MODE_COUNT) % SNAP_CYCLE_MODE_COUNT,
         }),
       setPanelZone: (panel, zone) =>
         set((s) => ({
@@ -684,25 +1024,147 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         })),
       setSizes: (sizes) =>
         set((s) => ({ layout: { ...s.layout, sizes: { ...s.layout.sizes, ...sizes } } })),
-      setLayout: (layout) => set({ layout }),
-      resetLayout: () => set({ layout: DESIGN_PRESET }),
-      loadPreset: (preset) => set({ layout: PRESETS[preset] }),
+      setLayout: (layout) =>
+        set((s) => {
+          const merged = mergeLayoutBaselines(layout);
+          return {
+            layout: merged,
+            stageLayouts: { ...s.stageLayouts, [s.activeStage]: cloneWorkspaceLayout(merged) },
+          };
+        }),
+      resetLayout: () =>
+        set((s) => ({
+          layout: DESIGN_PRESET,
+          stageLayouts: { ...s.stageLayouts, [s.activeStage]: cloneWorkspaceLayout(DESIGN_PRESET) },
+        })),
+      loadPreset: (preset) =>
+        set((s) => {
+          const nextLayout = PRESETS[preset];
+          return {
+            layout: nextLayout,
+            stageLayouts: { ...s.stageLayouts, [s.activeStage]: cloneWorkspaceLayout(nextLayout) },
+          };
+        }),
       setPaletteOpen: (open) => set({ paletteOpen: open }),
       togglePalette: () => set((s) => ({ paletteOpen: !s.paletteOpen })),
       setPresentMode: (on) => {
-        if (on) get().loadPreset('present');
-        else get().loadPreset('design');
-        set({ presentMode: on });
+        if (on) {
+          const s = get();
+          set({
+            presentMode: true,
+            layoutBeforePresent: cloneWorkspaceLayout(s.layout),
+            layout: cloneWorkspaceLayout(PRESENT_PRESET),
+            widePanel: null,
+          });
+        } else {
+          const snap = get().layoutBeforePresent;
+          set({
+            presentMode: false,
+            layout: snap ? cloneWorkspaceLayout(snap) : cloneWorkspaceLayout(DESIGN_PRESET),
+            layoutBeforePresent: null,
+          });
+        }
       },
       setShortcutsOpen: (open) => set({ shortcutsOpen: open }),
-      openWidePanel: (id) => set((s) => (s.widePanel === id ? s : { widePanel: id })),
+      openWidePanel: (id) => get().openPanel(id, { toggle: false }),
       closeWidePanel: () => set((s) => (s.widePanel === null ? s : { widePanel: null })),
-      toggleWidePanel: (id) =>
-        set((s) => (s.widePanel === id ? { widePanel: null } : { widePanel: id })),
+      toggleWidePanel: (id) => get().openPanel(id),
+      setWidePanelPresentation: (panelId, mode) =>
+        set((s) => {
+          if (!WIDE_PANEL_IDS.has(panelId)) return s;
+          const nextPrefs: Partial<Record<PanelId, WidePanelPresentation>> = {
+            ...s.widePanelPresentation,
+            [panelId]: mode,
+          };
+          const slot = s.layout.slots[panelId];
+          const trayDocked = slot?.zone === 'right' && slot?.visible && s.widePanel === null;
+
+          if (mode === 'dialog' && trayDocked) {
+            let nextLayout = layoutHideWidePanelsOnRight(s.layout);
+            nextLayout = hidePanelFromDock(nextLayout, panelId);
+            return {
+              widePanelPresentation: nextPrefs,
+              widePanel: panelId,
+              layout: nextLayout,
+            };
+          }
+
+          if (mode === 'tray' && s.widePanel === panelId) {
+            return {
+              widePanelPresentation: nextPrefs,
+              widePanel: null,
+              layout: dockWideAsTray(s.layout, panelId),
+            };
+          }
+
+          return { widePanelPresentation: nextPrefs };
+        }),
+      openPanel: (id, opts) => {
+        const toggle = opts?.toggle ?? true;
+        if (WIDE_PANEL_IDS.has(id)) {
+          set((s) => {
+            const mode = resolveWidePanelPresentation(s.widePanelPresentation, id, s.activeStage);
+            if (mode === 'tray') {
+              const slot = s.layout.slots[id];
+              const isTrayed =
+                slot?.zone === 'right' && slot?.visible && s.widePanel === null;
+              if (toggle && isTrayed) {
+                return {
+                  widePanel: null,
+                  layout: {
+                    ...s.layout,
+                    slots: { ...s.layout.slots, [id]: { ...slot!, visible: false } },
+                  },
+                };
+              }
+              if (!toggle && isTrayed) return s;
+              return { widePanel: null, layout: dockWideAsTray(s.layout, id) };
+            }
+
+            if (toggle && s.widePanel === id) return { widePanel: null };
+            if (!toggle && s.widePanel === id) return s;
+            let nextLayout = layoutHideWidePanelsOnRight(s.layout);
+            nextLayout = hidePanelFromDock(nextLayout, id);
+            return { widePanel: id, layout: nextLayout };
+          });
+          return;
+        }
+        set((s) => {
+          if (s.widePanel) {
+            // Opening a dock panel implicitly closes any open wide dialog so
+            // focus / context don't get muddled.
+          }
+          const slots = s.layout.slots;
+          const slot = slots[id];
+          const isActiveOnRight = slot?.zone === 'right' && slot?.visible;
+          if (toggle && isActiveOnRight) {
+            return {
+              widePanel: null,
+              layout: {
+                ...s.layout,
+                slots: { ...slots, [id]: { ...slot, visible: false } },
+              },
+            };
+          }
+          const nextSlots = { ...slots } as typeof slots;
+          for (const key of Object.keys(nextSlots) as PanelId[]) {
+            if (key === id) continue;
+            const sl = nextSlots[key];
+            if (sl?.visible && sl.zone === 'right') {
+              nextSlots[key] = { ...sl, visible: false };
+            }
+          }
+          nextSlots[id] = { ...slot, zone: 'right', visible: true };
+          return {
+            widePanel: null,
+            layout: { ...s.layout, slots: nextSlots },
+          };
+        });
+      },
     }),
     {
       name: 'lamna.workspace.layout',
-      version: 8,
+      version: 14,
       storage: createJSONStorage(() => localStorage),
       // v1 → v2: added `lamnaplus` panel slot.
       // v2 → v3: PanelRail introduced — wholesale replace the persisted
@@ -717,8 +1179,16 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       // v6 → v7: resizable split viewport percentage.
       // v7 → v8: session field `selectionMulti` (not persisted) — ensure no
       //          stale partial state if older clients wrote unexpected keys.
+      // v8 → v9: triple-viewport horizontal split percentages.
+      // v9 → v10: `showConstraintOverlays` (constraint glyphs on plan).
+      // v10 → v11: `activeStage` + `stageLayouts` for Infurnia-style stage strip
+      //            (IV-S0). Seeds the active stage bucket with the current
+      //            layout so the first stage switch never discards chrome.
+      // v11 → v12: `widePanelPresentation` — catalog/materials/hardware default tray (IV-C1).
+      // v12 → v13: `panelRailTabByStage` — per-stage PanelRail tab memory (IV-D1).
+      // v13 → v14: `catalogSalesChannelId` — last-used sales channel for catalog (IV-C3).
       migrate: (state, fromVersion) => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+         
         const s = state as any;
         if (fromVersion < 2 && s?.layout?.slots && !s.layout.slots.lamnaplus) {
           s.layout.slots.lamnaplus = {
@@ -744,24 +1214,81 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         if (fromVersion < 8) {
           delete s.selectionMulti;
         }
+        if (fromVersion < 9) {
+          s.viewportTriplePct =
+            s.viewportTriplePct &&
+            typeof s.viewportTriplePct.plan === 'number' &&
+            typeof s.viewportTriplePct.three === 'number' &&
+            typeof s.viewportTriplePct.elevation === 'number'
+              ? s.viewportTriplePct
+              : { plan: 34, three: 33, elevation: 33 };
+        }
+        if (fromVersion < 10) {
+          s.showConstraintOverlays = s.showConstraintOverlays !== false;
+        }
+        if (fromVersion < 11) {
+          const stage = isWorkspaceStage(s.activeStage) ? s.activeStage : 'design';
+          s.activeStage = stage;
+          s.stageLayouts =
+            s.stageLayouts && typeof s.stageLayouts === 'object' && !Array.isArray(s.stageLayouts)
+              ? s.stageLayouts
+              : {};
+          if (s.layout && !s.stageLayouts[stage]) {
+            s.stageLayouts[stage] = mergeLayoutBaselines(s.layout);
+          }
+        }
+        if (fromVersion < 12) {
+          s.widePanelPresentation =
+            s.widePanelPresentation && typeof s.widePanelPresentation === 'object' && !Array.isArray(s.widePanelPresentation)
+              ? s.widePanelPresentation
+              : {};
+          const wp = s.widePanel as PanelId | null | undefined;
+          if (
+            wp &&
+            WIDE_PANEL_IDS.has(wp) &&
+            s.layout &&
+            resolveWidePanelPresentation(s.widePanelPresentation, wp, s.activeStage) === 'tray'
+          ) {
+            s.layout = dockWideAsTray(s.layout, wp);
+            s.widePanel = null;
+          }
+        }
+        if (fromVersion < 13) {
+          s.panelRailTabByStage =
+            s.panelRailTabByStage &&
+            typeof s.panelRailTabByStage === 'object' &&
+            !Array.isArray(s.panelRailTabByStage)
+              ? s.panelRailTabByStage
+              : {};
+        }
+        if (fromVersion < 14) {
+          s.catalogSalesChannelId = typeof s.catalogSalesChannelId === 'string' ? s.catalogSalesChannelId : '';
+        }
         return s;
       },
       // Only persist the layout + tool/view preferences. Selection, cursor and
       // HUD are session-only.
       partialize: (s) => ({
         layout: s.layout,
+        activeStage: s.activeStage,
+        stageLayouts: s.stageLayouts,
         activeTool: s.activeTool,
         viewMode: s.viewMode,
         showAutoDimensions: s.showAutoDimensions,
         showSnapGuides: s.showSnapGuides,
         showGrid: s.showGrid,
+        showConstraintOverlays: s.showConstraintOverlays,
         daylightHour: s.daylightHour,
         lightsOn: s.lightsOn,
         qualityFx: s.qualityFx,
         displayLengthUnit: s.displayLengthUnit,
         catalogChannel: s.catalogChannel,
         catalogRegion: s.catalogRegion,
+        catalogSalesChannelId: s.catalogSalesChannelId,
         viewportSplitPct: s.viewportSplitPct,
+        viewportTriplePct: s.viewportTriplePct,
+        widePanelPresentation: s.widePanelPresentation,
+        panelRailTabByStage: s.panelRailTabByStage,
       }),
     }
   )

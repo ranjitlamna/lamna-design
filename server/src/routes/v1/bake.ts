@@ -13,10 +13,10 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler } from '../../middleware/error-handler.js';
 import { validateParams } from '../../middleware/validate.js';
-import { Unauthorized } from '../../errors.js';
+import { Unauthorized, BadRequest } from '../../errors.js';
 import { prisma } from '../../db.js';
-import { newId } from '@lamna/parametric';
 import * as designs from '../../services/design.service.js';
+import { createBakeViewJob, enqueueBakeAllRooms } from '../../jobs/bake.js';
 
 const router = Router({ mergeParams: true });
 
@@ -53,19 +53,31 @@ router.post(
   asyncHandler(async (req, res) => {
     const user = req.user;
     if (!user) throw Unauthorized();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const job = await (prisma as any).renderJob.create({
-      data: {
-        id: newId('bake'),
-        orgId: user.orgId,
-        designId: req.params.id!,
-        kind: 'bake_view',
-        status: 'queued',
-        creditCost: 5,
-      },
-      select: { id: true, status: true, createdAt: true },
+    const job = await createBakeViewJob({
+      orgId: user.orgId,
+      designId: req.params.id!,
+      roomId: req.params.roomId!,
     });
     res.status(202).json({ jobId: job.id, status: job.status, roomId: req.params.roomId });
+  })
+);
+
+/**
+ * BI-V4 — queue a lighting bake for every room (panorama sources + AR .glb path).
+ * Idempotent: creates one new job per room; combine with `GET …/bake/status` to watch progress.
+ */
+router.post(
+  '/:id/bake/all',
+  validateParams(IdParam),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const { id } = req.params;
+    const { count, jobs } = await enqueueBakeAllRooms(user.orgId, id!);
+    if (count === 0) {
+      throw BadRequest('This design has no rooms to bake.');
+    }
+    res.status(202).json({ count, jobs });
   })
 );
 

@@ -1,12 +1,17 @@
 import { useMemo, useState } from 'react';
 import {
+  catalogCandelaRatio,
   computeLuxGrid,
   generatePhotometricReport,
   PHOTOMETRIC_TARGETS,
   wardrobeLedStripsAsLightFixtures,
 } from '@lamna/parametric';
 import { useDesignStore } from '../../../stores/design.store';
-import { downloadPhotometricReportPdf } from '../../../services/photometric-report';
+import {
+  downloadFullDesignPhotometricReport,
+  downloadPhotometricReportPdf,
+} from '../../../services/photometric-report';
+import { toast } from 'sonner';
 
 const USE_CASES = Object.keys(PHOTOMETRIC_TARGETS);
 
@@ -24,7 +29,12 @@ export function PhotometricReportPanel() {
     });
     const merged = [...fixtures, ...wardrobeLeds];
     if (merged.length === 0) return null;
-    const grid = computeLuxGrid(merged, { cell: 200, planeZ: 800 });
+    const useCandela = merged.some((f) => f.iesPreset || f.iesUrl);
+    const grid = computeLuxGrid(merged, {
+      cell: 200,
+      planeZ: 800,
+      candelaAt: useCandela ? catalogCandelaRatio : undefined,
+    });
     return generatePhotometricReport(grid, { useCase });
   }, [room, useCase]);
 
@@ -103,7 +113,22 @@ export function PhotometricReportPanel() {
           })
         }
       >
-        Download PDF report
+        Download PDF (this room)
+      </button>
+      <button
+        type="button"
+        className="w-full text-xs px-2 py-1.5 rounded border border-[color:var(--border)] bg-[color:var(--card)] hover:bg-[color:var(--muted)]"
+        onClick={() => {
+          void (async () => {
+            try {
+              await downloadFullDesignPhotometricReport(useDesignStore.getState().state);
+            } catch (e) {
+              toast.error(e instanceof Error ? e.message : 'Failed to build PDF');
+            }
+          })();
+        }}
+      >
+        Generate full photometric PDF (all rooms)
       </button>
     </div>
   );

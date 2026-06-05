@@ -5,6 +5,8 @@ import type {
   DesignState,
   DesignSummary,
   DesignVersionDiffResponse,
+  DesignWipItem,
+  PipelineStage,
 } from '@lamna/types';
 
 export function useDesignsList(projectId?: string, options?: { refetchInterval?: number }) {
@@ -20,6 +22,57 @@ export function useDesignsList(projectId?: string, options?: { refetchInterval?:
     staleTime: 15_000,
     refetchInterval: options?.refetchInterval,
     refetchIntervalInBackground: true,
+  });
+}
+
+export function usePatchDesignPipelineStage() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { designId: string; pipelineStage: PipelineStage }) => {
+      const res = await designApi.patch<DesignDetail>(
+        `/designs/${input.designId}/pipeline-stage`,
+        { pipelineStage: input.pipelineStage }
+      );
+      return res.data;
+    },
+    onSuccess: (data) => {
+      qc.invalidateQueries({ queryKey: ['designs'] });
+      qc.invalidateQueries({ queryKey: ['design-wip'] });
+      qc.setQueryData(['design', data.id], data);
+    },
+  });
+}
+
+/** BI-C3 — set design-level sales channel for catalog + quote resolution. */
+export function usePatchDesignSalesChannel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { designId: string; salesChannelId: string | null }) => {
+      const res = await designApi.patch<DesignDetail>(`/designs/${input.designId}/sales-channel`, {
+        salesChannelId: input.salesChannelId,
+      });
+      return res.data;
+    },
+    onSuccess: (data) => {
+      qc.setQueryData(['design', data.id], data);
+      void qc.invalidateQueries({ queryKey: ['designs'] });
+      void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'catalog' });
+      void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'quote' && q.queryKey[1] === data.id });
+    },
+  });
+}
+
+export function useDesignWipTimeline(days = 14) {
+  return useQuery({
+    queryKey: ['design-wip', days],
+    queryFn: async () => {
+      const res = await designApi.get<{ items: DesignWipItem[] }>('/designs/me/wip', {
+        params: { days },
+      });
+      return res.data.items;
+    },
+    staleTime: 20_000,
+    refetchInterval: 60_000,
   });
 }
 
@@ -145,6 +198,25 @@ export function useRestoreDesignVersion() {
       qc.setQueryData(['design', data.id], data);
       qc.invalidateQueries({ queryKey: ['design-versions', data.id] });
       qc.removeQueries({ queryKey: ['design-version-diff', data.id] });
+    },
+  });
+}
+
+/** BI-P1 — create / link production WO and emit `design.handoff` notifications. */
+export function useSendDesignToProduction() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { designId: string; mode?: 'shared' | 'cloned' }) => {
+      const res = await designApi.post<{
+        created: boolean;
+        refreshed: boolean;
+        productionDesignId: string;
+      }>(`/designs/${input.designId}/send-to-production`, { mode: input.mode ?? 'shared' });
+      return res.data;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['production-designs'] });
+      void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'notifications' });
     },
   });
 }

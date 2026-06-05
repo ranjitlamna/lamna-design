@@ -1,15 +1,67 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ArrowDownTrayIcon, DocumentDuplicateIcon, PlusIcon, TrashIcon } from '@heroicons/react/24/outline';
+import { toast } from 'sonner';
 import { useDesignStore } from '../../../stores/design.store';
+import { useWorkspaceStore } from '../../../stores/workspace.store';
 import { newId } from '../../../lib/ids';
 import {
+  applyMfgRules,
+  buildApplianceSchedule,
+  buildDoorSchedule,
+  buildHardwareSchedule,
   buildSchedule,
+  buildScheduleCsvContent,
+  buildWindowSchedule,
+  buildWorkingDrawingSheets,
+  collectAllUniqueRooms,
+  generateCutlist,
+  type ScheduleRequest,
   type ScheduleRow,
 } from '@lamna/parametric';
 import type { Sheet, SheetViewport, Space } from '@lamna/types';
-import { exportSheetToPdf, exportSheetsToPdf } from '../../../lib/pdfExport';
+import { exportSheetToPdf, exportSheetsPdfZip, exportSheetsToPdf } from '../../../lib/pdfExport';
+import { useBranding } from '../../../hooks/useBranding';
+import { downloadFullDesignPhotometricReport } from '../../../services/photometric-report';
+import { useOptionalDesignId } from '../dock/DesignContext';
+import { downloadPresentationDeckPdf } from '../../../services/presentationDeck';
+import { SaveViewButton } from '../SaveViewButton';
 
 const EMPTY_SHEETS: Sheet[] = [];
+
+const SCHEDULE_CSV_KINDS: ScheduleRequest['kind'][] = [
+  'door',
+  'window',
+  'hardware',
+  'appliance',
+  'light',
+  'module',
+  'filler',
+  'worktop',
+];
+
+function downloadScheduleCsv(
+  kind: ScheduleRequest['kind'],
+  rooms: Space[],
+  baseName: string,
+  extraHeader?: { designId: string; clientRev: number; serverRev: number }
+) {
+  const prefix = extraHeader
+    ? [
+        `designId=${extraHeader.designId}`,
+        `clientRevision=${extraHeader.clientRev}`,
+        `serverRevision=${extraHeader.serverRev}`,
+      ]
+        .map((l) => `# ${l}`)
+        .join('\n') + '\n'
+    : '';
+  const csv = prefix + buildScheduleCsvContent({ kind, rooms });
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${baseName}-${kind}-schedule.csv`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
 
 const PAPER_SIZES_MM: Record<Sheet['paper'], [number, number]> = {
   A4: [297, 210],
@@ -32,9 +84,18 @@ export function SheetsPanel() {
   const sheetsRaw = useDesignStore((s) => s.state.sheets);
   const sheets = sheetsRaw ?? EMPTY_SHEETS;
   const rooms = useDesignStore((s) => s.state.rooms);
+  const revision = useDesignStore((s) => s.revision);
+  const serverRevision = useDesignStore((s) => s.serverRevision);
   const addSheet = useDesignStore((s) => s.addSheet);
+  const designId = useOptionalDesignId();
   const updateSheet = useDesignStore((s) => s.updateSheet);
   const removeSheet = useDesignStore((s) => s.removeSheet);
+  const branding = useBranding();
+  const [genOpen, setGenOpen] = useState(false);
+  const [genPaper, setGenPaper] = useState<Sheet['paper']>('A2');
+  const [genOrient, setGenOrient] = useState<Sheet['orientation']>('landscape');
+  const [genScale, setGenScale] = useState(50);
+  const [appendGenerated, setAppendGenerated] = useState(false);
 
   const onAdd = () => {
     const id = newId('sheet');
@@ -49,11 +110,124 @@ export function SheetsPanel() {
     });
   };
 
+  const buildAutoSheets = async (): Promise<{ sheets: Sheet[]; allRooms: Space[] }> => {
+    const st = useDesignStore.getState().state;
+    const allRooms = collectAllUniqueRooms(st);
+    const logoDataUrl = await resolveImageToDataUrl(branding.data?.logoUrl);
+    const built: Sheet[] = buildWorkingDrawingSheets(st, {
+      designName: st.designName || 'Project',
+      paper: genPaper,
+      orientation: genOrient,
+      planScale: genScale,
+      currentRevision: revision,
+    }).map((sh) => ({
+      ...sh,
+      titleBlock: {
+        projectName: sh.titleBlock?.projectName ?? st.designName ?? 'Project',
+        ...sh.titleBlock,
+        ...(logoDataUrl ? { orgLogoUrl: logoDataUrl } : {}),
+      },
+    }));
+    return { sheets: built, allRooms };
+  };
+
+  const onGeneratePdf = async () => {
+    try {
+      const { sheets: built, allRooms } = await buildAutoSheets();
+      if (built.length === 0) {
+        toast.message('Nothing to export', { description: 'Add rooms with walls first.' });
+        return;
+      }
+      exportSheetsToPdf(built, allRooms, 'working-drawings');
+      if (appendGenerated) {
+        for (const sh of built) {
+          addSheet({
+            ...sh,
+            id: newId('sheet'),
+            viewports: sh.viewports.map((v) => ({ ...v, id: newId('vp') })),
+          });
+        }
+        toast.success('Sheet set generated', { description: 'PDF downloaded; sheets appended to the list.' });
+      } else {
+        toast.success('Sheet set downloaded');
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Export failed');
+    }
+  };
+
+  const onGenerateZip = async () => {
+    try {
+      const { sheets: built, allRooms } = await buildAutoSheets();
+      if (built.length === 0) {
+        toast.message('Nothing to export', { description: 'Add rooms with walls first.' });
+        return;
+      }
+      await exportSheetsPdfZip(built, allRooms, 'working-drawings');
+      toast.success('ZIP downloaded', { description: 'Contains full PDF plus one PDF per building/floor tag.' });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'ZIP failed');
+    }
+  };
+
+  const onPhotometricFullPdf = () => {
+    void (async () => {
+      try {
+        await downloadFullDesignPhotometricReport(useDesignStore.getState().state, 'photometric-full.pdf');
+        toast.success('Photometric report downloaded', { description: 'Cover + one page per room + fixture lists.' });
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : 'Photometric export failed');
+      }
+    })();
+  };
+
+  const onPresentation = () => {
+    try {
+      if (!designId) {
+        toast.error('No design id — open a saved project design.');
+        return;
+      }
+      const ds = useDesignStore.getState();
+      const base = generateCutlist(ds.state.rooms.flatMap((r) => r.modules));
+      const rows = applyMfgRules(base, ds.state.mfgRules ?? []);
+      downloadPresentationDeckPdf({
+        state: ds.state,
+        designId,
+        clientRevision: ds.revision,
+        serverRevision: ds.serverRevision,
+        orgName: branding.data?.displayName ?? branding.data?.productName ?? 'Organization',
+        accentColor: branding.data?.accentColor,
+        tagline: branding.data?.tagline,
+        cutlistRows: rows,
+      });
+      toast.success('Presentation pack downloaded (BI-Doc2)');
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Presentation export failed');
+    }
+  };
+
   return (
     <div className="h-full flex flex-col text-xs">
-      <header className="border-b border-[color:var(--border)] px-3 py-2 flex items-center gap-2">
+      <header className="border-b border-[color:var(--border)] px-3 py-2 flex flex-wrap items-center gap-2">
         <DocumentDuplicateIcon className="size-3.5" />
-        <span className="font-semibold flex-1">Sheets</span>
+        <span className="font-semibold flex-1 min-w-[4rem]">Sheets</span>
+        <button
+          type="button"
+          onClick={onPresentation}
+          className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[color:var(--primary)] px-2.5 py-1 text-[11px] font-semibold text-[color:var(--primary-foreground)] shadow-sm hover:bg-[color:var(--primary-dim)]"
+          title="One PDF from saved views + design data (presentationDeck.ts — BI-Doc2)"
+        >
+          Generate deck
+        </button>
+        <SaveViewButton />
+        <button
+          type="button"
+          onClick={() => setGenOpen((o) => !o)}
+          className="inline-flex items-center gap-1 rounded-md border border-emerald-600/40 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-800 hover:bg-emerald-500/20"
+          title="Auto-build plans → elevations → sections → schedules"
+        >
+          Generate sheet set
+        </button>
         {sheets.length > 0 && (
           <button
             type="button"
@@ -66,12 +240,100 @@ export function SheetsPanel() {
         )}
         <button
           type="button"
+          onClick={onPhotometricFullPdf}
+          className="inline-flex items-center gap-1 rounded-md border border-amber-600/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-900 hover:bg-amber-500/20"
+          title="Lux heatmap + CRI + fixture list for every room with lights"
+        >
+          Photometric PDF
+        </button>
+        <button
+          type="button"
           onClick={onAdd}
           className="inline-flex items-center gap-1 rounded-md border border-[color:var(--border)] px-1.5 py-0.5 text-[10px] hover:bg-[color:var(--muted)]"
         >
           <PlusIcon className="size-3" /> New sheet
         </button>
       </header>
+      <div className="flex flex-wrap items-center gap-1 px-3 py-1.5 border-b border-[color:var(--border)] bg-[color:var(--muted)]/25">
+        <span className="text-[10px] font-medium text-[color:var(--muted-foreground)] shrink-0">Schedules · CSV</span>
+        {SCHEDULE_CSV_KINDS.map((k) => (
+          <button
+            key={k}
+            type="button"
+            onClick={() =>
+              downloadScheduleCsv(k, rooms, 'design', designId ? { designId, clientRev: revision, serverRev: serverRevision } : undefined)
+            }
+            className="rounded border border-[color:var(--border)] px-1.5 py-0.5 text-[10px] hover:bg-[color:var(--muted)] capitalize"
+            title={`Download ${k} schedule as CSV`}
+          >
+            {k}
+          </button>
+        ))}
+      </div>
+      {genOpen && (
+        <div className="border-b border-[color:var(--border)] px-3 py-2 space-y-2 bg-[color:var(--muted)]/30">
+          <div className="text-[10px] text-[color:var(--muted-foreground)]">
+            Floor plans (per floor/room) → elevations (per wall) → sections → schedules. Title block uses org logo
+            from Share branding when available.
+          </div>
+          <div className="flex flex-wrap gap-2 items-center">
+            <select
+              value={genPaper}
+              onChange={(e) => setGenPaper(e.target.value as Sheet['paper'])}
+              className="ws-input h-6 text-[10px]"
+            >
+              {Object.keys(PAPER_SIZES_MM).map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+            <select
+              value={genOrient}
+              onChange={(e) => setGenOrient(e.target.value as Sheet['orientation'])}
+              className="ws-input h-6 text-[10px]"
+            >
+              <option value="landscape">Landscape</option>
+              <option value="portrait">Portrait</option>
+            </select>
+            <label className="flex items-center gap-1 text-[10px]">
+              Scale 1:
+              <input
+                type="number"
+                min={1}
+                max={5000}
+                value={genScale}
+                onChange={(e) => setGenScale(Number(e.target.value) || 50)}
+                className="ws-input h-6 w-14 text-[10px]"
+              />
+            </label>
+            <label className="flex items-center gap-1 text-[10px] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={appendGenerated}
+                onChange={(e) => setAppendGenerated(e.target.checked)}
+              />
+              Append sheets to list
+            </label>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            <button
+              type="button"
+              onClick={() => void onGeneratePdf()}
+              className="rounded-md bg-emerald-600 text-white px-2 py-1 text-[10px] hover:bg-emerald-700"
+            >
+              Download combined PDF
+            </button>
+            <button
+              type="button"
+              onClick={() => void onGenerateZip()}
+              className="rounded-md border border-[color:var(--border)] px-2 py-1 text-[10px] hover:bg-[color:var(--muted)]"
+            >
+              Download ZIP (all + per floor)
+            </button>
+          </div>
+        </div>
+      )}
       {sheets.length === 0 ? (
         <p className="p-3 text-[10px] text-[color:var(--muted-foreground)]">
           No sheets yet. Sheets compose plans, sections and schedules into
@@ -219,7 +481,18 @@ function SheetRow({
                 + {k}
               </button>
             ))}
-            {(['door', 'window', 'light', 'module', 'filler', 'worktop'] as const).map((k) => (
+            {(
+              [
+                'door',
+                'window',
+                'light',
+                'module',
+                'filler',
+                'worktop',
+                'hardware',
+                'appliance',
+              ] as const
+            ).map((k) => (
               <button
                 key={`sched-${k}`}
                 type="button"
@@ -671,18 +944,139 @@ function SchedulePreview({
   rooms: import('@lamna/types').Space[];
   sheet: Sheet;
 }) {
+  const select = useWorkspaceStore((s) => s.select);
+  const selectRoom = useDesignStore((s) => s.selectRoom);
   const scheduleVps = sheet.viewports.filter((v) => v.kind === 'schedule');
   return (
     <div className="space-y-1">
       {scheduleVps.map((vp) => {
-        const rows: ScheduleRow[] = vp.scheduleKind
-          ? buildSchedule({ kind: vp.scheduleKind as 'door' | 'window' | 'light' | 'module' | 'filler' | 'worktop', rooms })
-          : [];
+        const sk = vp.scheduleKind;
+        if (!sk || sk === 'finish') {
+          return (
+            <div key={vp.id} className="rounded border border-[color:var(--border)] p-1 text-[10px] text-[color:var(--muted-foreground)]">
+              {vp.title ?? 'Schedule'}
+            </div>
+          );
+        }
+        const rows: ScheduleRow[] = buildSchedule({
+          kind: sk as ScheduleRequest['kind'],
+          rooms,
+        });
+        const tagCell = (tag: string, onClick?: () => void) =>
+          onClick ? (
+            <button
+              type="button"
+              className="text-left text-emerald-700 hover:underline font-mono"
+              onClick={onClick}
+              title="Reveal in inspector"
+            >
+              {tag}
+            </button>
+          ) : (
+            <span className="font-mono">{tag}</span>
+          );
         return (
           <div key={vp.id} className="rounded border border-[color:var(--border)] p-1">
             <div className="text-[10px] font-semibold mb-0.5">{vp.title}</div>
             {rows.length === 0 ? (
               <div className="text-[10px] text-[color:var(--muted-foreground)]">No rows</div>
+            ) : sk === 'door' ? (
+              <ScheduleTypedTable
+                headers={['Tag', ...rows[0]!.cells.map((c) => c.key)]}
+                slice={buildDoorSchedule(rooms).slice(0, 6)}
+                renderRow={(row) => (
+                  <tr key={row.tag}>
+                    <td className="align-top">
+                      {tagCell(row.tag, () =>
+                        select({ kind: 'door', id: row.sourceDoorId, parentId: row.sourceRoomId })
+                      )}
+                    </td>
+                    <td>{row.qty}</td>
+                    <td className="max-w-[4rem] truncate" title={row.roomNames}>
+                      {row.roomNames}
+                    </td>
+                    <td>{row.widthMm}</td>
+                    <td>{row.heightMm}</td>
+                    <td>{row.thicknessMm ?? ''}</td>
+                    <td>{row.swing}</td>
+                    <td>{row.frameThicknessMm ?? ''}</td>
+                  </tr>
+                )}
+                moreCount={Math.max(0, buildDoorSchedule(rooms).length - 6)}
+              />
+            ) : sk === 'window' ? (
+              <ScheduleTypedTable
+                headers={['Tag', ...rows[0]!.cells.map((c) => c.key)]}
+                slice={buildWindowSchedule(rooms).slice(0, 6)}
+                renderRow={(row) => (
+                  <tr key={row.tag}>
+                    <td className="align-top">
+                      {tagCell(row.tag, () =>
+                        select({ kind: 'window', id: row.sourceWindowId, parentId: row.sourceRoomId })
+                      )}
+                    </td>
+                    <td>{row.qty}</td>
+                    <td className="max-w-[4rem] truncate" title={row.roomNames}>
+                      {row.roomNames}
+                    </td>
+                    <td>{row.widthMm}</td>
+                    <td>{row.heightMm}</td>
+                    <td>{row.sillMm ?? ''}</td>
+                    <td>{row.headerMm ?? ''}</td>
+                  </tr>
+                )}
+                moreCount={Math.max(0, buildWindowSchedule(rooms).length - 6)}
+              />
+            ) : sk === 'hardware' ? (
+              <ScheduleTypedTable
+                headers={['Tag', ...rows[0]!.cells.map((c) => c.key)]}
+                slice={buildHardwareSchedule(rooms).slice(0, 6)}
+                renderRow={(row) => (
+                  <tr key={row.tag}>
+                    <td className="align-top">
+                      {tagCell(row.tag, () => {
+                        const mid = row.sourceModuleIds[0];
+                        if (mid) select({ kind: 'module', id: mid, parentId: row.sourceRoomId });
+                      })}
+                    </td>
+                    <td>{row.qty}</td>
+                    <td className="max-w-[3rem] truncate" title={row.sku}>
+                      {row.sku}
+                    </td>
+                    <td>{row.role}</td>
+                    <td className="max-w-[3rem] truncate" title={row.roomNames}>
+                      {row.roomNames}
+                    </td>
+                    <td className="max-w-[4rem] truncate" title={row.sourceModuleIds.join(',')}>
+                      {row.sourceModuleIds.length} mod
+                    </td>
+                  </tr>
+                )}
+                moreCount={Math.max(0, buildHardwareSchedule(rooms).length - 6)}
+              />
+            ) : sk === 'appliance' ? (
+              <ScheduleTypedTable
+                headers={['Tag', ...rows[0]!.cells.map((c) => c.key)]}
+                slice={buildApplianceSchedule(rooms).slice(0, 6)}
+                renderRow={(row) => (
+                  <tr key={row.tag}>
+                    <td className="align-top">
+                      {tagCell(row.tag, () => {
+                        select({ kind: 'room', id: row.roomId });
+                        selectRoom(row.roomId);
+                      })}
+                    </td>
+                    <td className="max-w-[4rem] truncate" title={row.catalogItemId}>
+                      {row.catalogItemId}
+                    </td>
+                    <td>{row.roomName}</td>
+                    <td>{row.xMm}</td>
+                    <td>{row.yMm}</td>
+                    <td>{row.orientationDeg}</td>
+                  </tr>
+                )}
+                moreCount={Math.max(0, buildApplianceSchedule(rooms).length - 6)}
+              />
             ) : (
               <table className="w-full text-[9px]">
                 <thead className="text-[color:var(--muted-foreground)]">
@@ -719,4 +1113,58 @@ function SchedulePreview({
       })}
     </div>
   );
+}
+
+function ScheduleTypedTable<T>({
+  headers,
+  slice,
+  renderRow,
+  moreCount,
+}: {
+  headers: string[];
+  slice: T[];
+  renderRow: (row: T) => ReactNode;
+  moreCount: number;
+}) {
+  return (
+    <table className="w-full text-[9px]">
+      <thead className="text-[color:var(--muted-foreground)]">
+        <tr>
+          {headers.map((h) => (
+            <th key={h} className="text-left">
+              {h}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>{slice.map((row) => renderRow(row))}</tbody>
+      {moreCount > 0 && (
+        <tfoot>
+          <tr>
+            <td colSpan={headers.length} className="text-[color:var(--muted-foreground)] pt-0.5">
+              +{moreCount} more
+            </td>
+          </tr>
+        </tfoot>
+      )}
+    </table>
+  );
+}
+
+async function resolveImageToDataUrl(url: string | undefined | null): Promise<string | undefined> {
+  if (!url?.trim()) return undefined;
+  if (url.startsWith('data:')) return url;
+  try {
+    const res = await fetch(url, { mode: 'cors', credentials: 'include' });
+    if (!res.ok) return undefined;
+    const blob = await res.blob();
+    return await new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(typeof fr.result === 'string' ? fr.result : undefined);
+      fr.onerror = () => reject(new Error('read'));
+      fr.readAsDataURL(blob);
+    });
+  } catch {
+    return undefined;
+  }
 }

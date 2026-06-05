@@ -1,4 +1,5 @@
 import type { CatalogItem, ModuleType } from '@lamna/types';
+import { catalogThumbWebPath } from './catalogThumbSlug.js';
 import { defaultCabinetLibrary, type DefaultCabinetItem } from './defaultCabinetLibrary.js';
 import { DECOR_SEED } from './decorCatalog.js';
 
@@ -54,8 +55,9 @@ function slugifySub(s: string): string {
 
 function cabToCatalogItem(it: DefaultCabinetItem): CatalogItem {
   const type: ModuleType = it.type;
+  const id = `built-in:cab:${it.id}`;
   return {
-    id: `built-in:cab:${it.id}`,
+    id,
     type,
     name: it.name,
     defaultWidth: it.defaultWidth,
@@ -67,6 +69,7 @@ function cabToCatalogItem(it: DefaultCabinetItem): CatalogItem {
     category: it.category,
     subCategory: it.subCategory,
     catalogGroupSlug: slugifySub(it.subCategory),
+    thumbnailUrl: catalogThumbWebPath(id),
   };
 }
 

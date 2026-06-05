@@ -1,22 +1,28 @@
 import { useNavigate } from 'react-router-dom';
-import { useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { autoDimensionRoom } from '@lamna/parametric';
 import {
   ArrowLeftIcon,
   ArrowUturnLeftIcon,
   ArrowUturnRightIcon,
+  ChevronDownIcon,
   CommandLineIcon,
+  EllipsisHorizontalIcon,
   PaintBrushIcon,
+  PaperAirplaneIcon,
   PresentationChartLineIcon,
   WrenchScrewdriverIcon,
 } from '@heroicons/react/24/outline';
 import { temporalStore, useDesignStore, useTemporal } from '../../stores/design.store';
-import { useUpdateDesign } from '../../hooks/useDesigns';
+import { useSendDesignToProduction, useUpdateDesign } from '../../hooks/useDesigns';
+import { useAuthStore } from '../../stores/auth.store';
+import { PortalSwitcher } from '../layout/PortalSwitcher';
 import { useWorkspaceStore } from '../../stores/workspace.store';
 import { PresenceBadge } from './PresenceBadge';
 import { SyncStatusPill } from './SyncStatusPill';
 import { ViewModeSwitcher } from './ViewModeSwitcher';
+import { StageBar } from './StageBar';
 import { NotificationBell } from './NotificationBell';
 import { DesignLockBadge } from './DesignLockBadge';
 import { useAutoDesignLock } from '../../hooks/useAutoDesignLock';
@@ -41,6 +47,8 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
   const togglePalette = useWorkspaceStore((s) => s.togglePalette);
   const setPresent = useWorkspaceStore((s) => s.setPresentMode);
   const { takeOver } = useAutoDesignLock(designId);
+  const canDesigner = useAuthStore((s) => s.hasRole('designer'));
+  const sendToProduction = useSendDesignToProduction();
   const selectedRoomId = useDesignStore((s) => s.selectedRoomId);
   const replaceRoomLinearDimensions = useDesignStore((s) => s.replaceRoomLinearDimensions);
 
@@ -64,6 +72,18 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
   const [saveVersionOpen, setSaveVersionOpen] = useState(false);
   const [versionName, setVersionName] = useState('');
   const [versionNote, setVersionNote] = useState('');
+  const [handoffMode, setHandoffMode] = useState<'shared' | 'cloned'>('shared');
+  const [openMenu, setOpenMenu] = useState<'edit' | 'handoff' | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const onDoc = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) setOpenMenu(null);
+    };
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, [openMenu]);
 
   const onSave = async () => {
     try {
@@ -75,13 +95,28 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
       markSaved(updated.currentRevision);
       toast.success('Saved');
     } catch (err) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+       
       const status = (err as any)?.response?.status;
       if (status === 412) {
         toast.error('Conflict: someone else updated this design. Refresh first.');
       } else {
         toast.error('Save failed');
       }
+    }
+  };
+
+  const onSendToProduction = async () => {
+    try {
+      const r = await sendToProduction.mutateAsync({ designId, mode: handoffMode });
+      toast.success(
+        r.created
+          ? 'Queued for Production — pinned snapshot for review'
+          : 'Pending Production snapshot updated to the latest saved revision'
+      );
+    } catch (err) {
+       
+      const msg = (err as any)?.response?.data?.error?.message ?? (err as Error)?.message;
+      toast.error(typeof msg === 'string' ? msg : 'Send to Production failed');
     }
   };
 
@@ -105,7 +140,7 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
       setVersionNote('');
       toast.success('Version saved');
     } catch (err) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+       
       const status = (err as any)?.response?.status;
       if (status === 412) {
         toast.error('Conflict: refresh before saving a named version.');
@@ -116,121 +151,168 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
   };
 
   return (
-    <div className="flex items-center justify-between gap-3 h-12 px-3 bg-[color:var(--card)] border-b border-[color:var(--border)]">
-      <div className="flex items-center gap-2 min-w-0">
-        <button
-          onClick={() => navigate('/projects')}
-          className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-[color:var(--muted-foreground)] hover:text-[color:var(--foreground)] hover:bg-[color:var(--muted)] rounded-md"
-          title="Back to projects"
-        >
-          <ArrowLeftIcon className="size-3.5" />
-          Projects
-        </button>
-        <span className="text-[color:var(--border)]">/</span>
-        <span className="text-sm font-semibold text-[color:var(--foreground)] truncate" title={designName}>
-          {designName}
-        </span>
-        {hasUnsaved && (
-          <span className="inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-amber-600 bg-amber-500/10 px-1.5 py-0.5 rounded">
-            <span className="size-1.5 rounded-full bg-amber-500" />
-            Unsaved
-          </span>
-        )}
-        <DesignLockBadge designId={designId} onTakeOver={takeOver} />
-      </div>
+    <>
+      <div className="flex min-h-16 flex-wrap items-center gap-3 border-b border-[color:var(--border)] bg-[color:var(--card)] px-4 py-2 shadow-[var(--ws-shadow-soft)]">
+        <div className="flex min-w-[240px] flex-1 items-center gap-2">
+          <PortalSwitcher compact tone="workspace" />
+          <button
+            onClick={() => navigate('/projects')}
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[color:var(--muted-foreground)] hover:bg-[color:var(--muted)] hover:text-[color:var(--foreground)]"
+            title="Back to projects"
+          >
+            <ArrowLeftIcon className="size-3.5" />
+            Projects
+          </button>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <div className="truncate text-sm font-semibold text-[color:var(--foreground)]" title={designName}>
+              {designName}
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {hasUnsaved && (
+                <span className="inline-flex items-center gap-1 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-amber-600">
+                  <span className="size-1.5 rounded-full bg-amber-500" />
+                  Unsaved
+                </span>
+              )}
+              <DesignLockBadge designId={designId} onTakeOver={takeOver} />
+            </div>
+          </div>
+        </div>
 
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={onAutoDimAllWalls}
-          className="hidden lg:inline-flex text-[11px] px-2 py-1 rounded border border-[color:var(--border)] text-[color:var(--muted-foreground)] hover:text-[color:var(--foreground)] hover:border-[color:var(--primary)]"
-          title="Replace linear dimensions with overall + opening chains for every wall (WS-P2-16)"
-        >
-          Auto-dim walls
-        </button>
-        <ViewModeSwitcher />
-      </div>
+        <div className="flex min-w-[280px] flex-1 items-center justify-center gap-2">
+          {/* Produce-tab rule-health badge lives in StageBar (IV-Q1). */}
+          <StageBar />
+          <ViewModeSwitcher />
+          <button
+            type="button"
+            onClick={onAutoDimAllWalls}
+            className="hidden rounded-lg border border-[color:var(--border)] px-2.5 py-1.5 text-xs font-medium text-[color:var(--muted-foreground)] hover:border-[color:var(--primary)] hover:text-[color:var(--foreground)] lg:inline-flex"
+            title="Replace linear dimensions with overall + opening chains for every wall (WS-P2-16)"
+          >
+            Auto-dim
+          </button>
+        </div>
 
-      <div className="flex items-center gap-1.5">
-        <SyncStatusPill designId={designId} />
-        <PresenceBadge designId={designId} />
-        <NotificationBell />
+        <div className="flex flex-1 items-center justify-end gap-1.5" ref={menuRef}>
+          <SyncStatusPill designId={designId} />
+          <PresenceBadge designId={designId} />
+          <NotificationBell />
 
-        <button
-          onClick={togglePalette}
-          className="hidden md:inline-flex items-center gap-1.5 px-2 py-1 text-xs rounded-md border border-[color:var(--border)] bg-[color:var(--background)] text-[color:var(--muted-foreground)] hover:text-[color:var(--foreground)] hover:border-[color:var(--primary)]"
-          title="Command palette (Ctrl+K)"
-          data-tour="command-palette"
-        >
-          <CommandLineIcon className="size-3.5" />
-          <span className="hidden lg:inline">Command…</span>
-          <kbd className="rounded bg-[color:var(--muted)] px-1.5 py-0.5 text-[10px]">⌘K</kbd>
-        </button>
+          <div className="relative">
+            <RibbonMenuButton
+              label="Edit"
+              icon={<EllipsisHorizontalIcon className="size-3.5" />}
+              active={openMenu === 'edit'}
+              onClick={() => setOpenMenu(openMenu === 'edit' ? null : 'edit')}
+              tourId="command-palette"
+            />
+            {openMenu === 'edit' ? (
+              <RibbonMenu>
+                <MenuAction
+                  icon={<CommandLineIcon className="size-4" />}
+                  label="Command palette"
+                  hint="Ctrl+K"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    togglePalette();
+                  }}
+                />
+                <MenuAction
+                  icon={<ArrowUturnLeftIcon className="size-4" />}
+                  label="Undo"
+                  hint="Ctrl+Z"
+                  disabled={pastStates.length === 0}
+                  onClick={() => undo()}
+                />
+                <MenuAction
+                  icon={<ArrowUturnRightIcon className="size-4" />}
+                  label="Redo"
+                  hint="Ctrl+Shift+Z"
+                  disabled={futureStates.length === 0}
+                  onClick={() => redo()}
+                />
+                <MenuAction
+                  icon={<PaintBrushIcon className="size-4" />}
+                  label="Clear undo history"
+                  onClick={() => temporalStore.getState().clear()}
+                />
+                <MenuAction
+                  label="Save named version"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    setSaveVersionOpen(true);
+                  }}
+                />
+              </RibbonMenu>
+            ) : null}
+          </div>
 
-        <button
-          onClick={() => undo()}
-          disabled={pastStates.length === 0}
-          className="rounded-md p-1.5 text-[color:var(--muted-foreground)] hover:text-[color:var(--foreground)] hover:bg-[color:var(--muted)] disabled:opacity-30"
-          title="Undo (Ctrl+Z)"
-        >
-          <ArrowUturnLeftIcon className="size-4" />
-        </button>
-        <button
-          onClick={() => redo()}
-          disabled={futureStates.length === 0}
-          className="rounded-md p-1.5 text-[color:var(--muted-foreground)] hover:text-[color:var(--foreground)] hover:bg-[color:var(--muted)] disabled:opacity-30"
-          title="Redo (Ctrl+Shift+Z)"
-        >
-          <ArrowUturnRightIcon className="size-4" />
-        </button>
+          <div className="relative">
+            <RibbonMenuButton
+              label="Build"
+              icon={<WrenchScrewdriverIcon className="size-3.5" />}
+              active={openMenu === 'handoff'}
+              onClick={() => setOpenMenu(openMenu === 'handoff' ? null : 'handoff')}
+            />
+            {openMenu === 'handoff' ? (
+              <RibbonMenu align="right">
+                <MenuAction
+                  icon={<WrenchScrewdriverIcon className="size-4" />}
+                  label="Manufacturing"
+                  hint="Cutlist, BOQ, nesting"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    navigate(`/manufacturing/${designId}`);
+                  }}
+                />
+                {canDesigner ? (
+                  <>
+                    <label className="block px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--muted-foreground)]">
+                      Production handoff
+                    </label>
+                    <select
+                      value={handoffMode}
+                      onChange={(e) => setHandoffMode(e.target.value === 'cloned' ? 'cloned' : 'shared')}
+                      className="mx-2 mb-1 w-[calc(100%-1rem)] rounded-md border border-[color:var(--border)] bg-[color:var(--background)] px-2 py-1 text-xs text-[color:var(--foreground)]"
+                      title="Shared: WO follows live design with drift. Cloned: same pin today (reserved)."
+                    >
+                      <option value="shared">Shared pin</option>
+                      <option value="cloned">Clone pin</option>
+                    </select>
+                    <MenuAction
+                      icon={<PaperAirplaneIcon className="size-4" />}
+                      label={sendToProduction.isPending ? 'Sending…' : 'Send to Production'}
+                      disabled={sendToProduction.isPending}
+                      onClick={() => void onSendToProduction()}
+                    />
+                  </>
+                ) : null}
+              </RibbonMenu>
+            ) : null}
+          </div>
 
-        <span className="mx-1 h-5 w-px bg-[color:var(--border)]" />
-
-        <button
-          onClick={() => navigate(`/manufacturing/${designId}`)}
-          className="inline-flex items-center gap-1.5 rounded-md border border-[color:var(--border)] px-2 py-1 text-xs font-medium hover:bg-[color:var(--muted)]"
-          title="Cutlist, BOQ, and board nesting"
-        >
-          <WrenchScrewdriverIcon className="size-3.5" />
-          <span className="hidden md:inline">Manufacturing</span>
-        </button>
-        <button
-          onClick={() => setPresent(true)}
-          className="inline-flex items-center gap-1.5 rounded-md border border-[color:var(--border)] px-2 py-1 text-xs font-medium hover:bg-[color:var(--muted)]"
-          title="Present mode"
-        >
-          <PresentationChartLineIcon className="size-3.5" />
-          <span className="hidden md:inline">Present</span>
-        </button>
-        <button
-          onClick={() => temporalStore.getState().clear()}
-          className="hidden lg:inline-flex items-center gap-1.5 rounded-md border border-[color:var(--border)] px-2 py-1 text-xs hover:bg-[color:var(--muted)]"
-          title="Clear undo history"
-        >
-          <PaintBrushIcon className="size-3.5" />
-          Clear
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setSaveVersionOpen(true)}
-          className="hidden sm:inline-flex items-center gap-1 rounded-md border border-[color:var(--border)] px-2 py-1 text-xs hover:bg-[color:var(--muted)]"
-        >
-          Save version…
-        </button>
-        <button
-          onClick={onSave}
-          disabled={updateDesign.isPending}
-          className="inline-flex items-center gap-1 rounded-md bg-[color:var(--primary)] px-3 py-1.5 text-xs font-semibold text-[color:var(--primary-foreground)] hover:bg-[color:var(--primary-dim)] disabled:opacity-50"
-        >
-          {updateDesign.isPending ? 'Saving…' : 'Save'}
-        </button>
+          <button
+            onClick={() => setPresent(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[color:var(--border)] px-2.5 py-1.5 text-xs font-medium hover:bg-[color:var(--muted)]"
+            title="Present mode"
+          >
+            <PresentationChartLineIcon className="size-3.5" />
+            <span className="hidden sm:inline">Present</span>
+          </button>
+          <button
+            onClick={onSave}
+            disabled={updateDesign.isPending}
+            className="inline-flex items-center gap-1 rounded-lg bg-[color:var(--primary)] px-3 py-1.5 text-xs font-semibold text-[color:var(--primary-foreground)] hover:bg-[color:var(--primary-dim)] disabled:opacity-50"
+          >
+            {updateDesign.isPending ? 'Saving…' : 'Save'}
+          </button>
+        </div>
       </div>
 
       {saveVersionOpen ? (
         <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-sm rounded-lg border border-[color:var(--border)] bg-[color:var(--card)] p-4 shadow-xl space-y-2 text-xs">
-            <div className="font-semibold text-sm">Save named version</div>
+          <div className="w-full max-w-sm space-y-2 rounded-lg border border-[color:var(--border)] bg-[color:var(--card)] p-4 text-xs shadow-xl">
+            <div className="text-sm font-semibold">Save named version</div>
             <label className="block space-y-0.5">
               <span className="text-[10px] text-[color:var(--muted-foreground)]">Name</span>
               <input
@@ -244,7 +326,7 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
             <label className="block space-y-0.5">
               <span className="text-[10px] text-[color:var(--muted-foreground)]">Note (optional)</span>
               <textarea
-                className="ws-input w-full min-h-[4rem] resize-y"
+                className="ws-input min-h-[4rem] w-full resize-y"
                 value={versionNote}
                 onChange={(e) => setVersionNote(e.target.value)}
                 placeholder="What changed?"
@@ -270,6 +352,84 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
           </div>
         </div>
       ) : null}
+    </>
+  );
+}
+
+function RibbonMenuButton({
+  label,
+  icon,
+  active,
+  onClick,
+  tourId,
+}: {
+  label: string;
+  icon: ReactNode;
+  active: boolean;
+  onClick: () => void;
+  tourId?: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      data-tour={tourId}
+      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+        active
+          ? 'border-[color:var(--primary)] bg-[color:var(--ws-rail-active-bg)] text-[color:var(--primary)]'
+          : 'border-[color:var(--border)] hover:bg-[color:var(--muted)]'
+      }`}
+    >
+      {icon}
+      <span className="hidden sm:inline">{label}</span>
+      <ChevronDownIcon className="size-3" />
+    </button>
+  );
+}
+
+function RibbonMenu({
+  children,
+  align = 'left',
+}: {
+  children: ReactNode;
+  align?: 'left' | 'right';
+}) {
+  return (
+    <div
+      className={`absolute top-full z-50 mt-2 min-w-[220px] rounded-xl border border-[color:var(--border)] bg-[color:var(--card)] p-1 text-xs shadow-[var(--ws-shadow-strong)] ${
+        align === 'right' ? 'right-0' : 'left-0'
+      }`}
+    >
+      {children}
     </div>
+  );
+}
+
+function MenuAction({
+  icon,
+  label,
+  hint,
+  disabled,
+  onClick,
+}: {
+  icon?: ReactNode;
+  label: string;
+  hint?: string;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className="flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left text-[color:var(--foreground)] hover:bg-[color:var(--muted)] disabled:cursor-not-allowed disabled:opacity-40"
+    >
+      <span className="inline-flex items-center gap-2">
+        {icon}
+        {label}
+      </span>
+      {hint ? <span className="text-[10px] text-[color:var(--muted-foreground)]">{hint}</span> : null}
+    </button>
   );
 }

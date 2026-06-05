@@ -1,8 +1,9 @@
 import { lazy, Suspense, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { FloorPlan } from '../floor-plan/FloorPlan';
 import { useWorkspace, useWorkspaceStore } from '../../stores/workspace.store';
+import { SiteWelcomeCard } from './panels/SiteWelcomeCard';
 import { MeasurementHUD } from './overlays/MeasurementHUD';
-import { MultiViewportSplit } from './MultiViewport';
+import { MultiViewportSplit, MultiViewportTriple } from './MultiViewport';
 
 const Preview3D = lazy(() =>
   import('../preview3d/Preview3D').then((m) => ({ default: m.Preview3D }))
@@ -24,6 +25,7 @@ export function CenterStage() {
 
   return (
     <div className="relative h-full w-full bg-[color:var(--ws-canvas)]">
+      <SiteWelcomeCard />
       {view === 'plan' && (
         <Pane>
           <CanvasFrame>{(w, h) => <FloorPlan width={w} height={h} />}</CanvasFrame>
@@ -54,6 +56,21 @@ export function CenterStage() {
           right={
             <Suspense fallback={<LoadingState label="Loading elevation…" />}>
               <ElevationView />
+            </Suspense>
+          }
+        />
+      )}
+      {view === 'triple' && (
+        <MultiViewportTriple
+          plan={<CanvasFrame>{(w, h) => <FloorPlan width={w} height={h} />}</CanvasFrame>}
+          three={
+            <Suspense fallback={<LoadingState label="Loading 3D…" />}>
+              <Preview3D />
+            </Suspense>
+          }
+          elevation={
+            <Suspense fallback={<LoadingState label="Loading elevation…" />}>
+              <ElevationView syncWallSelection />
             </Suspense>
           }
         />

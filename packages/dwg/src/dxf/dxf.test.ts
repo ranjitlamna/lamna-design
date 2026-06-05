@@ -83,6 +83,21 @@ describe('dxf — round trip', () => {
     expect(ww1!.end.y).toBeCloseTo(0);
   });
 
+  it('AIA layer convention emits A-WALL / A-FURN / A-ROOM and round-trips walls + cabinets', () => {
+    const dxf = emitDxf(baseState(), { layerConvention: 'aia' });
+    expect(dxf).toContain('A-WALL');
+    expect(dxf).toContain('A-DOOR');
+    expect(dxf).toContain('A-GLAZ');
+    expect(dxf).toContain('A-FURN');
+    expect(dxf).toContain('A-DIMS');
+    expect(dxf).toContain('A-ROOM');
+    expect(dxf).toMatch(/Kitchen/);
+
+    const parsed = parseDxf(dxf);
+    expect(parsed.walls.length).toBeGreaterThanOrEqual(2);
+    expect(parsed.modules).toHaveLength(1);
+  });
+
   it('captures closed LWPOLYLINE on site/plot layer for world.plotPolygon', () => {
     const dxf = `0
 SECTION
@@ -136,5 +151,99 @@ EOF
     expect(space.walls.length).toBeGreaterThanOrEqual(2);
     expect(space.modules).toHaveLength(1);
     expect(space.modules[0]!.material).toBe('mdf-18');
+  });
+
+  it('imports dimension LINE + TEXT from dim layers into Space.dimensions', () => {
+    const dxf = `0
+SECTION
+2
+HEADER
+0
+ENDSEC
+0
+SECTION
+2
+ENTITIES
+0
+LINE
+8
+LMN_DIMS
+10
+0
+20
+0
+11
+3000
+21
+0
+0
+TEXT
+8
+LMN_DIMS
+10
+1500
+20
+0
+40
+80
+1
+3000 mm
+0
+ENDSEC
+0
+EOF
+`;
+    const parsed = parseDxf(dxf);
+    expect(parsed.dimensionHints.length).toBeGreaterThanOrEqual(1);
+    counter = 0;
+    const space = dxfToSpace(dxf, { name: 'Dims', idFactory: () => id('imp') });
+    expect(space.dimensions?.length).toBe(1);
+    expect(space.dimensions![0]!.end.x).toBeCloseTo(3000);
+    expect(space.dimensions![0]!.label).toMatch(/3000/);
+  });
+
+  it('parses HATCH boundary vertices into hatchLoops → drafts', () => {
+    const dxf = `0
+SECTION
+2
+HEADER
+0
+ENDSEC
+0
+SECTION
+2
+ENTITIES
+0
+HATCH
+8
+A-ANNO
+10
+0
+20
+0
+10
+1000
+20
+0
+10
+1000
+20
+1000
+10
+0
+20
+1000
+0
+ENDSEC
+0
+EOF
+`;
+    const parsed = parseDxf(dxf);
+    expect(parsed.hatchLoops.length).toBe(1);
+    expect(parsed.hatchLoops[0]!.points.length).toBeGreaterThanOrEqual(3);
+    counter = 0;
+    const space = dxfToSpace(dxf, { name: 'H', idFactory: () => id('imp') });
+    expect(space.drafts?.length).toBe(1);
+    expect(space.drafts![0]!.kind).toBe('polyline');
   });
 });

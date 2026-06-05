@@ -21,6 +21,7 @@ import { stat, unlink } from 'node:fs/promises';
 const router = Router({ mergeParams: true });
 
 const IdParam = z.object({ id: z.string().min(1).max(128) });
+const VersionIfParam = z.object({ id: z.string().min(1).max(128), versionId: z.string().min(1).max(128) });
 
 const ExportDisplayQuery = z.object({
   displayLengthUnit: z.enum(['mm', 'cm', 'm', 'ft-in']).optional(),
@@ -41,6 +42,35 @@ router.get(
     res.setHeader(
       'Content-Disposition',
       `attachment; filename="${detail.name.replace(/[^\w.-]+/g, '_')}.ifc"`
+    );
+    res.send(ifc);
+  })
+);
+
+/**
+ * BI-X4 — export IFC from a **pinned** `DesignVersion` (BIM pull links / round-trip).
+ */
+router.get(
+  '/:id/versions/:versionId/export.ifc',
+  validateParams(VersionIfParam),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const snap = await designs.getVersionSnapshot(
+      user.orgId,
+      req.params.id!,
+      req.params.versionId!
+    );
+    const q = ExportDisplayQuery.parse(req.query);
+    const ifc = designToIfc(snap.state, snap.name, {
+      displayLengthUnit: q.displayLengthUnit,
+    });
+    res.setHeader('Content-Type', 'application/x-step');
+    res.setHeader('ETag', `W/"ver-${snap.versionId}"`);
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${snap.name.replace(/[^\w.-]+/g, '_')}-r${snap.revision}.ifc"`
     );
     res.send(ifc);
   })

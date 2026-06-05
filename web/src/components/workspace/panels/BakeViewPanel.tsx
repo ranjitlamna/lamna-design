@@ -1,5 +1,5 @@
 import { toast } from 'sonner';
-import { useBakeStatus, useEnqueueBake } from '../../../hooks/useBakeView';
+import { useBakeStatus, useEnqueueBake, useEnqueueBakeAll } from '../../../hooks/useBakeView';
 import { useOptionalDesignId } from '../dock/DesignContext';
 
 /**
@@ -12,6 +12,8 @@ export function BakeViewPanel() {
   const designId = useOptionalDesignId();
   const status = useBakeStatus(designId);
   const enqueue = useEnqueueBake(designId);
+  const bakeAll = useEnqueueBakeAll(designId);
+  const roomCount = status.data?.rooms.length ?? 0;
 
   if (!designId) {
     return (
@@ -28,6 +30,28 @@ export function BakeViewPanel() {
         viewers load in &lt;2 s without runtime shaders. Re-bake after a
         material or lighting change.
       </p>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={async () => {
+            try {
+              const d = await bakeAll.mutateAsync();
+              toast.success(`Queued ${d.count} room bake${d.count === 1 ? '' : 's'}`);
+            } catch (err) {
+              toast.error(err instanceof Error ? err.message : 'Batch bake failed');
+            }
+          }}
+          disabled={bakeAll.isPending || roomCount === 0 || status.isLoading}
+          className="rounded-md border border-[color:var(--border)] px-2.5 py-1 text-[11px] font-medium hover:bg-[color:var(--muted)] disabled:opacity-50"
+          title="POST /designs/:id/bake/all — one job per room (also in Render panel)"
+        >
+          {bakeAll.isPending ? 'Queueing…' : 'Bake all rooms'}
+        </button>
+        {roomCount === 0 && !status.isLoading ? (
+          <span className="text-[10px] text-[color:var(--muted-foreground)]">Add a room to bake.</span>
+        ) : null}
+      </div>
 
       {status.isLoading && <p className="text-[10px] text-[color:var(--muted-foreground)]">Loading…</p>}
 

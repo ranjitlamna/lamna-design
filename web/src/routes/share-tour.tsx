@@ -12,6 +12,7 @@ import {
 } from '../components/share/PublicShareShell';
 import { env } from '../env';
 import { TourPlayer } from '../components/workspace/tour/TourPlayer';
+import { ShareInRoomAR } from '../components/share/ShareInRoomAR';
 
 interface TourSharePayload {
   id: string;
@@ -49,6 +50,8 @@ export default function ShareTourRoute() {
   const [data, setData] = useState<TourSharePayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(true);
+  const [phoneArOpen, setPhoneArOpen] = useState(false);
+  const [activeStop, setActiveStop] = useState<{ name: string; narration?: string } | null>(null);
 
   const apiBase = useMemo(() => env.designApiUrl.replace(/\/$/, ''), []);
   const assetOrigin = useMemo(() => assetOriginFromDesignApi(), []);
@@ -73,6 +76,8 @@ export default function ShareTourRoute() {
         const json = (await res.json()) as TourSharePayload;
         if (cancelled) return;
         setData(json);
+        const first = json.tour.stops.find((s) => s.panoUrl);
+        if (first) setActiveStop({ name: first.name, narration: first.narration });
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : 'Network error');
       }
@@ -96,21 +101,49 @@ export default function ShareTourRoute() {
 
   return (
     <SharePublicPageFrame branding={data.branding}>
-      {open && <TourPlayer tour={tourReady} onClose={() => setOpen(false)} />}
+      {open && (
+        <TourPlayer
+          tour={tourReady}
+          onClose={() => setOpen(false)}
+          hideNarrationOverlay
+          onActiveStopChange={(s) => setActiveStop({ name: s.name, narration: s.narration })}
+        />
+      )}
 
       {/* A3.2 — same branded chrome as read-only design share (logo / org / tagline). */}
       <div className="absolute top-3 left-3 right-3 z-[208] flex items-start justify-between gap-2 pointer-events-none">
         <ShareBrandChip
           branding={data.branding}
-          title={data.tour.name}
+          title={activeStop?.name ?? data.tour.name}
           subtitle={
-            <>
-              {tokens.orgName}
-              {b.tagline ? <> · {b.tagline}</> : null}
-            </>
+            activeStop?.narration ? (
+              <>
+                {activeStop.narration} · {tokens.orgName}
+              </>
+            ) : (
+              <>
+                {tokens.orgName}
+                {b.tagline ? <> · {b.tagline}</> : null}
+              </>
+            )
           }
         />
+        {id && token && (
+          <button
+            type="button"
+            onClick={() => setPhoneArOpen((o) => !o)}
+            className="pointer-events-auto px-3 py-1.5 rounded-md text-xs font-medium bg-slate-800/90 text-white border border-white/20 hover:bg-slate-700"
+          >
+            {phoneArOpen ? 'Hide room AR' : 'View in your room'}
+          </button>
+        )}
       </div>
+
+      {phoneArOpen && id && token && (
+        <div className="absolute bottom-20 left-1/2 -translate-x-1/2 z-[210] w-[min(100%,24rem)] pointer-events-auto p-2">
+          <ShareInRoomAR designId={id} shareToken={token} apiBase={apiBase} label="Baked .glb (tour link)" />
+        </div>
+      )}
 
       <SharePublicFooter branding={data.branding} expiresAt={data.expiresAt} mode="tour" />
 

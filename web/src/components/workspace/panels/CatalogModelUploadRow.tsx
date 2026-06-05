@@ -115,7 +115,7 @@ export function CatalogModelUploadRow({
   return (
     <div
       className="shrink-0 border-b border-[color:var(--border)] bg-[color:var(--muted)]/20 px-3 py-1.5"
-      title={`.glb / .gltf upload as-is. .obj is converted to .glb in your browser (max ${CATALOG_MODEL_MAX_MB} MB file, ≈${CATALOG_MODEL_MAX_TRIANGLES.toLocaleString()} triangles). Dimensions in mm.`}
+      title={`.glb / .gltf upload as-is. .obj is converted to .glb in your browser. .skp / .blend are converted on the server with Blender when configured (max ${CATALOG_MODEL_MAX_MB} MB, ≈${CATALOG_MODEL_MAX_TRIANGLES.toLocaleString()} triangles for OBJ). Dimensions in mm.`}
     >
       <div className="flex flex-wrap items-end gap-1.5">
         <label className="flex flex-col gap-0.5 min-w-[120px] flex-1">

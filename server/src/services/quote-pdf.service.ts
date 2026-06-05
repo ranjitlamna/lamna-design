@@ -1,4 +1,5 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { formatSalesChannelQuoteFooterLine } from '@lamna/parametric';
 import type { QuoteResponse } from './quote.service.js';
 
 const A4 = { w: 595.28, h: 841.89 };
@@ -45,6 +46,17 @@ export async function renderQuotePdf(quote: QuoteResponse, opts?: { brand?: stri
   text(new Date(quote.generatedAt).toLocaleString(), A4.w - MARGIN - 160, y - 14, 11);
 
   y -= 40;
+  if (quote.salesChannel) {
+    text(
+      formatSalesChannelQuoteFooterLine(quote.salesChannel),
+      MARGIN,
+      y,
+      9,
+      false,
+      rgb(0.35, 0.4, 0.5)
+    );
+    y -= 16;
+  }
   text(`Rooms: ${quote.rooms.length} · Modules: ${quote.rooms.reduce((s, r) => s + r.moduleCount, 0)}`, MARGIN, y, 10, false, rgb(0.4, 0.45, 0.55));
 
   // Table header

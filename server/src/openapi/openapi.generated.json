@@ -18,6 +18,19 @@
         }
       }
     },
+    "/public/label-verify/{id}": {
+      "get": {
+        "summary": "public-share: GET /public/label-verify/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/share/designs/{id}/tours/{tourId}": {
       "get": {
         "summary": "public-share: GET /share/designs/:id/tours/:tourId",
@@ -45,6 +58,45 @@
       },
       "post": {
         "summary": "share: POST /share/designs/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/share/designs/{id}/quote": {
+      "get": {
+        "summary": "public-share: GET /share/designs/:id/quote",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/share/designs/{id}/ar.glb": {
+      "get": {
+        "summary": "public-share: GET /share/designs/:id/ar.glb",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/share/designs/{id}/ar.usdz": {
+      "get": {
+        "summary": "public-share: GET /share/designs/:id/ar.usdz",
         "responses": {
           "200": {
             "description": "OK"
@@ -227,6 +279,19 @@
         }
       }
     },
+    "/designs/me/wip": {
+      "get": {
+        "summary": "designs: GET /designs/me/wip",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/designs/{id}": {
       "get": {
         "summary": "designs: GET /designs/:id",
@@ -252,6 +317,32 @@
       },
       "delete": {
         "summary": "designs: DELETE /designs/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/pipeline-stage": {
+      "patch": {
+        "summary": "designs: PATCH /designs/:id/pipeline-stage",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/sales-channel": {
+      "patch": {
+        "summary": "designs: PATCH /designs/:id/sales-channel",
         "responses": {
           "200": {
             "description": "OK"
@@ -304,6 +395,19 @@
     "/designs/{id}/restore/{versionId}": {
       "post": {
         "summary": "designs: POST /designs/:id/restore/:versionId",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/send-to-production": {
+      "post": {
+        "summary": "designs: POST /designs/:id/send-to-production",
         "responses": {
           "200": {
             "description": "OK"
@@ -668,6 +772,19 @@
         }
       }
     },
+    "/catalog/sales-channels": {
+      "get": {
+        "summary": "catalog: GET /catalog/sales-channels",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/catalog": {
       "get": {
         "summary": "catalog: GET /catalog",
@@ -893,6 +1010,32 @@
     "/work-orders/{id}/cnc-bundle": {
       "post": {
         "summary": "work-orders: POST /work-orders/:id/cnc-bundle",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/production-designs": {
+      "get": {
+        "summary": "production-designs: GET /production-designs",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/production-designs/{id}/verify-publish": {
+      "post": {
+        "summary": "production-designs: POST /production-designs/:id/verify-publish",
         "responses": {
           "200": {
             "description": "OK"
@@ -1398,6 +1541,19 @@
         }
       }
     },
+    "/admin/mes-usage": {
+      "get": {
+        "summary": "admin: GET /admin/mes-usage",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/admin/users": {
       "get": {
         "summary": "admin: GET /admin/users",
@@ -1613,6 +1769,93 @@
         }
       }
     },
+    "/admin/vendor-registry/status": {
+      "get": {
+        "summary": "admin: GET /admin/vendor-registry/status",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/vendor-registry/sync-cache": {
+      "post": {
+        "summary": "admin: POST /admin/vendor-registry/sync-cache",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/sales-channels": {
+      "get": {
+        "summary": "admin: GET /admin/sales-channels",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "post": {
+        "summary": "admin: POST /admin/sales-channels",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/sales-channels/{id}": {
+      "patch": {
+        "summary": "admin: PATCH /admin/sales-channels/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "delete": {
+        "summary": "admin: DELETE /admin/sales-channels/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/vendor-registry/pull": {
+      "post": {
+        "summary": "admin: POST /admin/vendor-registry/pull",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/vendor-hardware/versions/{packId}": {
       "get": {
         "summary": "vendor-hardware: GET /vendor-hardware/versions/:packId",
@@ -1642,6 +1885,32 @@
     "/vendor-hardware/flat": {
       "get": {
         "summary": "vendor-hardware: GET /vendor-hardware/flat",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/vendor-hardware/pack-visibility": {
+      "post": {
+        "summary": "vendor-hardware: POST /vendor-hardware/pack-visibility",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/vendor-hardware/store-summary": {
+      "get": {
+        "summary": "vendor-hardware: GET /vendor-hardware/store-summary",
         "responses": {
           "200": {
             "description": "OK"
@@ -1779,6 +2048,19 @@
     "/designs/{id}/dxf": {
       "get": {
         "summary": "dxf: GET /designs/:id/dxf",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/dwg": {
+      "get": {
+        "summary": "dxf: GET /designs/:id/dwg",
         "responses": {
           "200": {
             "description": "OK"
@@ -1937,6 +2219,19 @@
         }
       }
     },
+    "/designs/{id}/versions/{versionId}/export.ifc": {
+      "get": {
+        "summary": "ifc: GET /designs/:id/versions/:versionId/export.ifc",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/designs/{id}/export.blend": {
       "get": {
         "summary": "ifc: GET /designs/:id/export.blend",
@@ -1989,6 +2284,19 @@
         }
       }
     },
+    "/designs/{id}/bake/all": {
+      "post": {
+        "summary": "bake: POST /designs/:id/bake/all",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/imports": {
       "post": {
         "summary": "imports: POST /imports",
@@ -2018,6 +2326,32 @@
     "/world/plot-import": {
       "post": {
         "summary": "world: POST /world/plot-import",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/ai/assist": {
+      "post": {
+        "summary": "ai: POST /ai/assist",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/ai/status": {
+      "get": {
+        "summary": "ai: GET /ai/status",
         "responses": {
           "200": {
             "description": "OK"

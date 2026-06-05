@@ -1,5 +1,5 @@
 import { useDesignStore } from '../../../stores/design.store';
-import { useWorkspace } from '../../../stores/workspace.store';
+import { useWorkspace, type Selection } from '../../../stores/workspace.store';
 import { ModuleInspector } from './ModuleInspector';
 import { RoomInspector } from './RoomInspector';
 import { WallInspector } from './WallInspector';
@@ -10,6 +10,8 @@ import { FalseCeilingInspector } from './FalseCeilingInspector';
 import { DimensionInspector } from './DimensionInspector';
 import { FillerInspector } from './FillerInspector';
 import { WorktopInspector } from './WorktopInspector';
+import { StairInspector } from './StairInspector';
+import { ConstraintWallChips } from './ConstraintWallChips';
 import {
   AdjustmentsHorizontalIcon,
   CursorArrowRippleIcon,
@@ -27,7 +29,7 @@ export function Inspector() {
   const selectedRoomId = useDesignStore((s) => s.selectedRoomId);
 
   if (selectionMulti.length > 1) {
-    return <MultiSelectInspector count={selectionMulti.length} />;
+    return <MultiSelectInspector selectionMulti={selectionMulti} />;
   }
 
   // Inspector treats the design store's selectedModuleId as the implicit
@@ -41,12 +43,16 @@ export function Inspector() {
 
   switch (effectiveKind) {
     case 'module':
+    case 'module-face':
+    case 'module-door-leaf':
     case 'wardrobe-internal':
       return <ModuleInspector />;
     case 'room':
       return <RoomInspector />;
     case 'wall':
       return <WallInspector wallId={selection.id} />;
+    case 'stair':
+      return <StairInspector stairId={selection.id} />;
     case 'door':
       return <DoorInspector doorId={selection.id} />;
     case 'window':
@@ -66,15 +72,31 @@ export function Inspector() {
   }
 }
 
-function MultiSelectInspector({ count }: { count: number }) {
+function MultiSelectInspector({ selectionMulti }: { selectionMulti: Selection[] }) {
+  const wallPair =
+    selectionMulti.length === 2 &&
+    selectionMulti[0]!.kind === 'wall' &&
+    selectionMulti[1]!.kind === 'wall' &&
+    selectionMulti[0]!.parentId &&
+    selectionMulti[0]!.parentId === selectionMulti[1]!.parentId
+      ? {
+          roomId: selectionMulti[0]!.parentId!,
+          wallA: selectionMulti[0]!.id,
+          wallB: selectionMulti[1]!.id,
+        }
+      : null;
+
   return (
     <div className="p-4 space-y-2 text-xs">
-      <div className="font-semibold text-[color:var(--foreground)]">{count} items selected</div>
+      <div className="font-semibold text-[color:var(--foreground)]">{selectionMulti.length} items selected</div>
       <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug">
         Marquee or Shift-click multi-select. Bulk property editing will follow in a later
         pass. Press Delete to remove all selected items, or click empty plan space to
         clear.
       </p>
+      {wallPair && (
+        <ConstraintWallChips roomId={wallPair.roomId} wallA={wallPair.wallA} wallB={wallPair.wallB} />
+      )}
     </div>
   );
 }

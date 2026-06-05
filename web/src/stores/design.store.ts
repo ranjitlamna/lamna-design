@@ -1,4 +1,5 @@
 import { create, useStore } from 'zustand';
+import { toast } from 'sonner';
 import { temporal } from 'zundo';
 import { immer } from 'zustand/middleware/immer';
 import type { TemporalState } from 'zundo';
@@ -300,10 +301,12 @@ export const useDesignStore = create<DesignStore>()(
 
       selectModule: (id) =>
         set((s) => {
+          if (s.selectedModuleId === id) return;
           s.selectedModuleId = id;
         }),
       selectRoom: (id) =>
         set((s) => {
+          if (s.selectedRoomId === id) return;
           s.selectedRoomId = id;
         }),
 
@@ -393,7 +396,14 @@ export const useDesignStore = create<DesignStore>()(
           const r = s.state.rooms.find((x) => x.id === roomId);
           if (!r) return;
           const w = r.walls.find((x) => x.id === id);
-          if (w) Object.assign(w, patch);
+          if (!w) return;
+          const geom = 'start' in patch || 'end' in patch;
+          if (geom && r.constraints?.some((c) => c.refs.includes(id))) {
+            toast.message('Wall geometry changed', {
+              description: 'Constraints reference this wall — use Apply constraints if the plan should be re-solved.',
+            });
+          }
+          Object.assign(w, patch);
           s.revision += 1;
         }),
 

@@ -62,7 +62,10 @@ export function CommentsPanel() {
       anchorModuleId:
         anchor === 'module' && selection.kind === 'module'
           ? selection.id
-          : anchor === 'module' && selection.kind === 'wardrobe-internal'
+          : anchor === 'module' &&
+              (selection.kind === 'wardrobe-internal' ||
+                selection.kind === 'module-face' ||
+                selection.kind === 'module-door-leaf')
             ? selectedModuleId ?? undefined
             : undefined,
     });
@@ -160,7 +163,10 @@ export function CommentsPanel() {
             <option
               value="module"
               disabled={
-                (selection.kind !== 'module' && selection.kind !== 'wardrobe-internal') ||
+                (selection.kind !== 'module' &&
+                  selection.kind !== 'wardrobe-internal' &&
+                  selection.kind !== 'module-face' &&
+                  selection.kind !== 'module-door-leaf') ||
                 !selectedModuleId
               }
             >

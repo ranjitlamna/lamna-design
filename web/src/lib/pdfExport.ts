@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
-import type { Sheet, Space } from '@lamna/types';
+import { buildSchedule } from '@lamna/parametric';
+import type { Sheet, SheetViewport, Space } from '@lamna/types';
 
 const PAPER_SIZES_MM: Record<Sheet['paper'], [number, number]> = {
   A4: [297, 210],
@@ -35,43 +36,8 @@ export function exportSheetToPdf(sheet: Sheet, rooms: Space[]): void {
     unit: 'mm',
     format: [pw, ph],
   });
-
-  doc.setDrawColor(120);
-  doc.setLineWidth(0.2);
-  doc.rect(2, 2, pw - 4, ph - 4);
-
-  for (const v of sheet.viewports) {
-    const x = v.position.x;
-    const y = v.position.y;
-    doc.setDrawColor(60);
-    doc.setLineWidth(0.15);
-    doc.rect(x, y, v.width, v.height);
-    doc.setFontSize(7);
-    doc.setTextColor(80);
-    doc.text(v.title ?? v.kind, x + 2, y + 5);
-
-    if (v.kind === 'plan') {
-      const room = rooms.find((r) => r.id === v.sourceId);
-      if (room) drawPlanViewport(doc, room, x, y, v.width, v.height, v.scale ?? 50);
-    } else if (v.kind === 'elevation') {
-      const room = rooms.find((r) => r.id === v.sourceId);
-      if (room) drawElevationViewport(doc, room, x, y, v.width, v.height, v.wallId);
-    } else if (v.kind === 'section') {
-      const room = rooms.find((r) => r.id === v.sourceId);
-      if (room) drawSectionViewport(doc, room, x, y, v.width, v.height, v.sectionPlaneId);
-    } else if (v.kind === 'schedule') {
-      doc.setFontSize(6);
-      doc.setTextColor(140);
-      doc.text(`schedule: ${(v as { scheduleKind?: string }).scheduleKind ?? '—'}`, x + 2, y + v.height - 2);
-    } else {
-      doc.setFontSize(6);
-      doc.setTextColor(140);
-      doc.text(`${v.kind} viewport`, x + 2, y + v.height - 2);
-    }
-  }
-
+  drawSheetPageContent(doc, sheet, rooms, pw, ph);
   drawTitleBlock(doc, sheet, pw, ph);
-
   doc.save(`${sheet.name.replace(/\s+/g, '_')}.pdf`);
 }
 
@@ -82,7 +48,20 @@ export function exportSheetToPdf(sheet: Sheet, rooms: Space[]): void {
  * `<filename>.pdf`.
  */
 export function exportSheetsToPdf(sheets: Sheet[], rooms: Space[], filename = 'sheets'): void {
-  if (sheets.length === 0) return;
+  const doc = buildSheetsPdfDocument(sheets, rooms);
+  if (!doc) return;
+  doc.save(`${filename}.pdf`);
+}
+
+/** In-memory PDF for ZIP packaging (T-W9c). */
+export function sheetsToPdfBlob(sheets: Sheet[], rooms: Space[]): Blob {
+  const doc = buildSheetsPdfDocument(sheets, rooms);
+  if (!doc) return new Blob();
+  return doc.output('blob');
+}
+
+function buildSheetsPdfDocument(sheets: Sheet[], rooms: Space[]): jsPDF | null {
+  if (sheets.length === 0) return null;
   let doc: jsPDF | null = null;
   for (const sheet of sheets) {
     const [w, h] = PAPER_SIZES_MM[sheet.paper];
@@ -96,40 +75,138 @@ export function exportSheetsToPdf(sheets: Sheet[], rooms: Space[], filename = 's
     } else {
       doc.addPage([pw, ph], sheet.orientation === 'landscape' ? 'l' : 'p');
     }
-    doc.setDrawColor(120);
-    doc.setLineWidth(0.2);
-    doc.rect(2, 2, pw - 4, ph - 4);
-    for (const v of sheet.viewports) {
-      const x = v.position.x;
-      const y = v.position.y;
-      doc.setDrawColor(60);
-      doc.setLineWidth(0.15);
-      doc.rect(x, y, v.width, v.height);
-      doc.setFontSize(7);
-      doc.setTextColor(80);
-      doc.text(v.title ?? v.kind, x + 2, y + 5);
-      if (v.kind === 'plan') {
-        const room = rooms.find((r) => r.id === v.sourceId);
-        if (room) drawPlanViewport(doc, room, x, y, v.width, v.height, v.scale ?? 50);
-      } else if (v.kind === 'elevation') {
-        const room = rooms.find((r) => r.id === v.sourceId);
-        if (room) drawElevationViewport(doc, room, x, y, v.width, v.height, v.wallId);
-      } else if (v.kind === 'section') {
-        const room = rooms.find((r) => r.id === v.sourceId);
-        if (room) drawSectionViewport(doc, room, x, y, v.width, v.height, v.sectionPlaneId);
-      } else if (v.kind === 'schedule') {
-        doc.setFontSize(6);
-        doc.setTextColor(140);
-        doc.text(`schedule: ${(v as { scheduleKind?: string }).scheduleKind ?? '—'}`, x + 2, y + v.height - 2);
-      } else {
-        doc.setFontSize(6);
-        doc.setTextColor(140);
-        doc.text(`${v.kind} viewport`, x + 2, y + v.height - 2);
-      }
-    }
+    drawSheetPageContent(doc, sheet, rooms, pw, ph);
     drawTitleBlock(doc, sheet, pw, ph);
   }
-  doc!.save(`${filename}.pdf`);
+  return doc;
+}
+
+/**
+ * ZIP: combined PDF plus one PDF per `sheet.exportTag` (building/floor).
+ */
+export async function exportSheetsPdfZip(sheets: Sheet[], rooms: Space[], baseName: string): Promise<void> {
+  if (sheets.length === 0) return;
+  const JSZip = (await import('jszip')).default;
+  const zip = new JSZip();
+  zip.file(`${baseName}-all.pdf`, sheetsToPdfBlob(sheets, rooms));
+  const tags = [...new Set(sheets.map((s) => s.exportTag).filter(Boolean))] as string[];
+  for (const tag of tags) {
+    const subset = sheets.filter((s) => s.exportTag === tag);
+    if (subset.length) zip.file(`${baseName}-${tag}.pdf`, sheetsToPdfBlob(subset, rooms));
+  }
+  const blob = await zip.generateAsync({ type: 'blob' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${baseName}-sheet-sets.zip`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function drawSheetPageContent(doc: jsPDF, sheet: Sheet, rooms: Space[], pw: number, ph: number) {
+  doc.setDrawColor(120);
+  doc.setLineWidth(0.2);
+  doc.rect(2, 2, pw - 4, ph - 4);
+  for (const v of sheet.viewports) {
+    paintViewport(doc, rooms, v);
+  }
+}
+
+function paintViewport(doc: jsPDF, rooms: Space[], v: SheetViewport) {
+  const x = v.position.x;
+  const y = v.position.y;
+  doc.setDrawColor(60);
+  doc.setLineWidth(0.15);
+  doc.rect(x, y, v.width, v.height);
+  doc.setFontSize(7);
+  doc.setTextColor(80);
+  doc.text(v.title ?? v.kind, x + 2, y + 5);
+  if (v.kind === 'plan') {
+    const room = rooms.find((r) => r.id === v.sourceId);
+    if (room) drawPlanViewport(doc, room, x, y, v.width, v.height, v.scale ?? 50);
+  } else if (v.kind === 'elevation') {
+    const room = rooms.find((r) => r.id === v.sourceId);
+    if (room) drawElevationViewport(doc, room, x, y, v.width, v.height, v.wallId);
+  } else if (v.kind === 'section') {
+    const room = rooms.find((r) => r.id === v.sourceId);
+    if (room) drawSectionViewport(doc, room, x, y, v.width, v.height, v.sectionPlaneId);
+  } else if (v.kind === 'schedule') {
+    const sk = v.scheduleKind;
+    if (sk && sk !== 'finish') {
+      drawScheduleViewport(
+        doc,
+        rooms,
+        x,
+        y,
+        v.width,
+        v.height,
+        sk as 'door' | 'window' | 'light' | 'module' | 'filler' | 'worktop' | 'hardware' | 'appliance'
+      );
+    } else {
+      doc.setFontSize(6);
+      doc.setTextColor(140);
+      doc.text(`schedule: ${sk ?? '—'}`, x + 2, y + v.height - 2);
+    }
+  } else {
+    doc.setFontSize(6);
+    doc.setTextColor(140);
+    doc.text(`${v.kind} viewport`, x + 2, y + v.height - 2);
+  }
+}
+
+function drawScheduleViewport(
+  doc: jsPDF,
+  rooms: Space[],
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  scheduleKind: 'door' | 'window' | 'light' | 'module' | 'filler' | 'worktop' | 'hardware' | 'appliance'
+) {
+  const rows = buildSchedule({ kind: scheduleKind, rooms });
+  doc.setFontSize(5.5);
+  doc.setTextColor(30);
+  let cy = y + 10;
+  const lineH = 3.2;
+  const footerH = scheduleKind === 'door' || scheduleKind === 'window' || scheduleKind === 'hardware' ? lineH : 0;
+  const maxRows = Math.min(rows.length, Math.floor((h - 14 - footerH) / lineH));
+  if (rows.length === 0) {
+    doc.setTextColor(120);
+    doc.text('No rows', x + 2, cy);
+    return;
+  }
+  const headers = ['Tag', ...rows[0]!.cells.map((c) => c.key)];
+  const colW = Math.max(8, (w - 6) / headers.length);
+  doc.setFont('helvetica', 'bold');
+  headers.forEach((hdr, i) => {
+    doc.text(hdr.slice(0, 12), x + 2 + i * colW, cy, { maxWidth: colW - 0.5 });
+  });
+  cy += lineH;
+  doc.setFont('helvetica', 'normal');
+  for (let r = 0; r < maxRows; r++) {
+    const row = rows[r]!;
+    const cells = [row.tag, ...row.cells.map((c) => String(c.value))];
+    cells.forEach((cell, i) => {
+      doc.text(cell.slice(0, 18), x + 2 + i * colW, cy, { maxWidth: colW - 0.5 });
+    });
+    cy += lineH;
+  }
+  if (rows.length > maxRows) {
+    doc.setTextColor(100);
+    doc.text(`+${rows.length - maxRows} more rows`, x + 2, y + h - 3 - footerH);
+  }
+  const qtyIdx = rows[0]!.cells.findIndex((c) => c.key === 'Qty');
+  if (footerH > 0 && qtyIdx >= 0) {
+    let sum = 0;
+    for (const row of rows) {
+      const q = row.cells[qtyIdx]?.value;
+      sum += typeof q === 'number' ? q : Number(q) || 0;
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(40);
+    doc.text('TOTAL', x + 2, y + h - 4);
+    doc.text(String(sum), x + 2 + (qtyIdx + 1) * colW, y + h - 4);
+    doc.setFont('helvetica', 'normal');
+  }
 }
 
 function drawPlanViewport(
@@ -318,6 +395,16 @@ function projectModuleToWall(
 function drawTitleBlock(doc: jsPDF, sheet: Sheet, pw: number, ph: number) {
   const tb = sheet.titleBlock ?? ({} as NonNullable<Sheet['titleBlock']>);
   const tbH = 16;
+  if (tb.orgLogoUrl) {
+    try {
+      let fmt: 'PNG' | 'JPEG' | 'WEBP' = 'PNG';
+      if (/^data:image\/jpeg/i.test(tb.orgLogoUrl)) fmt = 'JPEG';
+      else if (/^data:image\/webp/i.test(tb.orgLogoUrl)) fmt = 'WEBP';
+      doc.addImage(tb.orgLogoUrl, fmt, pw - 22, 4, 16, 16, undefined, 'FAST');
+    } catch {
+      // Remote URLs without CORS or bad data URLs — skip logo silently.
+    }
+  }
   doc.setDrawColor(60);
   doc.setLineWidth(0.3);
   doc.rect(2, ph - 2 - tbH, pw - 4, tbH);
@@ -331,6 +418,11 @@ function drawTitleBlock(doc: jsPDF, sheet: Sheet, pw: number, ph: number) {
   if (tb.approvedBy) doc.text(`Approved: ${tb.approvedBy}`, 60, ph - tbH + 13);
   if (tb.scale) doc.text(`Scale: ${tb.scale}`, 60, ph - tbH + 9);
   if (tb.date) doc.text(tb.date, 60, ph - tbH + 4);
+  if (tb.revisionStamp) {
+    doc.setFontSize(7);
+    doc.setTextColor(80);
+    doc.text(`Revision ${tb.revisionStamp}`, pw - 28, ph - tbH + 4, { align: 'right' });
+  }
   doc.setFontSize(11);
   doc.setTextColor(20);
   doc.text(tb.sheetNumber ?? sheet.name, pw - 5, ph - tbH + 8, { align: 'right' });

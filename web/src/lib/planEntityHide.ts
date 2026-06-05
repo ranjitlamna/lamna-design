@@ -61,7 +61,7 @@ export function isolatePlanInRoom(room: Space, roomId: string, visible: Set<stri
   for (const d of room.dimensions ?? []) hide(d, !v('dimension', d.id));
   for (const t of room.floorTilings ?? []) hide(t, !v('tiling', t.id));
   for (const tr of room.wallTreatments ?? []) hide(tr, !v('tiling', tr.wallId));
-  for (const st of room.stairs ?? []) hide(st, !v('module', st.id));
+  for (const st of room.stairs ?? []) hide(st, !v('stair', st.id));
   for (const p of room.sectionPlanes ?? []) hide(p, !v('module', p.id));
   for (const l of room.lights ?? []) hide(l, !v('module', l.id));
   for (const n of room.leaders ?? []) hide(n, !v('comment', n.id));
@@ -79,11 +79,12 @@ function resolveMutable(room: Space, kind: string, id: string): { hidden?: boole
     case 'module':
       return (
         room.modules.find((m) => m.id === id) ??
-        room.stairs?.find((s) => s.id === id) ??
         room.sectionPlanes?.find((p) => p.id === id) ??
         room.lights?.find((l) => l.id === id) ??
         null
       );
+    case 'stair':
+      return room.stairs?.find((s) => s.id === id) ?? null;
     case 'door':
       return room.doors?.find((d) => d.id === id) ?? null;
     case 'window':

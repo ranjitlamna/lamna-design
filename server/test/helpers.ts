@@ -45,6 +45,8 @@ export async function resetDatabase() {
   await prisma.webhookDelivery.deleteMany();
   await prisma.webhookSubscription.deleteMany();
   await prisma.auditLog.deleteMany();
+  await prisma.mesUsageRecord.deleteMany();
+  await prisma.productionDesign.deleteMany();
   await prisma.workOrder.deleteMany();
   await prisma.renderJob.deleteMany();
   await prisma.renderCredits.deleteMany();

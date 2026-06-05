@@ -1,10 +1,9 @@
 import type { Door, LightFixture, Module, Space, WindowOpening } from '@lamna/types';
 
 /**
- * Pure data extractors for door, window, light and module schedules.
- * Returned as plain row arrays so the UI / PDF exporter can render them
- * however it wants. Each row carries a stable `tag` derived from the entity
- * id so revisions stay consistent across renders.
+ * Pure data extractors for door, window, light, module, hardware, and appliance schedules.
+ * Typed builders (`buildDoorSchedule`, …) return structured rows for UI deep-links;
+ * `ScheduleRow` remains the flat cell grid used by PDF/CSV.
  */
 
 export interface ScheduleRow {
@@ -12,19 +11,68 @@ export interface ScheduleRow {
   cells: Array<{ key: string; value: string | number }>;
 }
 
-/**
- * Door schedule, grouped by typology so identical openings collapse into
- * a single row with a `Qty` cell + a comma-separated `Rooms` cell. Two
- * doors share a typology when their (width, height, thickness, swing,
- * frame thickness) tuple matches.
- */
-export function doorSchedule(rooms: Space[]): ScheduleRow[] {
+// --- Typed schedule rows (BI-Doc1) ----------------------------------------
+
+export interface DoorScheduleTypedRow {
+  tag: string;
+  qty: number;
+  roomNames: string;
+  widthMm: number;
+  heightMm: number;
+  thicknessMm: number | null;
+  swing: string;
+  frameThicknessMm: number | null;
+  sourceDoorId: string;
+  sourceRoomId: string;
+}
+
+export interface WindowScheduleTypedRow {
+  tag: string;
+  qty: number;
+  roomNames: string;
+  widthMm: number;
+  heightMm: number;
+  sillMm: number | null;
+  headerMm: number | null;
+  sourceWindowId: string;
+  sourceRoomId: string;
+}
+
+export interface HardwareScheduleTypedRow {
+  tag: string;
+  sku: string;
+  role: string;
+  qty: number;
+  roomNames: string;
+  sourceModuleIds: string[];
+  /** Room containing the first module contributing this SKU (for selection). */
+  sourceRoomId: string;
+}
+
+export interface ApplianceScheduleTypedRow {
+  tag: string;
+  catalogItemId: string;
+  roomId: string;
+  roomName: string;
+  xMm: number;
+  yMm: number;
+  orientationDeg: number;
+  decorId: string;
+}
+
+function pad(n: number): string {
+  return n.toString().padStart(2, '0');
+}
+
+export function buildDoorSchedule(rooms: Space[]): DoorScheduleTypedRow[] {
   const groups = new Map<
     string,
     {
       d: Door;
       rooms: string[];
       qty: number;
+      doorIds: string[];
+      roomIds: string[];
     }
   >();
   for (const r of rooms) {
@@ -33,37 +81,47 @@ export function doorSchedule(rooms: Space[]): ScheduleRow[] {
       const entry = groups.get(key);
       if (entry) {
         entry.qty += 1;
+        entry.doorIds.push(d.id);
+        entry.roomIds.push(r.id);
         if (!entry.rooms.includes(r.name)) entry.rooms.push(r.name);
       } else {
-        groups.set(key, { d, rooms: [r.name], qty: 1 });
+        groups.set(key, {
+          d,
+          rooms: [r.name],
+          qty: 1,
+          doorIds: [d.id],
+          roomIds: [r.id],
+        });
       }
     }
   }
-  return [...groups.values()].map((g, i) => ({
-    tag: `D-${pad(i + 1)}`,
-    cells: [
-      { key: 'Qty', value: g.qty },
-      { key: 'Rooms', value: g.rooms.join(', ') },
-      { key: 'Width', value: g.d.width },
-      { key: 'Height', value: g.d.height },
-      { key: 'Thk', value: g.d.thickness ?? '' },
-      { key: 'Swing', value: g.d.swingDirection ?? '' },
-      { key: 'Frame', value: g.d.frameThickness ?? '' },
-    ],
-  }));
+  let i = 0;
+  return [...groups.values()].map((g) => {
+    i++;
+    return {
+      tag: `D-${pad(i)}`,
+      qty: g.qty,
+      roomNames: g.rooms.join(', '),
+      widthMm: g.d.width,
+      heightMm: g.d.height,
+      thicknessMm: g.d.thickness ?? null,
+      swing: g.d.swingDirection ?? '',
+      frameThicknessMm: g.d.frameThickness ?? null,
+      sourceDoorId: g.doorIds[0]!,
+      sourceRoomId: g.roomIds[0]!,
+    };
+  });
 }
 
-/**
- * Window schedule, grouped the same way as doors so identical openings
- * collapse into a single row with `Qty` + `Rooms` cells.
- */
-export function windowSchedule(rooms: Space[]): ScheduleRow[] {
+export function buildWindowSchedule(rooms: Space[]): WindowScheduleTypedRow[] {
   const groups = new Map<
     string,
     {
       w: WindowOpening;
       rooms: string[];
       qty: number;
+      winIds: string[];
+      roomIds: string[];
     }
   >();
   for (const r of rooms) {
@@ -72,23 +130,203 @@ export function windowSchedule(rooms: Space[]): ScheduleRow[] {
       const entry = groups.get(key);
       if (entry) {
         entry.qty += 1;
+        entry.winIds.push(w.id);
+        entry.roomIds.push(r.id);
         if (!entry.rooms.includes(r.name)) entry.rooms.push(r.name);
       } else {
-        groups.set(key, { w, rooms: [r.name], qty: 1 });
+        groups.set(key, {
+          w,
+          rooms: [r.name],
+          qty: 1,
+          winIds: [w.id],
+          roomIds: [r.id],
+        });
       }
     }
   }
-  return [...groups.values()].map((g, i) => ({
-    tag: `W-${pad(i + 1)}`,
+  let i = 0;
+  return [...groups.values()].map((g) => {
+    i++;
+    return {
+      tag: `W-${pad(i)}`,
+      qty: g.qty,
+      roomNames: g.rooms.join(', '),
+      widthMm: g.w.width,
+      heightMm: g.w.height,
+      sillMm: g.w.sillHeight ?? null,
+      headerMm: g.w.headerHeight ?? null,
+      sourceWindowId: g.winIds[0]!,
+      sourceRoomId: g.roomIds[0]!,
+    };
+  });
+}
+
+export function buildHardwareSchedule(rooms: Space[]): HardwareScheduleTypedRow[] {
+  const acc = new Map<
+    string,
+    {
+      sku: string;
+      role: string;
+      qty: number;
+      rooms: Set<string>;
+      moduleIds: string[];
+      sourceRoomId: string;
+    }
+  >();
+  const bump = (
+    sku: string,
+    role: string,
+    qty: number,
+    roomName: string,
+    moduleId: string,
+    roomId: string
+  ) => {
+    const key = `${sku}\t${role}`;
+    const cur = acc.get(key);
+    if (cur) {
+      cur.qty += qty;
+      cur.rooms.add(roomName);
+      if (!cur.moduleIds.includes(moduleId)) cur.moduleIds.push(moduleId);
+    } else {
+      acc.set(key, {
+        sku,
+        role,
+        qty,
+        rooms: new Set([roomName]),
+        moduleIds: [moduleId],
+        sourceRoomId: roomId,
+      });
+    }
+  };
+
+  for (const r of rooms) {
+    for (const m of r.modules ?? []) {
+      for (const ref of m.catalogAccessoryRefs ?? []) {
+        bump(ref.catalogItemId, ref.role ?? 'accessory', ref.qty ?? 1, r.name, m.id, r.id);
+      }
+    }
+    for (const st of r.moduleStyles ?? []) {
+      if (st.handleSku) bump(st.handleSku, 'handle-style', 1, r.name, st.moduleId, r.id);
+      const byS = st.handleSkuBySide;
+      if (byS) {
+        for (const side of ['top', 'bottom', 'left', 'right'] as const) {
+          const sku = byS[side];
+          if (sku) bump(sku, `handle-${side}`, 1, r.name, st.moduleId, r.id);
+        }
+      }
+    }
+    for (const wi of r.wardrobeInternals ?? []) {
+      if (wi.hardwareSku) bump(wi.hardwareSku, 'wardrobe-insert', 1, r.name, wi.moduleId, r.id);
+    }
+  }
+
+  let i = 0;
+  return [...acc.values()].map((v) => {
+    i++;
+    return {
+      tag: `H-${pad(i)}`,
+      sku: v.sku,
+      role: v.role,
+      qty: v.qty,
+      roomNames: [...v.rooms].join(', '),
+      sourceModuleIds: v.moduleIds,
+      sourceRoomId: v.sourceRoomId,
+    };
+  });
+}
+
+export function buildApplianceSchedule(rooms: Space[]): ApplianceScheduleTypedRow[] {
+  const rows: ApplianceScheduleTypedRow[] = [];
+  let n = 0;
+  for (const r of rooms) {
+    for (const d of r.decor ?? []) {
+      n++;
+      rows.push({
+        tag: `AP-${pad(n)}`,
+        catalogItemId: d.catalogItemId,
+        roomId: r.id,
+        roomName: r.name,
+        xMm: d.position.x,
+        yMm: d.position.y,
+        orientationDeg: d.orientation ?? 0,
+        decorId: d.id,
+      });
+    }
+  }
+  return rows;
+}
+
+// --- Legacy flat rows (PDF / previews) ------------------------------------
+
+export function doorSchedule(rooms: Space[]): ScheduleRow[] {
+  return buildDoorSchedule(rooms).map(doorTypedToScheduleRow);
+}
+
+export function windowSchedule(rooms: Space[]): ScheduleRow[] {
+  return buildWindowSchedule(rooms).map(windowTypedToScheduleRow);
+}
+
+export function hardwareSchedule(rooms: Space[]): ScheduleRow[] {
+  return buildHardwareSchedule(rooms).map(hardwareTypedToScheduleRow);
+}
+
+export function applianceSchedule(rooms: Space[]): ScheduleRow[] {
+  return buildApplianceSchedule(rooms).map(applianceTypedToScheduleRow);
+}
+
+function doorTypedToScheduleRow(g: DoorScheduleTypedRow): ScheduleRow {
+  return {
+    tag: g.tag,
     cells: [
       { key: 'Qty', value: g.qty },
-      { key: 'Rooms', value: g.rooms.join(', ') },
-      { key: 'Width', value: g.w.width },
-      { key: 'Height', value: g.w.height },
-      { key: 'Sill', value: g.w.sillHeight ?? '' },
-      { key: 'Header', value: g.w.headerHeight ?? '' },
+      { key: 'Rooms', value: g.roomNames },
+      { key: 'Width', value: g.widthMm },
+      { key: 'Height', value: g.heightMm },
+      { key: 'Thk', value: g.thicknessMm ?? '' },
+      { key: 'Swing', value: g.swing },
+      { key: 'Frame', value: g.frameThicknessMm ?? '' },
     ],
-  }));
+  };
+}
+
+function windowTypedToScheduleRow(g: WindowScheduleTypedRow): ScheduleRow {
+  return {
+    tag: g.tag,
+    cells: [
+      { key: 'Qty', value: g.qty },
+      { key: 'Rooms', value: g.roomNames },
+      { key: 'Width', value: g.widthMm },
+      { key: 'Height', value: g.heightMm },
+      { key: 'Sill', value: g.sillMm ?? '' },
+      { key: 'Header', value: g.headerMm ?? '' },
+    ],
+  };
+}
+
+function hardwareTypedToScheduleRow(g: HardwareScheduleTypedRow): ScheduleRow {
+  return {
+    tag: g.tag,
+    cells: [
+      { key: 'Qty', value: g.qty },
+      { key: 'SKU', value: g.sku },
+      { key: 'Role', value: g.role },
+      { key: 'Rooms', value: g.roomNames },
+      { key: 'Modules', value: g.sourceModuleIds.join(';') },
+    ],
+  };
+}
+
+function applianceTypedToScheduleRow(g: ApplianceScheduleTypedRow): ScheduleRow {
+  return {
+    tag: g.tag,
+    cells: [
+      { key: 'Catalog', value: g.catalogItemId },
+      { key: 'Room', value: g.roomName },
+      { key: 'X', value: g.xMm },
+      { key: 'Y', value: g.yMm },
+      { key: 'Rot°', value: g.orientationDeg },
+    ],
+  };
 }
 
 export function lightSchedule(rooms: Space[]): ScheduleRow[] {
@@ -135,10 +373,6 @@ export function moduleSchedule(rooms: Space[]): ScheduleRow[] {
   return rows;
 }
 
-function pad(n: number): string {
-  return n.toString().padStart(2, '0');
-}
-
 export function fillerSchedule(rooms: Space[]): ScheduleRow[] {
   const rows: ScheduleRow[] = [];
   let n = 0;
@@ -168,9 +402,10 @@ export function worktopSchedule(rooms: Space[]): ScheduleRow[] {
   for (const r of rooms) {
     for (const w of r.worktops ?? []) {
       n++;
-      // Compute worktop AABB area for the schedule (m^2). Polygons are
-      // already in mm so divide twice by 1000.
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      let minX = Infinity,
+        minY = Infinity,
+        maxX = -Infinity,
+        maxY = -Infinity;
       for (const p of w.polygon) {
         if (p.x < minX) minX = p.x;
         if (p.y < minY) minY = p.y;
@@ -195,7 +430,15 @@ export function worktopSchedule(rooms: Space[]): ScheduleRow[] {
 }
 
 export interface ScheduleRequest {
-  kind: 'door' | 'window' | 'light' | 'module' | 'filler' | 'worktop';
+  kind:
+    | 'door'
+    | 'window'
+    | 'light'
+    | 'module'
+    | 'filler'
+    | 'worktop'
+    | 'hardware'
+    | 'appliance';
   rooms: Space[];
 }
 
@@ -213,9 +456,29 @@ export function buildSchedule(req: ScheduleRequest): ScheduleRow[] {
       return fillerSchedule(req.rooms);
     case 'worktop':
       return worktopSchedule(req.rooms);
+    case 'hardware':
+      return hardwareSchedule(req.rooms);
+    case 'appliance':
+      return applianceSchedule(req.rooms);
   }
 }
 
-// Re-exported for callers that want the underlying entity types alongside
-// the row shape (e.g. when matching tags back to source models).
+/** RFC-4180 style CSV (UTF-8) for any schedule kind understood by {@link buildSchedule}. */
+export function buildScheduleCsvContent(req: ScheduleRequest): string {
+  const rows = buildSchedule(req);
+  if (rows.length === 0) return '';
+  const keys = ['Tag', ...rows[0]!.cells.map((c) => c.key)];
+  const lines = [keys.map(escapeCsvField).join(',')];
+  for (const r of rows) {
+    const vals = [r.tag, ...r.cells.map((c) => String(c.value))];
+    lines.push(vals.map(escapeCsvField).join(','));
+  }
+  return lines.join('\n');
+}
+
+function escapeCsvField(s: string): string {
+  if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
 export type { Door, LightFixture, Module, Space, WindowOpening };

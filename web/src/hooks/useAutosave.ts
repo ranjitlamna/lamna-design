@@ -40,7 +40,7 @@ export function useAutosave(designId: string | null | undefined) {
           useDesignStore.getState().markSaved(updated.currentRevision);
           warned.current = false;
         } catch (err) {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+           
           const status = (err as any)?.response?.status;
           if (status === 412 && !warned.current) {
             warned.current = true;

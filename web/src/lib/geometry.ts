@@ -95,3 +95,20 @@ export function pickWallForView(space: Space, view: ElevationView): Wall | null 
   }
   return best;
 }
+
+/** Elevation facing whose view direction best aligns with the wall outward normal. */
+export function bestElevationFacingForWall(wall: Wall): ElevationView {
+  const n = wallNormal(wall);
+  let best: ElevationView = 'front';
+  let bestDot = -Infinity;
+  const facings = Object.keys(VIEW_DIRS) as ElevationView[];
+  for (const f of facings) {
+    const d = VIEW_DIRS[f];
+    const dot = n.x * d.x + n.y * d.y;
+    if (dot > bestDot) {
+      bestDot = dot;
+      best = f;
+    }
+  }
+  return best;
+}

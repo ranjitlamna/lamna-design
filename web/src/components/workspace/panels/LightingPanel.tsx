@@ -1,7 +1,7 @@
 import { LightBulbIcon, PlusIcon, TrashIcon } from '@heroicons/react/24/outline';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
-import { LUX_LEGEND, luxRampColor } from '@lamna/parametric';
+import { LUX_LEGEND, LIGHTING_CATALOG, luxRampColor } from '@lamna/parametric';
 import { newId } from '../../../lib/ids';
 import { LIGHT_DEFAULTS, makeFixture } from '@lamna/parametric';
 import type { LightFixture } from '@lamna/types';
@@ -57,6 +57,42 @@ export function LightingPanel() {
             {k}
           </button>
         ))}
+      </div>
+      <div className="border-b border-[color:var(--border)] p-2 max-h-40 overflow-y-auto space-y-1">
+        <p className="text-[9px] uppercase tracking-wider text-[color:var(--muted-foreground)]">IES catalog</p>
+        <div className="flex flex-col gap-0.5">
+          {LIGHTING_CATALOG.map((row) => (
+            <button
+              key={row.id}
+              type="button"
+              onClick={() =>
+                addLight(
+                  room.id,
+                  makeFixture({
+                    id: newId('light'),
+                    kind: row.kind,
+                    x: 0,
+                    y: 0,
+                    iesPreset: row.iesPreset,
+                    lumens: row.lumens,
+                    beamDeg: row.beamDeg,
+                    kelvin: row.kelvin,
+                  })
+                )
+              }
+              className="text-left rounded border border-[color:var(--border)] px-1.5 py-1 hover:bg-[color:var(--muted)]"
+            >
+              <span className="text-[10px] font-medium text-[color:var(--foreground)]">{row.label}</span>
+              <span className="block text-[9px] text-[color:var(--muted-foreground)] tabular-nums">
+                {row.kind}
+                {row.iesPreset ? ` · ${row.iesPreset}` : ''}
+                {row.lumens ? ` · ${row.lumens} lm` : ''}
+                {row.beamDeg ? ` · ${row.beamDeg}°` : ''}
+                {row.kelvin ? ` · ${row.kelvin} K` : ''}
+              </span>
+            </button>
+          ))}
+        </div>
       </div>
       <ul className="flex-1 overflow-auto divide-y divide-[color:var(--border)]">
         {(room.lights ?? []).length === 0 ? (

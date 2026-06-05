@@ -118,7 +118,7 @@ export async function fetchMe(): Promise<AuthUser | null> {
  */
 export function adoptUserPayload(data: unknown): AuthUser | null {
   if (!data || typeof data !== 'object') return null;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+   
   const root = data as any;
   const u = root.user ?? root.data ?? root;
   if (!u) return null;
@@ -130,9 +130,9 @@ export function adoptUserPayload(data: unknown): AuthUser | null {
   const orgId = root.organization?.id ?? u.organizationId ?? u.orgId;
   // LamnaPlus returns userRoles: [{ role: { name } }]. Map to our role enum
   // best-effort: master_admin / super_admin → admin, otherwise designer.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+   
   const roleNames: string[] = (u.userRoles ?? [])
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+     
     .map((ur: any) => (ur?.role?.name ?? '').toLowerCase())
     .filter(Boolean);
   const isAdmin =

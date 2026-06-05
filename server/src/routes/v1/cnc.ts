@@ -21,6 +21,9 @@ const BundleBodySchema = z.object({
   formats: z.array(z.string()).max(12).optional(),
   project: z.string().max(200).optional(),
   author: z.string().max(120).optional(),
+  designId: z.string().max(128).optional(),
+  designRevision: z.coerce.number().int().min(0).optional(),
+  designVersionId: z.string().max(128).optional(),
 });
 
 router.get(
@@ -62,6 +65,9 @@ router.post(
       project: body.project,
       author: body.author ?? req.user.id ?? 'lamna',
       pgmxFull: env.LAMNA_FF_PGMX_FULL,
+      designId: body.designId,
+      designRevision: body.designRevision,
+      designVersionId: body.designVersionId,
     });
     res.json({ bundle, formatsUsed: formats });
   })

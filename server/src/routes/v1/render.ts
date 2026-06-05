@@ -7,14 +7,15 @@ import { BadRequest, Conflict, NotFound, Unauthorized } from '../../errors.js';
 import { enqueueRender } from '../../services/render-queue.service.js';
 import * as audit from '../../services/audit.service.js';
 import { logOpsEvent } from '../../services/observability.service.js';
+import { env } from '../../config/env.js';
+import {
+  computeRenderCreditCost,
+  renderCreditsPricingMatrix,
+  type RenderEngine,
+} from '../../services/render-pricing.service.js';
 
 const router = Router();
 const IdParam = z.object({ id: z.string().min(1).max(128) });
-
-const KIND_COSTS: Record<'still_4k' | 'panorama_360', number> = {
-  still_4k: 5,
-  panorama_360: 10,
-};
 
 const LightingSchema = z
   .object({
@@ -50,13 +51,6 @@ const RenderPayloadSchema = z.object({
   panoResolution: z.enum(['4k', '6k', '8k']).optional(),
 });
 
-/** Cycles GPU costs more credits — actual GPU time isn't free. */
-const ENGINE_MULTIPLIER: Record<'eevee' | 'cycles-cpu' | 'cycles-gpu', number> = {
-  eevee: 1,
-  'cycles-cpu': 2,
-  'cycles-gpu': 1.5,
-};
-
 router.get(
   '/',
   asyncHandler(async (req, res) => {
@@ -79,7 +73,32 @@ router.get(
     const credits =
       (await prisma.renderCredits.findUnique({ where: { orgId: user.orgId } })) ??
       (await prisma.renderCredits.create({ data: { orgId: user.orgId } }));
-    res.json({ balance: credits.balance });
+    const firstOfMonth = new Date();
+    firstOfMonth.setUTCDate(1);
+    firstOfMonth.setUTCHours(0, 0, 0, 0);
+    const usedAgg = await prisma.renderJob.aggregate({
+      where: {
+        orgId: user.orgId,
+        createdAt: { gte: firstOfMonth },
+        kind: { in: ['still_4k', 'panorama_360'] },
+      },
+      _sum: { creditCost: true },
+    });
+    const renderCreditsSpentThisMonth = usedAgg._sum.creditCost ?? 0;
+    const freeAllow = env.RENDER_FREE_CREDITS_PER_MONTH;
+    const freeAttributed = Math.min(freeAllow, renderCreditsSpentThisMonth);
+    const aboveFree = Math.max(0, renderCreditsSpentThisMonth - freeAllow);
+    res.json({
+      balance: credits.balance,
+      pricing: renderCreditsPricingMatrix(),
+      freeCreditsPerMonth: freeAllow,
+      /** Sum of `creditCost` for still + pano jobs this calendar month (UTC). */
+      renderCreditsSpentThisMonth,
+      /** Min(plan free pool, month spend) — for marketing "free tier" display. */
+      freeTierAttributedThisMonth: freeAttributed,
+      /** Part of the monthly spend that exceeds the free plan allowance (for copy). */
+      paidCreditsAttributedThisMonth: aboveFree,
+    });
   })
 );
 
@@ -96,22 +115,19 @@ router.post(
     });
     if (!design) throw NotFound('Design not found');
 
-    const engine = body.engine ?? 'eevee';
-    const panoMult =
-      body.kind === 'panorama_360'
-        ? body.panoResolution === '8k'
-          ? 2
-          : body.panoResolution === '6k'
-            ? 1.25
-            : 1
-        : 1;
-    const cost = Math.ceil(KIND_COSTS[body.kind] * ENGINE_MULTIPLIER[engine] * panoMult);
+    const engine: RenderEngine = body.engine ?? 'eevee';
+    const panoResolution =
+      body.kind === 'panorama_360' ? (body.panoResolution ?? '4k') : undefined;
+    const cost = computeRenderCreditCost({
+      kind: body.kind,
+      engine,
+      ...(panoResolution ? { panoResolution } : {}),
+    });
     const credits =
       (await prisma.renderCredits.findUnique({ where: { orgId: user.orgId } })) ??
       (await prisma.renderCredits.create({ data: { orgId: user.orgId } }));
     if (credits.balance < cost) throw Conflict('Insufficient render credits');
 
-    const panoResolution = body.kind === 'panorama_360' ? (body.panoResolution ?? '4k') : undefined;
     const payload = RenderPayloadSchema.parse({
       kind: body.kind,
       engine,
@@ -198,22 +214,19 @@ router.post(
       throw BadRequest('This job has no stored render settings; enqueue a new render instead.');
     }
     const p = parsed.data;
-    const engine = p.engine ?? 'eevee';
-    const panoMult =
-      p.kind === 'panorama_360'
-        ? p.panoResolution === '8k'
-          ? 2
-          : p.panoResolution === '6k'
-            ? 1.25
-            : 1
-        : 1;
-    const cost = Math.ceil(KIND_COSTS[p.kind] * ENGINE_MULTIPLIER[engine] * panoMult);
+    const engine: RenderEngine = p.engine ?? 'eevee';
+    const panoResolution =
+      p.kind === 'panorama_360' ? (p.panoResolution ?? '4k') : undefined;
+    const cost = computeRenderCreditCost({
+      kind: p.kind,
+      engine,
+      ...(panoResolution ? { panoResolution } : {}),
+    });
     const credits =
       (await prisma.renderCredits.findUnique({ where: { orgId: user.orgId } })) ??
       (await prisma.renderCredits.create({ data: { orgId: user.orgId } }));
     if (credits.balance < cost) throw Conflict('Insufficient render credits');
 
-    const panoResolution = p.kind === 'panorama_360' ? (p.panoResolution ?? '4k') : undefined;
     const payload = RenderPayloadSchema.parse({
       ...p,
       engine,

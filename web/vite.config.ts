@@ -68,6 +68,7 @@ export default defineConfig(({ mode }) => ({
     ...(mode === 'production' ? [prodXrEmulateStub()] : []),
   ],
   resolve: {
+    dedupe: ['three'],
     alias: {
       '@': path.resolve(__dirname, './src'),
       '@lamna/types': path.resolve(__dirname, '../packages/types/src/index.ts'),
@@ -135,5 +136,10 @@ export default defineConfig(({ mode }) => ({
     setupFiles: ['./src/test/setup.ts'],
     include: ['src/**/*.test.{ts,tsx}'],
     css: false,
+    server: {
+      deps: {
+        inline: ['three-mesh-bvh', 'three-bvh-csg'],
+      },
+    },
   },
 }));

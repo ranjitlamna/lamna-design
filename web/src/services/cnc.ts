@@ -107,13 +107,24 @@ export const VENDOR_OPTIONS: Array<{ id: CncVendor; label: string }> = (
  */
 export async function downloadServerCncBundle(
   rows: CutlistRow[],
-  opts: { project?: string; author?: string; formats?: CncBundleFormat[]; filename?: string } = {}
+  opts: {
+    project?: string;
+    author?: string;
+    formats?: CncBundleFormat[];
+    filename?: string;
+    designId?: string;
+    designRevision?: number;
+    designVersionId?: string;
+  } = {}
 ): Promise<void> {
   const res = await designApi.post<{ bundle: string; formatsUsed: CncBundleFormat[] }>('/cnc/bundle', {
     rows,
     project: opts.project,
     author: opts.author,
     formats: opts.formats,
+    designId: opts.designId,
+    designRevision: opts.designRevision,
+    designVersionId: opts.designVersionId,
   });
   const fname =
     opts.filename ??

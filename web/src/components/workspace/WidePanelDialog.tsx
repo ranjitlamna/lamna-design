@@ -1,6 +1,11 @@
 import { useEffect } from 'react';
-import { XMarkIcon } from '@heroicons/react/24/outline';
-import { useWorkspace, useWorkspaceStore, type PanelId } from '../../stores/workspace.store';
+import { ArrowsPointingOutIcon, XMarkIcon } from '@heroicons/react/24/outline';
+import {
+  useWorkspace,
+  useWorkspaceStore,
+  resolveWidePanelPresentation,
+  WIDE_PANEL_IDS as STORE_WIDE_PANEL_IDS,
+} from '../../stores/workspace.store';
 import { panelRegistry, PanelBody } from './dock/PanelRegistry';
 
 /**
@@ -15,19 +20,25 @@ import { panelRegistry, PanelBody } from './dock/PanelRegistry';
  * the rail icon a second time closes it.
  */
 export function WidePanelDialog() {
-  const id = useWorkspace((s) => s.widePanel);
+  const dialogPanelId = useWorkspace((s) => {
+    const w = s.widePanel;
+    if (!w) return null;
+    return resolveWidePanelPresentation(s.widePanelPresentation, w, s.activeStage) === 'dialog' ? w : null;
+  });
   const close = useWorkspaceStore((s) => s.closeWidePanel);
+  const setWidePanelPresentation = useWorkspaceStore((s) => s.setWidePanelPresentation);
 
   useEffect(() => {
-    if (!id) return;
+    if (!dialogPanelId) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') close();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [id, close]);
+  }, [dialogPanelId, close]);
 
-  if (!id) return null;
+  if (!dialogPanelId) return null;
+  const id = dialogPanelId;
   const desc = panelRegistry.get(id);
   if (!desc) return null;
   const Icon = desc.icon;
@@ -81,15 +92,26 @@ export function WidePanelDialog() {
               </span>
             )}
           </div>
-          <button
-            type="button"
-            onClick={close}
-            className="rounded p-1 text-[color:var(--muted-foreground)] hover:bg-[color:var(--muted)] hover:text-[color:var(--foreground)]"
-            aria-label="Close"
-            title="Close (Esc)"
-          >
-            <XMarkIcon className="size-4" />
-          </button>
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => setWidePanelPresentation(id, 'tray')}
+              className="rounded p-1 text-[color:var(--muted-foreground)] hover:bg-[color:var(--muted)] hover:text-[color:var(--foreground)]"
+              aria-label="Dock to sidebar"
+              title="Dock to sidebar"
+            >
+              <ArrowsPointingOutIcon className="size-4" />
+            </button>
+            <button
+              type="button"
+              onClick={close}
+              className="rounded p-1 text-[color:var(--muted-foreground)] hover:bg-[color:var(--muted)] hover:text-[color:var(--foreground)]"
+              aria-label="Close"
+              title="Close (Esc)"
+            >
+              <XMarkIcon className="size-4" />
+            </button>
+          </div>
         </header>
         <div className="flex-1 min-h-0 overflow-auto">
           <PanelBody id={id} />
@@ -99,12 +121,5 @@ export function WidePanelDialog() {
   );
 }
 
-/** Panels that prefer the wide-dialog presentation over the right dock. */
-export const WIDE_PANEL_IDS: ReadonlySet<PanelId> = new Set<PanelId>([
-  'catalog',
-  'materials',
-  'hardware',
-  'cutlist',
-  'quote',
-  'floors',
-]);
+/** Wide-capable panel ids — re-exported from `workspace.store.ts`. */
+export const WIDE_PANEL_IDS = STORE_WIDE_PANEL_IDS;

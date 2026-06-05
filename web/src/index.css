@@ -185,6 +185,14 @@ body {
   background: var(--primary);
 }
 
+.ws-scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.ws-scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
 .ws-input {
   width: 100%;
   background: var(--background);

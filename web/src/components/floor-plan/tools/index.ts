@@ -56,7 +56,7 @@ export const TOOL_HANDLERS: Partial<Record<Tool, ToolHandler>> = {
 /** Reset whichever in-flight state any tool is keeping. Call on Esc / tool switch. */
 export function resetAllTools() {
   useWorkspaceStore.getState().clearSketch3d();
-  useWorkspaceStore.getState().setHud({ snap: null });
+  useWorkspaceStore.getState().setHud({ snap: null, length: null, angle: null, snapBadge: null });
   resetWallTool();
   resetMeasureTool();
   resetTileTool();

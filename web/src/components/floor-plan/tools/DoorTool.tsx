@@ -42,7 +42,7 @@ export const doorTool: ToolHandler = {
       ctx.setHud({ length: hit.offsetAlong, angle, snap: 'wall' });
     } else {
       preview = null;
-      ctx.setHud({ length: null, angle: null, snap: null });
+      ctx.setHud({ length: null, angle: null, snap: null, snapBadge: null });
     }
     emit();
   },

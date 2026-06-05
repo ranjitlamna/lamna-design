@@ -23,7 +23,15 @@ import {
   XMarkIcon,
   ViewfinderCircleIcon,
 } from '@heroicons/react/24/outline';
-import { useWorkspace, useWorkspaceStore, type PanelId, type Tool } from '../../stores/workspace.store';
+import { useEffect, useRef, useState } from 'react';
+import {
+  useWorkspace,
+  useWorkspaceStore,
+  resolveWidePanelPresentation,
+  type PanelId,
+  type Tool,
+  type WorkspaceStage,
+} from '../../stores/workspace.store';
 import { WIDE_PANEL_IDS } from './WidePanelDialog';
 
 interface ToolDef {
@@ -71,6 +79,62 @@ const NAV_TOOLS: ToolDef[] = [
   { id: 'zoom', label: 'Zoom', shortcut: 'Z', Icon: MagnifyingGlassPlusIcon, hint: 'Zoom to fit' },
 ];
 
+type ToolCategoryId = 'layout' | 'fitout' | 'draft' | 'model3d';
+
+const STAGE_TOOL_CATEGORY: Record<WorkspaceStage, ToolCategoryId> = {
+  site: 'layout',
+  design: 'layout',
+  customize: 'fitout',
+  visualize: 'model3d',
+  present: 'layout',
+  produce: 'layout',
+};
+
+interface ToolCategory {
+  id: ToolCategoryId;
+  label: string;
+  shortLabel: string;
+  Icon: React.ComponentType<{ className?: string }>;
+  tools: ToolDef[];
+}
+
+const TOOL_CATEGORIES: ToolCategory[] = [
+  {
+    id: 'layout',
+    label: 'Layout',
+    shortLabel: 'Plan',
+    Icon: RectangleGroupIcon,
+    tools: TOOLS.filter((t) => ['select', 'wall', 'measure', 'sketcher'].includes(t.id)),
+  },
+  {
+    id: 'fitout',
+    label: 'Fit-out',
+    shortLabel: 'Fit',
+    Icon: CubeIcon,
+    tools: TOOLS.filter((t) => ['door', 'window', 'tile', 'furnish', 'filler', 'worktop'].includes(t.id)),
+  },
+  {
+    id: 'draft',
+    label: 'Drafting',
+    shortLabel: 'CAD',
+    Icon: Bars3Icon,
+    tools: TOOLS.filter((t) =>
+      ['angular', 'comment', 'draft-line', 'draft-polyline', 'hatch', 'offset', 'fillet', 'trim'].includes(t.id)
+    ),
+  },
+  {
+    id: 'model3d',
+    label: '3D',
+    shortLabel: '3D',
+    Icon: ViewfinderCircleIcon,
+    tools: TOOLS.filter((t) => ['massing', 'sketch-3d', 'section'].includes(t.id)),
+  },
+];
+
+function categoryForTool(tool: Tool): ToolCategoryId | null {
+  return TOOL_CATEGORIES.find((category) => category.tools.some((t) => t.id === tool))?.id ?? null;
+}
+
 interface PanelDef {
   id: PanelId;
   label: string;
@@ -87,7 +151,7 @@ const LEFT_PANELS: PanelDef[] = [
   {
     id: 'floors',
     label: 'Floors',
-    shortcut: 'L',
+    shortcut: 'Shift+L',
     Icon: BuildingOffice2Icon,
     hint: 'Stacked floor levels',
   },
@@ -95,12 +159,27 @@ const LEFT_PANELS: PanelDef[] = [
 
 export function ToolRail() {
   const active = useWorkspace((s) => s.activeTool);
+  const activeStage = useWorkspace((s) => s.activeStage);
   const setTool = useWorkspaceStore((s) => s.setTool);
   const slots = useWorkspace((s) => s.layout.slots);
-  const widePanel = useWorkspace((s) => s.widePanel);
   const togglePanelVisible = useWorkspaceStore((s) => s.togglePanelVisible);
   const setPanelZone = useWorkspaceStore((s) => s.setPanelZone);
   const toggleWidePanel = useWorkspaceStore((s) => s.toggleWidePanel);
+  const [category, setCategory] = useState<ToolCategoryId>('layout');
+  const activeCategory = TOOL_CATEGORIES.find((c) => c.id === category) ?? TOOL_CATEGORIES[0];
+
+  const prevStageRef = useRef(activeStage);
+  useEffect(() => {
+    if (prevStageRef.current !== activeStage) {
+      prevStageRef.current = activeStage;
+      setCategory(STAGE_TOOL_CATEGORY[activeStage]);
+    }
+  }, [activeStage]);
+
+  useEffect(() => {
+    const nextCategory = categoryForTool(active);
+    if (nextCategory) setCategory(nextCategory);
+  }, [active]);
 
   const togglePanel = (id: PanelId) => {
     // Wide-by-policy panels (Floors, Catalog, …) open as a centered sheet
@@ -113,26 +192,48 @@ export function ToolRail() {
     togglePanelVisible(id);
   };
 
-  const isPanelActive = (id: PanelId): boolean =>
-    WIDE_PANEL_IDS.has(id)
-      ? widePanel === id
-      : !!slots[id]?.visible && slots[id]?.zone === 'left';
+  const isPanelActive = (id: PanelId): boolean => {
+    if (!WIDE_PANEL_IDS.has(id)) {
+      return !!slots[id]?.visible && slots[id]?.zone === 'left';
+    }
+    const s = useWorkspaceStore.getState();
+    if (s.widePanel === id) return true;
+    const sl = slots[id];
+    return (
+      resolveWidePanelPresentation(s.widePanelPresentation, id, s.activeStage) === 'tray' &&
+      !!sl?.visible &&
+      sl.zone === 'right'
+    );
+  };
 
   return (
     <aside
-      className="flex flex-col items-center py-2 px-1.5 gap-1 border-r border-[color:var(--border)] bg-[color:var(--ws-rail)]"
-      style={{ width: 52 }}
+      className="flex flex-col items-center gap-1 border-r border-[color:var(--border)] bg-[color:var(--ws-rail)] px-1.5 py-2"
+      style={{ width: 64 }}
       aria-label="Design tools"
       data-tour="tool-rail"
     >
-      {TOOLS.map((t) => (
-        <ToolButton key={t.id} tool={t} active={active === t.id} onSelect={() => setTool(t.id)} />
-      ))}
-      <div className="my-1.5 h-px w-7 bg-[color:var(--border)]" />
-      {NAV_TOOLS.map((t) => (
-        <ToolButton key={t.id} tool={t} active={active === t.id} onSelect={() => setTool(t.id)} />
-      ))}
-      <div className="my-1.5 h-px w-7 bg-[color:var(--border)]" />
+      <div className="grid w-full grid-cols-2 gap-1" aria-label="Tool categories">
+        {TOOL_CATEGORIES.map((c) => (
+          <CategoryButton key={c.id} category={c} active={category === c.id} onSelect={() => setCategory(c.id)} />
+        ))}
+      </div>
+      <div className="my-1 h-px w-9 bg-[color:var(--border)]" />
+      <div className="w-full px-0.5 text-center text-[10px] font-semibold uppercase tracking-wider text-[color:var(--muted-foreground)]">
+        {activeCategory.label}
+      </div>
+      <div className="ws-scrollbar-none flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto overflow-x-hidden pr-0.5">
+        {activeCategory.tools.map((t) => (
+          <ToolButton key={t.id} tool={t} active={active === t.id} onSelect={() => setTool(t.id)} />
+        ))}
+      </div>
+      <div className="my-1 h-px w-9 bg-[color:var(--border)]" />
+      <div className="flex flex-col items-center gap-1">
+        {NAV_TOOLS.map((t) => (
+          <ToolButton key={t.id} tool={t} active={active === t.id} onSelect={() => setTool(t.id)} />
+        ))}
+      </div>
+      <div className="my-1 h-px w-9 bg-[color:var(--border)]" />
       {LEFT_PANELS.map((p) => (
         <PanelToggleButton
           key={p.id}
@@ -142,6 +243,34 @@ export function ToolRail() {
         />
       ))}
     </aside>
+  );
+}
+
+function CategoryButton({
+  category,
+  active,
+  onSelect,
+}: {
+  category: ToolCategory;
+  active: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={`flex h-9 min-w-0 flex-col items-center justify-center rounded-lg text-[9px] font-semibold transition ${
+        active
+          ? 'bg-[color:var(--ws-rail-active-bg)] text-[color:var(--ws-rail-active-fg)]'
+          : 'text-[color:var(--muted-foreground)] hover:bg-[color:var(--muted)] hover:text-[color:var(--foreground)]'
+      }`}
+      onClick={onSelect}
+      title={`${category.label} tools`}
+      aria-label={`Show ${category.label} tools`}
+      aria-pressed={active}
+    >
+      <category.Icon className="size-3.5" />
+      <span className="leading-none">{category.shortLabel}</span>
+    </button>
   );
 }
 

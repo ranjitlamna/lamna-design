@@ -6,12 +6,26 @@ const LoginRoute = lazy(() => import('./routes/login'));
 const ProjectsRoute = lazy(() => import('./routes/projects'));
 const DesignRoute = lazy(() => import('./routes/design'));
 const ManufacturingRoute = lazy(() => import('./routes/manufacturing'));
-const AdminRoute = lazy(() => import('./routes/admin'));
-const AdminProjectHubRoute = lazy(() => import('./routes/admin-project-hub'));
+const AdminLayout = lazy(() => import('./routes/admin-layout'));
+const AdminDashboard = lazy(() => import('./routes/admin-dashboard'));
+const AdminUsers = lazy(() => import('./routes/admin-users'));
+const AdminAudit = lazy(() => import('./routes/admin-audit'));
+const AdminSalesChannels = lazy(() => import('./routes/admin-sales-channels'));
+const AdminProjectHub = lazy(() => import('./routes/admin-project-hub'));
+const AdminCatalogPage = lazy(() => import('./routes/admin-catalog-page'));
+const AdminTemplatesPage = lazy(() => import('./routes/admin-templates-page'));
+const AdminWebhooksPage = lazy(() => import('./routes/admin-webhooks-page'));
+const AdminMesUsagePage = lazy(() => import('./routes/admin-mes-usage-page'));
+const VerifyLabelRoute = lazy(() => import('./routes/verify-label'));
+const AdminIesPage = lazy(() => import('./routes/admin-ies-page'));
+const AdminBillingPage = lazy(() => import('./routes/admin-billing-page'));
+const AdminSettingsPage = lazy(() => import('./routes/admin-settings-page'));
+const AdminBrandingPage = lazy(() => import('./routes/admin-branding-page'));
 const ComponentDesignerRoute = lazy(() => import('./routes/component-designer'));
 const StationRoute = lazy(() => import('./routes/station'));
 const ProductionRoute = lazy(() => import('./routes/production'));
 const ShareRoute = lazy(() => import('./routes/share'));
+const ShareQuoteRoute = lazy(() => import('./routes/share-quote'));
 const ShareTourRoute = lazy(() => import('./routes/share-tour'));
 
 function PageFallback() {
@@ -37,7 +51,11 @@ export const router = createBrowserRouter([
     element: <RequireAuth>{withSuspense(<ProjectsRoute />)}</RequireAuth>,
   },
   {
-    path: '/design/:id?',
+    path: '/design',
+    element: <RequireAuth>{<Navigate to="/projects" replace />}</RequireAuth>,
+  },
+  {
+    path: '/design/:id',
     element: <RequireAuth>{withSuspense(<DesignRoute />)}</RequireAuth>,
   },
   {
@@ -48,15 +66,22 @@ export const router = createBrowserRouter([
   },
   {
     path: '/admin',
-    element: (
-      <RequireAuth role="admin">{withSuspense(<AdminRoute />)}</RequireAuth>
-    ),
-  },
-  {
-    path: '/admin/project-hub',
-    element: (
-      <RequireAuth role="admin">{withSuspense(<AdminProjectHubRoute />)}</RequireAuth>
-    ),
+    element: <RequireAuth role="admin">{withSuspense(<AdminLayout />)}</RequireAuth>,
+    children: [
+      { index: true, element: withSuspense(<AdminDashboard />) },
+      { path: 'users', element: withSuspense(<AdminUsers />) },
+      { path: 'catalog', element: withSuspense(<AdminCatalogPage />) },
+      { path: 'project-hub', element: withSuspense(<AdminProjectHub />) },
+      { path: 'sales-channels', element: withSuspense(<AdminSalesChannels />) },
+      { path: 'billing', element: withSuspense(<AdminBillingPage />) },
+      { path: 'audit', element: withSuspense(<AdminAudit />) },
+      { path: 'settings', element: withSuspense(<AdminSettingsPage />) },
+      { path: 'branding', element: withSuspense(<AdminBrandingPage />) },
+      { path: 'templates', element: withSuspense(<AdminTemplatesPage />) },
+      { path: 'webhooks', element: withSuspense(<AdminWebhooksPage />) },
+      { path: 'mes-usage', element: withSuspense(<AdminMesUsagePage />) },
+      { path: 'ies', element: withSuspense(<AdminIesPage />) },
+    ],
   },
   {
     path: '/component-designer',
@@ -76,6 +101,8 @@ export const router = createBrowserRouter([
   },
   // Public, token-gated. Phones load this from a QR — no login.
   { path: '/share/:id/tour/:tourId', element: withSuspense(<ShareTourRoute />) },
+  { path: '/share/:id/quote', element: withSuspense(<ShareQuoteRoute />) },
+  { path: '/verify-label/:id', element: withSuspense(<VerifyLabelRoute />) },
   { path: '/share/:id', element: withSuspense(<ShareRoute />) },
   { path: '/', element: <Navigate to="/projects" replace /> },
   { path: '*', element: <Navigate to="/projects" replace /> },

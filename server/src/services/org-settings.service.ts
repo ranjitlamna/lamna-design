@@ -11,6 +11,19 @@ export const OrgSettingsSchema = z
     defaultCatalogChannel: z.string().max(64).optional().nullable(),
     defaultCatalogRegion: z.string().max(64).optional().nullable(),
     pinnedVendorHardware: z.array(PinnedPackSchema).max(32).optional(),
+    /**
+     * T-W11a — pack JSON filenames under `integrations/vendor-hardware` that
+     * this org has **unsubscribed** from (hidden in catalog / store; not deleted).
+     */
+    hiddenVendorHardwarePackFiles: z.array(z.string().min(1).max(240)).max(32).optional(),
+    /**
+     * BI-C2 — optional per-pack absolute URLs for signed vendor manifests
+     * (merged over `VENDOR_REGISTRY_PACK_URLS` when an admin runs registry sync).
+     */
+    vendorRegistryPackUrls: z
+      .record(z.string().min(1).max(240), z.string().min(12).max(2048))
+      .optional()
+      .refine((r) => !r || Object.keys(r).length <= 24, 'at most 24 vendorRegistryPackUrls entries'),
     /** Presets for admin/catalog matrix pickers (Phase C). */
     catalogChannelOptions: z.array(z.string().max(64)).max(50).optional(),
     catalogRegionOptions: z.array(z.string().max(64)).max(50).optional(),
@@ -20,13 +33,13 @@ export const OrgSettingsSchema = z
 export type OrgSettings = z.infer<typeof OrgSettingsSchema>;
 
 export function parseOrgSettings(raw: string | null | undefined): OrgSettings {
-  if (!raw?.trim()) return {};
+  if (!raw?.trim()) return {} as OrgSettings;
   try {
     const parsed = JSON.parse(raw) as unknown;
     const r = OrgSettingsSchema.safeParse(parsed);
-    return r.success ? r.data : {};
+    return r.success ? r.data : ({} as OrgSettings);
   } catch {
-    return {};
+    return {} as OrgSettings;
   }
 }
 

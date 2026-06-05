@@ -1,11 +1,26 @@
-import { DesignStateSchema, type DesignState, Point2DSchema } from '@lamna/types';
+import {
+  DesignStateSchema,
+  type DesignState,
+  type PipelineStage,
+  Point2DSchema,
+} from '@lamna/types';
 import { compareDesignStates } from '@lamna/parametric';
 import { z } from 'zod';
 import { prisma } from '../db.js';
-import { Conflict, NotFound, PreconditionFailed } from '../errors.js';
+import { BadRequest, Conflict, NotFound, PreconditionFailed } from '../errors.js';
 import * as audit from './audit.service.js';
+import { logOpsEvent } from './observability.service.js';
+import { scheduleWebhookDeliveries } from './webhook-delivery.service.js';
+import * as notifications from './notifications.service.js';
 
 const DEFAULT_STATE: DesignState = { designName: 'Untitled', rooms: [] };
+
+const PIPELINE_STAGES = ['concept', 'design', 'review', 'production', 'completed'] as const;
+
+function coercePipelineStage(raw: string | null | undefined): PipelineStage {
+  if (raw && (PIPELINE_STAGES as readonly string[]).includes(raw)) return raw as PipelineStage;
+  return 'concept';
+}
 
 function parseState(raw: string): DesignState {
   try {
@@ -22,7 +37,14 @@ export async function listForOrg(
 ) {
   const limit = opts.limit ?? 50;
   const items = await prisma.design.findMany({
-    where: { orgId, ...(opts.projectId ? { projectId: opts.projectId } : {}) },
+    where: {
+      orgId,
+      ...(opts.projectId
+        ? {
+            OR: [{ projectId: opts.projectId }, { lamnaPlusProjectId: opts.projectId }],
+          }
+        : {}),
+    },
     take: limit + 1,
     cursor: opts.cursor ? { id: opts.cursor } : undefined,
     skip: opts.cursor ? 1 : 0,
@@ -32,6 +54,7 @@ export async function listForOrg(
       projectId: true,
       orgId: true,
       name: true,
+      pipelineStage: true,
       createdAt: true,
       updatedAt: true,
       currentVersion: { select: { revision: true } },
@@ -46,6 +69,7 @@ export async function listForOrg(
       orgId: d.orgId,
       name: d.name,
       currentRevision: d.currentVersion?.revision ?? 0,
+      pipelineStage: coercePipelineStage(d.pipelineStage),
       createdAt: d.createdAt.toISOString(),
       updatedAt: d.updatedAt.toISOString(),
     })),
@@ -56,7 +80,10 @@ export async function listForOrg(
 export async function getDetail(orgId: string, id: string) {
   const design = await prisma.design.findFirst({
     where: { id, orgId },
-    include: { currentVersion: true },
+    include: {
+      currentVersion: true,
+      project: { select: { salesChannelId: true } },
+    },
   });
   if (!design) throw NotFound('Design not found');
   const parsed = design.currentVersion ? parseState(design.currentVersion.state) : DEFAULT_STATE;
@@ -71,10 +98,41 @@ export async function getDetail(orgId: string, id: string) {
     orgId: design.orgId,
     name: design.name,
     currentRevision: design.currentVersion?.revision ?? 0,
+    pipelineStage: coercePipelineStage(design.pipelineStage),
     state,
+    salesChannelId: design.salesChannelId ?? undefined,
+    projectSalesChannelId: design.project?.salesChannelId ?? undefined,
     createdAt: design.createdAt.toISOString(),
     updatedAt: design.updatedAt.toISOString(),
   };
+}
+
+/** BI-C3 — set or clear the design-level sales channel override. */
+export async function patchDesignSalesChannel(
+  orgId: string,
+  actorId: string,
+  designId: string,
+  salesChannelId: string | null
+) {
+  const d = await prisma.design.findFirst({ where: { id: designId, orgId } });
+  if (!d) throw NotFound('Design not found');
+  if (salesChannelId) {
+    const ch = await prisma.salesChannel.findFirst({ where: { id: salesChannelId, orgId } });
+    if (!ch) throw BadRequest('Unknown sales channel');
+  }
+  await prisma.design.update({
+    where: { id: designId },
+    data: { salesChannelId },
+  });
+  await audit.record({
+    orgId,
+    actorId,
+    action: 'design.sales_channel.update',
+    subjectType: 'Design',
+    subjectId: designId,
+    meta: { salesChannelId },
+  });
+  return getDetail(orgId, designId);
 }
 
 export async function create(
@@ -216,6 +274,7 @@ export async function update(
       orgId: updated.orgId,
       name: updated.name,
       currentRevision: newRev,
+      pipelineStage: coercePipelineStage(updated.pipelineStage),
       state,
       createdAt: updated.createdAt.toISOString(),
       updatedAt: updated.updatedAt.toISOString(),
@@ -319,6 +378,7 @@ export async function patchWorld(
       orgId: updated.orgId,
       name: updated.name,
       currentRevision: newRev,
+      pipelineStage: coercePipelineStage(updated.pipelineStage),
       state: parseState(updated.currentVersion.state),
       createdAt: updated.createdAt.toISOString(),
       updatedAt: updated.updatedAt.toISOString(),
@@ -354,6 +414,22 @@ export async function listVersions(orgId: string, id: string) {
     versionLabel: v.versionLabel ?? undefined,
     message: v.message ?? undefined,
   }));
+}
+
+/** Pinned `DesignVersion` snapshot (BI-Doc3 / BI-X4 — export at exact revision). */
+export async function getVersionSnapshot(orgId: string, designId: string, versionId: string) {
+  const v = await prisma.designVersion.findFirst({
+    where: { id: versionId, design: { id: designId, orgId } },
+    include: { design: { select: { name: true, id: true } } },
+  });
+  if (!v) throw NotFound('Version not found');
+  return {
+    state: parseState(v.state),
+    name: v.design.name,
+    designId: v.design.id,
+    versionId: v.id,
+    revision: v.revision,
+  };
 }
 
 export async function diffVersions(orgId: string, designId: string, versionIdA: string, versionIdB: string) {
@@ -418,9 +494,123 @@ export async function restoreVersion(
       orgId: updated.orgId,
       name: updated.name,
       currentRevision: newRev,
+      pipelineStage: coercePipelineStage(updated.pipelineStage),
       state: parseState(updated.currentVersion.state),
       createdAt: updated.createdAt.toISOString(),
       updatedAt: updated.updatedAt.toISOString(),
     };
   });
+}
+
+export async function patchPipelineStage(
+  orgId: string,
+  actorId: string,
+  id: string,
+  pipelineStage: PipelineStage
+) {
+  const existing = await prisma.design.findFirst({ where: { id, orgId } });
+  if (!existing) throw NotFound('Design not found');
+  const prev = coercePipelineStage(existing.pipelineStage);
+  if (prev === pipelineStage) return getDetail(orgId, id);
+
+  await prisma.design.update({
+    where: { id },
+    data: { pipelineStage },
+  });
+
+  await audit.record({
+    orgId,
+    actorId,
+    action: 'design.pipeline_stage',
+    subjectType: 'Design',
+    subjectId: id,
+    meta: { from: prev, to: pipelineStage },
+  });
+  logOpsEvent('design', 'pipeline_stage', { designId: id, from: prev, to: pipelineStage });
+  void scheduleWebhookDeliveries(orgId, 'design.stage.changed', {
+    designId: id,
+    pipelineStage,
+    previousStage: prev,
+  });
+  try {
+    await notifications.notifyOrg({
+      orgId,
+      kind: 'design.pipeline',
+      title: `Design moved to ${pipelineStage}`,
+      body: existing.name,
+      href: `/design/${id}`,
+      meta: { designId: id, pipelineStage, previousStage: prev },
+    });
+  } catch {
+    // Non-fatal — pipeline update already persisted.
+  }
+
+  return getDetail(orgId, id);
+}
+
+export async function listWipForUser(orgId: string, actorId: string, days: number) {
+  const safeDays = Math.min(Math.max(days, 1), 30);
+  const since = new Date();
+  since.setHours(0, 0, 0, 0);
+  since.setDate(since.getDate() - (safeDays - 1));
+
+  const grouped = await prisma.auditLog.groupBy({
+    by: ['subjectId'],
+    where: {
+      orgId,
+      actorId,
+      subjectType: 'Design',
+      action: { in: ['design.update', 'design.world.patch'] },
+      createdAt: { gte: since },
+    },
+    _count: { _all: true },
+    _max: { createdAt: true },
+  });
+
+  if (grouped.length === 0) return { items: [] };
+
+  const ids = grouped.map((g) => g.subjectId);
+  const designRows = await prisma.design.findMany({
+    where: { id: { in: ids }, orgId },
+    select: { id: true, name: true, pipelineStage: true },
+  });
+
+  const logs = await prisma.auditLog.findMany({
+    where: {
+      orgId,
+      actorId,
+      subjectType: 'Design',
+      subjectId: { in: ids },
+      action: { in: ['design.update', 'design.world.patch'] },
+      createdAt: { gte: since },
+    },
+    select: { subjectId: true, createdAt: true },
+  });
+
+  const heatmaps = new Map<string, number[]>();
+  for (const id of ids) heatmaps.set(id, new Array(safeDays).fill(0));
+
+  const windowStart = since.getTime();
+  for (const log of logs) {
+    const arr = heatmaps.get(log.subjectId);
+    if (!arr) continue;
+    const idx = Math.floor((log.createdAt.getTime() - windowStart) / 86_400_000);
+    if (idx >= 0 && idx < safeDays) arr[idx] = (arr[idx] ?? 0) + 1;
+  }
+
+  const items = grouped
+    .map((g) => {
+      const row = designRows.find((d) => d.id === g.subjectId);
+      return {
+        designId: g.subjectId,
+        name: row?.name ?? g.subjectId,
+        pipelineStage: coercePipelineStage(row?.pipelineStage),
+        editCount: g._count._all,
+        lastEditedAt: (g._max.createdAt ?? new Date(0)).toISOString(),
+        activityHeatmap: heatmaps.get(g.subjectId) ?? new Array(safeDays).fill(0),
+      };
+    })
+    .sort((a, b) => b.lastEditedAt.localeCompare(a.lastEditedAt));
+
+  return { items };
 }

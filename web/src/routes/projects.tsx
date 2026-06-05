@@ -10,6 +10,7 @@ import { getDefaultDesign } from '../services/mock-data';
 import { NewDesignDialog } from '../components/projects/NewDesignDialog';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { useCloneDesignTemplate } from '../hooks/useDesignTemplates';
+import { PortalSwitcher } from '../components/layout/PortalSwitcher';
 
 export default function ProjectsRoute() {
   const navigate = useNavigate();
@@ -26,7 +27,6 @@ export default function ProjectsRoute() {
     refetchInterval: 8_000,
   });
   const userName = useAuthStore((s) => s.getUserFullName());
-  const isAdmin = useAuthStore((s) => s.hasRole('admin'));
 
   const projects = projectsQ.data?.projects ?? [];
   const designs = designsQ.data?.items ?? [];
@@ -90,14 +90,7 @@ export default function ProjectsRoute() {
           <p className="text-xs text-slate-500">Synced from LamnaPlus</p>
         </div>
         <div className="flex items-center gap-3">
-          {isAdmin && (
-            <button
-              onClick={() => navigate('/admin')}
-              className="px-3 py-1.5 text-sm rounded hover:bg-slate-100 text-slate-700"
-            >
-              Admin
-            </button>
-          )}
+          <PortalSwitcher tone="slate" />
           <span className="text-sm text-slate-600">{userName}</span>
           <button
             onClick={() => logout.mutate(undefined, { onSuccess: () => navigate('/login') })}

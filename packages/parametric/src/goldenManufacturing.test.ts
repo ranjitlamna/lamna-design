@@ -83,6 +83,31 @@ describe('golden manufacturing snapshots (X1)', () => {
     expect(step).toContain('IFCFURNISHINGELEMENT');
   });
 
+  it('IFC export uses tessellation when a module has importMeshGeometry', () => {
+    const modWithMesh = ModuleSchema.parse({
+      ...goldenModule,
+      importMeshGeometry: {
+        positions: [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1],
+        index: [0, 1, 2, 0, 2, 3, 0, 3, 1, 1, 3, 2],
+      },
+    });
+    const state: DesignState = DesignStateSchema.parse({
+      designName: 'GoldenIFCMesh',
+      rooms: [
+        {
+          id: 'golden-room-mesh',
+          name: 'Kitchen',
+          walls: [],
+          modules: [modWithMesh],
+        },
+      ],
+    });
+    const step = designToIfc(state, 'Golden Mesh');
+    expect(step).toContain('IFCTRIANGULATEDFACESET');
+    expect(step).toContain('IFCCARTESIANPOINTLIST3D');
+    expect(step).toContain("'Body','Tessellation'");
+  });
+
   it('IFC export emits IfcBuildingElementProxy for massing modules', () => {
     const massing = ModuleSchema.parse({
       id: 'massing-golden-1',

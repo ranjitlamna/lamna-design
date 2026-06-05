@@ -16,7 +16,9 @@ import type { DesignTour, DesignTourStop } from '@lamna/types';
 /** Stable fallback — `?? []` inside a Zustand selector returns a fresh array every run → infinite re-renders. */
 const EMPTY_TOURS: DesignTour[] = [];
 import { TourPlayer } from '../tour/TourPlayer';
+import { TourStopsEditor } from '../../tours/TourAuthor';
 import { buildTourShareUrl, useCreateShareToken } from '../../../hooks/useShare';
+import { SaveViewButton } from '../SaveViewButton';
 
 /**
  * Design tours panel — stitches the existing per-room baked panoramas
@@ -25,7 +27,9 @@ import { buildTourShareUrl, useCreateShareToken } from '../../../hooks/useShare'
  * baked room, with a hotspot pointing at the next stop. Designers can
  * then reorder, rename, or attach narration outside the editor.
  *
- * Closes Infurnia's "compile pano scenes → design tour" workflow.
+ * Closes Infurnia's "compile pano scenes → design tour" workflow. Hotspot
+ * authoring (BI-V1) uses **Play** → *Edit hotspots*; per-stop text uses the
+ * editor below.
  */
 export function DesignToursPanel() {
   const designId = useOptionalDesignId();
@@ -125,17 +129,20 @@ export function DesignToursPanel() {
 
   return (
     <div className="p-3 space-y-3 text-xs">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="font-semibold">Design tours</div>
-        <button
-          type="button"
-          onClick={autoRecord}
-          className="inline-flex items-center gap-1 rounded-md border border-[color:var(--border)] px-2 py-1 text-[11px] hover:bg-[color:var(--muted)]"
-          title="Stitch baked room panoramas into a walkthrough"
-        >
-          <PlusIcon className="size-3.5" />
-          Auto-record
-        </button>
+        <div className="flex flex-wrap items-center gap-1">
+          <SaveViewButton />
+          <button
+            type="button"
+            onClick={autoRecord}
+            className="inline-flex items-center gap-1 rounded-md border border-[color:var(--border)] px-2 py-1 text-[11px] hover:bg-[color:var(--muted)]"
+            title="Stitch baked room panoramas into a walkthrough"
+          >
+            <PlusIcon className="size-3.5" />
+            Auto-record
+          </button>
+        </div>
       </div>
       <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug">
         Tours chain stitched 360° panoramas with click-through hotspots —
@@ -171,6 +178,11 @@ export function DesignToursPanel() {
               {t.stops.length} stop{t.stops.length === 1 ? '' : 's'} ·{' '}
               {t.stops.filter((s) => s.panoUrl).length} with panorama
             </div>
+            <p className="text-[9px] text-[color:var(--muted-foreground)]">
+              Play → Edit hotspots to drag on the pano. Pick target stop in the popover. Set title / narration
+              per stop:
+            </p>
+            <TourStopsEditor tour={t} onChange={(nt) => updateTour(t.id, { stops: nt.stops })} />
             <div className="flex items-center gap-1">
               <button
                 type="button"

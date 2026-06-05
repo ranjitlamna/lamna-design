@@ -14,10 +14,9 @@ export function WallInspector({ wallId }: { wallId: string }) {
     s.state.rooms.find((r) => r.id === s.selectedRoomId)?.wallTreatments?.find((t) => t.wallId === wallId)
   );
   const removeWall = useDesignStore((s) => s.removeWall);
+  const updateWall = useDesignStore((s) => s.updateWall);
   const setWallPaint = useDesignStore((s) => s.setWallPaint);
   const setWallSidePaint = useDesignStore((s) => s.setWallSidePaint);
-  // Note: WallSchema doesn't have a setHeight/setThickness action yet — we
-  // surface them as read-only here and add the actions in Phase C.
 
   if (!roomId || !wall) {
     return <p className="p-4 text-xs text-[color:var(--muted-foreground)]">Wall not found.</p>;
@@ -26,6 +25,7 @@ export function WallInspector({ wallId }: { wallId: string }) {
   const dy = wall.end.y - wall.start.y;
   const length = Math.hypot(dx, dy);
   const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+  const ph = wall.partialHeight;
 
   return (
     <div className="p-3">
@@ -51,8 +51,60 @@ export function WallInspector({ wallId }: { wallId: string }) {
         {formatLengthMm(length, displayUnit)}
       </p>
       <NumberField label="Angle" value={Math.round(angleDeg)} onChange={() => undefined} disabled unit="°" />
-      <NumberField label="Height" value={wall.height} onChange={() => undefined} disabled />
-      <NumberField label="Thickness" value={wall.thickness} onChange={() => undefined} disabled />
+      <NumberField
+        label="Height (mm)"
+        value={wall.height}
+        onChange={(height) => updateWall(roomId, wallId, { height })}
+        min={500}
+        max={6000}
+        step={10}
+      />
+      <NumberField
+        label="Thickness (mm)"
+        value={wall.thickness}
+        onChange={(thickness) => updateWall(roomId, wallId, { thickness })}
+        min={50}
+        max={600}
+        step={5}
+      />
+
+      <SectionHeader title="Partial height (knee / half wall)" />
+      <p className="text-[10px] text-[color:var(--muted-foreground)] mb-1 leading-snug">
+        When set, renderers clip the wall between bottom and top (mm above slab). Leave cleared for full-height.
+      </p>
+      <NumberField
+        label="Bottom (mm)"
+        value={ph?.bottom ?? 0}
+        onChange={(bottom) =>
+          updateWall(roomId, wallId, {
+            partialHeight: { bottom, top: ph?.top ?? Math.min(wall.height, wall.height) },
+          })
+        }
+        min={0}
+        max={wall.height - 50}
+        step={10}
+      />
+      <NumberField
+        label="Top (mm)"
+        value={ph?.top ?? wall.height}
+        onChange={(top) =>
+          updateWall(roomId, wallId, {
+            partialHeight: { bottom: ph?.bottom ?? 0, top },
+          })
+        }
+        min={100}
+        max={wall.height}
+        step={10}
+      />
+      {ph && (
+        <button
+          type="button"
+          onClick={() => updateWall(roomId, wallId, { partialHeight: undefined })}
+          className="mt-1 text-[11px] text-[color:var(--muted-foreground)] hover:text-[color:var(--foreground)]"
+        >
+          Clear partial height (full wall)
+        </button>
+      )}
 
       <SectionHeader title="Endpoints" />
       <NumberField label="Start X" value={Math.round(wall.start.x)} onChange={() => undefined} disabled />

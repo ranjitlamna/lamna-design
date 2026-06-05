@@ -55,7 +55,16 @@ export function normalizeBundleFormats(
 export function buildCncBundleText(
   rows: CutlistRow[],
   formats: CncBundleFormat[],
-  opts: { project?: string; author?: string; kerf?: number; pgmxFull?: boolean } = {}
+  opts: {
+    project?: string;
+    author?: string;
+    kerf?: number;
+    pgmxFull?: boolean;
+    /** BI-Doc3 — design revision / version for shop-floor traceability. */
+    designId?: string;
+    designRevision?: number;
+    designVersionId?: string;
+  } = {}
 ): string {
   const postOpts = {
     project: opts.project,
@@ -64,6 +73,14 @@ export function buildCncBundleText(
     ...(opts.pgmxFull ? { pgmxFull: true } : {}),
   };
   const parts: string[] = [];
+  if (opts.designId != null || opts.designRevision != null || opts.designVersionId != null) {
+    const bits = [
+      opts.designId ? `designId=${opts.designId}` : null,
+      opts.designRevision != null ? `clientRevision=${opts.designRevision}` : null,
+      opts.designVersionId ? `versionId=${opts.designVersionId}` : null,
+    ].filter(Boolean);
+    parts.push('--- LAMNA-META ---', bits.join(' '), '');
+  }
 
   if (formats.includes('csv')) {
     const { filename, contents } = buildMachineCamCsv(rows, postOpts);

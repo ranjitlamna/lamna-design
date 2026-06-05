@@ -15,15 +15,27 @@ import Constants from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
 import { StatusBar } from 'expo-status-bar';
 import { WebView } from 'react-native-webview';
+import { createShareToken, sharePreviewUrl, shareQuoteUrl } from '@lamna/api-client';
 import { TourScreen } from './TourScreen';
 import { AcceptScreen } from './AcceptScreen';
+import { Viewer3DScreen } from './Viewer3DScreen';
+import { MeasureScreen } from './MeasureScreen';
 
 const TOKEN_KEY = 'lamna_jwt';
 const API_DESIGN_KEY = 'lamna_design_api';
 const API_AUTH_KEY = 'lamna_auth_api';
 const WEB_ORIGIN_KEY = 'lamna_web_origin';
 
-type Screen = 'login' | 'list' | 'detail' | 'webview' | 'tour_native' | 'accept_native';
+type Screen =
+  | 'login'
+  | 'list'
+  | 'detail'
+  | 'webview'
+  | 'tour_native'
+  | 'accept_native'
+  | 'viewer_3d'
+  | 'quote_web'
+  | 'measure';
 
 interface DesignSummary {
   id: string;
@@ -64,6 +76,9 @@ export default function App() {
     | null
     | { kind: 'tour'; design: DesignSummary; token: string; tourId: string }
     | { kind: 'accept'; design: DesignSummary; token: string }
+    | { kind: 'viewer'; design: DesignSummary; token: string }
+    | { kind: 'quote'; design: DesignSummary; token: string }
+    | { kind: 'measure'; design: DesignSummary }
   >(null);
 
   const persistUrls = useCallback(async () => {
@@ -154,18 +169,9 @@ export default function App() {
           scope === 'tour'
             ? { scope: 'tour' as const, tourId: tourId.trim() }
             : { scope: 'preview' as const };
-        const res = await fetch(`${designApi.replace(/\/$/, '')}/share/designs/${design.id}`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'XMLHttpRequest',
-          },
-          body: JSON.stringify(body),
-        });
-        const json = (await res.json()) as { token?: string };
-        if (!res.ok || !json.token) {
-          setDetailText(`Share failed ${res.status}\n${JSON.stringify(json).slice(0, 400)}`);
+        const json = await createShareToken(designApi, token, design.id, body);
+        if (!json.token) {
+          setDetailText(`Share failed\n${JSON.stringify(json).slice(0, 400)}`);
           return null;
         }
         return json.token;
@@ -187,11 +193,31 @@ export default function App() {
       const uri =
         scope === 'tour'
           ? `${base}/share/${design.id}/tour/${encodeURIComponent(tourId.trim())}?t=${encodeURIComponent(t)}`
-          : `${base}/share/${design.id}?t=${encodeURIComponent(t)}`;
+          : sharePreviewUrl(webOrigin, design.id, t);
       setWebviewUri(uri);
       setScreen('webview');
     },
     [issueShareToken, tourId, webOrigin]
+  );
+
+  const open3DNative = useCallback(
+    async (design: DesignSummary) => {
+      const t = await issueShareToken('preview', design);
+      if (!t) return;
+      setNativeNav({ kind: 'viewer', design, token: t });
+      setScreen('viewer_3d');
+    },
+    [issueShareToken]
+  );
+
+  const openQuoteWeb = useCallback(
+    async (design: DesignSummary) => {
+      const t = await issueShareToken('preview', design);
+      if (!t) return;
+      setWebviewUri(shareQuoteUrl(webOrigin, design.id, t));
+      setScreen('quote_web');
+    },
+    [issueShareToken, webOrigin]
   );
 
   const openTourNative = useCallback(
@@ -304,6 +330,15 @@ export default function App() {
                     disabled={!tourId.trim()}
                   />
                   <Button title="Accept quote (native)" onPress={() => void openAcceptNative(d)} />
+                  <Button title="3D (native WebView)" onPress={() => void open3DNative(d)} />
+                  <Button title="Share quote (web)" onPress={() => void openQuoteWeb(d)} />
+                  <Button
+                    title="Measure (AR beta)"
+                    onPress={() => {
+                      setNativeNav({ kind: 'measure', design: d });
+                      setScreen('measure');
+                    }}
+                  />
               </View>
             ))}
           </ScrollView>
@@ -346,6 +381,38 @@ export default function App() {
               }}
             />
           </View>
+        )}
+
+        {screen === 'viewer_3d' && nativeNav?.kind === 'viewer' && (
+          <Viewer3DScreen
+            webOrigin={webOrigin}
+            designId={nativeNav.design.id}
+            shareToken={nativeNav.token}
+            mode="3d"
+            onClose={() => {
+              setNativeNav(null);
+              setScreen('list');
+            }}
+          />
+        )}
+
+        {screen === 'quote_web' && webviewUri && (
+          <View style={{ flex: 1 }}>
+            <View style={styles.rowBetween}>
+              <Button
+                title="Close"
+                onPress={() => {
+                  setWebviewUri(null);
+                  setScreen('list');
+                }}
+              />
+            </View>
+            <WebView source={{ uri: webviewUri }} style={{ flex: 1 }} />
+          </View>
+        )}
+
+        {screen === 'measure' && nativeNav?.kind === 'measure' && (
+          <MeasureScreen designName={nativeNav.design.name} onClose={() => { setNativeNav(null); setScreen('list'); }} />
         )}
 
         {screen === 'webview' && webviewUri && (

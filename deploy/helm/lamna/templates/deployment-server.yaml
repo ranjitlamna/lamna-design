@@ -1,0 +1,28 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-server
+spec:
+  replicas: {{ .Values.server.replicas }}
+  selector:
+    matchLabels: { app: lamna-server }
+  template:
+    metadata: { labels: { app: lamna-server } }
+    spec:
+      containers:
+        - name: server
+          image: "{{ .Values.server.image.repository }}:{{ .Values.server.image.tag }}"
+          ports: [{ containerPort: 4000 }]
+          env:
+            {{- range $k, $v := .Values.server.env }}
+            - name: {{ $k }}
+              value: "{{ $v }}"
+            {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-server
+spec:
+  selector: { app: lamna-server }
+  ports: [{ port: 4000, targetPort: 4000 }]

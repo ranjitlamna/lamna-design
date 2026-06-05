@@ -117,6 +117,9 @@ export function tryParseDxfPanelManifestJson(raw: string): DxfPanelManifest | nu
 export interface DxfTextNote {
   layer: string;
   value: string;
+  /** Insertion point in Lamna plan mm when present (from DXF 10/20). */
+  x?: number;
+  y?: number;
 }
 
 /**

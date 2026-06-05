@@ -13,6 +13,8 @@ import {
 } from '../components/share/PublicShareShell';
 import { env } from '../env';
 import { useDesignStore } from '../stores/design.store';
+import { ShareInRoomAR } from '../components/share/ShareInRoomAR';
+import { DesignPresenceProvider } from '../components/collab/DesignPresenceContext';
 
 interface SharePayload {
   id: string;
@@ -34,6 +36,7 @@ export default function ShareRoute() {
   const [error, setError] = useState<string | null>(null);
   const [arSupported, setArSupported] = useState<boolean | null>(null);
   const [acceptOpen, setAcceptOpen] = useState(false);
+  const [phoneArOpen, setPhoneArOpen] = useState(false);
   const hydrate = useDesignStore((s) => s.hydrateFromServer);
 
   useEffect(() => {
@@ -83,7 +86,9 @@ export default function ShareRoute() {
 
   return (
     <SharePublicPageFrame branding={data.branding}>
-      <Preview3D />
+      <DesignPresenceProvider designId={id} shareToken={token} displayName="Viewer">
+        <Preview3D />
+      </DesignPresenceProvider>
       <div className="absolute top-3 left-3 right-3 flex items-start justify-between gap-2 pointer-events-none">
         <ShareBrandChip
           branding={data.branding}
@@ -95,7 +100,16 @@ export default function ShareRoute() {
             </>
           }
         />
-        <div className="flex gap-2 pointer-events-auto">
+        <div className="flex flex-wrap gap-2 pointer-events-auto">
+          {id && token && (
+            <button
+              type="button"
+              onClick={() => setPhoneArOpen((o) => !o)}
+              className="px-3 py-1.5 rounded-md text-xs font-medium bg-slate-800/90 text-white border border-white/20 hover:bg-slate-700"
+            >
+              {phoneArOpen ? 'Hide' : 'View in your room'}
+            </button>
+          )}
           {arSupported && (
             <button
               type="button"
@@ -103,7 +117,7 @@ export default function ShareRoute() {
               className="px-3 py-1.5 rounded-md text-xs font-medium hover:opacity-90"
               style={{ background: tokens.primary }}
             >
-              View in AR
+              WebXR AR
             </button>
           )}
           <button
@@ -123,6 +137,12 @@ export default function ShareRoute() {
           </button>
         </div>
       </div>
+      {phoneArOpen && id && token && (
+        <div className="absolute bottom-20 left-1/2 -translate-x-1/2 z-[100] w-[min(100%,24rem)] pointer-events-auto p-2">
+          <ShareInRoomAR designId={id} shareToken={token} apiBase={apiBase} label="Baked .glb (share link)" />
+        </div>
+      )}
+
       {acceptOpen && id && token && (
         <AcceptQuoteModal
           designId={id}

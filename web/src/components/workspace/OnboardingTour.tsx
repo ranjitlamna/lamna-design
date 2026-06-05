@@ -14,13 +14,13 @@ const STEPS: Step[] = [
   {
     selector: '[data-tour="tool-rail"]',
     title: 'Tools live here',
-    body: 'Press the keys 1-9 (or click an icon) to switch tools. Walls, doors, windows, measure, sketch — all one keystroke away.',
+    body: 'Click an icon — or press its letter — to switch tools. Try W (wall), D (door), N (window), M (measure), F (furnish). Press ? any time for the full list.',
     placement: 'right',
   },
   {
     selector: '[data-tour="view-mode"]',
     title: 'Switch your view',
-    body: 'Toggle between Plan, 3D, Split, Elevation and Quad. Each updates instantly without changing your design state.',
+    body: 'Press 1-9 (or click) to flip between Plan, 3D, Split, Elevation, Section, Quad and Walk-through. View changes never touch your design state.',
     placement: 'bottom',
   },
   {

@@ -80,16 +80,24 @@ export function StairShape({
   stair,
   onSelect,
   onDrag,
+  isSelected,
 }: {
   stair: Stair;
-  onSelect?: () => void;
+  onSelect?: (shiftKey?: boolean) => void;
   onDrag?: (patch: Partial<Stair>) => void;
+  isSelected?: boolean;
 }) {
   const g = useMemo(() => computeStair(stair), [stair]);
   return (
     <Group
-      onClick={onSelect}
-      onTap={onSelect}
+      onClick={(e) => {
+        e.cancelBubble = true;
+        onSelect?.(e.evt.shiftKey);
+      }}
+      onTap={(e) => {
+        e.cancelBubble = true;
+        onSelect?.(false);
+      }}
       draggable={!!onDrag}
       onDragEnd={(e) => {
         if (!onDrag) return;
@@ -104,8 +112,8 @@ export function StairShape({
         points={polyPoints(g.envelope)}
         closed
         fill="rgba(245, 158, 11, 0.12)"
-        stroke="#a16207"
-        strokeWidth={20}
+        stroke={isSelected ? '#2563eb' : '#a16207'}
+        strokeWidth={isSelected ? 36 : 20}
       />
       {/* Treads — alternating fill so the steps read at any zoom */}
       {g.treads.map((t, i) => (

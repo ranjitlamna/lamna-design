@@ -1,6 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { designApi } from '../lib/api';
 
+export type RenderEngineId = 'eevee' | 'cycles-cpu' | 'cycles-gpu';
+
+export type RenderCreditsPricing = {
+  still: Record<RenderEngineId, number>;
+  pano: Record<'4k' | '6k' | '8k', Record<RenderEngineId, number>>;
+};
+
+export type RenderCreditsResponse = {
+  balance: number;
+  pricing: RenderCreditsPricing;
+  freeCreditsPerMonth?: number;
+  renderCreditsSpentThisMonth?: number;
+  freeTierAttributedThisMonth?: number;
+  paidCreditsAttributedThisMonth?: number;
+};
+
 export interface RenderJob {
   id: string;
   designId: string;
@@ -25,8 +41,8 @@ export function useRenderCredits() {
   return useQuery({
     queryKey: ['render-credits'],
     queryFn: async () => {
-      const res = await designApi.get<{ balance: number }>('/render/credits');
-      return res.data.balance;
+      const res = await designApi.get<RenderCreditsResponse>('/render/credits');
+      return res.data;
     },
     staleTime: 30_000,
   });
@@ -40,7 +56,7 @@ export function useRenderJobs() {
       return res.data.items;
     },
     refetchInterval: (q) =>
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+       
       ((q.state.data as RenderJob[]) ?? []).some((j) => j.status === 'queued' || j.status === 'running')
         ? 4000
         : false,

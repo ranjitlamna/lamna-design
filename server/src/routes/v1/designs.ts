@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   CreateDesignRequestSchema,
   PaginationSchema,
+  PatchDesignPipelineStageSchema,
   UpdateDesignRequestSchema,
 } from '@lamna/types';
 import { asyncHandler } from '../../middleware/error-handler.js';
@@ -10,7 +11,9 @@ import { validateBody, validateParams, validateQuery } from '../../middleware/va
 import * as designs from '../../services/design.service.js';
 import { PatchWorldBodySchema } from '../../services/design.service.js';
 import { Unauthorized } from '../../errors.js';
+import { requireRole } from '../../middleware/auth.js';
 import { prisma } from '../../db.js';
+import { sendDesignToProduction } from '../../services/design-production-handoff.service.js';
 import { pushDesignCutlist } from '../../services/push-cutlist.service.js';
 import { scheduleWebhookDeliveries } from '../../services/webhook-delivery.service.js';
 import { logOpsEvent } from '../../services/observability.service.js';
@@ -20,6 +23,9 @@ const router = Router();
 const IdParam = z.object({ id: z.string().min(1).max(128) });
 const VersionParam = IdParam.extend({ versionId: z.string().min(1).max(128) });
 const ListQuery = PaginationSchema.extend({ projectId: z.string().optional() });
+const WipQuery = z.object({
+  days: z.coerce.number().int().min(1).max(30).default(14),
+});
 
 router.get(
   '/',
@@ -33,6 +39,18 @@ router.get(
       cursor: q.cursor,
       limit: q.limit,
     });
+    res.json(result);
+  })
+);
+
+router.get(
+  '/me/wip',
+  validateQuery(WipQuery),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const q = WipQuery.parse(req.query);
+    const result = await designs.listWipForUser(user.orgId, user.id, q.days);
     res.json(result);
   })
 );
@@ -60,6 +78,48 @@ router.post(
     const detail = await designs.create(user.orgId, user.id, body);
     logOpsEvent('design', 'created', { designId: detail.id });
     res.status(201).setHeader('ETag', `W/"${detail.currentRevision}"`).json(detail);
+  })
+);
+
+router.patch(
+  '/:id/pipeline-stage',
+  validateParams(IdParam),
+  validateBody(PatchDesignPipelineStageSchema),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const body = PatchDesignPipelineStageSchema.parse(req.body);
+    const detail = await designs.patchPipelineStage(
+      user.orgId,
+      user.id,
+      req.params.id!,
+      body.pipelineStage
+    );
+    res.setHeader('ETag', `W/"${detail.currentRevision}"`).json(detail);
+  })
+);
+
+const DesignSalesChannelBody = z.object({
+  salesChannelId: z.union([z.string().min(1).max(128), z.null()]),
+});
+
+/** BI-C3 — per-design sales channel (catalog + quote). */
+router.patch(
+  '/:id/sales-channel',
+  requireRole('designer'),
+  validateParams(IdParam),
+  validateBody(DesignSalesChannelBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const body = DesignSalesChannelBody.parse(req.body);
+    const detail = await designs.patchDesignSalesChannel(
+      user.orgId,
+      user.id,
+      req.params.id!,
+      body.salesChannelId
+    );
+    res.setHeader('ETag', `W/"${detail.currentRevision}"`).json(detail);
   })
 );
 
@@ -163,6 +223,27 @@ router.post(
       req.params.versionId!
     );
     res.setHeader('ETag', `W/"${detail.currentRevision}"`).json(detail);
+  })
+);
+
+const SendToProductionBody = z.object({
+  /** BI-P2 — `cloned` is reserved for future fork semantics; both pin a DesignVersion today. */
+  mode: z.enum(['shared', 'cloned']).default('shared'),
+});
+
+router.post(
+  '/:id/send-to-production',
+  requireRole('designer'),
+  validateParams(IdParam),
+  validateBody(SendToProductionBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const body = SendToProductionBody.parse(req.body);
+    const result = await sendDesignToProduction(user.orgId, user.id, req.params.id!, {
+      mode: body.mode,
+    });
+    res.status(result.created ? 201 : 200).json(result);
   })
 );
 

@@ -16,6 +16,10 @@ export type NotificationKind =
   | 'comment.mention'
   | 'quote.saved'
   | 'design.lock.request'
+  /** T-W10a — project hub pipeline stage changed. */
+  | 'design.pipeline'
+  /** BI-P1 — designer sent a design to the Production portal (WO created or already linked). */
+  | 'design.handoff'
   | 'info';
 
 export interface NotifyInput {

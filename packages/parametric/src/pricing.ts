@@ -1,4 +1,5 @@
-import type { CutlistRow } from '@lamna/types';
+import type { CutlistRow, MfgPredicate } from '@lamna/types';
+import { contextFor, evaluatePredicate } from './mfgRules.js';
 import {
   deriveFormulaMetrics,
   evaluateQuoteFormula,
@@ -177,6 +178,12 @@ export interface QuoteRuleGroup {
   id: string;
   label: string;
   when: RuleWhen;
+  /**
+   * Optional mfg-style AND/OR/NOT tree. When set, the group opens only if
+   * **at least one** cutlist row's {@link contextFor} satisfies the predicate
+   * (in addition to {@link when}).
+   */
+  mfgWhen?: MfgPredicate;
   rules: Array<QuoteRule | QuoteRuleGroup>;
   /** Opt-out: when set, pre-pends the group label to each child addon. */
   prefixChildren?: boolean;
@@ -391,6 +398,14 @@ export function priceCutlist(rows: CutlistRow[], opts: QuoteOptions): QuoteSumma
   return summary;
 }
 
+function anyRowMatchesMfgWhen(rows: CutlistRow[], pred: MfgPredicate): boolean {
+  for (const row of rows) {
+    const ctx = contextFor(row, undefined);
+    if (evaluatePredicate(pred, ctx)) return true;
+  }
+  return false;
+}
+
 function evalGroupGate(when: RuleWhen, rows: CutlistRow[]): boolean {
   switch (when.kind) {
     case 'always':
@@ -417,6 +432,7 @@ function walkRuleNode(
 ): void {
   if (isRuleGroup(node)) {
     if (!evalGroupGate(node.when, rows)) return;
+    if (node.mfgWhen && !anyRowMatchesMfgWhen(rows, node.mfgWhen)) return;
     const childPrefix = node.prefixChildren
       ? `${labelPrefix}${node.label}: `
       : labelPrefix;

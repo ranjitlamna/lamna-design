@@ -38,6 +38,7 @@
   "files": [
     "dist",
     "src",
+    "assets",
     "README.md",
     "LICENSE",
     "CHANGELOG.md"
@@ -51,6 +52,7 @@
     "watch": "tsc -p tsconfig.json --watch",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
+    "test:catalog-volume": "vitest run src/catalogVolume.test.ts",
     "prepublishOnly": "npm run build"
   },
   "dependencies": {

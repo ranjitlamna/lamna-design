@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
   BuildingStorefrontIcon,
@@ -6,10 +6,12 @@ import {
   CheckCircleIcon,
   PlusCircleIcon,
 } from '@heroicons/react/24/outline';
-import { VENDOR_CATALOGS, useVendorStoreStore } from '../../../stores/vendorStore.store';
+import {
+  useVendorHardwareStoreSummary,
+  useVendorPackVisibility,
+} from '../../../hooks/useVendorHardwareStore';
 
-const formatRelative = (ts: number | null) => {
-  if (!ts) return 'never';
+const formatRelative = (ts: number) => {
   const diff = Date.now() - ts;
   if (diff < 60_000) return 'just now';
   if (diff < 60 * 60_000) return `${Math.floor(diff / 60_000)} min ago`;
@@ -17,96 +19,118 @@ const formatRelative = (ts: number | null) => {
   return new Date(ts).toLocaleDateString();
 };
 
+function vendorInitial(name: string): string {
+  const t = name.trim();
+  return (t[0] ?? '?').toUpperCase();
+}
+
 /**
- * Vendor-store browser. Lists curated vendor catalogs (laminates, hardware,
- * appliances). Subscribing tracks the relationship locally; the Sync button
- * stamps `lastSyncedAt` so designers can see when a catalog was last
- * refreshed (today: stub. v2: hits `/v1/vendor-store/...`).
+ * T-W11a — Vendor hardware packs from `GET /vendor-hardware/store-summary`;
+ * subscribe/unsubscribe updates org `hiddenVendorHardwarePackFiles` and
+ * invalidates `useCatalog({ domain: 'hardware' })` via `/vendor-hardware/flat`.
  */
 export function VendorStorePanel() {
-  const subscribed = useVendorStoreStore((s) => s.subscribed);
-  const subscribe = useVendorStoreStore((s) => s.subscribe);
-  const unsubscribe = useVendorStoreStore((s) => s.unsubscribe);
-  const markSynced = useVendorStoreStore((s) => s.markSynced);
-  const [syncingId, setSyncingId] = useState<string | null>(null);
+  const qc = useQueryClient();
+  const summary = useVendorHardwareStoreSummary();
+  const visibility = useVendorPackVisibility();
+  const packs = summary.data?.packs ?? [];
 
-  const handleSync = async (id: string, name: string) => {
-    setSyncingId(id);
-    await new Promise((r) => setTimeout(r, 600));
-    markSynced(id);
-    setSyncingId(null);
-    toast.success(`Synced ${name}`);
+  const handleSync = async () => {
+    await summary.refetch();
+    await qc.invalidateQueries({ queryKey: ['catalog'] });
+    toast.success('Hardware catalog refreshed');
+  };
+
+  const setSubscribed = (packFile: string, subscribed: boolean, label: string) => {
+    visibility.mutate(
+      { packFile, subscribed },
+      {
+        onSuccess: () => toast.success(subscribed ? `Subscribed to ${label}` : `Hidden ${label} from catalog`),
+        onError: () => toast.error('Could not update vendor pack visibility'),
+      }
+    );
   };
 
   return (
     <div className="flex flex-col gap-2 p-2 text-[11px]">
-      <div className="space-y-0.5">
-        <span className="text-[10px] uppercase tracking-wide text-[color:var(--muted-foreground)]">
-          Vendor store ({VENDOR_CATALOGS.length})
-        </span>
-        <p className="text-[10px] text-[color:var(--muted-foreground)]">
-          Subscribe to vendor catalogs (laminates, hardware, appliances). Sync
-          pulls the latest SKU list.
-        </p>
+      <div className="flex items-start justify-between gap-2">
+        <div className="space-y-0.5 min-w-0">
+          <span className="text-[10px] uppercase tracking-wide text-[color:var(--muted-foreground)]">
+            Vendor hardware store ({packs.length})
+          </span>
+          <p className="text-[10px] text-[color:var(--muted-foreground)]">
+            Subscribe shows the pack in the Hardware catalog tab. Unsubscribe hides it for your org (JSON stays on
+            server).
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void handleSync()}
+          disabled={summary.isFetching}
+          className="inline-flex shrink-0 items-center gap-1 rounded-md bg-sky-500/10 px-2 py-1 text-[10px] font-medium text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 disabled:opacity-50"
+        >
+          <ArrowPathIcon className={`size-3.5 ${summary.isFetching ? 'animate-spin' : ''}`} />
+          Refresh
+        </button>
       </div>
+      {summary.isError && (
+        <p className="text-[10px] text-red-600">Could not load vendor packs. Check you are signed in.</p>
+      )}
       <ul className="space-y-1.5">
-        {VENDOR_CATALOGS.map((cat) => {
-          const sub = subscribed[cat.id];
-          const isSyncing = syncingId === cat.id;
+        {packs.map((p) => {
+          const sub = p.subscribed;
           return (
             <li
-              key={cat.id}
+              key={p.file}
               className="rounded-md border border-[color:var(--border)] bg-[color:var(--card)] p-2"
             >
               <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <BuildingStorefrontIcon className="size-3.5 text-[color:var(--muted-foreground)]" />
-                    <span className="truncate text-[11px] font-medium">{cat.name}</span>
-                    <span className="rounded bg-[color:var(--muted)] px-1 py-px text-[9px] uppercase tracking-wider text-[color:var(--muted-foreground)]">
-                      {cat.category}
-                    </span>
+                <div className="min-w-0 flex gap-2">
+                  <div
+                    className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border border-[color:var(--border)] bg-[color:var(--muted)] text-[11px] font-semibold text-[color:var(--foreground)]"
+                    title={p.vendor}
+                  >
+                    {vendorInitial(p.vendor)}
                   </div>
-                  <div className="mt-0.5 truncate text-[10px] text-[color:var(--muted-foreground)]">
-                    {cat.vendor} · {cat.itemCount} SKU
-                    {sub ? ` · last synced ${formatRelative(sub.lastSyncedAt)}` : ''}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <BuildingStorefrontIcon className="size-3.5 text-[color:var(--muted-foreground)]" />
+                      <span className="truncate text-[11px] font-medium">{p.vendor}</span>
+                      {p.updateAvailable ? (
+                        <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-amber-800 dark:text-amber-200">
+                          Update available
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="mt-0.5 truncate text-[10px] text-[color:var(--muted-foreground)]">
+                      {p.itemCount} SKU · {p.file}
+                      {p.updated ? ` · pack ${p.updated}` : ''}
+                      {p.registryRemoteVersion
+                        ? ` · registry ${p.registryRemoteVersion}${p.orgAppliedVersion ? ` → applied ${p.orgAppliedVersion}` : ''}`
+                        : ''}
+                    </div>
+                    <p className="mt-0.5 text-[10px] text-[color:var(--muted-foreground)]">
+                      Server sync {formatRelative(summary.dataUpdatedAt)}
+                    </p>
                   </div>
-                  <p className="mt-1 text-[10px] leading-tight text-[color:var(--muted-foreground)]">
-                    {cat.description}
-                  </p>
                 </div>
-                <div className="flex flex-col items-end gap-1">
+                <div className="flex flex-col items-end gap-1 shrink-0">
                   {sub ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => handleSync(cat.id, cat.name)}
-                        disabled={isSyncing}
-                        className="inline-flex items-center gap-1 rounded-md bg-sky-500/10 px-2 py-1 text-[10px] font-medium text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 disabled:opacity-50"
-                      >
-                        <ArrowPathIcon className={`size-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-                        {isSyncing ? 'Syncing…' : 'Sync'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          unsubscribe(cat.id);
-                          toast.message(`Unsubscribed from ${cat.name}`);
-                        }}
-                        className="inline-flex items-center gap-1 rounded-md border border-[color:var(--border)] px-2 py-1 text-[10px] hover:bg-[color:var(--muted)]"
-                      >
-                        <CheckCircleIcon className="size-3.5 text-emerald-600" />
-                        Subscribed
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      disabled={visibility.isPending}
+                      onClick={() => setSubscribed(p.file, false, p.vendor)}
+                      className="inline-flex items-center gap-1 rounded-md border border-[color:var(--border)] px-2 py-1 text-[10px] hover:bg-[color:var(--muted)] disabled:opacity-50"
+                    >
+                      <CheckCircleIcon className="size-3.5 text-emerald-600" />
+                      Unsubscribe
+                    </button>
                   ) : (
                     <button
                       type="button"
-                      onClick={() => {
-                        subscribe(cat.id);
-                        toast.success(`Subscribed to ${cat.name}`);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-md bg-[color:var(--primary)] px-2 py-1 text-[10px] font-medium text-[color:var(--primary-foreground)]"
+                      disabled={visibility.isPending}
+                      onClick={() => setSubscribed(p.file, true, p.vendor)}
+                      className="inline-flex items-center gap-1 rounded-md bg-[color:var(--primary)] px-2 py-1 text-[10px] font-medium text-[color:var(--primary-foreground)] disabled:opacity-50"
                     >
                       <PlusCircleIcon className="size-3.5" />
                       Subscribe

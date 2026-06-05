@@ -488,14 +488,124 @@ function extrudedPolygon(ctx: Ctx, uvPoints: ReadonlyArray<{ u: number; v: numbe
   );
 }
 
+const MM = 0.001;
+
+/** Module mesh vertex (geometry local, metres) → IFC world millimetres (X,Y plan; Z up). */
+function ifcWorldMmFromModuleGeometryVertex(
+  m: Module,
+  vx: number,
+  vy: number,
+  vz: number
+): { x: number; y: number; z: number } {
+  const w = m.width * MM;
+  const h = m.height * MM;
+  const d = m.depth * MM;
+  const isWall = m.type === 'wall';
+  const baseY = isWall ? 1.4 + h / 2 : h / 2;
+  const px = m.x * MM + w / 2;
+  const py = baseY;
+  const pz = m.y * MM + d / 2;
+  const yaw = ((m.orientation ?? 0) * Math.PI) / 180;
+  const rx = vx * Math.cos(yaw) + vz * Math.sin(yaw);
+  const ry = vy;
+  const rz = -vx * Math.sin(yaw) + vz * Math.cos(yaw);
+  const wx = rx + px;
+  const wy = ry + py;
+  const wz = rz + pz;
+  return { x: wx * 1000, y: wz * 1000, z: wy * 1000 };
+}
+
+/** World IFC mm → local mm relative to the same placement as {@link emitModule}. */
+function ifcLocalMmFromWorldMm(
+  m: Module,
+  P: { x: number; y: number; z: number }
+): { lx: number; ly: number; lz: number } {
+  const cx = m.x + m.width / 2;
+  const cy = m.y + m.depth / 2;
+  const baseZ = m.height / 2;
+  const yaw = ((m.orientation ?? 0) * Math.PI) / 180;
+  const Dx = P.x - cx;
+  const Dy = P.y - cy;
+  const Dz = P.z - baseZ;
+  const lx = Dx * Math.cos(yaw) + Dy * Math.sin(yaw);
+  const ly = -Dx * Math.sin(yaw) + Dy * Math.cos(yaw);
+  const lz = Dz;
+  return { lx, ly, lz };
+}
+
+function fmtMetre(n: number): string {
+  return (n / 1000).toFixed(5);
+}
+
 /**
- * Emits a module as an IfcFurnishingElement. Box geometry only — face
- * styling and door overlays are ignored. Returns the element id (or
- * `null` if the module has zero footprint).
+ * IfcFurnishingElement with IfcTriangulatedFaceSet body (import mesh override).
  */
+function emitFurnishingWithTriMesh(
+  ctx: Ctx,
+  ownerHistory: number,
+  m: Module,
+  mesh: NonNullable<Module['importMeshGeometry']>
+): number | null {
+  if (m.type === 'massing') return null;
+  if (m.width <= 0 || m.depth <= 0 || m.height <= 0) return null;
+  const pos = mesh.positions;
+  if (pos.length < 9 || pos.length % 3 !== 0) return null;
+  const vtxCount = pos.length / 3;
+  const triples: [number, number, number][] = [];
+  if (mesh.index?.length) {
+    if (mesh.index.length % 3 !== 0) return null;
+    for (let t = 0; t < mesh.index.length; t += 3) {
+      triples.push([mesh.index[t]!, mesh.index[t + 1]!, mesh.index[t + 2]!]);
+    }
+  } else {
+    for (let i = 0; i < pos.length; i += 9) {
+      triples.push([i / 3, i / 3 + 1, i / 3 + 2]);
+    }
+  }
+  if (triples.length === 0) return null;
+
+  const coordTuples: string[] = [];
+  for (let vi = 0; vi < vtxCount; vi++) {
+    const vx = pos[vi * 3]!;
+    const vy = pos[vi * 3 + 1]!;
+    const vz = pos[vi * 3 + 2]!;
+    const w = ifcWorldMmFromModuleGeometryVertex(m, vx, vy, vz);
+    const L = ifcLocalMmFromWorldMm(m, w);
+    coordTuples.push(`(${fmtMetre(L.lx)},${fmtMetre(L.ly)},${fmtMetre(L.lz)})`);
+  }
+  const coordList = add(ctx, `IFCCARTESIANPOINTLIST3D((${coordTuples.join(',')}))`);
+
+  const idxStr = triples
+    .map(([a, b, c]) => `(${a + 1},${b + 1},${c + 1})`)
+    .join(',');
+  const faceSet = add(ctx, `IFCTRIANGULATEDFACESET(#${coordList},$,$,(${idxStr}),$)`);
+
+  const cx = m.x + m.width / 2;
+  const cy = m.y + m.depth / 2;
+  const baseZ = m.height / 2;
+  const origin = point(ctx, cx, cy, baseZ);
+  const z = dir(ctx, 0, 0, 1);
+  const yawRad = ((m.orientation ?? 0) * Math.PI) / 180;
+  const xAxis = dir(ctx, Math.cos(yawRad), Math.sin(yawRad), 0);
+  const axis = add(ctx, `IFCAXIS2PLACEMENT3D(#${origin},#${z},#${xAxis})`);
+  const lp = add(ctx, `IFCLOCALPLACEMENT($,#${axis})`);
+  const ctxRep = add(ctx, `IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.0E-5,#${axis},$)`);
+  const repItem = add(ctx, `IFCSHAPEREPRESENTATION(#${ctxRep},'Body','Tessellation',(#${faceSet}))`);
+  const representation = add(ctx, `IFCPRODUCTDEFINITIONSHAPE($,$,(#${repItem}))`);
+  return add(
+    ctx,
+    `IFCFURNISHINGELEMENT('${guidFurn(m.id)}',#${ownerHistory},'${esc(
+      (m.type || 'module') + ' ' + m.id
+    )}',$,$,#${lp},#${representation},$)`
+  );
+}
+
 function emitModule(ctx: Ctx, ownerHistory: number, m: Module): number | null {
   if (m.type === 'massing') return null;
   if (m.width <= 0 || m.depth <= 0 || m.height <= 0) return null;
+  if (m.importMeshGeometry) {
+    return emitFurnishingWithTriMesh(ctx, ownerHistory, m, m.importMeshGeometry);
+  }
   const cx = m.x + m.width / 2;
   const cy = m.y + m.depth / 2;
   const baseZ = m.height / 2;

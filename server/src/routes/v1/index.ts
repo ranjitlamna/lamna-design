@@ -8,6 +8,7 @@ import customModulesRouter from './custom-modules.js';
 import materialsRouter from './materials.js';
 import catalogRouter from './catalog.js';
 import workOrdersRouter from './work-orders.js';
+import productionDesignsRouter from './production-designs.js';
 import renderRouter from './render.js';
 import adminRouter from './admin.js';
 import nestingRouter from './nesting.js';
@@ -28,6 +29,7 @@ import ifcRouter from './ifc.js';
 import importsRouter from './imports.js';
 import bakeRouter from './bake.js';
 import worldRouter from './world.js';
+import aiRouter from './ai.js';
 import { authMiddleware } from '../../middleware/auth.js';
 
 const v1 = Router();
@@ -52,6 +54,7 @@ v1.use('/custom-modules', customModulesRouter);
 v1.use('/materials', materialsRouter);
 v1.use('/catalog', catalogRouter);
 v1.use('/work-orders', workOrdersRouter);
+v1.use('/production-designs', productionDesignsRouter);
 v1.use('/render', renderRouter);
 v1.use('/nesting', nestingRouter);
 v1.use('/cnc', cncRouter);
@@ -80,5 +83,6 @@ v1.use('/designs', bakeRouter);
 // .skp / .blend importer — backed by the Blender worker.
 v1.use('/imports', importsRouter);
 v1.use('/world', worldRouter);
+v1.use('/ai', aiRouter);
 
 export default v1;

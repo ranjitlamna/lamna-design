@@ -21,6 +21,7 @@ import { logger } from '../logger.js';
 import { blenderEnabled, renderWithBlender } from './blender-renderer.js';
 import { convertWithBlender, blenderConvertEnabled } from './blender-convert.js';
 import * as notifications from './notifications.service.js';
+import { scheduleWebhookDeliveries } from './webhook-delivery.service.js';
 
 export interface EnqueueParams {
   jobId: string;
@@ -57,13 +58,39 @@ async function markDone(jobId: string, outputUrl: string) {
 }
 
 async function markFailed(jobId: string, err: unknown) {
-  const job = await prisma.renderJob
-    .update({
-      where: { id: jobId },
-      data: { status: 'failed', error: String(err).slice(0, 1000) },
-    })
-    .catch(() => null);
-  if (job) await fanoutRenderNotification(job, 'render.failed');
+  const prior = await prisma.renderJob.findUnique({
+    where: { id: jobId },
+    select: { orgId: true, creditCost: true, status: true, designId: true, kind: true },
+  });
+  if (!prior) return;
+  const errMsg = String(err).slice(0, 1000);
+  if (prior.status === 'failed') {
+    await prisma.renderJob
+      .update({ where: { id: jobId }, data: { error: errMsg } })
+      .catch(() => undefined);
+    return;
+  }
+  try {
+    await prisma.$transaction(async (tx) => {
+      await tx.renderJob.update({
+        where: { id: jobId },
+        data: { status: 'failed', error: errMsg },
+      });
+      if (prior.creditCost > 0) {
+        await tx.renderCredits.upsert({
+          where: { orgId: prior.orgId },
+          create: { orgId: prior.orgId, balance: prior.creditCost },
+          update: { balance: { increment: prior.creditCost } },
+        });
+      }
+    });
+  } catch (e) {
+    logger.warn({ e, jobId }, 'markFailed transaction failed');
+  }
+  await fanoutRenderNotification(
+    { id: jobId, orgId: prior.orgId, designId: prior.designId, kind: prior.kind },
+    'render.failed'
+  );
 }
 
 /**
@@ -90,6 +117,12 @@ async function fanoutRenderNotification(
   } catch (err) {
     logger.warn({ err, jobId: job.id }, 'render notification fan-out failed');
   }
+  void scheduleWebhookDeliveries(job.orgId, kind, {
+    jobId: job.id,
+    designId: job.designId,
+    kind: job.kind,
+    outputUrl: outputUrl ?? null,
+  });
 }
 
 class InMemoryQueue implements QueueAdapter {

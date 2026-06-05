@@ -23,7 +23,7 @@ export function useNesting() {
           const res = await designApi.post<NestingResult>('/nesting', { rows, boards });
           return res.data;
         } catch (err) {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+           
           const status = (err as any)?.response?.status;
           if (status && status >= 400 && status < 500) throw err;
           // network/5xx: fall through to local

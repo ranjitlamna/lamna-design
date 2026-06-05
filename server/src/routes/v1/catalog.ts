@@ -14,25 +14,73 @@ import type { CatalogTaxonomyOverlay } from '@lamna/parametric';
 import { asyncHandler } from '../../middleware/error-handler.js';
 import { validateBody, validateParams, validateQuery } from '../../middleware/validate.js';
 import { requireRole } from '../../middleware/auth.js';
+import type { Prisma } from '@prisma/client';
 import { prisma } from '../../db.js';
 import { env } from '../../config/env.js';
-import { BadRequest, Forbidden, NotFound, PayloadTooLarge, Unauthorized } from '../../errors.js';
+import { BadRequest, Forbidden, NotFound, PayloadTooLarge, Unauthorized, UnprocessableEntity } from '../../errors.js';
 import * as audit from '../../services/audit.service.js';
 import { parseOrgSettings } from '../../services/org-settings.service.js';
+import {
+  applyChannelContextToCatalogApiRows,
+  resolveCatalogChannelContext,
+} from '../../services/catalog-channel.service.js';
+import { convertSketchupOrBlendToGlb } from '../../services/asset-convert.service.js';
 
 const router = Router();
 const IdParam = z.object({ id: z.string().min(1).max(128) });
 
 const CatalogDomainQuery = z.enum(['module', 'hardware', 'finish', 'core', 'shutter']);
 
+const CATALOG_SCOPE_KEYS = ['default', 'org', 'personal', 'vendor'] as const;
+type CatalogScopeKey = (typeof CATALOG_SCOPE_KEYS)[number];
+
 const CatalogListQuery = z.object({
   channel: z.string().max(64).optional(),
   region: z.string().max(64).optional(),
+  /** BI-C3 — explicit sales channel id (wins over `channel` slug when resolving). */
+  salesChannelId: z.string().min(1).max(128).optional(),
+  /** BI-C3 — when set, design then project sales-channel defaults apply before org defaults. */
+  designId: z.string().min(1).max(128).optional(),
   /** When set, only DB rows in this domain are returned; built-ins are omitted except for `module`. */
   domain: CatalogDomainQuery.optional(),
   /** Admin-only: return every catalog row without channel/region filtering. */
   admin: z.enum(['all']).optional(),
+  /** BI-C4 — comma-separated subset of `default,org,personal,vendor`; omit = all scopes. */
+  scopes: z.string().max(120).optional(),
 });
+
+function parseScopesQueryParam(raw: string | undefined): Set<CatalogScopeKey> | null {
+  if (!raw?.trim()) return null;
+  const parts = raw
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  const allow = new Set<string>(CATALOG_SCOPE_KEYS);
+  const out = new Set<CatalogScopeKey>();
+  for (const p of parts) {
+    if (allow.has(p)) out.add(p as CatalogScopeKey);
+  }
+  if (out.size === 0 || out.size === CATALOG_SCOPE_KEYS.length) return null;
+  return out;
+}
+
+function deriveCatalogScope(row: {
+  orgId: string | null;
+  customModuleId: string | null;
+  promotedToOrgCatalog: boolean | null;
+}): CatalogScopeKey {
+  if (!row.orgId) return 'default';
+  if (row.customModuleId && !row.promotedToOrgCatalog) return 'personal';
+  return 'org';
+}
+
+function filterCatalogItemsByScopes<T extends { scope?: CatalogScopeKey }>(
+  items: T[],
+  scopeSet: Set<CatalogScopeKey> | null
+): T[] {
+  if (!scopeSet) return items;
+  return items.filter((it) => scopeSet.has(it.scope ?? 'default'));
+}
 
 const ROLE_RANK: Record<string, number> = {
   member: 0,
@@ -55,6 +103,13 @@ const MatrixRowSchema = z.object({
 });
 
 const ChannelPriceMatrixSchema = z.array(MatrixRowSchema).max(100).optional();
+
+const ChannelOverrideEntrySchema = z.object({
+  channelId: z.string().min(1).max(128),
+  priceMinor: z.number().int().min(0).max(1_000_000_000).optional(),
+  visible: z.boolean().optional(),
+});
+const ChannelOverridesSchema = z.array(ChannelOverrideEntrySchema).max(50).optional();
 
 const CatalogSubGroupLeafSchema = z.object({
   slug: z.string().min(1).max(64).regex(/^[a-z0-9][a-z0-9_-]*$/),
@@ -136,9 +191,6 @@ function stringifyPriceMatrix(
   return JSON.stringify(norm);
 }
 
-const ALLOWED_MIME = new Set(['model/gltf-binary', 'application/octet-stream']);
-const ALLOWED_EXT = new Set(['.glb', '.gltf']);
-
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: env.MAX_UPLOAD_MB * 1024 * 1024 },
@@ -190,6 +242,7 @@ const CreateCatalogItemSchema = z.object({
   catalogRegions: z.array(z.string().max(64)).max(50).optional(),
   listPrice: z.coerce.number().nonnegative().max(1e12).optional(),
   channelPriceMatrix: ChannelPriceMatrixSchema.optional(),
+  channelOverrides: ChannelOverridesSchema.optional(),
   category: z.string().max(60).optional(),
   subCategory: z.string().max(80).optional(),
 });
@@ -217,6 +270,9 @@ const PatchCatalogItemSchema = z.object({
   catalogRegions: z.array(z.string().max(64)).max(50).optional().nullable(),
   listPrice: z.coerce.number().nonnegative().max(1e12).optional().nullable(),
   channelPriceMatrix: ChannelPriceMatrixSchema.optional().nullable(),
+  channelOverrides: ChannelOverridesSchema.optional().nullable(),
+  /** BI-C4 — admin only: widen a personal custom-module SKU to org scope. */
+  promotedToOrgCatalog: z.boolean().optional(),
 });
 
 function parsePlacementDefaultsJson(raw: string | undefined): string | null {
@@ -305,6 +361,7 @@ function catalogRowToApi(row: any) {
     catalogRegions: rawRg,
     catalogPriceMatrix: rawMx,
     brand: brandJoin,
+    promotedToOrgCatalog: rawPromoted,
     ...rest
   } = row;
   const out: Record<string, unknown> = { ...rest };
@@ -360,6 +417,13 @@ function catalogRowToApi(row: any) {
   delete out.moduleParametersJson;
   delete out.publishedCutlistJson;
   delete out.publishedPanelsRawJson;
+  const scope = deriveCatalogScope({
+    orgId: row.orgId ?? null,
+    customModuleId: row.customModuleId ?? null,
+    promotedToOrgCatalog: Boolean(rawPromoted),
+  });
+  out.scope = scope;
+  out.promotedToOrgCatalog = Boolean(rawPromoted);
   return out;
 }
 
@@ -414,6 +478,30 @@ router.put(
 );
 
 router.get(
+  '/sales-channels',
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const rows = await prisma.salesChannel.findMany({
+      where: { orgId: user.orgId },
+      orderBy: [{ name: 'asc' }],
+    });
+    res.json({
+      items: rows.map((r) => ({
+        id: r.id,
+        orgId: r.orgId,
+        name: r.name,
+        regionCode: r.regionCode,
+        currencyCode: r.currencyCode,
+        slug: r.slug,
+        createdAt: r.createdAt.toISOString(),
+        updatedAt: r.updatedAt.toISOString(),
+      })),
+    });
+  })
+);
+
+router.get(
   '/',
   validateQuery(CatalogListQuery),
   asyncHandler(async (req, res) => {
@@ -424,13 +512,19 @@ router.get(
       where: { id: user.orgId },
       select: { orgSettings: true },
     });
-    const settings = parseOrgSettings(org?.orgSettings);
     const adminAll = q.admin === 'all';
     if (adminAll && maxRoleRank(user.roles) < 3) {
       throw Forbidden('admin=all requires admin role');
     }
-    const channel = q.channel ?? settings.defaultCatalogChannel ?? undefined;
-    const region = q.region ?? settings.defaultCatalogRegion ?? undefined;
+    const ctx = await resolveCatalogChannelContext(user.orgId, org?.orgSettings, {
+      querySalesChannelId: q.salesChannelId,
+      queryChannelSlug: q.channel,
+      queryRegion: q.region,
+      designId: q.designId,
+    });
+    const scopeSet = parseScopesQueryParam(q.scopes);
+    const channel = ctx.channelSlug;
+    const region = ctx.region;
     const domainFilter = q.domain;
     /** Global SKUs (`orgId` null) plus this org’s published rows — never another org’s private catalog. */
     const catalogWhere = adminAll
@@ -453,7 +547,11 @@ router.get(
     // / decor / appliance entries without seeding the DB. DB-backed SKUs are
     // platform-global (`orgId` null); they win on id collision vs built-ins when
     // the same `built-in:*` id is reused.
-    const orgPayload = filtered.map((row) => catalogRowToApi(row));
+    let orgPayload = filtered.map((row) => catalogRowToApi(row)) as Record<string, unknown>[];
+    orgPayload = applyChannelContextToCatalogApiRows(orgPayload, ctx);
+    for (const row of orgPayload) {
+      delete row.channelOverrides;
+    }
     const haveIds = new Set<string>(
       orgPayload.map((r) => (r as { id?: string }).id ?? '').filter(Boolean)
     );
@@ -467,15 +565,23 @@ router.get(
     const builtins = includeBuiltins
       ? BUILTIN_CATALOG.filter((b) => !haveIds.has(b.id ?? ''))
           .filter((b) => !hidden.has(b.id ?? ''))
-          .map((b) => ({ ...b, builtIn: true as const, domain: 'module' as const }))
+          .map((b) => ({
+            ...b,
+            builtIn: true as const,
+            domain: 'module' as const,
+            scope: 'default' as const,
+          }))
       : [];
+    const merged = filterCatalogItemsByScopes([...orgPayload, ...builtins], scopeSet);
     res.json({
-      items: [...orgPayload, ...builtins],
+      items: merged,
       filter: {
         channel: channel ?? null,
         region: region ?? null,
+        salesChannel: ctx.salesChannel,
         adminAll,
         domain: domainFilter ?? null,
+        scopes: scopeSet ? [...scopeSet] : null,
       },
     });
   })
@@ -749,15 +855,24 @@ router.post(
     if (req.file) {
       if (req.file.size > env.MAX_UPLOAD_MB * 1024 * 1024) throw PayloadTooLarge();
       const ext = path.extname(req.file.originalname).toLowerCase();
-      if (!ALLOWED_EXT.has(ext) && !ALLOWED_MIME.has(req.file.mimetype)) {
-        throw BadRequest('Only .glb / .gltf models are allowed');
+      if (ext === '.skp' || ext === '.blend') {
+        try {
+          const out = await convertSketchupOrBlendToGlb(req.file.buffer, req.file.originalname);
+          modelUrl = out.modelUrl;
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : 'Could not convert model';
+          throw UnprocessableEntity(msg);
+        }
+      } else if (ext === '.glb' || ext === '.gltf') {
+        const id = randomUUID();
+        const safeName = `${id}${ext || '.glb'}`;
+        const dir = path.resolve(env.UPLOAD_DIR);
+        await fs.mkdir(dir, { recursive: true });
+        await fs.writeFile(path.join(dir, safeName), req.file.buffer);
+        modelUrl = `/uploads/${safeName}`;
+      } else {
+        throw BadRequest('Only .glb, .gltf, .skp, or .blend models are allowed');
       }
-      const id = randomUUID();
-      const safeName = `${id}${ext || '.glb'}`;
-      const dir = path.resolve(env.UPLOAD_DIR);
-      await fs.mkdir(dir, { recursive: true });
-      await fs.writeFile(path.join(dir, safeName), req.file.buffer);
-      modelUrl = `/uploads/${safeName}`;
     }
 
     const created = await prisma.catalogItem.create({
@@ -782,6 +897,9 @@ router.post(
         catalogChannels,
         catalogRegions,
         catalogPriceMatrix,
+        ...(body.channelOverrides !== undefined && body.channelOverrides.length
+          ? { channelOverrides: body.channelOverrides as unknown as Prisma.InputJsonValue }
+          : {}),
         ...(body.listPrice !== undefined ? { listPrice: body.listPrice } : {}),
         ...(body.category !== undefined ? { category: body.category } : {}),
         ...(body.subCategory !== undefined ? { subCategory: body.subCategory } : {}),
@@ -853,6 +971,18 @@ router.patch(
         body.channelPriceMatrix === null || body.channelPriceMatrix.length === 0
           ? null
           : stringifyPriceMatrix(body.channelPriceMatrix);
+    }
+    if (body.channelOverrides !== undefined) {
+      data.channelOverrides =
+        body.channelOverrides === null || body.channelOverrides.length === 0
+          ? null
+          : (body.channelOverrides as unknown as Prisma.InputJsonValue);
+    }
+    if (body.promotedToOrgCatalog !== undefined) {
+      if (maxRoleRank(user.roles) < 3) throw Forbidden('promotedToOrgCatalog requires admin');
+      if (!existing.customModuleId) throw BadRequest('Only custom-module catalog SKUs can be promoted');
+      if (!existing.orgId || existing.orgId !== user.orgId) throw BadRequest('Catalog item is not org-owned');
+      data.promotedToOrgCatalog = body.promotedToOrgCatalog;
     }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const updated = await prisma.catalogItem.update({ where: { id: existing.id }, data: data as any });

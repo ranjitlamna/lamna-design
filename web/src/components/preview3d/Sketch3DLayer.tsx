@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { Line, useThree } from '@react-three/drei';
+import { Line } from '@react-three/drei';
+import { useThree, type RootState } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { Point2D } from '@lamna/parametric';
 import type { Space } from '@lamna/types';
@@ -62,7 +63,7 @@ function projectPointerToUv(
   ndcY: number,
   raycaster: THREE.Raycaster
 ): { u: number; v: number } | null {
-  raycaster.setFromCamera({ x: ndcX, y: ndcY }, camera);
+  raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
   const n = new THREE.Vector3(plane.n[0], plane.n[1], plane.n[2]);
   const cop = new THREE.Vector3(plane.o[0], plane.o[1], plane.o[2]).multiplyScalar(M);
   const pl = new THREE.Plane().setFromNormalAndCoplanarPoint(n, cop);
@@ -118,7 +119,7 @@ export function Sketch3DLayer({ room }: { room: Space }) {
   const session = useWorkspaceStore((s) => s.sketch3d);
   const shape = useWorkspaceStore((s) => s.sketch3dShape);
   const { camera, scene, gl } = useThree();
-  const controls = useThree((s) => s.controls as { enabled?: boolean } | null);
+  const controls = useThree((s: RootState) => s.controls as { enabled?: boolean } | null);
   const raycaster = useRef(new THREE.Raycaster());
 
   useEffect(() => {
@@ -153,7 +154,7 @@ export function Sketch3DLayer({ room }: { room: Space }) {
       if (ws.activeTool !== 'sketch-3d') return;
       if (e.button !== 0) return;
       const { x, y } = ndcFromEvent(el, e);
-      rc.setFromCamera({ x, y }, camera);
+      rc.setFromCamera(new THREE.Vector2(x, y), camera);
 
       if (!ws.sketch3d) {
         const hits = rc

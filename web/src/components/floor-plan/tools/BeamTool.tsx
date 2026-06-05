@@ -4,6 +4,7 @@ import { useDesignStore } from '../../../stores/design.store';
 import { newId } from '../../../lib/ids';
 import type { ToolHandler, WorldPoint } from './types';
 import { distance, angleDeg } from './geometry';
+import { snapHudFromResult } from '../../../lib/planSnaps';
 
 let start: WorldPoint | null = null;
 let cursor: WorldPoint | null = null;
@@ -18,17 +19,22 @@ export const beamTool: ToolHandler = {
   cursor: 'crosshair',
   onPointerDown: (world, ctx) => {
     const ds = useDesignStore.getState();
-    const p = ctx.snap(world);
     if (!start) {
-      start = p;
-      cursor = p;
+      const d0 = ctx.snapDetail(world);
+      start = d0.point;
+      cursor = d0.point;
+      const h0 = snapHudFromResult(d0);
+      ctx.setHud({ length: null, angle: null, snap: h0.snap, snapBadge: h0.snapBadge });
       emit();
       return;
     }
+    const d = ctx.snapDetail(world, { from: start });
+    const p = d.point;
     if (distance(start, p) < 100) {
       // Too short — abort.
       start = null;
       cursor = null;
+      ctx.setHud({ length: null, angle: null, snap: null, snapBadge: null });
       emit();
       return;
     }
@@ -41,17 +47,25 @@ export const beamTool: ToolHandler = {
     });
     start = null;
     cursor = null;
-    ctx.setHud({ length: null, angle: null, snap: null });
+    ctx.setHud({ length: null, angle: null, snap: null, snapBadge: null });
     emit();
   },
   onPointerMove: (world, ctx) => {
-    cursor = ctx.snap(world);
     if (start) {
+      const d = ctx.snapDetail(world, { from: start });
+      cursor = d.point;
+      const hud = snapHudFromResult(d);
       ctx.setHud({
         length: distance(start, cursor),
         angle: angleDeg(start, cursor),
-        snap: 'beam',
+        snap: hud.snap,
+        snapBadge: hud.snapBadge,
       });
+    } else {
+      const d = ctx.snapDetail(world);
+      cursor = world;
+      const hud = snapHudFromResult(d);
+      ctx.setHud({ length: null, angle: null, snap: hud.snap, snapBadge: hud.snapBadge });
     }
     emit();
   },

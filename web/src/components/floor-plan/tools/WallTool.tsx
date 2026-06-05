@@ -4,6 +4,7 @@ import { useDesignStore } from '../../../stores/design.store';
 import { newId } from '../../../lib/ids';
 import type { ToolHandler, WorldPoint } from './types';
 import { distance, angleDeg } from './geometry';
+import { snapHudFromResult } from '../../../lib/planSnaps';
 
 interface WallToolState {
   start: WorldPoint | null;
@@ -26,36 +27,47 @@ export const wallTool: ToolHandler = {
   onPointerDown: (world, ctx) => {
     const ds = useDesignStore.getState();
     if (state.start === null) {
-      state.start = world;
-      state.cursor = world;
+      const d0 = ctx.snapDetail(world);
+      state.start = d0.point;
+      state.cursor = d0.point;
+      const h0 = snapHudFromResult(d0);
+      ctx.setHud({ length: null, angle: null, snap: h0.snap, snapBadge: h0.snapBadge });
       emit();
       return;
     }
-    if (distance(state.start, world) < 50) {
+    const d = ctx.snapDetail(world, { from: state.start });
+    if (distance(state.start, d.point) < 50) {
       // Too close - treat as cancel.
       state.start = null;
+      ctx.setHud({ length: null, angle: null, snap: null, snapBadge: null });
       emit();
       return;
     }
     ds.addWall(ctx.roomId, {
       id: newId('wall'),
       start: state.start,
-      end: world,
+      end: d.point,
       height: 2700,
       thickness: 150,
     });
     // Continue chaining
-    state.start = world;
+    state.start = d.point;
+    state.cursor = d.point;
     emit();
   },
   onPointerMove: (world, ctx) => {
-    state.cursor = world;
     if (state.start) {
-      const len = distance(state.start, world);
-      const ang = angleDeg(state.start, world);
-      ctx.setHud({ length: len, angle: ang, snap: 'wall' });
+      const d = ctx.snapDetail(world, { from: state.start });
+      state.cursor = d.point;
+      const len = distance(state.start, d.point);
+      const ang = angleDeg(state.start, d.point);
+      const hud = snapHudFromResult(d);
+      ctx.setHud({ length: len, angle: ang, snap: hud.snap, snapBadge: hud.snapBadge });
     } else {
-      ctx.setHud({ length: null, angle: null, snap: null });
+      const d = ctx.snapDetail(world);
+      state.cursor = world;
+      const hud = snapHudFromResult(d);
+      ctx.setHud({ length: null, angle: null, snap: hud.snap, snapBadge: hud.snapBadge });
     }
     emit();
   },
