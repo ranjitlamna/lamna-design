@@ -14,6 +14,8 @@ LamnaPlus hardware import endpoint accepts them as-is.
 | `ebco.json`         | Ebco     | ~21        | Concealed hinges, Pro-Track + under-mount runners, sliders, lift-ups, handles |
 | `kessebohmer.json`  | Kessebohmer | ~13     | Dispensa larders, LeMans / Magic Corner units, Free Fold lifts, Arena baskets |
 | `ozone.json`        | Ozone    | ~18        | OHG hinges, ball-bearing + drawer-system runners, sliders, lift-ups, handles |
+| `hettich-drill-dowel.json` | Hettich | ~7 | System 32 hinge/shelf bores, dowels, Minifix/VB drill ops |
+| `blum-drill-dowel.json`    | Blum    | ~6 | CLIP top cup bores, EXPANDO dowels, TIP-ON striker bores |
 
 The numbers above are deliberate starter SKUs picked for fitment coverage in
 typical residential kitchens + wardrobes; the goal is **good defaults, not a

@@ -125,6 +125,7 @@ export interface LpMaterial {
   thickness?: number | null;
   /** Default edgebanding master id when the material has one. */
   edgeBandingMasterId?: number | null;
+  pricePerSqm?: number | null;
 }
 
 export async function listMaterialsForProject(
@@ -164,6 +165,16 @@ export async function listMaterialsForProject(
         typeof m.edge_banding_master_id === 'number'
           ? (m.edge_banding_master_id as number)
           : null,
+      pricePerSqm:
+        typeof m.price_per_sqm === 'number'
+          ? (m.price_per_sqm as number)
+          : typeof m.rate === 'number'
+            ? (m.rate as number)
+            : m.price_per_sqm != null
+              ? Number(m.price_per_sqm)
+              : m.pricePerSqm != null
+                ? Number(m.pricePerSqm)
+                : null,
     }));
 }
 
@@ -346,37 +357,150 @@ export async function deleteCutlistRow(token: string, rowId: number): Promise<vo
 
 export interface LpCreateMaterialRequest {
   project_id: number;
-  name: string;
-  thickness?: number;
-  /** Default edge-banding-master id when applicable. */
+  /** Plus-native: outer laminate display name (creates LaminateMaster if missing). */
+  laminate_name: string;
+  wood_type: string;
+  laminate_thickness?: number;
+  hasGrain?: 'yes' | 'no';
   edge_banding_master_id?: number;
-  /** Optional category — LamnaPlus uses values like "laminate", "inner", "wood". */
-  category?: string;
+  side_layering?: 'OSL' | 'BSL';
+  inner_laminate_id?: number;
 }
 
 export async function createMaterial(
   token: string,
   body: LpCreateMaterialRequest
 ): Promise<LpMaterial> {
-  const raw = await request<unknown>(token, 'POST', '/materials', body);
-  const obj = unwrapObject(raw);
-  if (!obj || typeof obj.id !== 'number') {
+  const payload: Record<string, unknown> = {
+    project_id: body.project_id,
+    laminate_name: body.laminate_name,
+    wood_type: body.wood_type,
+    hasGrain: body.hasGrain ?? 'yes',
+  };
+  if (body.inner_laminate_id != null) payload.inner_laminate_id = body.inner_laminate_id;
+  if (body.laminate_thickness != null) payload.laminate_thickness = body.laminate_thickness;
+  if (body.edge_banding_master_id != null) payload.edge_banding_master_id = body.edge_banding_master_id;
+  if (body.side_layering) payload.side_layering = body.side_layering;
+
+  const raw = await request<unknown>(token, 'POST', '/materials', payload);
+  const root = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+  const materials = root?.materials;
+  const first =
+    Array.isArray(materials) && materials.length > 0
+      ? (materials[0] as Record<string, unknown>)
+      : unwrapObject(raw);
+  if (!first || typeof first.id !== 'number') {
     throw new LamnaPlusError(502, 'LamnaPlus did not return a material id', raw);
   }
+  const displayName = String(first.name ?? body.laminate_name);
   return {
-    id: obj.id,
-    name: String(obj.name ?? body.name),
+    id: first.id as number,
+    name: displayName,
     thickness:
-      typeof obj.thickness === 'number'
-        ? (obj.thickness as number)
-        : obj.thickness != null
-          ? Number(obj.thickness)
-          : null,
+      typeof first.thickness === 'number'
+        ? (first.thickness as number)
+        : body.laminate_thickness ?? null,
     edgeBandingMasterId:
-      typeof obj.edge_banding_master_id === 'number'
-        ? (obj.edge_banding_master_id as number)
-        : null,
+      typeof first.edge_banding_master_id === 'number'
+        ? (first.edge_banding_master_id as number)
+        : body.edge_banding_master_id ?? null,
   };
+}
+
+// --- Labels (ADR-0001 / Phase 0.5 — LamnaPlus is the single label/QR system) --
+
+export interface LpLabelBatchPanelInput {
+  panel: string;
+  copyIndex: number;
+  lengthMm: number;
+  widthMm: number;
+  thickMm: number;
+  material: string;
+  partNumber?: string;
+  space?: string;
+  module?: string;
+  info?: string;
+}
+
+export interface LpMintedLabel {
+  panelUuid: string;
+  qrPayload: string;
+  panelIdentifier: string;
+}
+
+/**
+ * Mint a label batch in LamnaPlus: LP assigns a globally-unique `panelUuid`
+ * per physical panel, persists the `LabelRecord` (so factory scans resolve),
+ * and returns unified v1 QR payloads for the Design label PDF renderer.
+ */
+export async function mintDesignLabelBatch(
+  token: string,
+  args: {
+    lamnaPlusProjectId: number;
+    projectName?: string;
+    designId?: string;
+    clientRevision?: number;
+    versionId?: string;
+    panels: LpLabelBatchPanelInput[];
+  }
+): Promise<LpMintedLabel[]> {
+  const raw = await request<{ panels?: LpMintedLabel[] }>(token, 'POST', '/cutlists/labels/design-batch', {
+    type: 'project',
+    projectId: args.lamnaPlusProjectId,
+    projectName: args.projectName,
+    designId: args.designId,
+    clientRevision: args.clientRevision,
+    versionId: args.versionId,
+    panels: args.panels,
+  });
+  return Array.isArray(raw?.panels) ? raw.panels : [];
+}
+
+// --- BOQ (production system of record in LamnaPlus) -------------------------
+
+export interface LpBoqSectionItem {
+  id: number;
+  name: string;
+  category: string;
+  value: number;
+  quantity: number;
+  unit: string | null;
+}
+
+export interface LpBoqSection {
+  id: number | string;
+  name: string;
+  key: string;
+  totalValue: number;
+  items: LpBoqSectionItem[];
+  isCustom?: boolean;
+}
+
+export async function listBoqSectionsForProject(
+  token: string,
+  projectId: number
+): Promise<LpBoqSection[]> {
+  const raw = await request<unknown>(token, 'GET', `/boq-sections/project/${projectId}`);
+  const sections = pickArray(raw);
+  return sections
+    .filter((s): s is Record<string, unknown> => !!s && typeof s === 'object')
+    .map((s) => ({
+      id: (s.id as number | string) ?? s.key ?? s.name,
+      name: String(s.name ?? 'Section'),
+      key: String(s.key ?? s.name ?? 'section'),
+      totalValue: Number(s.totalValue ?? 0),
+      isCustom: s.isCustom === true,
+      items: pickArray(s.items)
+        .filter((it): it is Record<string, unknown> => !!it && typeof it === 'object')
+        .map((it) => ({
+          id: Number(it.id),
+          name: String(it.name ?? ''),
+          category: String(it.category ?? ''),
+          value: Number(it.value ?? 0),
+          quantity: Number(it.quantity ?? 1),
+          unit: it.unit != null ? String(it.unit) : null,
+        })),
+    }));
 }
 
 // --- Edge banding masters -------------------------------------------------
@@ -504,6 +628,68 @@ export async function createStockModule(
     depth: Number(obj.depth ?? body.depth),
     category: (obj.category as string | null | undefined) ?? null,
   };
+}
+
+// --- Optimizer + layout runs (B2.4 orchestration) ---------------------------
+
+export interface LpNestPlacedRect {
+  id: string;
+  panel: string;
+  x: number;
+  y: number;
+  width: number;
+  length: number;
+  rotated?: boolean;
+}
+
+export interface LpNestBoardLayout {
+  material: string;
+  thick: number;
+  width: number;
+  length: number;
+  kerf?: number;
+  placed: LpNestPlacedRect[];
+  cuts?: unknown[];
+  utilization?: number;
+}
+
+export interface LpNestResult {
+  algorithm: string;
+  machine?: string;
+  boards: LpNestBoardLayout[];
+  summary: { placedRectCount: number; sheetCount: number; overallUtilization: number };
+  unplaced: unknown[];
+}
+
+export async function runOptimizerNest(
+  token: string,
+  args: {
+    rows: import('@lamna/types').CutlistRow[];
+    boards: Array<{ material: string; thick: number; width: number; length: number; kerf?: number }>;
+    machine?: 'beam-saw' | 'panel-saw' | 'cnc-router';
+  }
+): Promise<LpNestResult> {
+  const machine = args.machine ?? 'beam-saw';
+  const raw = await request<LpNestResult>(token, 'POST', `/optimizer/nest?machine=${encodeURIComponent(machine)}`, {
+    rows: args.rows,
+    boards: args.boards,
+    machine,
+  });
+  return raw;
+}
+
+export async function createProjectLayoutRun(
+  token: string,
+  payload: Record<string, unknown>
+): Promise<{ id: number }> {
+  const raw = await request<unknown>(token, 'POST', '/cutlists/layout-runs', payload);
+  const root = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+  const data = root?.data && typeof root.data === 'object' ? (root.data as Record<string, unknown>) : root;
+  const id = data && typeof data.id === 'number' ? data.id : null;
+  if (id == null) {
+    throw new LamnaPlusError(502, 'LamnaPlus did not return a layout run id', raw);
+  }
+  return { id };
 }
 
 // --- Cutlist artifacts ----------------------------------------------------

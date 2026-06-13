@@ -9,6 +9,9 @@ import {
 } from '../../../hooks/useComments';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
+import { getPreviewCameraPoseOrNull } from '../../../lib/previewCameraBookmark';
+import { applyCameraBookmark } from '../../../lib/previewCameraBookmark';
+import type { CameraBookmark } from '@lamna/types';
 
 /**
  * Right-dock comments thread for the open design. Comments can be anchored to
@@ -29,6 +32,12 @@ export function CommentsPanel() {
   const setPendingAnchor = useWorkspaceStore((s) => s.setPendingCommentAnchor);
   const [draft, setDraft] = useState('');
   const [anchor, setAnchor] = useState<'cursor' | 'module' | 'none' | 'pin'>('none');
+  const [cutlistPanel, setCutlistPanel] = useState('');
+  const [workOrderId, setWorkOrderId] = useState('');
+  const activeSceneId = useDesignStore((s) => {
+    const scenes = s.state.cameraBookmarks ?? [];
+    return scenes[scenes.length - 1]?.id;
+  });
 
   // When the comment tool drops a pin we auto-arm the panel: the next
   // posted comment uses the pin's coordinates and the panel scrolls to
@@ -48,6 +57,8 @@ export function CommentsPanel() {
   const onSubmit = async () => {
     if (!draft.trim()) return;
     const usePin = anchor === 'pin' && pendingAnchor;
+    const pose = getPreviewCameraPoseOrNull();
+    const cameraJson = pose ? JSON.stringify({ id: 'comment-cam', name: 'Comment view', ...pose }) : undefined;
     await create.mutateAsync({
       designId,
       body: draft.trim(),
@@ -68,10 +79,25 @@ export function CommentsPanel() {
                 selection.kind === 'module-door-leaf')
             ? selectedModuleId ?? undefined
             : undefined,
+      sceneId: activeSceneId,
+      cameraJson,
+      anchorCutlistPanel: cutlistPanel.trim() || undefined,
+      anchorWorkOrderId: workOrderId.trim() || undefined,
     });
     setDraft('');
     setAnchor('none');
+    setCutlistPanel('');
+    setWorkOrderId('');
     if (usePin) setPendingAnchor(null);
+  };
+
+  const jumpToComment = (c: { cameraJson?: string }) => {
+    if (!c.cameraJson) return;
+    try {
+      applyCameraBookmark(JSON.parse(c.cameraJson) as CameraBookmark);
+    } catch {
+      /* ignore malformed */
+    }
   };
 
   const items = list.data ?? [];
@@ -97,7 +123,8 @@ export function CommentsPanel() {
             {[...open, ...resolved].map((c) => (
               <li
                 key={c.id}
-                className={`px-3 py-2 ${c.resolved ? 'opacity-60' : ''}`}
+                className={`px-3 py-2 cursor-pointer hover:bg-[color:var(--muted)]/30 ${c.resolved ? 'opacity-60' : ''}`}
+                onClick={() => jumpToComment(c)}
               >
                 <div className="flex items-start gap-2">
                   <div className="flex-1 min-w-0">
@@ -107,20 +134,26 @@ export function CommentsPanel() {
                     <p className="text-xs text-[color:var(--foreground)] whitespace-pre-wrap break-words">
                       {c.body}
                     </p>
-                    {(c.anchorX !== undefined || c.anchorModuleId) && (
-                      <div className="text-[10px] text-[color:var(--muted-foreground)] mt-0.5">
-                        {c.anchorModuleId
-                          ? `@module ${c.anchorModuleId.slice(0, 8)}…`
-                          : `@${Math.round(c.anchorX ?? 0)},${Math.round(c.anchorY ?? 0)}mm`}
+                    {(c.anchorX !== undefined || c.anchorModuleId || c.anchorCutlistPanel || c.anchorWorkOrderId) && (
+                      <div className="text-[10px] text-[color:var(--muted-foreground)] mt-0.5 space-y-0.5">
+                        {c.anchorModuleId ? (
+                          <div>@module {c.anchorModuleId.slice(0, 8)}…</div>
+                        ) : c.anchorX !== undefined ? (
+                          <div>@{Math.round(c.anchorX ?? 0)},{Math.round(c.anchorY ?? 0)}mm</div>
+                        ) : null}
+                        {c.anchorCutlistPanel ? <div>Panel: {c.anchorCutlistPanel}</div> : null}
+                        {c.anchorWorkOrderId ? <div>WO: {c.anchorWorkOrderId.slice(0, 8)}…</div> : null}
+                        {c.cameraJson ? <div className="text-sky-600">Has saved view</div> : null}
                       </div>
                     )}
                   </div>
                   <div className="flex items-center gap-0.5">
                     <button
                       type="button"
-                      onClick={() =>
-                        patch.mutate({ id: c.id, designId, resolved: !c.resolved })
-                      }
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        patch.mutate({ id: c.id, designId, resolved: !c.resolved });
+                      }}
                       title={c.resolved ? 'Mark open' : 'Resolve'}
                       className="text-[color:var(--muted-foreground)] hover:text-emerald-600 p-0.5"
                     >
@@ -128,7 +161,10 @@ export function CommentsPanel() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => del.mutate({ id: c.id, designId })}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        del.mutate({ id: c.id, designId });
+                      }}
                       title="Delete"
                       className="text-[color:var(--muted-foreground)] hover:text-red-600 p-0.5"
                     >
@@ -172,7 +208,26 @@ export function CommentsPanel() {
             >
               Pin to selected module
             </option>
+            {pendingAnchor ? <option value="pin">Pin at dropped point</option> : null}
           </select>
+        </div>
+        <div className="grid grid-cols-2 gap-1">
+          <input
+            type="text"
+            placeholder="Cutlist panel (optional)"
+            value={cutlistPanel}
+            onChange={(e) => setCutlistPanel(e.target.value)}
+            className="ws-input h-6 text-[10px]"
+          />
+          <input
+            type="text"
+            placeholder="Work order id (optional)"
+            value={workOrderId}
+            onChange={(e) => setWorkOrderId(e.target.value)}
+            className="ws-input h-6 text-[10px]"
+          />
+        </div>
+        <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={onSubmit}

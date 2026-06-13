@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Module, WardrobeInternal } from '@lamna/types';
-import { aggregateRows, generateCutlist, moduleToCutlist, wardrobeInternalsToCutlist } from './engine.js';
+import type { Module, SweepSolid, WardrobeInternal } from '@lamna/types';
+import { aggregateRows, generateCutlist, moduleToCutlist, sweepSolidToCutlistRow, wardrobeInternalsToCutlist } from './engine.js';
 
 const baseModule: Module = {
   id: 'm1',
@@ -29,6 +29,21 @@ describe('moduleToCutlist', () => {
       'Drawer Front 1',
       'Drawer Front 2',
     ]);
+  });
+
+  it('uses faceFinish override on drawer fronts', () => {
+    const rows = moduleToCutlist({
+      ...baseModule,
+      material: 'White Laminate',
+      faceFinish: { front: 'Walnut Veneer' },
+    });
+    const drawerFronts = rows.filter((r) => r.panel.startsWith('Drawer Front'));
+    expect(drawerFronts.length).toBeGreaterThan(0);
+    for (const r of drawerFronts) {
+      expect(r.material).toBe('Walnut Veneer');
+    }
+    const left = rows.find((r) => r.panel === 'Left Panel');
+    expect(left?.material).toBe('White Laminate');
   });
 
   it('uses customPanels when type is custom', () => {
@@ -166,5 +181,26 @@ describe('wardrobeInternalsToCutlist', () => {
     expect(rows.length).toBeGreaterThanOrEqual(2);
     expect(rows.some((r) => r.panel.includes('LED strip'))).toBe(true);
     expect(rows.some((r) => r.info.includes('DRV-24V-60W'))).toBe(true);
+  });
+
+  it('sweepSolidToCutlistRow emits contoured panel from plan path', () => {
+    const sweep: SweepSolid = {
+      id: 'sw1',
+      profileId: 'rectangle',
+      path: [
+        { x: 0, y: 0 },
+        { x: 400, y: 0 },
+        { x: 400, y: 600 },
+        { x: 0, y: 600 },
+      ],
+      closedPath: true,
+      profileSizeMm: 18,
+      materialId: 'Walnut Veneer',
+    };
+    const row = sweepSolidToCutlistRow(sweep);
+    expect(row?.footprint).toBe('contour');
+    expect(row?.shape?.kind).toBe('contour');
+    const rows = generateCutlist([], undefined, [sweep]);
+    expect(rows.some((r) => r.material === 'Walnut Veneer')).toBe(true);
   });
 });

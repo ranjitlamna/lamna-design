@@ -47,6 +47,10 @@ import { KitchenWardrobePrefsPanel } from '../panels/KitchenWardrobePrefsPanel';
 import { DesignTemplatesPanel } from '../panels/DesignTemplatesPanel';
 import { BakeViewPanel } from '../panels/BakeViewPanel';
 import { DesignToursPanel } from '../panels/DesignToursPanel';
+import { ScenesPanel } from '../panels/ScenesPanel';
+import { OutlinerPanel } from '../panels/OutlinerPanel';
+import { JobTreePanel } from '../panels/JobTreePanel';
+import { MethodsPanel } from '../panels/MethodsPanel';
 import { AiAssistPanel } from '../panels/AiAssistPanel';
 import { FilmIcon } from '@heroicons/react/24/outline';
 import { QuotePanel } from '../panels/QuotePanel';
@@ -211,6 +215,14 @@ export function registerWorkspacePanels() {
   });
 
   panelRegistry.register({
+    id: 'construction-methods',
+    title: 'Methods',
+    icon: WrenchScrewdriverIcon,
+    Component: MethodsPanel,
+    description: 'Construction method library — materials, edgeband, hardware per cabinet type',
+  });
+
+  panelRegistry.register({
     id: 'interop',
     title: 'DXF Interop',
     icon: ArrowsRightLeftIcon,
@@ -352,6 +364,30 @@ export function registerWorkspacePanels() {
     icon: FilmIcon,
     Component: DesignToursPanel,
     description: 'Stitch baked panoramas into a hotspot-linked walkthrough',
+  });
+
+  panelRegistry.register({
+    id: 'scenes',
+    title: 'Scenes',
+    icon: FilmIcon,
+    Component: ScenesPanel,
+    description: 'Camera bookmarks — restore view, layers, and view mode',
+  });
+
+  panelRegistry.register({
+    id: 'outliner',
+    title: 'Outliner',
+    icon: HomeIcon,
+    Component: OutlinerPanel,
+    description: 'Design tree: floors, rooms, and modules',
+  });
+
+  panelRegistry.register({
+    id: 'job-tree',
+    title: 'Job tree',
+    icon: ArchiveBoxIcon,
+    Component: JobTreePanel,
+    description: 'CV-style job tree with factory release and cut status',
   });
 
   panelRegistry.register({

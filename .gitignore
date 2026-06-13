@@ -37,7 +37,13 @@ pnpm-debug.log
 **/coverage
 /test-results
 /playwright-report
+/.playwright-browsers
 __screenshots__/
+.tmp-shots/
+
+# Local AI assistant tooling (ECC / Claude Code skills — not app source)
+.agents/
+.claude/
 
 # Server runtime files
 /server/dev.db
@@ -61,3 +67,6 @@ packages/parametric/assets/thumbs/*.webp
 !packages/parametric/assets/thumbs/.gitkeep
 web/public/catalog-thumbs/*.webp
 !web/public/catalog-thumbs/.gitkeep
+
+# graphify knowledge graph output
+graphify-out/

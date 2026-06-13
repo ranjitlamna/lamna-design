@@ -20,7 +20,7 @@ import {
   VENDOR_OPTIONS,
 } from '../../services/cnc';
 import type { CncVendor } from '@lamna/parametric';
-import { downloadLabelsPdf } from '../../services/labels';
+import { downloadLabelsPdf, LabelsPlusRequiredError } from '../../services/labels';
 
 /** Standard full sheet defaults for nesting preview (mm). */
 const DEFAULT_BOARD = { width: 2440, length: 1220, kerf: 4 };
@@ -32,7 +32,10 @@ import {
   CloudArrowUpIcon,
 } from '@heroicons/react/24/outline';
 import { useWorkspaceStore } from '../../stores/workspace.store';
-import { useNesting } from '../../hooks/useNesting';
+import { useNesting, TRUESHAPE_ALGORITHM_ID } from '../../hooks/useNesting';
+import { useLpDesignLinks } from '../../hooks/useLamnaPlus';
+import { GuillotineNestingBoard, downloadGuillotineCutSheet, downloadBoardLayoutPdf } from './GuillotineNestingBoard';
+import type { GuillotineBoardLayout } from '@lamna/parametric';
 
 type CutlistTab = 'lines' | 'nesting' | 'cnc';
 
@@ -97,6 +100,9 @@ function BoardPreview({ layout }: { layout: BoardLayout }) {
 
 function CutlistNestingTab({ rows }: { rows: CutlistRow[] }) {
   const nesting = useNesting();
+  const designName = useDesignStore((s) => s.state.designName);
+  const [machine, setMachine] = useState<'cnc-router' | 'beam-saw' | 'panel-saw'>('cnc-router');
+  const [trueShape, setTrueShape] = useState(false);
   const [boardSize, setBoardSize] = useState(() => ({
     width: DEFAULT_BOARD.width,
     length: DEFAULT_BOARD.length,
@@ -117,9 +123,24 @@ function CutlistNestingTab({ rows }: { rows: CutlistRow[] }) {
   const onNest = () => {
     if (rows.length === 0) return;
     nesting.mutate(
-      { rows, boards },
       {
-        onError: () => toast.error('Nesting failed'),
+        rows,
+        boards,
+        machine,
+        algorithm: trueShape && machine === 'cnc-router' ? TRUESHAPE_ALGORITHM_ID : undefined,
+      },
+      {
+        onSuccess: (result) => {
+          if (result.source === 'local' && result.fallbackReason) {
+            toast.warning(result.fallbackReason);
+          }
+        },
+        onError: (err) => {
+          const msg =
+            (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
+            'Nesting failed — check the cutlist rows and board sizes.';
+          toast.error(msg);
+        },
       }
     );
   };
@@ -129,7 +150,29 @@ function CutlistNestingTab({ rows }: { rows: CutlistRow[] }) {
       <p className="text-[10px] leading-snug text-[color:var(--muted-foreground)]">
         Sheet layouts per material/thickness. Uses the same server/local engine as Manufacturing → Board nesting.
       </p>
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-4 gap-2">
+        <label className="col-span-4 space-y-0.5">
+          <span className="text-[10px] text-[color:var(--muted-foreground)]">Machine</span>
+          <select
+            value={machine}
+            onChange={(e) => setMachine(e.target.value as typeof machine)}
+            className="ws-input h-7 w-full text-[11px]"
+          >
+            <option value="cnc-router">CNC router (free-form)</option>
+            <option value="beam-saw">Beam saw (rip + crosscut)</option>
+            <option value="panel-saw">Panel saw (head cuts OK)</option>
+          </select>
+        </label>
+        {machine === 'cnc-router' && (
+          <label className="col-span-4 flex items-center gap-2 text-[10px]">
+            <input
+              type="checkbox"
+              checked={trueShape}
+              onChange={(e) => setTrueShape(e.target.checked)}
+            />
+            True-shape + rotation opt
+          </label>
+        )}
         <label className="space-y-0.5">
           <span className="text-[10px] text-[color:var(--muted-foreground)]">Board W (mm)</span>
           <input
@@ -168,6 +211,12 @@ function CutlistNestingTab({ rows }: { rows: CutlistRow[] }) {
       </button>
       {nesting.data && (
         <div className="space-y-3 border-t border-[color:var(--border)] pt-3">
+          {nesting.data.source === 'local' && (
+            <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[10px] text-amber-600 dark:text-amber-400">
+              Offline preview — LamnaPlus optimizer unreachable. Numbers match the shared engine but this
+              run isn’t recorded factory-side; re-run when back online.
+            </p>
+          )}
           <p className="text-[color:var(--foreground)]">
             {nesting.data.boards.length} board(s)
             {nesting.data.unplaced.length > 0
@@ -189,16 +238,55 @@ function CutlistNestingTab({ rows }: { rows: CutlistRow[] }) {
             </p>
           )}
           <ul className="space-y-2">
-            {nesting.data.boards.map((b, i) => (
-              <li key={i} className="rounded-md border border-[color:var(--border)] p-2">
-                <div className="mb-1 text-[10px] text-[color:var(--muted-foreground)]">
-                  Board {i + 1} · {b.board.material} · {b.board.thick}mm · {(b.utilization * 100).toFixed(1)}% ·{' '}
-                  {b.placed.length} panels
-                </div>
-                <BoardPreview layout={b} />
-              </li>
-            ))}
+            {nesting.data.boards.map((b, i) => {
+              const isGuillotine =
+                (machine === 'beam-saw' || machine === 'panel-saw') &&
+                'cuts' in b &&
+                Array.isArray((b as GuillotineBoardLayout).cuts);
+              const label = `Board ${i + 1} · ${b.board.material} · ${b.board.thick}mm · ${(b.utilization * 100).toFixed(1)}% · ${b.placed.length} panels`;
+              return (
+                <li key={i} className="rounded-md border border-[color:var(--border)] p-2">
+                  {isGuillotine ? (
+                    <GuillotineNestingBoard layout={b as GuillotineBoardLayout} boardLabel={label} />
+                  ) : (
+                    <>
+                      <div className="mb-1 text-[10px] text-[color:var(--muted-foreground)]">{label}</div>
+                      <BoardPreview layout={b} />
+                    </>
+                  )}
+                </li>
+              );
+            })}
           </ul>
+          {(machine === 'beam-saw' || machine === 'panel-saw') && nesting.data.boards.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  downloadBoardLayoutPdf(
+                    nesting.data!.boards as GuillotineBoardLayout[],
+                    'board-layouts.pdf',
+                    { designName: designName ?? undefined }
+                  ).catch(() => undefined)
+                }
+                className="inline-flex items-center rounded-md border border-[color:var(--border)] px-2 py-1 text-[10px] hover:bg-[color:var(--muted)]/30"
+              >
+                Download board PDF
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  downloadGuillotineCutSheet(
+                    nesting.data!.boards as GuillotineBoardLayout[],
+                    'cut-sheets.html'
+                  )
+                }
+                className="inline-flex items-center rounded-md border border-[color:var(--border)] px-2 py-1 text-[10px] hover:bg-[color:var(--muted)]/30"
+              >
+                Print cut sheets (HTML)
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -301,6 +389,8 @@ export function CutlistPanel() {
   const mfgRules = useDesignStore((s) => s.state.mfgRules);
   const displayLengthUnit = useWorkspaceStore((s) => s.displayLengthUnit);
   const designId = useOptionalDesignId();
+  const linksQ = useLpDesignLinks(designId);
+  const lpLinked = Boolean(linksQ.data?.design?.lamnaPlusProjectId);
   const clientRevision = useDesignStore((s) => s.revision);
   const serverRevision = useDesignStore((s) => s.serverRevision);
 
@@ -311,8 +401,10 @@ export function CutlistPanel() {
 
   const baseRows = useMemo(
     () => {
-      const modules = useDesignStore.getState().state.rooms.flatMap((r) => r.modules);
-      return generateCutlist(modules);
+      const st = useDesignStore.getState().state;
+      const modules = st.rooms.flatMap((r) => r.modules);
+      const sweeps = st.rooms.flatMap((r) => r.sweepSolids ?? []);
+      return generateCutlist(modules, undefined, sweeps);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [signature]
@@ -440,13 +532,21 @@ export function CutlistPanel() {
                       designId: designId ?? undefined,
                       clientRevision,
                     });
-                  } catch {
+                  } catch (err) {
+                    if (err instanceof LabelsPlusRequiredError) {
+                      toast.error(err.message);
+                      return;
+                    }
                     toast.error('Failed to generate labels');
                   }
                 }}
-                disabled={rows.length === 0}
+                disabled={rows.length === 0 || !lpLinked}
                 className="inline-flex items-center gap-1 rounded-md border border-[color:var(--border)] px-2 py-1 text-[11px] hover:bg-[color:var(--muted)] disabled:opacity-50"
-                title="Printable A4 panel labels with QR codes"
+                title={
+                  lpLinked
+                    ? 'Printable A4 panel labels with Plus-minted QR codes'
+                    : 'Link this design to a LamnaPlus project to mint scannable labels'
+                }
               >
                 <QrCodeIcon className="size-3" />
                 Labels

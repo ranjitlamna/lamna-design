@@ -173,11 +173,35 @@ async function executeOne(row: OutboxRow): Promise<{ resultIds?: string }> {
       const contentHash = String(payload.contentHash ?? '');
 
       const existing = await listCutlistRowsForSpaceItem(token, lpSpaceId, lpSpaceItemId);
+      // Only remove rows previously pushed by Design — manual Plus rows on the same space-item stay.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const priorLink = await (prisma as any).lamnaPlusCutlistLink.findUnique({
+        where: {
+          designId_moduleId: {
+            designId: String(payload.designId),
+            moduleId: String(payload.moduleId),
+          },
+        },
+        select: { lpCutlistIds: true },
+      });
+      let idsToDelete: number[] = [];
+      if (priorLink?.lpCutlistIds) {
+        try {
+          const parsed = JSON.parse(String(priorLink.lpCutlistIds)) as unknown;
+          if (Array.isArray(parsed)) {
+            idsToDelete = parsed.filter((id): id is number => typeof id === 'number' && id > 0);
+          }
+        } catch {
+          idsToDelete = [];
+        }
+      }
+      const deleteSet = new Set(idsToDelete);
       for (const ex of existing) {
+        if (!deleteSet.has(ex.id)) continue;
         try {
           await deleteCutlistRow(token, ex.id);
         } catch (err) {
-          logger.warn({ err, id: ex.id }, 'lp outbox: failed to delete prior cutlist row, continuing');
+          logger.warn({ err, id: ex.id }, 'lp outbox: failed to delete prior design cutlist row, continuing');
         }
       }
       let createdIds: number[] = [];
@@ -223,16 +247,33 @@ async function executeOne(row: OutboxRow): Promise<{ resultIds?: string }> {
       return { resultIds: JSON.stringify(createdIds) };
     }
     case 'material.create': {
+      const { parseDesignMaterialName, formatDesignMaterialName } = await import(
+        './lp-material-sync.service.js'
+      );
+      const thicknessFallback = payload.thickness ? Number(payload.thickness) : 18;
+      const parsed =
+        payload.laminateName && payload.woodType
+          ? {
+              laminateName: String(payload.laminateName),
+              innerLaminateName: payload.innerLaminateName
+                ? String(payload.innerLaminateName)
+                : undefined,
+              woodType: String(payload.woodType),
+              thicknessMm: thicknessFallback,
+            }
+          : parseDesignMaterialName(String(payload.name ?? ''), thicknessFallback);
+      const catalogName = formatDesignMaterialName(parsed);
       const r = await createMaterial(token, {
         project_id: Number(payload.lpProjectId),
-        name: String(payload.name),
-        thickness: payload.thickness ? Number(payload.thickness) : undefined,
+        laminate_name: parsed.laminateName,
+        wood_type: parsed.woodType,
+        laminate_thickness: parsed.thicknessMm,
         edge_banding_master_id: payload.edgeBandingMasterId
           ? Number(payload.edgeBandingMasterId)
           : undefined,
-        category: payload.category ? String(payload.category) : undefined,
+        side_layering: parsed.innerLaminateName ? 'OSL' : undefined,
       });
-      return { resultIds: JSON.stringify({ lpMaterialId: r.id }) };
+      return { resultIds: JSON.stringify({ lpMaterialId: r.id, catalogName }) };
     }
     default:
       throw new Error(`Unknown outbox kind: ${row.kind}`);

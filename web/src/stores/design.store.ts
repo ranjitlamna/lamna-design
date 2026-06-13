@@ -1,5 +1,12 @@
+import { evaluateModuleCsgOps } from '../lib/csgEntityEval';
+import { buildJaaliSweepsAndOps, type JaaliApplyParams } from '../lib/jaaliApply';
+import { bufferGeometryToImportMesh, importMeshToBufferGeometry } from '../lib/meshPushPull';
+import { scaleGeometryToDimensions } from '../lib/meshEdit';
+import type { CsgEntityRef, CsgOp } from '@lamna/types';
 import { create, useStore } from 'zustand';
 import { toast } from 'sonner';
+import { sampleSpline } from '@lamna/parametric';
+import { newId } from '../lib/ids';
 import { temporal } from 'zundo';
 import { immer } from 'zustand/middleware/immer';
 import type { TemporalState } from 'zundo';
@@ -37,6 +44,7 @@ import type {
   Space,
   Stair,
   Sun,
+  SweepSolid,
   World,
   Wall,
   WallTreatment,
@@ -53,7 +61,7 @@ import {
 
 const HISTORY_LIMIT = 30;
 
-interface DesignStore {
+export interface DesignStore {
   /** Monotonic counter incremented on every tracked mutation. O(1) equality. */
   revision: number;
   state: DesignState;
@@ -79,12 +87,26 @@ interface DesignStore {
   ) => void;
   setRoomIbl: (id: string, ibl: Space['ibl']) => void;
   addModule: (roomId: string, module: Module) => void;
+  /** BI-X3 deepen — batch-add AI modules in one undo step. */
+  applyAiModules: (entries: Array<{ roomId: string; module: Module }>) => void;
+  applyAiWalls: (entries: Array<{ roomId: string; wall: Wall }>) => void;
   updateModule: (roomId: string, id: string, patch: Partial<Module>) => void;
   removeModule: (roomId: string, id: string) => void;
   addWall: (roomId: string, wall: Wall) => void;
+  /**
+   * Move a set of walls (a committed closed/anchored wall chain) out of
+   * `sourceRoomId` into a brand-new room. Returns the new room id, or null
+   * if fewer than 2 of the listed walls were found. Used by the wall tool
+   * so drawing an enclosed loop forms a real Space instead of piling every
+   * wall into the starter room.
+   */
+  extractWallsToRoom: (sourceRoomId: string, wallIds: string[], name?: string) => string | null;
   updateWall: (roomId: string, id: string, patch: Partial<Wall>) => void;
   removeWall: (roomId: string, wallId: string) => void;
   setDesignName: (name: string) => void;
+  /** B3 — job-level construction method override (beats room / type / org). */
+  setJobConstructionMethod: (constructionMethodId: string | undefined) => void;
+  setRoomConstructionMethod: (roomId: string, constructionMethodId: string | undefined) => void;
   setWallPaint: (roomId: string, wallId: string, color: string | null) => void;
   setWallSidePaint: (roomId: string, wallId: string, side: 'inside' | 'outside', color: string | null) => void;
   setWallTilePattern: (
@@ -132,6 +154,26 @@ interface DesignStore {
   addBeam: (roomId: string, b: Beam) => void;
   updateBeam: (roomId: string, id: string, patch: Partial<Beam>) => void;
   removeBeam: (roomId: string, id: string) => void;
+
+  // Sweep solids (Follow Me / lathe)
+  addSweepSolid: (roomId: string, s: SweepSolid) => void;
+  updateSweepSolid: (roomId: string, id: string, patch: Partial<SweepSolid>) => void;
+  removeSweepSolid: (roomId: string, id: string) => void;
+
+  /** Append a CSG op to a module and bake geometry (F2). */
+  addModuleCsgOp: (roomId: string, moduleId: string, toolRef: CsgEntityRef, op: CsgOp['op']) => void;
+  /** Jaali macro — motif + array + batch subtract in one undo step (Track 2). */
+  applyJaaliPattern: (params: JaaliApplyParams) => boolean;
+  /** Extrude a draft spline into a sweep solid (F3). */
+  extrudeDraftSpline: (roomId: string, draftId: string, heightMm: number) => void;
+  /** Scale imported mesh AABB to typed mm dimensions (F5). */
+  scaleModuleImportMesh: (
+    roomId: string,
+    moduleId: string,
+    widthMm: number,
+    depthMm: number,
+    heightMm: number
+  ) => void;
 
   // -- Design-capability extensions (2026-04-24) ---------------------------
   // Stairs
@@ -206,6 +248,8 @@ interface DesignStore {
   removeWardrobeInternal: (roomId: string, id: string) => void;
   // Camera bookmarks (design-wide)
   addCameraBookmark: (b: CameraBookmark) => void;
+  updateCameraBookmark: (id: string, patch: Partial<CameraBookmark>) => void;
+  moveCameraBookmark: (id: string, dir: -1 | 1) => void;
   removeCameraBookmark: (id: string) => void;
   // Design tours (sequences of stitched 360° panoramas)
   addTour: (tour: DesignTour) => void;
@@ -230,6 +274,7 @@ interface DesignStore {
   updateLayer: (id: string, patch: Partial<Layer>) => void;
   removeLayer: (id: string) => void;
   toggleLayerVisible: (id: string) => void;
+  setLayerVisible: (id: string, visible: boolean) => void;
   toggleLayerLocked: (id: string) => void;
   addLayerSet: (set: LayerSet) => void;
   updateLayerSet: (id: string, patch: Partial<LayerSet>) => void;
@@ -367,12 +412,42 @@ export const useDesignStore = create<DesignStore>()(
           s.revision += 1;
         }),
 
+      applyAiModules: (entries) =>
+        set((s) => {
+          if (!entries.length) return;
+          for (const { roomId, module } of entries) {
+            const r = s.state.rooms.find((x) => x.id === roomId);
+            if (r) r.modules.push(module);
+          }
+          s.selectedModuleId = entries[entries.length - 1]?.module.id ?? s.selectedModuleId;
+          s.revision += 1;
+        }),
+
+      applyAiWalls: (entries) =>
+        set((s) => {
+          if (!entries.length) return;
+          for (const { roomId, wall } of entries) {
+            const r = s.state.rooms.find((x) => x.id === roomId);
+            if (r) r.walls.push(wall);
+          }
+          s.revision += 1;
+        }),
+
       updateModule: (roomId, id, patch) =>
         set((s) => {
           const r = s.state.rooms.find((x) => x.id === roomId);
           if (!r) return;
           const m = r.modules.find((mm) => mm.id === id);
-          if (m) Object.assign(m, patch);
+          if (!m) return;
+          Object.assign(m, patch);
+          if (m.csgOps?.length) {
+            try {
+              const baked = evaluateModuleCsgOps(r, m);
+              if (baked) m.importMeshGeometry = baked;
+            } catch {
+              toast.error('Boolean replay failed — kept previous mesh.');
+            }
+          }
           s.revision += 1;
         }),
 
@@ -390,6 +465,29 @@ export const useDesignStore = create<DesignStore>()(
           if (r) r.walls.push(wall);
           s.revision += 1;
         }),
+
+      extractWallsToRoom: (sourceRoomId, wallIds, name) => {
+        let newRoomId: string | null = null;
+        set((s) => {
+          const src = s.state.rooms.find((x) => x.id === sourceRoomId);
+          if (!src) return;
+          const idSet = new Set(wallIds);
+          const moved = src.walls.filter((w) => idSet.has(w.id));
+          if (moved.length < 2) return;
+          src.walls = src.walls.filter((w) => !idSet.has(w.id));
+          const id = newId('room');
+          s.state.rooms.push({
+            id,
+            name: name ?? `Room ${s.state.rooms.length + 1}`,
+            walls: moved,
+            modules: [],
+          });
+          s.selectedRoomId = id;
+          newRoomId = id;
+          s.revision += 1;
+        });
+        return newRoomId;
+      },
 
       updateWall: (roomId, id, patch) =>
         set((s) => {
@@ -411,6 +509,19 @@ export const useDesignStore = create<DesignStore>()(
         set((s) => {
           const r = s.state.rooms.find((x) => x.id === roomId);
           if (r) r.walls = r.walls.filter((w) => w.id !== wallId);
+          s.revision += 1;
+        }),
+
+      setJobConstructionMethod: (constructionMethodId) =>
+        set((s) => {
+          s.state.constructionMethodId = constructionMethodId;
+          s.revision += 1;
+        }),
+
+      setRoomConstructionMethod: (roomId, constructionMethodId) =>
+        set((s) => {
+          const r = s.state.rooms.find((x) => x.id === roomId);
+          if (r) r.constructionMethodId = constructionMethodId;
           s.revision += 1;
         }),
 
@@ -653,6 +764,140 @@ export const useDesignStore = create<DesignStore>()(
           const r = s.state.rooms.find((x) => x.id === roomId);
           if (!r?.beams) return;
           r.beams = r.beams.filter((b) => b.id !== id);
+          s.revision += 1;
+        }),
+
+      addSweepSolid: (roomId, sw) =>
+        set((s) => {
+          const r = s.state.rooms.find((x) => x.id === roomId);
+          if (!r) return;
+          r.sweepSolids = r.sweepSolids ?? [];
+          r.sweepSolids.push(sw);
+          s.revision += 1;
+        }),
+      updateSweepSolid: (roomId, id, patch) =>
+        set((s) => {
+          const r = s.state.rooms.find((x) => x.id === roomId);
+          if (!r?.sweepSolids) return;
+          const sw = r.sweepSolids.find((x) => x.id === id);
+          if (sw) Object.assign(sw, patch);
+          s.revision += 1;
+        }),
+      removeSweepSolid: (roomId, id) =>
+        set((s) => {
+          const r = s.state.rooms.find((x) => x.id === roomId);
+          if (!r?.sweepSolids) return;
+          r.sweepSolids = r.sweepSolids.filter((sw) => sw.id !== id);
+          s.revision += 1;
+        }),
+
+      addModuleCsgOp: (roomId, moduleId, toolRef, op) =>
+        set((s) => {
+          const r = s.state.rooms.find((x) => x.id === roomId);
+          if (!r) return;
+          const m = r.modules.find((x) => x.id === moduleId);
+          if (!m) return;
+          const csgOps = [...(m.csgOps ?? []), { id: newId('csg'), op, toolRef }];
+          m.csgOps = csgOps;
+          try {
+            const baked = evaluateModuleCsgOps(r, m);
+            if (baked) m.importMeshGeometry = baked;
+            else toast.error('Boolean operation failed — no mesh change.');
+          } catch {
+            m.csgOps = m.csgOps?.slice(0, -1);
+            toast.error('Boolean operation failed.');
+          }
+          s.revision += 1;
+        }),
+
+      applyJaaliPattern: (params) => {
+        let ok = false;
+        let cutCount = 0;
+        set((s) => {
+          const r = s.state.rooms.find((x) => x.id === params.roomId);
+          if (!r) return;
+          const mod = r.modules.find((x) => x.id === params.targetModuleId);
+          if (!mod) return;
+          let built: ReturnType<typeof buildJaaliSweepsAndOps>;
+          try {
+            built = buildJaaliSweepsAndOps(mod, r, params.motif, params.array, {
+              sweep: () => newId('sweep'),
+              csg: () => newId('csg'),
+            });
+          } catch (err) {
+            toast.error(err instanceof Error ? err.message : 'Jaali setup failed.');
+            return;
+          }
+          r.sweepSolids = r.sweepSolids ?? [];
+          for (const sw of built.sweepsToAdd) {
+            if (!r.sweepSolids.some((x) => x.id === sw.id)) r.sweepSolids.push(sw);
+          }
+          mod.csgOps = [...(mod.csgOps ?? []), ...built.csgOps];
+          try {
+            const baked = evaluateModuleCsgOps(r, mod);
+            if (!baked) {
+              mod.csgOps = mod.csgOps.slice(0, -built.csgOps.length);
+              for (const sw of built.sweepsToAdd) {
+                r.sweepSolids = r.sweepSolids.filter((x) => x.id !== sw.id);
+              }
+              toast.error('Jaali subtract failed — no mesh change.');
+              return;
+            }
+            mod.importMeshGeometry = baked;
+          } catch {
+            mod.csgOps = mod.csgOps.slice(0, -built.csgOps.length);
+            for (const sw of built.sweepsToAdd) {
+              r.sweepSolids = r.sweepSolids.filter((x) => x.id !== sw.id);
+            }
+            toast.error('Jaali subtract failed.');
+            return;
+          }
+          cutCount = built.csgOps.length;
+          s.revision += 1;
+          ok = true;
+        });
+        if (ok) toast.success(`Jaali applied — ${cutCount} cut${cutCount === 1 ? '' : 's'}.`);
+        return ok;
+      },
+
+      extrudeDraftSpline: (roomId, draftId, heightMm) =>
+        set((s) => {
+          const r = s.state.rooms.find((x) => x.id === roomId);
+          if (!r?.drafts) return;
+          const d = r.drafts.find((x) => x.id === draftId && x.kind === 'spline');
+          if (!d || d.kind !== 'spline' || d.points.length < 2) return;
+          const sampled = sampleSpline(d.points, d.resolution ?? 8);
+          r.sweepSolids = r.sweepSolids ?? [];
+          r.sweepSolids.push({
+            id: newId('sweep'),
+            profileId: 'rectangle',
+            profileSizeMm: heightMm,
+            path: sampled,
+            mode: 'path',
+            elevation: 0,
+            closedPath: false,
+          });
+          s.revision += 1;
+        }),
+
+      scaleModuleImportMesh: (roomId, moduleId, widthMm, depthMm, heightMm) =>
+        set((s) => {
+          const r = s.state.rooms.find((x) => x.id === roomId);
+          const m = r?.modules.find((x) => x.id === moduleId);
+          if (!m?.importMeshGeometry) return;
+          const g = importMeshToBufferGeometry(m.importMeshGeometry);
+          const scaled = scaleGeometryToDimensions(
+            g,
+            widthMm * 0.001,
+            heightMm * 0.001,
+            depthMm * 0.001
+          );
+          m.importMeshGeometry = bufferGeometryToImportMesh(scaled);
+          m.width = widthMm;
+          m.depth = depthMm;
+          m.height = heightMm;
+          g.dispose();
+          scaled.dispose();
           s.revision += 1;
         }),
 
@@ -1072,6 +1317,23 @@ export const useDesignStore = create<DesignStore>()(
           s.state.cameraBookmarks.push(b);
           s.revision += 1;
         }),
+      updateCameraBookmark: (id, patch) =>
+        set((s) => {
+          const b = s.state.cameraBookmarks?.find((x) => x.id === id);
+          if (!b) return;
+          Object.assign(b, patch);
+          s.revision += 1;
+        }),
+      moveCameraBookmark: (id, dir) =>
+        set((s) => {
+          const list = s.state.cameraBookmarks;
+          if (!list) return;
+          const i = list.findIndex((x) => x.id === id);
+          const j = i + dir;
+          if (i < 0 || j < 0 || j >= list.length) return;
+          [list[i], list[j]] = [list[j], list[i]];
+          s.revision += 1;
+        }),
       removeCameraBookmark: (id) =>
         set((s) => {
           if (!s.state.cameraBookmarks) return;
@@ -1223,6 +1485,14 @@ export const useDesignStore = create<DesignStore>()(
           const l = s.state.layers?.find((x) => x.id === id);
           if (l) l.visible = !l.visible;
           s.revision += 1;
+        }),
+      setLayerVisible: (id, visible) =>
+        set((s) => {
+          const l = s.state.layers?.find((x) => x.id === id);
+          if (l && l.visible !== visible) {
+            l.visible = visible;
+            s.revision += 1;
+          }
         }),
       toggleLayerLocked: (id) =>
         set((s) => {

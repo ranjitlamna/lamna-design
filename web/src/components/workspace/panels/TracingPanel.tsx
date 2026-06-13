@@ -39,6 +39,7 @@ export function TracingPanel() {
   const updateBackground = useDesignStore((s) => s.updateBackground);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const dwgRef = useRef<HTMLInputElement | null>(null);
+  const dxfRef = useRef<HTMLInputElement | null>(null);
   const [uploading, setUploading] = useState(false);
   const bg = room?.background ?? null;
 
@@ -97,6 +98,44 @@ export function TracingPanel() {
     }
   }
 
+  async function applyVectorUnderlay(data: {
+    assetId: string;
+    url: string;
+    mime: string;
+    vectorDxfUrl: string;
+    layers: string[];
+    sourcePixelWidth?: number;
+    sourcePixelHeight?: number;
+  }, label: string) {
+    if (!room) return;
+    const tracingLayers = data.layers.map((name) => ({ name, visible: true }));
+    const pw = data.sourcePixelWidth;
+    const ph = data.sourcePixelHeight;
+    const widthMm = 5000;
+    const heightMm = pw && ph && pw > 0 ? widthMm * (ph / pw) : 5000;
+    const mmPerPx = pw && pw > 0 ? widthMm / pw : undefined;
+    setBackground(room.id, {
+      id: newId('bg'),
+      src: data.url,
+      mime: data.mime,
+      tracingAssetId: data.assetId,
+      vectorDxfUrl: data.vectorDxfUrl,
+      tracingLayers,
+      sourcePixelWidth: pw,
+      sourcePixelHeight: ph,
+      mmPerPx,
+      layerId: 'layer-tracing',
+      x: 0,
+      y: 0,
+      widthMm,
+      heightMm,
+      rotation: 0,
+      opacity: 0.45,
+      locked: false,
+    });
+    toast.success(label);
+  }
+
   async function onDwgFile(file: File) {
     if (!room) return;
     if (!file.name.toLowerCase().endsWith('.dwg')) {
@@ -116,38 +155,41 @@ export function TracingPanel() {
         sourcePixelWidth?: number;
         sourcePixelHeight?: number;
       }>('/tracing/dwg', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
-      const tracingLayers = data.layers.map((name) => ({ name, visible: true }));
-      const pw = data.sourcePixelWidth;
-      const ph = data.sourcePixelHeight;
-      const widthMm = 5000;
-      const heightMm = pw && ph && pw > 0 ? widthMm * (ph / pw) : 5000;
-      const mmPerPx = pw && pw > 0 ? widthMm / pw : undefined;
-      setBackground(room.id, {
-        id: newId('bg'),
-        src: data.url,
-        mime: data.mime,
-        tracingAssetId: data.assetId,
-        vectorDxfUrl: data.vectorDxfUrl,
-        tracingLayers,
-        sourcePixelWidth: pw,
-        sourcePixelHeight: ph,
-        mmPerPx,
-        layerId: 'layer-tracing',
-        x: 0,
-        y: 0,
-        widthMm,
-        heightMm,
-        rotation: 0,
-        opacity: 0.45,
-        locked: false,
-      });
-      toast.success('DWG imported as tracing underlay');
+      await applyVectorUnderlay(data, 'DWG imported as tracing underlay');
     } catch (err) {
       console.error(err);
       toastApiError(
         err,
         'DWG import failed — try Save As ASCII DXF in CAD, or use a PNG/JPEG underlay.'
       );
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function onDxfFile(file: File) {
+    if (!room) return;
+    if (!file.name.toLowerCase().endsWith('.dxf')) {
+      toast.error('Choose a .dxf file.');
+      return;
+    }
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const { data } = await designApi.post<{
+        assetId: string;
+        url: string;
+        mime: string;
+        vectorDxfUrl: string;
+        layers: string[];
+        sourcePixelWidth?: number;
+        sourcePixelHeight?: number;
+      }>('/tracing/dxf', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+      await applyVectorUnderlay(data, 'DXF imported as tracing underlay');
+    } catch (err) {
+      console.error(err);
+      toastApiError(err, 'DXF import failed — re-save as ASCII DXF or use image upload.');
     } finally {
       setUploading(false);
     }
@@ -168,16 +210,24 @@ export function TracingPanel() {
           <button
             type="button"
             className="ws-tool-btn w-full flex items-center justify-center gap-2 py-3 border border-dashed border-[color:var(--border)] rounded-md"
+            onClick={() => dxfRef.current?.click()}
+          >
+            <DocumentTextIcon className="size-4" />
+            {uploading ? 'Working…' : 'Import DXF tracing'}
+          </button>
+          <button
+            type="button"
+            className="ws-tool-btn w-full flex items-center justify-center gap-2 py-3 border border-dashed border-[color:var(--border)] rounded-md"
             onClick={() => dwgRef.current?.click()}
           >
             <DocumentTextIcon className="size-4" />
             {uploading ? 'Working…' : 'Import DWG tracing'}
           </button>
           <p className="text-[10px] text-[color:var(--muted-foreground)] leading-relaxed">
-            DWG → server writes an <span className="font-medium">SVG underlay</span> plus ASCII{' '}
-            <span className="font-medium">DXF</span> (vector). After import, use the layer list in this panel to filter what
-            appears on the plan. If the file cannot be read, save as <span className="font-medium">ASCII DXF</span> from CAD or
-            use <span className="font-medium">image upload</span> — the server error explains next steps.
+            DXF or DWG → server writes an <span className="font-medium">SVG underlay</span> plus ASCII{' '}
+            <span className="font-medium">DXF</span> sidecar. Use the layer list to filter what appears on the plan.
+            If DWG cannot be read, save as <span className="font-medium">ASCII DXF</span> or use{' '}
+            <span className="font-medium">image upload</span>.
           </p>
         </div>
       ) : (
@@ -277,13 +327,20 @@ export function TracingPanel() {
           </div>
 
           <CalibrateButton roomId={room.id} disabled={bg.locked} />
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-2">
             <button
               type="button"
               className="ws-tool-btn w-full"
               onClick={() => fileRef.current?.click()}
             >
               Replace image
+            </button>
+            <button
+              type="button"
+              className="ws-tool-btn w-full"
+              onClick={() => dxfRef.current?.click()}
+            >
+              Replace DXF
             </button>
             <button
               type="button"
@@ -304,6 +361,17 @@ export function TracingPanel() {
         onChange={(e) => {
           const f = e.target.files?.[0];
           if (f) void onImageFile(f);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={dxfRef}
+        type="file"
+        className="hidden"
+        accept=".dxf,application/dxf,image/vnd.dxf"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void onDxfFile(f);
           e.target.value = '';
         }}
       />
@@ -354,14 +422,14 @@ function DwgLayerVisibilityControls({ roomId }: { roomId: string }) {
         updateBackground(roomId, { src: data.url, mime: data.mime });
       } catch (err) {
         console.error(err);
-        toastApiError(err, 'Could not refresh DWG layer view');
+        toastApiError(err, 'Could not refresh vector layer view');
       }
     }, 450);
   }
 
   return (
     <div className="rounded border border-[color:var(--border)] p-2 space-y-1.5 max-h-44 overflow-y-auto">
-      <div className="text-[10px] uppercase tracking-wider text-[color:var(--muted-foreground)]">DWG layers on underlay</div>
+      <div className="text-[10px] uppercase tracking-wider text-[color:var(--muted-foreground)]">Vector layers on underlay</div>
       {bg.tracingLayers.map((row, i) => (
         <label key={`${row.name}-${i}`} className="flex items-center gap-2 cursor-pointer select-none">
           <input

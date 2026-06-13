@@ -280,6 +280,80 @@ export function usePaymentSession(
   });
 }
 
+// ---------------------------------------------------------------------------
+// Phase 0.7 — quote reconciliation with LamnaPlus. Publishing a saved revision
+// creates/updates the ONE customer-facing LamnaPlus quotation for this design;
+// Razorpay payment links are minted in LamnaPlus and proxied here.
+// ---------------------------------------------------------------------------
+
+export interface PlusQuotePublishResult {
+  quotationId: number;
+  action: 'created' | 'updated';
+  total: number;
+  revision: number;
+}
+
+export function usePublishQuoteToPlus(designId: string | undefined | null) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (revision: number) => {
+      if (!designId) throw new Error('No design');
+      const res = await designApi.post<PlusQuotePublishResult>('/lamnaplus/quotes/publish', {
+        designId,
+        revision,
+      });
+      return res.data;
+    },
+    onSuccess: () => {
+      if (designId) qc.invalidateQueries({ queryKey: ['plus-payment-links', designId] });
+    },
+  });
+}
+
+export interface PlusPaymentLink {
+  id: number;
+  quotationId: number;
+  amount: string | number;
+  currency: string;
+  shortUrl: string;
+  status: string;
+  clientPaidAt: string | null;
+  createdAt: string;
+}
+
+export function usePlusPaymentLinks(designId: string | undefined | null, enabled = true) {
+  return useQuery({
+    queryKey: ['plus-payment-links', designId],
+    enabled: !!designId && enabled,
+    retry: false,
+    queryFn: async () => {
+      const res = await designApi.get<{ quotationId: number; items: PlusPaymentLink[] }>(
+        '/lamnaplus/quotes/payment-links',
+        { params: { designId } }
+      );
+      return res.data;
+    },
+    staleTime: 30_000,
+  });
+}
+
+export function useCreatePlusPaymentLink(designId: string | undefined | null) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { amount?: number; description?: string } = {}) => {
+      if (!designId) throw new Error('No design');
+      const res = await designApi.post<PlusPaymentLink>('/lamnaplus/quotes/payment-links', {
+        designId,
+        ...input,
+      });
+      return res.data;
+    },
+    onSuccess: () => {
+      if (designId) qc.invalidateQueries({ queryKey: ['plus-payment-links', designId] });
+    },
+  });
+}
+
 export function quotePdfUrl(designId: string, params: QuoteParams): string {
   const qs = new URLSearchParams();
   if (params.overheadPct !== undefined) qs.set('overheadPct', String(params.overheadPct));

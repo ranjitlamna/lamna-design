@@ -52,6 +52,20 @@ export function useNotifications(opts: { enabled?: boolean; intervalMs?: number;
     };
   }, [qc]);
 
+  const items = q.data?.items ?? [];
+  useEffect(() => {
+    const latest = items[0];
+    if (!latest) return;
+    if (latest.kind !== 'plus.stock.change' && latest.kind !== 'plus.catalog.change') return;
+    const meta = latest.meta as { lamnaPlusProjectId?: number } | null;
+    const projectId = meta?.lamnaPlusProjectId;
+    if (projectId) {
+      void qc.invalidateQueries({ queryKey: ['lp', 'materials', projectId] });
+    } else {
+      void qc.invalidateQueries({ predicate: (query) => query.queryKey[0] === 'lp' && query.queryKey[1] === 'materials' });
+    }
+  }, [items, qc]);
+
   return q;
 }
 

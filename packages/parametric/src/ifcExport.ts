@@ -298,6 +298,48 @@ export function designToIfc(
   return [header, ctx.lines.join('\n'), 'ENDSEC;', 'END-ISO-10303-21;', ''].join('\n');
 }
 
+export interface Ifc4AuditReport {
+  ok: boolean;
+  schema: string | null;
+  entityCounts: Record<string, number>;
+  errors: string[];
+}
+
+/** Lightweight IFC4 STEP audit (no web-ifc dependency). */
+export function auditIfc4Export(step: string): Ifc4AuditReport {
+  const errors: string[] = [];
+  const schemaMatch = step.match(/FILE_SCHEMA\s*\(\s*\(\s*'([^']+)'/i);
+  const schema = schemaMatch?.[1] ?? null;
+  if (schema !== 'IFC4') errors.push(`Expected FILE_SCHEMA IFC4, got ${schema ?? 'none'}`);
+
+  const required = [
+    'IFCPROJECT',
+    'IFCSITE',
+    'IFCBUILDING',
+    'IFCBUILDINGSTOREY',
+    'IFCWALLSTANDARDCASE',
+    'IFCSLAB',
+  ];
+  const entityCounts: Record<string, number> = {};
+  for (const name of required) entityCounts[name] = 0;
+  const optional = ['IFCDOOR', 'IFCWINDOW', 'IFCFURNISHINGELEMENT', 'IFCRELAGGREGATES'];
+  for (const name of optional) entityCounts[name] = 0;
+
+  const re = /#(\d+)=([A-Z0-9_]+)\(/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(step)) !== null) {
+    const kind = m[2]!;
+    if (entityCounts[kind] !== undefined) entityCounts[kind]! += 1;
+  }
+
+  for (const name of required) {
+    if ((entityCounts[name] ?? 0) === 0) errors.push(`Missing required entity ${name}`);
+  }
+  if (!step.includes('END-ISO-10303-21')) errors.push('Missing END-ISO-10303-21 trailer');
+
+  return { ok: errors.length === 0, schema, entityCounts, errors };
+}
+
 function room0(floor: Floor): Space | undefined {
   return floor.rooms[0];
 }

@@ -11,17 +11,21 @@
  *      synchronously in-process. Useful for single-node deployments and
  *      end-to-end tests.
  *
- *   3. **In-memory placeholder** - dev fallback. After ~1.5s the job is
- *      marked done with a fake output URL so the UI can be wired up without
- *      Blender or Redis installed.
+ *   3. **CPU preview** - no-Blender fallback. Software-rasterizes the actual
+ *      design scene to a real PNG under `UPLOAD_DIR/renders/` so the job has
+ *      a verifiable artifact (clearly labelled a preview in the payload).
  */
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { prisma } from '../db.js';
 import { env } from '../config/env.js';
 import { logger } from '../logger.js';
 import { blenderEnabled, renderWithBlender } from './blender-renderer.js';
+import { renderPreviewForJob } from './preview-renderer.js';
 import { convertWithBlender, blenderConvertEnabled } from './blender-convert.js';
 import * as notifications from './notifications.service.js';
 import { scheduleWebhookDeliveries } from './webhook-delivery.service.js';
+import { countBullMqWorkers } from './render-worker-health.service.js';
 
 export interface EnqueueParams {
   jobId: string;
@@ -50,7 +54,23 @@ async function markRunning(jobId: string) {
     .catch(() => undefined);
 }
 
+/** Returns false when an `/uploads/…` artifact is missing or empty on disk. */
+export async function verifyRenderOutputOnDisk(outputUrl: string): Promise<boolean> {
+  if (!outputUrl.startsWith('/uploads/')) return true;
+  const fsPath = path.join(path.resolve(env.UPLOAD_DIR), outputUrl.slice('/uploads/'.length));
+  const stat = await fs.stat(fsPath).catch(() => null);
+  return Boolean(stat && stat.size > 0);
+}
+
 async function markDone(jobId: string, outputUrl: string) {
+  // Honesty guard: never flip a job to "done" unless the artifact actually
+  // exists on disk. A "done" render whose image 404s is worse than a failed
+  // one — the designer finds out at presentation time.
+  if (!(await verifyRenderOutputOnDisk(outputUrl))) {
+    logger.error({ jobId, outputUrl }, 'render output missing on disk — failing job');
+    await markFailed(jobId, new Error(`Render output missing on disk: ${outputUrl}`));
+    return;
+  }
   const job = await prisma.renderJob
     .update({ where: { id: jobId }, data: { status: 'done', outputUrl } })
     .catch(() => null);
@@ -125,16 +145,37 @@ async function fanoutRenderNotification(
   });
 }
 
-class InMemoryQueue implements QueueAdapter {
+/**
+ * No-Blender fallback. Renders a real CPU preview PNG of the scene (flat
+ * shaded 3/4 view) so the job has a verifiable artifact, and records in the
+ * payload that this was a preview — not a photoreal Blender render.
+ */
+class CpuPreviewQueue implements QueueAdapter {
   async enqueue(params: EnqueueParams): Promise<void> {
-    setTimeout(async () => {
+    setImmediate(async () => {
       try {
-        await markDone(params.jobId, `/uploads/render-${params.jobId}.png`);
+        await markRunning(params.jobId);
+        const { outputUrl } = await renderPreviewForJob({
+          jobId: params.jobId,
+          designId: params.designId,
+        });
+        await prisma.renderJob
+          .update({
+            where: { id: params.jobId },
+            data: {
+              payload: {
+                previewFallback: true,
+                note: 'CPU preview render — configure BLENDER_PATH for photoreal output.',
+              },
+            },
+          })
+          .catch(() => undefined);
+        await markDone(params.jobId, outputUrl);
       } catch (err) {
-        logger.error({ err, jobId: params.jobId }, 'in-memory render failed');
+        logger.error({ err, jobId: params.jobId }, 'CPU preview render failed');
         await markFailed(params.jobId, err);
       }
-    }, 1500);
+    });
   }
 }
 
@@ -167,7 +208,7 @@ class BullMQAdapter implements QueueAdapter {
       logger.warn({ err }, 'BullMQ enqueue failed - falling back');
       const fallback: QueueAdapter = blenderEnabled()
         ? new InlineBlenderQueue()
-        : new InMemoryQueue();
+        : new CpuPreviewQueue();
       await fallback.enqueue(params);
     }
   }
@@ -176,13 +217,27 @@ class BullMQAdapter implements QueueAdapter {
 function pickAdapter(): QueueAdapter {
   if (env.REDIS_URL) return new BullMQAdapter();
   if (blenderEnabled()) return new InlineBlenderQueue();
-  return new InMemoryQueue();
+  return new CpuPreviewQueue();
+}
+
+/** When Redis is up but no worker listens, fall back so jobs still complete. */
+async function resolveQueueAdapter(): Promise<QueueAdapter> {
+  if (env.REDIS_URL) {
+    const workers = await countBullMqWorkers();
+    if (workers > 0) return new BullMQAdapter();
+    logger.warn('No BullMQ render workers — using inline/CPU fallback for this job');
+    if (blenderEnabled()) return new InlineBlenderQueue();
+    return new CpuPreviewQueue();
+  }
+  if (blenderEnabled()) return new InlineBlenderQueue();
+  return new CpuPreviewQueue();
 }
 
 const queue: QueueAdapter = pickAdapter();
 
 export async function enqueueRender(params: EnqueueParams) {
-  await queue.enqueue(params);
+  const adapter = env.REDIS_URL ? await resolveQueueAdapter() : queue;
+  await adapter.enqueue(params);
 }
 
 /**
@@ -231,9 +286,12 @@ export async function enqueueConvert(params: EnqueueConvertParams) {
     });
     return;
   }
-  // Dev placeholder: pretend the conversion succeeded so the UI flow is
-  // exercisable without Blender on the host.
-  setTimeout(() => {
-    void markDone(params.jobId, `/uploads/${params.kind === 'export_blend' ? 'exports' : 'imports'}/${params.outputBasename}`);
-  }, 1500);
+  // No Blender on this host — converting .skp/.blend/.ifc genuinely requires
+  // it, so fail honestly instead of pretending the conversion succeeded.
+  await markFailed(
+    params.jobId,
+    new Error(
+      'Asset conversion requires Blender. Configure BLENDER_PATH (and optionally REDIS_URL for queued workers).'
+    )
+  );
 }

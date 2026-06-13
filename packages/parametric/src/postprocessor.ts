@@ -420,6 +420,7 @@ export function exportCutlist(
   return rows.map((row, i) => post.generate(row, i + 1, opts));
 }
 
+/** @deprecated Plus mints v1 QR payloads — use `web/src/services/labels.ts` instead. */
 export function rowsToLabels(
   rows: CutlistRow[],
   project: string,

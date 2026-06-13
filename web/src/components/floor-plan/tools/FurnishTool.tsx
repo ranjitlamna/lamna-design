@@ -3,7 +3,7 @@ import { Rect, Text, Group } from 'react-konva';
 import { useEffect, useState } from 'react';
 import { useDesignStore } from '../../../stores/design.store';
 import { newId } from '../../../lib/ids';
-import { buildDoorStyleMap, placeModule, type PlacementResult } from '../../../lib/modulePlacement';
+import { buildDoorStyleMap, placeModule, placementWarningsField, type PlacementResult } from '../../../lib/modulePlacement';
 import {
   applyCatalogModuleDefaults,
   applyKwPrefs,
@@ -55,6 +55,8 @@ export const furnishTool: ToolHandler = {
     const kw0 = cat0 ? getKwPrefs(ds0.state.kwPrefs, cat0) : undefined;
     // Run the placement solver before stamping the module — snaps to the
     // closest wall and slides past existing cabinets so we never overlap.
+    const usePublishedCutlist =
+      item.publishedCustomCutlist && item.publishedCustomCutlist.length > 0;
     const placed: PlacementResult | { x: number; y: number } = room
       ? placeModule({
           desired: p,
@@ -64,12 +66,11 @@ export const furnishTool: ToolHandler = {
           room,
           gapMm: 0,
           autoRotateNearWall: true,
+          candidateType: usePublishedCutlist ? 'custom' : item.type,
           candidateDoorStyle: kw0?.shutterStyle,
           moduleDoorStyles: buildDoorStyleMap(room),
         })
       : { x: p.x, y: p.y };
-    const usePublishedCutlist =
-      item.publishedCustomCutlist && item.publishedCustomCutlist.length > 0;
     const mod: Module = {
       id: newId('mod'),
       type: usePublishedCutlist ? 'custom' : item.type,
@@ -90,9 +91,7 @@ export const furnishTool: ToolHandler = {
         ? { customPanelsRaw: item.publishedCustomPanelsRaw }
         : {}),
       ...(item.id ? { catalogItemId: item.id } : {}),
-      ...(room && 'placementWarnings' in placed && placed.placementWarnings?.length
-        ? { placementWarnings: placed.placementWarnings }
-        : {}),
+      ...(room && 'footprint' in placed ? placementWarningsField(placed) : {}),
     };
     const ds = useDesignStore.getState();
     const cat = categoryForCatalogItem(item);
@@ -141,6 +140,8 @@ function FurnishGhost() {
   const dsGhost = useDesignStore.getState();
   const catG = categoryForCatalogItem(pending);
   const kwG = catG ? getKwPrefs(dsGhost.state.kwPrefs, catG) : undefined;
+  const ghostCutlist =
+    pending.publishedCustomCutlist && pending.publishedCustomCutlist.length > 0;
   const placement = room
     ? placeModule({
         desired: cursorWorld,
@@ -150,6 +151,7 @@ function FurnishGhost() {
         room,
         gapMm: 0,
         autoRotateNearWall: true,
+        candidateType: ghostCutlist ? 'custom' : pending.type,
         candidateDoorStyle: kwG?.shutterStyle,
         moduleDoorStyles: buildDoorStyleMap(room),
       })

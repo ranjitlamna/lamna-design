@@ -5,6 +5,7 @@ import designsRouter from './designs.js';
 import quotesRouter from './quotes.js';
 import stylepacksRouter from './stylepacks.js';
 import customModulesRouter from './custom-modules.js';
+import constructionMethodsRouter from './construction-methods.js';
 import materialsRouter from './materials.js';
 import catalogRouter from './catalog.js';
 import workOrdersRouter from './work-orders.js';
@@ -16,6 +17,7 @@ import cncRouter from './cnc.js';
 import tracingRouter from './tracing.js';
 import commentsRouter from './comments.js';
 import lamnaplusRouter from './lamnaplus.js';
+import lamnaplusEventsRouter from './lamnaplus-events.js';
 import shareRouter from './share.js';
 import publicShareRouter from './public-share.js';
 import vendorHardwareRouter from './vendor-hardware.js';
@@ -30,6 +32,9 @@ import importsRouter from './imports.js';
 import bakeRouter from './bake.js';
 import worldRouter from './world.js';
 import aiRouter from './ai.js';
+import assetPacksRouter from './asset-packs.js';
+import stationsRouter from './stations.js';
+import internalEstimatorRouter from '../internal/estimator.js';
 import { authMiddleware } from '../../middleware/auth.js';
 
 const v1 = Router();
@@ -38,6 +43,10 @@ const v1 = Router();
 v1.get('/health', (_req, res) => res.json({ status: 'ok' }));
 // Anonymous share-token consumer (token is the auth).
 v1.use('/', publicShareRouter);
+// Plus→Design webhook channel (shared-secret auth, not user JWT) — Phase 0.6.
+v1.use('/integrations/lamnaplus', lamnaplusEventsRouter);
+// Plus→Design estimator bridge (auto-furnish) — Phase 3.3.
+v1.use('/internal/estimator', internalEstimatorRouter);
 
 // Authenticated
 v1.use(authMiddleware);
@@ -51,6 +60,7 @@ v1.use('/designs', quotesRouter);
 // for the mutation. Mounted at root so routes stay readable.
 v1.use('/stylepacks', stylepacksRouter);
 v1.use('/custom-modules', customModulesRouter);
+v1.use('/construction-methods', constructionMethodsRouter);
 v1.use('/materials', materialsRouter);
 v1.use('/catalog', catalogRouter);
 v1.use('/work-orders', workOrdersRouter);
@@ -84,5 +94,7 @@ v1.use('/designs', bakeRouter);
 v1.use('/imports', importsRouter);
 v1.use('/world', worldRouter);
 v1.use('/ai', aiRouter);
+v1.use('/asset-packs', assetPacksRouter);
+v1.use('/stations', stationsRouter);
 
 export default v1;

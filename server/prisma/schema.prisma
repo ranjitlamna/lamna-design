@@ -36,9 +36,12 @@ model Org {
   designs               Design[]
   materials             Material[]
   customModules         CustomModule[]
+  constructionMethods   ConstructionMethod[]
+  constructionMethodTypeDefaults ConstructionMethodTypeDefault[]
   catalogItems          CatalogItem[]
   auditLogs             AuditLog[]
   workOrders            WorkOrder[]
+  machineQueue          MachineQueue[]
   productionDesigns     ProductionDesign[]
   webhookSubscriptions  WebhookSubscription[]
 }
@@ -146,6 +149,10 @@ model Design {
   lamnaPlusLastPushAt DateTime?
   /** ISO timestamp of the last successful live-sync flush. */
   lamnaPlusLastSyncAt DateTime?
+  /** Phase 0.7 — the LamnaPlus `Quotation.quotation_id` this design's quote
+   * publishes to. One customer-facing quotation number per design/project;
+   * republishing a newer revision updates the same quotation in place. */
+  lamnaPlusQuotationId String?
   /** BI-C3 — optional sales channel for catalog / quote pricing (overrides project default). */
   salesChannelId String?
   createdAt        DateTime @default(now())
@@ -249,6 +256,41 @@ model CustomModule {
   publishedCatalogItems CatalogItem[]
 
   @@index([orgId])
+}
+
+/** B3 — org-scoped construction method library (CV-style carcass/back/edge/hardware defaults). */
+model ConstructionMethod {
+  id                    String   @id @default(cuid())
+  orgId                 String
+  name                  String
+  carcassMaterial       String
+  backMaterial          String
+  edgebandSpecJson      String   @db.Text
+  hardwareJson          String   @db.Text
+  machiningDefaultsJson String   @db.Text
+  isOrgDefault          Boolean  @default(false)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  org          Org                             @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  typeDefaults ConstructionMethodTypeDefault[]
+
+  @@index([orgId])
+}
+
+/** Per module-type default construction method (base, wall, corner, …). */
+model ConstructionMethodTypeDefault {
+  id                   String   @id @default(cuid())
+  orgId                String
+  moduleType           String
+  constructionMethodId String
+
+  org                Org                @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  constructionMethod   ConstructionMethod @relation(fields: [constructionMethodId], references: [id], onDelete: Cascade)
+
+  @@unique([orgId, moduleType])
+  @@index([orgId])
+  @@index([constructionMethodId])
 }
 
 /**
@@ -438,14 +480,43 @@ model WorkOrder {
   artifacts String?
   /** Design `currentVersion.revision` at WO creation — shop floor compares live design. */
   pinnedDesignRevision Int?
+  /** Design-side correlation id for label scans / MES (not a Plus Jobwork). */
+  factoryJobId         String?  @unique
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   org                Org                 @relation(fields: [orgId], references: [id], onDelete: Cascade)
   design             Design              @relation(fields: [designId], references: [id], onDelete: Cascade)
   productionDesign   ProductionDesign?
+  machineQueue       MachineQueue[]
 
   @@index([orgId, state])
+}
+
+/** Shop-floor station pull queue (S2M / Phase B4). */
+model MachineQueue {
+  id              String    @id @default(cuid())
+  orgId           String
+  workOrderId     String
+  /** beam-saw | panel-saw | cnc | edgeband */
+  stationKind     String
+  priority        Int       @default(100)
+  /** queued | claimed | in_progress | done | cancelled */
+  status          String    @default("queued")
+  claimedByUserId String?
+  claimedAt       DateTime?
+  /** JSON: { layoutRunId?, artifactUrls[], factoryJobId, designName? } */
+  payloadJson     String
+  /** Optimistic lock for claim/complete (If-Match). */
+  version         Int       @default(1)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  org       Org       @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  workOrder WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+
+  @@index([orgId, stationKind, status, priority])
+  @@index([workOrderId])
 }
 
 // Quote revisions (Phase 11). Every "Save quote" action persists a snapshot of
@@ -672,12 +743,34 @@ model Comment {
   anchorX         Float?
   anchorY         Float?
   anchorModuleId  String?
+  /** Saved scene id when comment was placed (T7.2). */
+  sceneId           String?
+  /** JSON {@link CameraBookmark} pose when comment was placed. */
+  cameraJson        String?
+  /** Thread grouping id — defaults to comment id on create. */
+  threadId          String?
+  /** Factory anchor: cutlist panel name (T7.3). */
+  anchorCutlistPanel String?
+  /** Factory anchor: linked work order id (T7.3). */
+  anchorWorkOrderId  String?
   resolved        Boolean  @default(false)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
   @@index([designId, createdAt])
   @@index([orgId, designId])
+}
+
+/** Revoked stateless share tokens (hash stored until natural expiry). */
+model ShareTokenRevocation {
+  id        String   @id @default(cuid())
+  orgId     String
+  designId  String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([designId])
 }
 
 /**

@@ -17,12 +17,15 @@ import { recordMesUsage } from '../../services/mes-usage.service.js';
 import { validateWorkOrderProductionDesignGate } from '../../services/production-design-gate.js';
 import {
   buildCncBundleText,
+  buildSawLayoutAppendix,
   normalizeBundleFormats,
   parseCncExportFormats,
 } from '../../services/cnc/cnc-bundle.service.js';
 import { isCncBundleFormat, type CncBundleFormat, type EnrichedCutlistRow } from '@lamna/parametric';
 import type { CutlistRow, DesignState } from '@lamna/types';
 import { evaluateRulesForDesign } from '../../services/mfg-workorder-eval.service.js';
+import { listCutPanelKeys, markPanelCut, panelRowKey } from '../../services/panel-cut.service.js';
+import { buildEdgebandBundleCsv } from '../../services/edgeband/edgeband-bundle.service.js';
 
 const router = Router();
 const IdParam = z.object({ id: z.string().min(1).max(128) });
@@ -187,6 +190,7 @@ const ArtifactSchema = z.object({
     'cutlist_tsv',
     'cix_bundle',
     'cnc_bundle',
+    'edgeband_csv',
     'gcode',
     'labels_pdf',
     'quote_pdf',
@@ -198,6 +202,10 @@ const ArtifactSchema = z.object({
 
 const CncBundleAttachBody = z.object({
   formats: z.array(z.string().max(32)).max(12).optional(),
+});
+
+const MarkPanelCutBody = z.object({
+  panelKey: z.string().min(1).max(512),
 });
 
 const TRANSITIONS: Record<typeof WORK_ORDER_STATES[number], typeof WORK_ORDER_STATES[number][]> = {
@@ -610,12 +618,15 @@ router.get(
         flagged: [],
         publishBlocked: [],
         enriched: [],
+        cutPanelKeys: [],
+        cutCount: 0,
       });
       return;
     }
 
     const pinnedEval = evaluateRulesForDesign(pinnedState);
     const wirePinned = coverageWireFromEval(pinnedEval);
+    const cutPanelKeys = await listCutPanelKeys(user.orgId, wo.id);
     const drift =
       wo.pinnedDesignRevision != null &&
       liveRev != null &&
@@ -653,10 +664,72 @@ router.get(
       liveRevision: liveRev,
       drift,
       liveSummary,
+      cutPanelKeys,
+      cutCount: cutPanelKeys.length,
       ...(liveEnriched ? { liveEnriched } : {}),
       ...(rowDiff ? { rowDiff } : {}),
       ...wirePinned,
     });
+  })
+);
+
+/**
+ * Shop-floor: acknowledge a panel row as cut. Idempotent per `panelKey`.
+ * Writes `panel.cut` to the MES ledger.
+ */
+router.post(
+  '/:id/panels/mark-cut',
+  requireRole('production'),
+  validateParams(IdParam),
+  validateBody(MarkPanelCutBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const body = MarkPanelCutBody.parse(req.body);
+
+    const wo = await prisma.workOrder.findFirst({
+      where: { id: req.params.id, orgId: user.orgId },
+      include: {
+        design: {
+          select: {
+            currentVersion: { select: { state: true } },
+          },
+        },
+      },
+    });
+    if (!wo) throw NotFound('Work order not found');
+
+    const pinnedState = await loadPinnedDesignState(
+      { designId: wo.designId, pinnedDesignRevision: wo.pinnedDesignRevision },
+      wo.design.currentVersion?.state
+    );
+    if (!pinnedState) throw BadRequest('No design snapshot for this work order.');
+
+    const evalResult = evaluateRulesForDesign(pinnedState);
+    const row = evalResult.enriched.find((r) => panelRowKey(r) === body.panelKey);
+    if (!row) {
+      throw BadRequest('Panel key is not on this work order cutlist.');
+    }
+
+    const result = await markPanelCut({
+      orgId: user.orgId,
+      workOrderId: wo.id,
+      panelKey: body.panelKey,
+      panel: row.panel,
+      actorId: user.id,
+      quantity: row.copies,
+    });
+
+    await audit.record({
+      orgId: user.orgId,
+      actorId: user.id,
+      action: 'workOrder.markPanelCut',
+      subjectType: 'WorkOrder',
+      subjectId: wo.id,
+      meta: { panelKey: body.panelKey, alreadyCut: result.alreadyCut },
+    });
+
+    res.json(result);
   })
 );
 
@@ -715,11 +788,12 @@ router.post(
 
     const evalResult = evaluateRulesForDesign(pinnedState);
     const rows = evalResult.enriched as CutlistRow[];
-    const bundleText = buildCncBundleText(rows, formats, {
-      project: wo.design.name ?? undefined,
-      author: user.id,
-      pgmxFull: env.LAMNA_FF_PGMX_FULL,
-    });
+    const bundleText =
+      buildCncBundleText(rows, formats, {
+        project: wo.design.name ?? undefined,
+        author: user.id,
+        pgmxFull: env.LAMNA_FF_PGMX_FULL,
+      }) + buildSawLayoutAppendix(rows);
 
     const revTag = wo.pinnedDesignRevision != null ? String(wo.pinnedDesignRevision) : 'live';
     const filename = `cnc-bundle-r${revTag}-${Date.now()}.txt`;
@@ -771,6 +845,87 @@ router.post(
       kind: 'cnc_bundle_attached',
       formatCount: formats.length,
       filename,
+    });
+
+    res.status(201).json(updated);
+  })
+);
+
+const EdgebandBundleBody = z.object({
+  format: z.enum(['neutral', 'homag', 'biesse']).optional(),
+});
+
+/**
+ * Build edgebander program CSV from pinned cutlist + append `edgeband_csv` artifact.
+ */
+router.post(
+  '/:id/edgeband-bundle',
+  requireRole('production'),
+  validateParams(IdParam),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const formatParsed = EdgebandBundleBody.safeParse(req.body ?? {});
+    const format = formatParsed.success ? formatParsed.data.format ?? 'neutral' : 'neutral';
+
+    const wo = await prisma.workOrder.findFirst({
+      where: { id: req.params.id, orgId: user.orgId },
+      include: {
+        design: {
+          select: {
+            name: true,
+            currentVersion: { select: { revision: true, state: true } },
+          },
+        },
+      },
+    });
+    if (!wo) throw NotFound('Work order not found');
+
+    const pinnedState = await loadPinnedDesignState(
+      { designId: wo.designId, pinnedDesignRevision: wo.pinnedDesignRevision },
+      wo.design.currentVersion?.state
+    );
+    if (!pinnedState) throw BadRequest('No design snapshot is available for this work order.');
+
+    const evalResult = evaluateRulesForDesign(pinnedState);
+    const csv = buildEdgebandBundleCsv(evalResult.enriched, {
+      project: wo.design.name ?? undefined,
+      designRevision: wo.pinnedDesignRevision ?? undefined,
+      format,
+    });
+
+    const revTag = wo.pinnedDesignRevision != null ? String(wo.pinnedDesignRevision) : 'live';
+    const filename = `edgeband-${format}-r${revTag}-${Date.now()}.csv`;
+    const relPath = `/uploads/work-orders/${wo.id}/${filename}`;
+    const dir = path.resolve(env.UPLOAD_DIR, 'work-orders', wo.id);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, filename), csv, 'utf8');
+
+    const publicUrl = publicAssetUrl(req, relPath);
+    const newArtifact = {
+      kind: 'edgeband_csv' as const,
+      url: publicUrl,
+      filename,
+      createdAt: new Date().toISOString(),
+    };
+    ArtifactSchema.parse(newArtifact);
+
+    const existing = parseArtifactsColumn(wo.artifacts);
+    const merged = [...existing, newArtifact];
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const updated = await (prisma as any).workOrder.update({
+      where: { id: wo.id },
+      data: { artifacts: JSON.stringify(merged) },
+    });
+
+    await audit.record({
+      orgId: user.orgId,
+      actorId: user.id,
+      action: 'workOrder.attachEdgebandBundle',
+      subjectType: 'WorkOrder',
+      subjectId: wo.id,
+      meta: { filename },
     });
 
     res.status(201).json(updated);

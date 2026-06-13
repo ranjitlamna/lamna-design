@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { asyncHandler } from '../../middleware/error-handler.js';
 import { validateBody, validateParams, validateQuery } from '../../middleware/validate.js';
 import { Forbidden, NotFound, BadRequest } from '../../errors.js';
-import { verifyShareToken } from '../../services/share.service.js';
+import { verifyShareTokenActive } from '../../services/share.service.js';
 import * as designs from '../../services/design.service.js';
 import { getBranding } from '../../services/branding.service.js';
 import { prisma } from '../../db.js';
@@ -17,6 +17,8 @@ import {
   siblingUsdzPath,
 } from '../../services/ar-share-assets.service.js';
 import { logOpsEvent, logOpsWarn } from '../../services/observability.service.js';
+import { pushQuoteAcceptanceToPlus } from '../../services/lamnaplus-quote.service.js';
+import { sanitizeSignatureSvg } from '@lamna/api-client';
 
 const router = Router();
 
@@ -66,7 +68,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const params = DesignTourShareParams.parse(req.params);
     const q = TokenQuery.parse(req.query);
-    const payload = verifyShareToken(q.t);
+    const payload = await verifyShareTokenActive(q.t);
     if (!payload) {
       logOpsWarn('share', 'invalid_token', { route: 'tour', designId: params.id });
       throw Forbidden('Invalid or expired share token');
@@ -117,7 +119,7 @@ router.get(
   validateQuery(TokenQuery),
   asyncHandler(async (req, res) => {
     const q = TokenQuery.parse(req.query);
-    const payload = verifyShareToken(q.t);
+    const payload = await verifyShareTokenActive(q.t);
     if (!payload) {
       logOpsWarn('share', 'invalid_token', { route: 'design', designId: req.params.id });
       throw Forbidden('Invalid or expired share token');
@@ -155,7 +157,7 @@ router.get(
   validateQuery(TokenQuery),
   asyncHandler(async (req, res) => {
     const q = TokenQuery.parse(req.query);
-    const payload = verifyShareToken(q.t);
+    const payload = await verifyShareTokenActive(q.t);
     if (!payload) {
       logOpsWarn('share', 'invalid_token', { route: 'quote', designId: req.params.id });
       throw Forbidden('Invalid or expired share token');
@@ -184,11 +186,11 @@ router.get(
  * `<model-viewer>` and Scene Viewer. iOS can use a parallel `.usdz` when
  * the bake worker has placed it next to the glb.
  */
-function verifyArShareToken(
+async function verifyArShareToken(
   t: string,
   designId: string
-): { orgId: string; designId: string; scope: string } {
-  const payload = verifyShareToken(t);
+): Promise<{ orgId: string; designId: string; scope: string }> {
+  const payload = await verifyShareTokenActive(t);
   if (!payload) {
     logOpsWarn('share', 'invalid_token', { route: 'ar', designId });
     throw Forbidden('Invalid or expired share token');
@@ -206,7 +208,7 @@ router.get(
   validateQuery(TokenQuery),
   asyncHandler(async (req, res) => {
     const q = TokenQuery.parse(req.query);
-    const ctx = verifyArShareToken(q.t, req.params.id!);
+    const ctx = await verifyArShareToken(q.t, req.params.id!);
     const detail = await designs.getDetail(ctx.orgId, ctx.designId);
     const glb = findFirstBakedGlbPath(detail.state);
     if (!glb) throw NotFound('No baked .glb available for this design');
@@ -225,7 +227,7 @@ router.get(
   validateQuery(TokenQuery),
   asyncHandler(async (req, res) => {
     const q = TokenQuery.parse(req.query);
-    const p = verifyArShareToken(q.t, req.params.id!);
+    const p = await verifyArShareToken(q.t, req.params.id!);
     const detail = await designs.getDetail(p.orgId, p.designId);
     const glb = findFirstBakedGlbPath(detail.state);
     if (!glb) throw NotFound('No baked .glb available for this design');
@@ -275,7 +277,7 @@ router.post(
   validateBody(AcceptBody),
   asyncHandler(async (req, res) => {
     const q = TokenQuery.parse(req.query);
-    const payload = verifyShareToken(q.t);
+    const payload = await verifyShareTokenActive(q.t);
     if (!payload) {
       logOpsWarn('share', 'invalid_token', { route: 'accept', designId: req.params.id });
       throw Forbidden('Invalid or expired share token');
@@ -291,8 +293,9 @@ router.post(
       if (s.length > MAX_PNG_BYTES) throw BadRequest('Signature too large');
       signaturePng = s;
     }
-    const signatureSvg =
-      raw.signatureSvg?.trim() && raw.signatureSvg.includes('<svg') ? raw.signatureSvg.trim() : null;
+    const signatureSvg = raw.signatureSvg?.trim()
+      ? sanitizeSignatureSvg(raw.signatureSvg)
+      : null;
     if (!signaturePng && !signatureSvg) throw BadRequest('Valid signaturePng and/or signatureSvg required');
     const body = { ...raw, signaturePng, signatureSvg };
 
@@ -360,6 +363,28 @@ router.post(
       acceptanceId: row.id,
       revision: body.revision ?? null,
     });
+
+    // Phase 0.7 — relay the acceptance to LamnaPlus when the quote was
+    // published there (best-effort; the QuoteAcceptance row is authoritative).
+    {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const d = await (prisma as any).design.findUnique({
+        where: { id: payload.designId },
+        select: { lamnaPlusQuotationId: true },
+      });
+      const qid = Number(d?.lamnaPlusQuotationId);
+      if (Number.isInteger(qid) && qid >= 1) {
+        pushQuoteAcceptanceToPlus({
+          quotationId: qid,
+          designId: payload.designId,
+          revision: body.revision ?? null,
+          signerName: body.signerName,
+          signerEmail: body.signerEmail ?? null,
+          note: body.note ?? null,
+          digest,
+        });
+      }
+    }
 
     res.status(201).json({
       id: row.id,

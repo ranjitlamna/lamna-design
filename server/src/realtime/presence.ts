@@ -8,7 +8,7 @@ import { env } from '../config/env.js';
 import { logger } from '../logger.js';
 import { prisma } from '../db.js';
 import { resolveOrgIdFromProfile } from '../services/lamnaplus.service.js';
-import { verifyShareToken } from '../services/share.service.js';
+import { verifyShareTokenActive } from '../services/share.service.js';
 
 /**
  * Presence + collaboration layer.
@@ -157,7 +157,7 @@ async function authFromUrl(
     if (!designId) return null;
     const shareToken = url.searchParams.get('shareToken') ?? url.searchParams.get('t');
     if (shareToken) {
-      const payload = verifyShareToken(shareToken);
+      const payload = await verifyShareTokenActive(shareToken);
       if (!payload || payload.designId !== designId) return null;
       return {
         userId: `share:${randomUUID()}`,
@@ -278,6 +278,7 @@ export function attachPresence(server: HttpServer) {
 
         switch (msg.type) {
           case 'cursor':
+          case 'camera':
           case 'selection':
           case 'selection_clear':
             broadcast(

@@ -1,16 +1,18 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { useAuthStore } from '../../stores/auth.store';
 import { useOptionalDesignId } from '../workspace/dock/DesignContext';
-import { usePresence, type PresencePeer } from '../../hooks/usePresence';
+import { usePresence, type PresenceCamera, type PresencePeer } from '../../hooks/usePresence';
 
 const Ctx = createContext<{
   peers: PresencePeer[];
   sendCursor: (x: number, y: number) => void;
+  sendCamera: (camera: PresenceCamera) => void;
   sendSelection: (s: { kind: string; id: string; roomId?: string } | null) => void;
 } | null>(null);
 
 const EMPTY_PEERS: PresencePeer[] = [];
 const noopCursor = () => {};
+const noopCamera = () => {};
 const noopSelection = () => {};
 
 export function DesignPresenceProvider({
@@ -38,9 +40,10 @@ export function DesignPresenceProvider({
     () => ({
       peers: p.peers,
       sendCursor: p.sendCursor,
+      sendCamera: p.sendCamera,
       sendSelection: p.sendSelection,
     }),
-    [p.peers, p.sendCursor, p.sendSelection]
+    [p.peers, p.sendCursor, p.sendCamera, p.sendSelection]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
@@ -52,6 +55,7 @@ export function useDesignPresence() {
     return {
       peers: EMPTY_PEERS,
       sendCursor: noopCursor,
+      sendCamera: noopCamera,
       sendSelection: noopSelection,
     };
   }

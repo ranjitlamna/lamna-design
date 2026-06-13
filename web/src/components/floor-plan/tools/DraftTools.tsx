@@ -3,6 +3,7 @@ import { Arc, Circle, Line } from 'react-konva';
 import {
   filletSegments,
   offsetSegment,
+  sampleSpline,
   trimSegment,
   type Segment,
 } from '@lamna/parametric';
@@ -173,6 +174,84 @@ export function resetDraftPolylineTool() {
   polyState.cursor = null;
   polyState.closed = false;
   emit();
+}
+
+// ---------------------------------------------------------------------------
+// Draft Spline — Catmull-Rom control points; close near start to commit
+// ---------------------------------------------------------------------------
+
+const splineState = { points: [] as WorldPoint[], cursor: null as WorldPoint | null };
+
+export const draftSplineTool: ToolHandler = {
+  cursor: 'crosshair',
+  onPointerDown: (world, ctx) => {
+    const ds = useDesignStore.getState();
+    const first = splineState.points[0];
+    if (first && splineState.points.length >= 2 && distance(first, world) < 50) {
+      ds.addDraft(ctx.roomId, {
+        kind: 'spline',
+        id: newId('spl'),
+        points: splineState.points.slice(),
+        color: '#22c55e',
+        resolution: 8,
+      });
+      splineState.points = [];
+      splineState.cursor = null;
+      emit();
+      return;
+    }
+    const last = splineState.points[splineState.points.length - 1];
+    const d = ctx.snapDetail(world, last ? { from: last } : undefined);
+    splineState.points.push(d.point);
+    emit();
+  },
+  onPointerMove: (world, ctx) => {
+    const last = splineState.points[splineState.points.length - 1];
+    const d = ctx.snapDetail(world, last ? { from: last } : undefined);
+    splineState.cursor = d.point;
+    ctx.setHud({ length: null, angle: null, snap: `${splineState.points.length} spline pts` });
+    emit();
+  },
+  renderOverlay: () => <DraftSplineOverlay />,
+};
+
+export function resetDraftSplineTool() {
+  splineState.points = [];
+  splineState.cursor = null;
+  emit();
+}
+
+/** VCB: `x,y` places next spline control point (mm). */
+export function commitSplineVcbPoint(raw: string, roomId: string): boolean {
+  const parts = raw.split(',').map((s) => Number(s.trim()));
+  if (parts.length !== 2 || !parts.every((n) => Number.isFinite(n))) return false;
+  splineState.points.push({ x: parts[0]!, y: parts[1]! });
+  emit();
+  return true;
+}
+
+function DraftSplineOverlay() {
+  useTick();
+  if (splineState.points.length === 0 && !splineState.cursor) return null;
+  const ctrl = splineState.points;
+  const preview =
+    ctrl.length >= 2
+      ? sampleSpline(
+          ctrl.concat(splineState.cursor ? [splineState.cursor] : []),
+          6
+        )
+      : ctrl;
+  const flat = preview.flatMap((p) => [p.x, p.y]);
+  return (
+    <>
+      {flat.length >= 4 ? (
+        <Line points={flat} stroke="#22c55e" strokeWidth={30} tension={0} listening={false} opacity={0.8} />
+      ) : null}
+      {ctrl.map((p, i) => (
+        <Circle key={i} x={p.x} y={p.y} radius={22} fill="#22c55e" listening={false} />
+      ))}
+    </>
+  );
 }
 
 // ---------------------------------------------------------------------------

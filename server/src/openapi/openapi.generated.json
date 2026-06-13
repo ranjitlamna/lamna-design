@@ -120,6 +120,19 @@
         }
       }
     },
+    "/integrations/lamnaplus/events": {
+      "post": {
+        "summary": "lamnaplus-events: POST /integrations/lamnaplus/events",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/me": {
       "get": {
         "summary": "me: GET /me",
@@ -455,6 +468,19 @@
         }
       }
     },
+    "/designs/{id}/release-to-factory": {
+      "post": {
+        "summary": "designs: POST /designs/:id/release-to-factory",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/designs/{id}/quote": {
       "get": {
         "summary": "quotes: GET /designs/:id/quote",
@@ -701,6 +727,91 @@
     "/custom-modules/{id}": {
       "delete": {
         "summary": "custom-modules: DELETE /custom-modules/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/construction-methods": {
+      "get": {
+        "summary": "construction-methods: GET /construction-methods",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "post": {
+        "summary": "construction-methods: POST /construction-methods",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/construction-methods/type-defaults": {
+      "get": {
+        "summary": "construction-methods: GET /construction-methods/type-defaults",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/construction-methods/type-defaults/{moduleType}": {
+      "put": {
+        "summary": "construction-methods: PUT /construction-methods/type-defaults/:moduleType",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "delete": {
+        "summary": "construction-methods: DELETE /construction-methods/type-defaults/:moduleType",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/construction-methods/{id}": {
+      "patch": {
+        "summary": "construction-methods: PATCH /construction-methods/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "delete": {
+        "summary": "construction-methods: DELETE /construction-methods/:id",
         "responses": {
           "200": {
             "description": "OK"
@@ -1007,9 +1118,35 @@
         }
       }
     },
+    "/work-orders/{id}/panels/mark-cut": {
+      "post": {
+        "summary": "work-orders: POST /work-orders/:id/panels/mark-cut",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/work-orders/{id}/cnc-bundle": {
       "post": {
         "summary": "work-orders: POST /work-orders/:id/cnc-bundle",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/work-orders/{id}/edgeband-bundle": {
+      "post": {
+        "summary": "work-orders: POST /work-orders/:id/edgeband-bundle",
         "responses": {
           "200": {
             "description": "OK"
@@ -1070,6 +1207,19 @@
         }
       }
     },
+    "/render/worker-health": {
+      "get": {
+        "summary": "render: GET /render/worker-health",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/render/credits": {
       "get": {
         "summary": "render: GET /render/credits",
@@ -1099,6 +1249,32 @@
     "/render/{id}/retry": {
       "post": {
         "summary": "render: POST /render/:id/retry",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/render/{id}/refine": {
+      "post": {
+        "summary": "render: POST /render/:id/refine",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/render/{id}/refine/accept": {
+      "post": {
+        "summary": "render: POST /render/:id/refine/accept",
         "responses": {
           "200": {
             "description": "OK"
@@ -1164,6 +1340,19 @@
     "/tracing/dwg": {
       "post": {
         "summary": "tracing: POST /tracing/dwg",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/tracing/dxf": {
+      "post": {
+        "summary": "tracing: POST /tracing/dxf",
         "responses": {
           "200": {
             "description": "OK"
@@ -1264,6 +1453,82 @@
     "/lamnaplus/projects/{projectId}/materials": {
       "get": {
         "summary": "lamnaplus: GET /lamnaplus/projects/:projectId/materials",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/labels/design-batch": {
+      "post": {
+        "summary": "lamnaplus: POST /lamnaplus/labels/design-batch",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/labels/resolve-station": {
+      "post": {
+        "summary": "lamnaplus: POST /lamnaplus/labels/resolve-station",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/projects/{projectId}/boq-sections": {
+      "get": {
+        "summary": "lamnaplus: GET /lamnaplus/projects/:projectId/boq-sections",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/quotes/publish": {
+      "post": {
+        "summary": "lamnaplus: POST /lamnaplus/quotes/publish",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/quotes/payment-links": {
+      "get": {
+        "summary": "lamnaplus: GET /lamnaplus/quotes/payment-links",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "post": {
+        "summary": "lamnaplus: POST /lamnaplus/quotes/payment-links",
         "responses": {
           "200": {
             "description": "OK"
@@ -1401,6 +1666,19 @@
     "/lamnaplus/cutlist/replace": {
       "post": {
         "summary": "lamnaplus: POST /lamnaplus/cutlist/replace",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/materials/ensure": {
+      "post": {
+        "summary": "lamnaplus: POST /lamnaplus/materials/ensure",
         "responses": {
           "200": {
             "description": "OK"
@@ -2084,6 +2362,19 @@
         }
       }
     },
+    "/designs/{id}/dwg-import": {
+      "post": {
+        "summary": "dxf: POST /designs/:id/dwg-import",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/designs/{id}/lock": {
       "get": {
         "summary": "design-locks: GET /designs/:id/lock",
@@ -2232,6 +2523,19 @@
         }
       }
     },
+    "/designs/{id}/versions/{versionId}/export.glb": {
+      "get": {
+        "summary": "ifc: GET /designs/:id/versions/:versionId/export.glb",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/designs/{id}/export.blend": {
       "get": {
         "summary": "ifc: GET /designs/:id/export.blend",
@@ -2352,6 +2656,121 @@
     "/ai/status": {
       "get": {
         "summary": "ai: GET /ai/status",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/ai/generate-prop": {
+      "post": {
+        "summary": "ai: POST /ai/generate-prop",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/asset-packs": {
+      "get": {
+        "summary": "asset-packs: GET /asset-packs",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/asset-packs/subscriptions": {
+      "get": {
+        "summary": "asset-packs: GET /asset-packs/subscriptions",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/asset-packs/{id}/subscribe": {
+      "post": {
+        "summary": "asset-packs: POST /asset-packs/:id/subscribe",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "delete": {
+        "summary": "asset-packs: DELETE /asset-packs/:id/subscribe",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/asset-packs/{id}/manifest": {
+      "get": {
+        "summary": "asset-packs: GET /asset-packs/:id/manifest",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/stations/{kind}/queue": {
+      "get": {
+        "summary": "stations: GET /stations/:kind/queue",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/stations/{kind}/queue/{id}/claim": {
+      "post": {
+        "summary": "stations: POST /stations/:kind/queue/:id/claim",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/stations/{kind}/queue/{id}/complete": {
+      "post": {
+        "summary": "stations: POST /stations/:kind/queue/:id/complete",
         "responses": {
           "200": {
             "description": "OK"

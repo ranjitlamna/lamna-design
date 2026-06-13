@@ -44,6 +44,12 @@ const EnvSchema = z.object({
   // tenant-scoped to the same org as their LamnaPlus account.
   LAMNAPLUS_API_URL: z.string().url().default('http://localhost:5000/api'),
   LAMNAPLUS_PROFILE_TTL_MS: z.coerce.number().int().min(1_000).max(3_600_000).default(300_000),
+  /**
+   * Phase 0.6 — shared secret for the Plus→Design webhook channel
+   * (`POST /v1/integrations/lamnaplus/events`). When empty the endpoint is
+   * disabled. Must match LAMNADESIGN_WEBHOOK_SECRET in the lamnaplus backend.
+   */
+  LAMNAPLUS_WEBHOOK_SECRET: z.string().optional().or(z.literal('')),
 
   /**
    * Optional command for native DWG export (T-W9b). Placeholders `{inDxf}` and `{outDwg}`.
@@ -80,6 +86,23 @@ const EnvSchema = z.object({
    * BI-X3 — AI assist (`POST /ai/*`). `none` = adapters return 503; otherwise used as provider key.
    */
   AI_PROVIDER: z.enum(['none', 'openai', 'anthropic', 'ollama']).default('none'),
+
+  /**
+   * Phase 3.1 — when true, render worker calls Plus internal img2img enhance stub
+   * after Blender completes (falls back to raw PNG on failure).
+   */
+  RENDER_AI_ENHANCE: z
+    .string()
+    .optional()
+    .transform((v) => !!(v && (v === '1' || /^true$/i.test(v.trim()) || /^yes$/i.test(v.trim())))),
+
+  /** Optional img2img / in-paint provider key forwarded to LamnaPlus (default: plus-stub). */
+  RENDER_ENHANCE_PROVIDER: z.string().optional().or(z.literal('')).default(''),
+
+  /** Phase 3.4 — optional JSON manifest URL listing remote marketplace packs. */
+  ASSET_PACK_REGISTRY_URL: z.string().optional().or(z.literal('')),
+  /** Ed25519 public key (base64/hex) for signed remote asset-pack manifests. */
+  ASSET_PACK_REGISTRY_ED25519_PUBLIC_KEY: z.string().optional().or(z.literal('')),
 
   /**
    * BI-P2 — when true, `POST /work-orders` must include a valid pending
@@ -140,6 +163,8 @@ export const env = {
   DWG_EXPORT_ODA_CMD: raw.DWG_EXPORT_ODA_CMD?.trim() || undefined,
   VENDOR_REGISTRY_URL: raw.VENDOR_REGISTRY_URL?.trim() || undefined,
   VENDOR_REGISTRY_ED25519_PUBLIC_KEY: raw.VENDOR_REGISTRY_ED25519_PUBLIC_KEY?.trim() || undefined,
+  ASSET_PACK_REGISTRY_URL: raw.ASSET_PACK_REGISTRY_URL?.trim() || undefined,
+  ASSET_PACK_REGISTRY_ED25519_PUBLIC_KEY: raw.ASSET_PACK_REGISTRY_ED25519_PUBLIC_KEY?.trim() || undefined,
   vendorRegistryPackUrls: parseJsonStringRecord(raw.VENDOR_REGISTRY_PACK_URLS),
   vendorRegistryPublicKeys: parseJsonStringRecord(raw.VENDOR_REGISTRY_PUBLIC_KEYS),
 };

@@ -9,20 +9,26 @@ import { tileTool, resetTileTool } from './TileTool';
 import { sketcherTool, resetSketcherTool } from './SketcherTool';
 import { columnTool } from './ColumnTool';
 import { beamTool, resetBeamTool } from './BeamTool';
+import { sweepTool, resetSweepTool } from './SweepTool';
 import { furnishTool, resetFurnishTool } from './FurnishTool';
 import { sectionTool, resetSectionTool } from './SectionTool';
 import { angularTool, resetAngularTool } from './AngularTool';
 import { fillerTool } from './FillerTool';
 import { worktopTool } from './WorktopTool';
 import { commentTool } from './CommentTool';
+import { moveTool, resetMoveTool } from './MoveTool';
+import { rotateTool, resetRotateTool } from './RotateTool';
+import { scaleTool, resetScaleTool } from './ScaleTool';
 import {
   draftLineTool,
   draftPolylineTool,
+  draftSplineTool,
   filletTool,
   hatchTool,
   offsetTool,
   resetDraftLineTool,
   resetDraftPolylineTool,
+  resetDraftSplineTool,
   resetFilletTool,
   resetHatchTool,
   resetOffsetTool,
@@ -31,6 +37,9 @@ import {
 } from './DraftTools';
 
 export const TOOL_HANDLERS: Partial<Record<Tool, ToolHandler>> = {
+  move: moveTool,
+  rotate: rotateTool,
+  scale: scaleTool,
   wall: wallTool,
   door: doorTool,
   window: windowTool,
@@ -39,6 +48,7 @@ export const TOOL_HANDLERS: Partial<Record<Tool, ToolHandler>> = {
   sketcher: sketcherTool,
   column: columnTool,
   beam: beamTool,
+  sweep: sweepTool,
   furnish: furnishTool,
   section: sectionTool,
   angular: angularTool,
@@ -47,6 +57,7 @@ export const TOOL_HANDLERS: Partial<Record<Tool, ToolHandler>> = {
   comment: commentTool,
   'draft-line': draftLineTool,
   'draft-polyline': draftPolylineTool,
+  'draft-spline': draftSplineTool,
   hatch: hatchTool,
   offset: offsetTool,
   fillet: filletTool,
@@ -62,15 +73,20 @@ export function resetAllTools() {
   resetTileTool();
   resetSketcherTool();
   resetBeamTool();
+  resetSweepTool();
   resetFurnishTool();
   resetSectionTool();
   resetAngularTool();
   resetDraftLineTool();
   resetDraftPolylineTool();
+  resetDraftSplineTool();
   resetHatchTool();
   resetOffsetTool();
   resetFilletTool();
   resetTrimTool();
+  resetMoveTool();
+  resetRotateTool();
+  resetScaleTool();
 }
 
 export type { ToolHandler } from './types';

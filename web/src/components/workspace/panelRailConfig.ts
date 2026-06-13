@@ -66,6 +66,7 @@ const RAIL_META: Record<
   buildings: { label: 'Buildings', Icon: BuildingOffice2Icon },
   layers: { label: 'Layers', Icon: Square3Stack3DIcon },
   'mfg-rules': { label: 'Mfg rules', Icon: Cog6ToothIcon },
+  'construction-methods': { label: 'Methods', Icon: WrenchScrewdriverIcon },
   interop: { label: 'Interop', Icon: CodeBracketSquareIcon },
   'project-hub': { label: 'Project hub', Icon: FolderIcon },
   'component-designer': { label: 'Component designer', Icon: CodeBracketSquareIcon },
@@ -80,6 +81,9 @@ const RAIL_META: Record<
   'design-tours': { label: 'Design tours', Icon: VideoCameraIcon },
   'ai-assist': { label: 'AI assist', Icon: CpuChipIcon },
   'outputs-hub': { label: 'Outputs', Icon: RectangleStackIcon },
+  scenes: { label: 'Scenes', Icon: VideoCameraIcon },
+  outliner: { label: 'Outliner', Icon: HomeIcon },
+  'job-tree': { label: 'Job tree', Icon: ArchiveBoxIcon },
 };
 
 export function railItemFor(id: Exclude<PanelId, 'tool-rail' | 'minimap'>): RailItem {
@@ -111,7 +115,7 @@ export const STAGE_RAIL_ORDER: Record<WorkspaceStage, Exclude<PanelId, 'tool-rai
   /** Render + deck (sheets) + lighting stack — IV-V1 (includes sheets for saved-view-driven decks). */
   visualize: ['render', 'sheets', 'lighting', 'photometric', 'bake-views', 'design-tours'],
   present: ['sheets', 'share', 'comments', 'design-tours', 'history'],
-  produce: ['outputs-hub', 'cutlist', 'quote', 'mfg-rules', 'sheets', 'interop', 'lamnaplus', 'project-hub'],
+  produce: ['job-tree', 'outputs-hub', 'cutlist', 'quote', 'mfg-rules', 'construction-methods', 'sheets', 'interop', 'lamnaplus', 'project-hub'],
 };
 
 /** Every panel that can appear on the rail (palette parity / shortcuts). */

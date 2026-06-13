@@ -3,6 +3,8 @@ import {
   POSTPROCESSORS,
   buildMachineCamCsv,
   CNC_BUNDLE_FORMATS,
+  nestPanelsGuillotine,
+  guillotineCutListText,
   type CncBundleFormat,
   isCncBundleFormat,
   type CncVendor,
@@ -102,4 +104,24 @@ export function buildCncBundleText(
   }
 
   return parts.join('\n').trimEnd() + '\n';
+}
+
+/** Beam-saw guillotine cut list appendix for shop floor (B4 / B1.3). */
+export function buildSawLayoutAppendix(rows: CutlistRow[]): string {
+  if (rows.length === 0) return '';
+  const keys = new Map<string, { material: string; thick: number }>();
+  for (const r of rows) {
+    const key = `${r.material}|${r.thick}`;
+    if (!keys.has(key)) keys.set(key, { material: r.material, thick: r.thick });
+  }
+  const boards = [...keys.values()].map((k) => ({
+    material: k.material,
+    thick: k.thick,
+    width: 1220,
+    length: 2440,
+    kerf: 4,
+  }));
+  const nest = nestPanelsGuillotine(rows, boards, { machine: 'beam-saw' });
+  const lines = guillotineCutListText(nest).split('\n');
+  return ['--- LAMNA-SAW-LAYOUT (beam-saw guillotine-strip@1) ---', ...lines, ''].join('\n');
 }

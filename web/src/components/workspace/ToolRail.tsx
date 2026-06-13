@@ -19,6 +19,8 @@ import {
   Bars3Icon,
   SwatchIcon,
   ArrowsPointingOutIcon,
+  ArrowPathIcon,
+  ArrowsRightLeftIcon as MoveIcon,
   Cog6ToothIcon,
   XMarkIcon,
   ViewfinderCircleIcon,
@@ -44,6 +46,9 @@ interface ToolDef {
 
 const TOOLS: ToolDef[] = [
   { id: 'select', label: 'Select', shortcut: 'V', Icon: CursorArrowRaysIcon, hint: 'Pick rooms, walls, modules' },
+  { id: 'move', label: 'Move', shortcut: 'M', Icon: MoveIcon, hint: 'Click entity, click destination (SketchUp-style)' },
+  { id: 'rotate', label: 'Rotate', shortcut: 'Q', Icon: ArrowPathIcon, hint: 'Center → reference → sweep angle' },
+  { id: 'scale', label: 'Scale', shortcut: 'S', Icon: ArrowsPointingOutIcon, hint: 'Scale decor items (catalog modules stay parametric)' },
   { id: 'wall', label: 'Wall', shortcut: 'W', Icon: RectangleGroupIcon, hint: 'Draw walls (click to add segments)' },
   { id: 'door', label: 'Door', shortcut: 'D', Icon: RectangleStackIcon, hint: 'Place doors on a wall' },
   { id: 'window', label: 'Window', shortcut: 'N', Icon: WindowIcon, hint: 'Place windows on a wall' },
@@ -104,7 +109,7 @@ const TOOL_CATEGORIES: ToolCategory[] = [
     label: 'Layout',
     shortLabel: 'Plan',
     Icon: RectangleGroupIcon,
-    tools: TOOLS.filter((t) => ['select', 'wall', 'measure', 'sketcher'].includes(t.id)),
+    tools: TOOLS.filter((t) => ['select', 'move', 'rotate', 'scale', 'wall', 'measure', 'sketcher'].includes(t.id)),
   },
   {
     id: 'fitout',
@@ -161,6 +166,7 @@ export function ToolRail() {
   const active = useWorkspace((s) => s.activeTool);
   const activeStage = useWorkspace((s) => s.activeStage);
   const setTool = useWorkspaceStore((s) => s.setTool);
+  const requestZoomExtents = useWorkspaceStore((s) => s.requestZoomExtents);
   const slots = useWorkspace((s) => s.layout.slots);
   const togglePanelVisible = useWorkspaceStore((s) => s.togglePanelVisible);
   const setPanelZone = useWorkspaceStore((s) => s.setPanelZone);
@@ -230,7 +236,12 @@ export function ToolRail() {
       <div className="my-1 h-px w-9 bg-[color:var(--border)]" />
       <div className="flex flex-col items-center gap-1">
         {NAV_TOOLS.map((t) => (
-          <ToolButton key={t.id} tool={t} active={active === t.id} onSelect={() => setTool(t.id)} />
+          <ToolButton
+            key={t.id}
+            tool={t}
+            active={active === t.id}
+            onSelect={() => (t.id === 'zoom' ? requestZoomExtents() : setTool(t.id))}
+          />
         ))}
       </div>
       <div className="my-1 h-px w-9 bg-[color:var(--border)]" />

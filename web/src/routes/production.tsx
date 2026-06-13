@@ -5,6 +5,7 @@ import type { CutlistRow } from '@lamna/types';
 import {
   TRANSITIONS,
   useAttachCncBundleWorkOrder,
+  useAttachEdgebandBundleWorkOrder,
   useTransitionWorkOrder,
   useWorkOrder,
   useWorkOrderCoverage,
@@ -15,7 +16,7 @@ import {
   type WorkOrderState,
 } from '../hooks/useWorkOrders';
 import { useWorkspaceStore } from '../stores/workspace.store';
-import { downloadLabelsPdf } from '../services/labels';
+import { downloadLabelsPdf, LabelsPlusRequiredError } from '../services/labels';
 import { PortalSwitcher } from '../components/layout/PortalSwitcher';
 import { useProductionDesigns, useVerifyPublishProductionDesign } from '../hooks/useProductionDesigns';
 
@@ -388,6 +389,7 @@ function WoPinnedPackActions({
   coverageQ: ReturnType<typeof useWorkOrderCoverage>;
 }) {
   const attachCncBundle = useAttachCncBundleWorkOrder(wo.id);
+  const attachEdgeband = useAttachEdgebandBundleWorkOrder(wo.id);
   const displayLengthUnit = useWorkspaceStore((s) => s.displayLengthUnit);
   const cov = coverageQ.data;
 
@@ -437,9 +439,15 @@ function WoPinnedPackActions({
         project: designTitle,
         title: `WO ${wo.id.slice(-8)} · pinned rev ${cov.pinnedRevision ?? '—'}`,
         displayUnit: displayLengthUnit,
+        designId: wo.designId,
+        clientRevision: cov.pinnedRevision ?? undefined,
       });
       toast.success('Labels PDF downloaded');
-    } catch {
+    } catch (err) {
+      if (err instanceof LabelsPlusRequiredError) {
+        toast.error(err.message);
+        return;
+      }
       toast.error('Could not build labels PDF');
     }
   };
@@ -486,6 +494,22 @@ function WoPinnedPackActions({
         >
           {attachCncBundle.isPending ? '…' : 'Attach CNC bundle'}
         </button>
+        <button
+          type="button"
+          disabled={attachEdgeband.isPending}
+          title="POST /work-orders/:id/edgeband-bundle — machine-neutral edge program CSV"
+          onClick={async () => {
+            try {
+              await attachEdgeband.mutateAsync();
+              toast.success('Edgeband CSV saved and linked to this work order');
+            } catch {
+              toast.error('Could not attach edgeband bundle');
+            }
+          }}
+          className="rounded-md border border-[color:var(--border)] px-2 py-1 text-[10px] hover:bg-[color:var(--muted)] disabled:opacity-50"
+        >
+          {attachEdgeband.isPending ? '…' : 'Attach edgeband CSV'}
+        </button>
       </div>
       <p className="text-[9px] text-[color:var(--muted-foreground)]">
         CSV + labels + CNC bundle use the pinned revision shown in coverage (not the live head when
@@ -512,7 +536,8 @@ function CoverageView({
     return <p className="text-[10px] text-red-600">Could not load coverage.</p>;
   }
   const q = query.trim().toLowerCase();
-  const { coverage, rowCount, drift, liveSummary, pinnedRevision, liveRevision, rowDiff } = coverageQ.data;
+  const { coverage, rowCount, drift, liveSummary, pinnedRevision, liveRevision, rowDiff, cutCount } =
+    coverageQ.data;
   const publishBlocked = coverageQ.data.publishBlocked ?? [];
   const flagged = q
     ? coverageQ.data.flagged.filter((f) => matchesCoverageQuery(q, f))
@@ -594,7 +619,7 @@ function CoverageView({
         }`}
       >
         <strong>{blockedFiltered.length}</strong> blocked · <strong>{flagged.length}</strong> flagged ·{' '}
-        {ruleCount} rule{ruleCount === 1 ? '' : 's'} fired ·{' '}
+        <strong>{cutCount ?? 0}</strong>/{rowCount} cut · {ruleCount} rule{ruleCount === 1 ? '' : 's'} fired ·{' '}
         {q ? (
           <>
             <strong>{enriched.length}</strong> of {rowCount} row{rowCount === 1 ? '' : 's'} match filter

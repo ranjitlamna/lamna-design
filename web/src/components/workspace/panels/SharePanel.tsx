@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { toast } from 'sonner';
 import { useOptionalDesignId } from '../dock/DesignContext';
-import { buildShareUrl, useCreateShareToken, type ShareToken } from '../../../hooks/useShare';
+import { buildShareUrl, buildViewUrl, useCreateShareToken, useRevokeShareToken, type ShareToken } from '../../../hooks/useShare';
 import { useBranding, useUpdateBranding, type OrgBranding } from '../../../hooks/useBranding';
 
 const TTL_OPTIONS = [
@@ -14,11 +14,13 @@ const TTL_OPTIONS = [
 export function SharePanel() {
   const designId = useOptionalDesignId();
   const create = useCreateShareToken();
+  const revoke = useRevokeShareToken();
   const [ttl, setTtl] = useState('7d');
+  const [linkKind, setLinkKind] = useState<'ar' | 'preview'>('preview');
   const [token, setToken] = useState<ShareToken | null>(null);
   const [qrSvg, setQrSvg] = useState<string>('');
 
-  const url = token ? buildShareUrl(token) : '';
+  const url = token ? (linkKind === 'preview' ? buildViewUrl(token) : buildShareUrl(token)) : '';
 
   useEffect(() => {
     if (!url) {
@@ -34,7 +36,7 @@ export function SharePanel() {
     if (!designId) return;
     const opt = TTL_OPTIONS.find((o) => o.id === ttl)!;
     create.mutate(
-      { designId, scope: 'ar', ttlSeconds: opt.seconds },
+      { designId, scope: linkKind, ttlSeconds: opt.seconds },
       {
         onSuccess: (t) => setToken(t),
         onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed to create link'),
@@ -59,8 +61,37 @@ export function SharePanel() {
   return (
     <div className="p-3 space-y-3">
       <p className="text-[11px] text-[color:var(--muted-foreground)]">
-        Generate a read-only preview link. On a phone with WebXR (Android Chrome), it opens in AR.
+        Generate a read-only link. Plan viewer includes tape measure + elevation; AR link opens 3D / WebXR on phones.
       </p>
+      <div>
+        <label className="block text-[11px] uppercase tracking-wider text-[color:var(--muted-foreground)] mb-1">
+          Link type
+        </label>
+        <div className="flex gap-1">
+          <button
+            type="button"
+            onClick={() => setLinkKind('preview')}
+            className={`flex-1 text-[11px] py-1 rounded border ${
+              linkKind === 'preview'
+                ? 'bg-[color:var(--primary)] text-[color:var(--primary-foreground)] border-[color:var(--primary)]'
+                : 'border-[color:var(--border)] hover:bg-[color:var(--muted)]'
+            }`}
+          >
+            Plan viewer
+          </button>
+          <button
+            type="button"
+            onClick={() => setLinkKind('ar')}
+            className={`flex-1 text-[11px] py-1 rounded border ${
+              linkKind === 'ar'
+                ? 'bg-[color:var(--primary)] text-[color:var(--primary-foreground)] border-[color:var(--primary)]'
+                : 'border-[color:var(--border)] hover:bg-[color:var(--muted)]'
+            }`}
+          >
+            3D / AR
+          </button>
+        </div>
+      </div>
       <div>
         <label className="block text-[11px] uppercase tracking-wider text-[color:var(--muted-foreground)] mb-1">
           Expires after
@@ -114,6 +145,26 @@ export function SharePanel() {
               className="text-[11px] px-2 py-1 rounded border border-[color:var(--border)] hover:bg-[color:var(--muted)]"
             >
               Copy
+            </button>
+            <button
+              type="button"
+              disabled={revoke.isPending}
+              onClick={() => {
+                if (!designId || !token) return;
+                revoke.mutate(
+                  { designId, token: token.token },
+                  {
+                    onSuccess: () => {
+                      toast.success('Link revoked');
+                      setToken(null);
+                    },
+                    onError: (e) => toast.error(e instanceof Error ? e.message : 'Revoke failed'),
+                  }
+                );
+              }}
+              className="text-[11px] px-2 py-1 rounded border border-red-500/40 text-red-600 hover:bg-red-500/10 disabled:opacity-50"
+            >
+              Revoke
             </button>
           </div>
         </div>

@@ -86,6 +86,7 @@ function toDesignMaterial(m: LpMaterial): DesignMaterial {
     lpMaterialId: m.id,
     thickness: m.thickness ?? undefined,
     edgeBandingMasterId: m.edgeBandingMasterId ?? undefined,
+    pricePerSqm: m.pricePerSqm ?? undefined,
     source: 'lamnaplus',
   };
 }

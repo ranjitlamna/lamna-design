@@ -29,6 +29,7 @@ export const SANE_KW_PREFS_DEFAULTS: KitchenWardrobePrefs[] = [
     edgeBand: 'pvc-2mm',
     shutterStyle: 'shaker',
     handleSku: 'EBC-HBR-128',
+    hingeSku: 'BLUM-110',
     countertop: 'quartz-white',
     countertopSpec: { material: 'quartz-white', thicknessMm: 40, edgeProfile: 'eased' },
     skirtingSpec: { material: 'ss-finish', thicknessMm: 18, edgeProfile: 'square' },
@@ -44,6 +45,7 @@ export const SANE_KW_PREFS_DEFAULTS: KitchenWardrobePrefs[] = [
     edgeBand: 'pvc-2mm',
     shutterStyle: 'slab',
     handleSku: 'EBC-HBR-128',
+    hingeSku: 'BLUM-110',
     skirtingSpec: { material: 'mdf-18', thicknessMm: 18, edgeProfile: 'square' },
     skirtingHeightMm: 75,
     skirtingMaterial: 'mdf-18',
@@ -151,6 +153,12 @@ export function applyKwPrefs(mod: Module, prefs: KitchenWardrobePrefs | undefine
           }
         : {}),
     };
+  }
+
+  if (prefs.hingeSku) {
+    const refs = [...(out.catalogAccessoryRefs ?? [])].filter((r) => r.role !== 'hinge');
+    refs.push({ catalogItemId: prefs.hingeSku, role: 'hinge', qty: 2 });
+    out.catalogAccessoryRefs = refs;
   }
 
   return style ? { module: out, style } : { module: out };

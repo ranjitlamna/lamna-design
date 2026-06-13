@@ -3,6 +3,11 @@ import { useStore } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import type { DisplayLengthUnit } from '../lib/lengthDisplay';
 import { SNAP_CYCLE_MODE_COUNT } from '../lib/planSnaps';
+import type { KeymapProfile } from '../lib/keymaps';
+import { sanitizeToolForView } from '../lib/toolContext';
+
+export type { KeymapProfile };
+export type EditorLayout = 'staged' | 'sketchup';
 
 /**
  * Workspace store: holds the *editor shell* state — active tool, view mode,
@@ -19,6 +24,9 @@ import { SNAP_CYCLE_MODE_COUNT } from '../lib/planSnaps';
 
 export type Tool =
   | 'select'
+  | 'move'
+  | 'rotate'
+  | 'scale'
   | 'wall'
   | 'door'
   | 'window'
@@ -27,9 +35,11 @@ export type Tool =
   | 'sketcher'
   | 'pan'
   | 'zoom'
+  | 'orbit'
   | 'furnish'
   | 'column'
   | 'beam'
+  | 'sweep'
   | 'section'
   | 'angular'
   | 'comment'
@@ -38,6 +48,7 @@ export type Tool =
   // Batch 4 — CAD draft primitives.
   | 'draft-line'
   | 'draft-polyline'
+  | 'draft-spline'
   | 'hatch'
   | 'offset'
   | 'fillet'
@@ -48,6 +59,8 @@ export type Tool =
   | 'sketch-3d';
 
 export type Sketch3dShape = 'rect' | 'circle' | 'arc';
+
+export type SweepMode = 'path' | 'lathe';
 
 export interface Sketch3dPlane {
   /** Origin on the face (mm, Three.js world). */
@@ -97,10 +110,12 @@ export type SelectionKind =
   | 'dimension'
   | 'column'
   | 'beam'
+  | 'sweep-solid'
   | 'comment'
   | 'filler'
   | 'worktop'
-  | 'wardrobe-internal';
+  | 'wardrobe-internal'
+  | 'decor';
 
 /** Carcass box faces (matches `Module.faceFinish` keys). */
 export const CABINET_FACE_KEYS = ['front', 'back', 'left', 'right', 'top', 'bottom'] as const;
@@ -177,6 +192,7 @@ export type PanelId =
   | 'buildings'
   | 'layers'
   | 'mfg-rules'
+  | 'construction-methods'
   | 'interop'
   | 'project-hub'
   | 'component-designer'
@@ -190,7 +206,10 @@ export type PanelId =
   | 'bake-views'
   | 'design-tours'
   | 'ai-assist'
-  | 'outputs-hub';
+  | 'outputs-hub'
+  | 'scenes'
+  | 'outliner'
+  | 'job-tree';
 
 export type DockZone = 'left' | 'right' | 'bottom' | 'floating';
 
@@ -285,6 +304,8 @@ export interface WorkspaceState {
   /** Modal/palette state (kept here so any component can open them). */
   paletteOpen: boolean;
   presentMode: boolean;
+  /** Public share viewer — pan/measure/select only; no model edits. */
+  publicViewerMode: boolean;
   /** Snapshot of `layout` taken when entering Present mode; session-only. */
   layoutBeforePresent: WorkspaceLayout | null;
   shortcutsOpen: boolean;
@@ -361,6 +382,13 @@ export interface WorkspaceState {
   sketch3dShape: Sketch3dShape;
   /** In-progress 3D sketch session (face pick + UV points). Not persisted. */
   sketch3d: Sketch3dSession | null;
+  /** Follow Me: path vs lathe (turn) mode. */
+  sweepMode: SweepMode;
+  sweepProfileId: string;
+  sweepProfileSizeMm: number;
+  /** In-progress sweep path (plan mm + elevation). Shared by plan + 3D tools. */
+  sweepDraftPoints: { x: number; y: number; elevation: number }[];
+  sweepDraftCursor: { x: number; y: number; elevation: number } | null;
   /** UX redesign — current designer stage (Site → Produce). */
   activeStage: WorkspaceStage;
   /**
@@ -381,7 +409,44 @@ export interface WorkspaceState {
   panelRailTabByStage: Partial<Record<WorkspaceStage, 'edit' | 'output' | 'team'>>;
   /** Inspector-driven 3D highlight (face row hover, door-leaf row hover). */
   modulePartHover: ModulePartHover | null;
+  /** Active paint-brush material when the tile/paint tool is armed. */
+  paintMaterialName: string | null;
+  /** Arrow-key axis lock for 3D inference (x/y/z or null). Session-only. */
+  infer3dAxisLock: 'x' | 'y' | 'z' | null;
+  /** SketchUp migration — keyboard/mouse binding profile. */
+  keymap: KeymapProfile;
+  /** Staged Infurnia dock vs single-viewport SketchUp layout. */
+  editorLayout: EditorLayout;
+  /** Incremented to request zoom-to-fit on plan + 3D canvases. */
+  zoomFitRequestId: number;
+  /** Optional bounds override for the next zoom-fit (cleared after apply). */
+  zoomFitBounds: { minX: number; minY: number; maxX: number; maxY: number } | null;
+  /** VCB typed measurement draft (mm or degrees depending on tool). */
+  vcbDraft: string;
+  /** When true, 3D canvas prioritizes orbit over tool left-click. */
+  orbitNavActive: boolean;
+  /** True while drei TransformControls is dragging (disables orbit). */
+  gizmoDragging: boolean;
+  /** Shift+Z zoom window — drag a box on the plan to fit. */
+  zoomWindowActive: boolean;
+  /** SketchUp tray width (px) and collapsed state. */
+  trayWidth: number;
+  trayCollapsed: boolean;
+  /** Open Default Tray sections in SketchUp layout (persisted). */
+  trayOpenSections: string[];
 
+  setKeymap: (profile: KeymapProfile) => void;
+  setEditorLayout: (layout: EditorLayout) => void;
+  requestZoomExtents: (bounds?: { minX: number; minY: number; maxX: number; maxY: number } | null) => void;
+  setZoomWindowActive: (on: boolean) => void;
+  setTrayWidth: (w: number) => void;
+  setTrayCollapsed: (on: boolean) => void;
+  toggleTrayCollapsed: () => void;
+  setTrayOpenSections: (sections: string[]) => void;
+  toggleTraySection: (section: string) => void;
+  setVcbDraft: (draft: string) => void;
+  setOrbitNavActive: (on: boolean) => void;
+  setGizmoDragging: (on: boolean) => void;
   setTool: (tool: Tool) => void;
   setActiveStage: (stage: WorkspaceStage) => void;
   toggleLayer: (layer: 'showAutoDimensions' | 'showSnapGuides' | 'showGrid') => void;
@@ -403,6 +468,12 @@ export interface WorkspaceState {
   setSketch3d: (session: Sketch3dSession | null) => void;
   updateSketch3d: (patch: Partial<Sketch3dSession>) => void;
   clearSketch3d: () => void;
+  setSweepMode: (mode: SweepMode) => void;
+  setSweepProfileId: (id: string) => void;
+  setSweepProfileSizeMm: (mm: number) => void;
+  appendSweepDraftPoint: (p: { x: number; y: number; elevation: number }) => void;
+  setSweepDraftCursor: (p: { x: number; y: number; elevation: number } | null) => void;
+  clearSweepDraft: () => void;
   pushTool: (tool: Tool) => void;
   popTool: () => void;
   setViewMode: (mode: ViewMode) => void;
@@ -431,6 +502,7 @@ export interface WorkspaceState {
   setPaletteOpen: (open: boolean) => void;
   togglePalette: () => void;
   setPresentMode: (on: boolean) => void;
+  setPublicViewerMode: (on: boolean) => void;
   setShortcutsOpen: (open: boolean) => void;
   openWidePanel: (id: PanelId) => void;
   closeWidePanel: () => void;
@@ -447,9 +519,13 @@ export interface WorkspaceState {
    * surface, calling again hides it.
    */
   openPanel: (id: PanelId, opts?: { toggle?: boolean }) => void;
+  /** Switch to produce stage and show a single right-dock panel (atomic). */
+  openProducePanel: (id: PanelId) => void;
   setMfgRulesHighlightRuleId: (id: string | null) => void;
   setPanelRailTabForStage: (stage: WorkspaceStage, tab: 'edit' | 'output' | 'team') => void;
   setModulePartHover: (h: ModulePartHover | null) => void;
+  setPaintMaterialName: (name: string | null) => void;
+  setInfer3dAxisLock: (axis: 'x' | 'y' | 'z' | null) => void;
 }
 
 /**
@@ -526,6 +602,7 @@ const DESIGN_PRESET: WorkspaceLayout = {
     buildings: { zone: 'left', collapsed: false, visible: false, order: 0 },
     layers: { zone: 'left', collapsed: false, visible: false, order: 3 },
     'mfg-rules': { zone: 'right', collapsed: false, visible: false, order: 16 },
+    'construction-methods': { zone: 'right', collapsed: false, visible: false, order: 16.5 },
     interop: { zone: 'right', collapsed: false, visible: false, order: 17 },
     'project-hub': { zone: 'right', collapsed: false, visible: false, order: 18 },
     'component-designer': { zone: 'right', collapsed: false, visible: false, order: 19 },
@@ -540,6 +617,9 @@ const DESIGN_PRESET: WorkspaceLayout = {
     'design-tours': { zone: 'right', collapsed: false, visible: false, order: 27 },
     'ai-assist': { zone: 'right', collapsed: false, visible: false, order: 28 },
     'outputs-hub': { zone: 'right', collapsed: false, visible: false, order: 29 },
+    scenes: { zone: 'right', collapsed: false, visible: false, order: 30 },
+    outliner: { zone: 'right', collapsed: false, visible: false, order: 31 },
+    'job-tree': { zone: 'right', collapsed: false, visible: false, order: 32 },
   },
 };
 
@@ -569,6 +649,7 @@ const MANUFACTURE_PRESET: WorkspaceLayout = {
     buildings: { zone: 'left', collapsed: true, visible: false, order: 0 },
     layers: { zone: 'left', collapsed: true, visible: false, order: 3 },
     'mfg-rules': { zone: 'right', collapsed: false, visible: true, order: 16 },
+    'construction-methods': { zone: 'right', collapsed: false, visible: true, order: 16.5 },
     interop: { zone: 'right', collapsed: false, visible: false, order: 17 },
     'project-hub': { zone: 'right', collapsed: false, visible: false, order: 18 },
     'component-designer': { zone: 'right', collapsed: false, visible: true, order: 19 },
@@ -583,6 +664,9 @@ const MANUFACTURE_PRESET: WorkspaceLayout = {
     'design-tours': { zone: 'right', collapsed: false, visible: false, order: 27 },
     'ai-assist': { zone: 'right', collapsed: false, visible: false, order: 28 },
     'outputs-hub': { zone: 'right', collapsed: false, visible: false, order: 29 },
+    scenes: { zone: 'right', collapsed: false, visible: false, order: 30 },
+    outliner: { zone: 'right', collapsed: false, visible: false, order: 31 },
+    'job-tree': { zone: 'right', collapsed: false, visible: true, order: 32 },
   },
 };
 
@@ -612,6 +696,7 @@ const PRESENT_PRESET: WorkspaceLayout = {
     buildings: { zone: 'left', collapsed: false, visible: false, order: 0 },
     layers: { zone: 'left', collapsed: false, visible: false, order: 3 },
     'mfg-rules': { zone: 'right', collapsed: false, visible: false, order: 14 },
+    'construction-methods': { zone: 'right', collapsed: false, visible: false, order: 14.5 },
     interop: { zone: 'right', collapsed: false, visible: false, order: 15 },
     'project-hub': { zone: 'right', collapsed: false, visible: false, order: 16 },
     'component-designer': { zone: 'right', collapsed: false, visible: false, order: 17 },
@@ -626,6 +711,9 @@ const PRESENT_PRESET: WorkspaceLayout = {
     'design-tours': { zone: 'right', collapsed: false, visible: false, order: 25 },
     'ai-assist': { zone: 'right', collapsed: false, visible: false, order: 26 },
     'outputs-hub': { zone: 'right', collapsed: false, visible: false, order: 27 },
+    scenes: { zone: 'right', collapsed: false, visible: false, order: 28 },
+    outliner: { zone: 'right', collapsed: false, visible: false, order: 29 },
+    'job-tree': { zone: 'right', collapsed: false, visible: false, order: 30 },
   },
 };
 
@@ -770,6 +858,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       layout: DESIGN_PRESET,
       paletteOpen: false,
       presentMode: false,
+      publicViewerMode: false,
       layoutBeforePresent: null,
       shortcutsOpen: false,
       widePanel: null,
@@ -794,14 +883,63 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       viewportTriplePct: { plan: 34, three: 33, elevation: 33 },
       sketch3dShape: 'rect',
       sketch3d: null,
+      sweepMode: 'path',
+      sweepProfileId: 'rectangle',
+      sweepProfileSizeMm: 40,
+      sweepDraftPoints: [],
+      sweepDraftCursor: null,
       activeStage: 'design',
       stageLayouts: {},
       mfgRulesHighlightRuleId: null,
       panelRailTabByStage: {},
       modulePartHover: null,
+      paintMaterialName: null,
+      infer3dAxisLock: null,
+      keymap: 'sketchup',
+      editorLayout: 'sketchup',
+      zoomFitRequestId: 0,
+      zoomFitBounds: null,
+      vcbDraft: '',
+      orbitNavActive: false,
+      gizmoDragging: false,
+      zoomWindowActive: false,
+      trayWidth: 280,
+      trayCollapsed: false,
+      trayOpenSections: ['entity', 'scenes'],
+
+      setKeymap: (profile) => set({ keymap: profile }),
+      setEditorLayout: (layout) =>
+        set((s) => ({
+          editorLayout: layout,
+          viewMode: layout === 'sketchup' && s.viewMode === 'plan' ? '3d' : s.viewMode,
+        })),
+      requestZoomExtents: (bounds) =>
+        set((s) => ({
+          zoomFitRequestId: s.zoomFitRequestId + 1,
+          zoomFitBounds: bounds ?? null,
+        })),
+      setZoomWindowActive: (on) => set({ zoomWindowActive: on }),
+      setTrayWidth: (w) => set({ trayWidth: Math.max(200, Math.min(480, w)) }),
+      setTrayCollapsed: (on) => set({ trayCollapsed: on }),
+      toggleTrayCollapsed: () => set((s) => ({ trayCollapsed: !s.trayCollapsed })),
+      setTrayOpenSections: (sections) => set({ trayOpenSections: sections }),
+      toggleTraySection: (section) =>
+        set((s) => {
+          const has = s.trayOpenSections.includes(section);
+          return {
+            trayOpenSections: has
+              ? s.trayOpenSections.filter((x) => x !== section)
+              : [...s.trayOpenSections, section],
+          };
+        }),
+      setVcbDraft: (draft) => set({ vcbDraft: draft }),
+      setOrbitNavActive: (on) => set({ orbitNavActive: on }),
+      setGizmoDragging: (on) => set({ gizmoDragging: on }),
 
       setMfgRulesHighlightRuleId: (id) => set({ mfgRulesHighlightRuleId: id }),
       setModulePartHover: (h) => set({ modulePartHover: h }),
+      setPaintMaterialName: (name) => set({ paintMaterialName: name }),
+      setInfer3dAxisLock: (axis) => set({ infer3dAxisLock: axis }),
       setPanelRailTabForStage: (stage, tab) =>
         set((s) => ({
           panelRailTabByStage: { ...s.panelRailTabByStage, [stage]: tab },
@@ -861,7 +999,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
             stageLayouts: nextStageLayouts,
             layout: nextLayout,
             widePanel: null,
-            activeTool: 'select',
+            activeTool: sanitizeToolForView(s.activeTool, s.viewMode),
             sketch3d: null,
             hudSnapBadge: null,
           };
@@ -884,12 +1022,29 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       updateSketch3d: (patch) =>
         set((s) => (s.sketch3d ? { sketch3d: { ...s.sketch3d, ...patch } } : s)),
       clearSketch3d: () => set({ sketch3d: null }),
+      setSweepMode: (mode) => set({ sweepMode: mode }),
+      setSweepProfileId: (id) => set({ sweepProfileId: id }),
+      setSweepProfileSizeMm: (mm) => set({ sweepProfileSizeMm: Math.max(1, mm) }),
+      appendSweepDraftPoint: (p) =>
+        set((s) => ({ sweepDraftPoints: [...s.sweepDraftPoints, p], sweepDraftCursor: p })),
+      setSweepDraftCursor: (p) => set({ sweepDraftCursor: p }),
+      clearSweepDraft: () => set({ sweepDraftPoints: [], sweepDraftCursor: null }),
       pushTool: (tool) =>
         set((s) =>
           s.activeTool === tool ? s : { previousTool: s.activeTool, activeTool: tool, hudSnapBadge: null }
         ),
       popTool: () => set((s) => ({ activeTool: s.previousTool, hudSnapBadge: null })),
-      setViewMode: (mode) => set((s) => (s.viewMode === mode ? s : { viewMode: mode })),
+      setViewMode: (mode) =>
+        set((s) => {
+          if (s.viewMode === mode) return s;
+          const nextTool = sanitizeToolForView(s.activeTool, mode);
+          return {
+            viewMode: mode,
+            activeTool: nextTool,
+            previousTool: nextTool,
+            orbitNavActive: mode === '3d' ? s.orbitNavActive : false,
+          };
+        }),
       select: (sel) =>
         set((s) => {
           const nextMulti = sel.kind === 'none' ? [] : dedupeSelections([sel]);
@@ -1065,6 +1220,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
           });
         }
       },
+      setPublicViewerMode: (on) => set({ publicViewerMode: on }),
       setShortcutsOpen: (open) => set({ shortcutsOpen: open }),
       openWidePanel: (id) => get().openPanel(id, { toggle: false }),
       closeWidePanel: () => set((s) => (s.widePanel === null ? s : { widePanel: null })),
@@ -1161,10 +1317,49 @@ export const useWorkspaceStore = create<WorkspaceState>()(
           };
         });
       },
+      openProducePanel: (id) =>
+        set((s) => {
+          let layout = s.layout;
+          let stageLayouts = s.stageLayouts;
+          let activeStage = s.activeStage;
+          if (activeStage !== 'produce') {
+            const savedOutgoing = cloneWorkspaceLayout(s.layout);
+            stageLayouts = { ...s.stageLayouts, [activeStage]: savedOutgoing };
+            const incoming = stageLayouts.produce;
+            layout = incoming
+              ? mergeLayoutBaselines(incoming)
+              : buildCuratedStageLayout('produce');
+            activeStage = 'produce';
+          }
+          const slots = layout.slots;
+          const slot = slots[id];
+          const nextSlots = { ...slots } as typeof slots;
+          for (const key of Object.keys(nextSlots) as PanelId[]) {
+            if (key === id) continue;
+            const sl = nextSlots[key];
+            if (sl?.visible && sl.zone === 'right') {
+              nextSlots[key] = { ...sl, visible: false };
+            }
+          }
+          nextSlots[id] = {
+            ...(slot ?? { collapsed: false, order: 16.5 }),
+            zone: 'right',
+            visible: true,
+          };
+          return {
+            activeStage,
+            stageLayouts,
+            layout: { ...layout, slots: nextSlots },
+            widePanel: null,
+            activeTool: sanitizeToolForView(s.activeTool, s.viewMode),
+            sketch3d: null,
+            hudSnapBadge: null,
+          };
+        }),
     }),
     {
       name: 'lamna.workspace.layout',
-      version: 14,
+      version: 20,
       storage: createJSONStorage(() => localStorage),
       // v1 → v2: added `lamnaplus` panel slot.
       // v2 → v3: PanelRail introduced — wholesale replace the persisted
@@ -1187,6 +1382,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       // v11 → v12: `widePanelPresentation` — catalog/materials/hardware default tray (IV-C1).
       // v12 → v13: `panelRailTabByStage` — per-stage PanelRail tab memory (IV-D1).
       // v13 → v14: `catalogSalesChannelId` — last-used sales channel for catalog (IV-C3).
+      // v14 → v15: `keymap`, `editorLayout` — SketchUp migration profile + layout mode.
       migrate: (state, fromVersion) => {
          
         const s = state as any;
@@ -1264,6 +1460,42 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         if (fromVersion < 14) {
           s.catalogSalesChannelId = typeof s.catalogSalesChannelId === 'string' ? s.catalogSalesChannelId : '';
         }
+        if (fromVersion < 15) {
+          s.keymap = s.keymap === 'sketchup' ? 'sketchup' : 'lamna';
+          s.editorLayout = s.editorLayout === 'sketchup' ? 'sketchup' : 'staged';
+        }
+        if (fromVersion < 16) {
+          // SketchUp UI becomes the default design-screen experience —
+          // one-time switch; users can return via the TopRibbon toggle.
+          s.editorLayout = 'sketchup';
+          if (s.viewMode === 'plan' || s.viewMode === 'split') s.viewMode = '3d';
+        }
+        if (fromVersion < 17) {
+          s.trayOpenSections = Array.isArray(s.trayOpenSections) ? s.trayOpenSections : ['entity', 'scenes'];
+        }
+        if (fromVersion < 18 && s.layout?.slots) {
+          const extra: Partial<Record<PanelId, DockSlot>> = {
+            scenes: { zone: 'right', collapsed: false, visible: false, order: 30 },
+            outliner: { zone: 'right', collapsed: false, visible: false, order: 31 },
+            'job-tree': { zone: 'right', collapsed: false, visible: false, order: 32 },
+          };
+          s.layout.slots = { ...s.layout.slots, ...extra };
+        }
+        if (fromVersion < 19 && s.layout?.slots) {
+          s.layout.slots = {
+            ...s.layout.slots,
+            'construction-methods': {
+              zone: 'right',
+              collapsed: false,
+              visible: false,
+              order: 16.5,
+            },
+          };
+        }
+        if (fromVersion < 20) {
+          // SketchUp layout ships with SketchUp key bindings by default.
+          if (s.editorLayout === 'sketchup') s.keymap = 'sketchup';
+        }
         return s;
       },
       // Only persist the layout + tool/view preferences. Selection, cursor and
@@ -1289,6 +1521,11 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         viewportTriplePct: s.viewportTriplePct,
         widePanelPresentation: s.widePanelPresentation,
         panelRailTabByStage: s.panelRailTabByStage,
+        keymap: s.keymap,
+        editorLayout: s.editorLayout,
+        trayWidth: s.trayWidth,
+        trayCollapsed: s.trayCollapsed,
+        trayOpenSections: s.trayOpenSections,
       }),
     }
   )

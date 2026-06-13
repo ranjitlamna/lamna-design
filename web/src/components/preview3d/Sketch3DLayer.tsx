@@ -1,18 +1,26 @@
-import { useEffect, useMemo, useRef } from 'react';
-import { Line } from '@react-three/drei';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Html, Line } from '@react-three/drei';
 import { useThree, type RootState } from '@react-three/fiber';
 import * as THREE from 'three';
-import type { Point2D } from '@lamna/parametric';
+import type { Infer3dResult, Point2D } from '@lamna/parametric';
 import type { Space } from '@lamna/types';
 import {
   arcSliceProfileThroughThreePoints,
   buildSketchPlaneBasis,
   circleProfile,
   dist,
+  infer3d,
   rectProfile,
   rectUvFromOppositeCorners,
   worldToPlaneUv,
 } from '@lamna/parametric';
+import {
+  buildSketchCandidates,
+  inferKindColor,
+  inferKindLabel,
+  planeUvToWorldMm,
+  worldMmToPlaneUv,
+} from '../../lib/sketchInference';
 import { useDesignStore } from '../../stores/design.store';
 import { useWorkspaceStore, type Sketch3dPlane, type Sketch3dShape } from '../../stores/workspace.store';
 import {
@@ -114,6 +122,21 @@ function ptsNeeded(shape: Sketch3dShape): number {
  * 3D sketch workflow (T-W3b): ray-pick a face, draw rect/circle/arc in UV on
  * that plane, then extrude into a new `massing` module.
  */
+/** Approximate world-mm pull radius for `pullPx` screen pixels at `worldPt`. */
+function tolMmAt(camera: THREE.Camera, canvasH: number, worldPtM: THREE.Vector3, pullPx: number): number {
+  if (camera instanceof THREE.PerspectiveCamera) {
+    const distM = camera.position.distanceTo(worldPtM);
+    const worldHM = 2 * Math.tan((camera.fov * Math.PI) / 180 / 2) * distM;
+    const worldPerPxM = worldHM / Math.max(1, canvasH);
+    return pullPx * worldPerPxM * 1000;
+  }
+  if (camera instanceof THREE.OrthographicCamera) {
+    const worldHM = (camera.top - camera.bottom) / (camera.zoom || 1);
+    return (pullPx * (worldHM / Math.max(1, canvasH))) * 1000;
+  }
+  return pullPx; // fallback: treat px as mm
+}
+
 export function Sketch3DLayer({ room }: { room: Space }) {
   const tool = useWorkspaceStore((s) => s.activeTool);
   const session = useWorkspaceStore((s) => s.sketch3d);
@@ -121,6 +144,7 @@ export function Sketch3DLayer({ room }: { room: Space }) {
   const { camera, scene, gl } = useThree();
   const controls = useThree((s: RootState) => s.controls as { enabled?: boolean } | null);
   const raycaster = useRef(new THREE.Raycaster());
+  const [infer, setInfer] = useState<Infer3dResult | null>(null);
 
   useEffect(() => {
     if (tool !== 'sketch-3d' || !session?.plane || session.pts.length === 0) {
@@ -141,12 +165,33 @@ export function Sketch3DLayer({ room }: { room: Space }) {
     const el = gl.domElement;
     const rc = raycaster.current;
 
+    const inferAt = (
+      plane: NonNullable<typeof session>['plane'],
+      pts: { u: number; v: number }[],
+      uv: { u: number; v: number }
+    ): { snappedUv: { u: number; v: number }; result: Infer3dResult } => {
+      const candidates = buildSketchCandidates(plane, pts);
+      const cursorMm = planeUvToWorldMm(plane, uv.u, uv.v);
+      const cursorM = new THREE.Vector3(cursorMm.x, cursorMm.y, cursorMm.z).multiplyScalar(M);
+      const tolMm = tolMmAt(camera, el.clientHeight, cursorM, 12);
+      const last = pts[pts.length - 1];
+      const from = last ? planeUvToWorldMm(plane, last.u, last.v) : undefined;
+      const result = infer3d(cursorMm, candidates, { tolMm, from });
+      const snappedUv = result.kind === 'free' ? uv : worldMmToPlaneUv(plane, result.point);
+      return { snappedUv, result };
+    };
+
     const onMove = (e: PointerEvent) => {
       const ws = useWorkspaceStore.getState();
       if (ws.activeTool !== 'sketch-3d' || !ws.sketch3d?.plane) return;
       const { x, y } = ndcFromEvent(el, e);
       const uv = projectPointerToUv(ws.sketch3d.plane, camera, x, y, rc);
-      if (uv) ws.updateSketch3d({ hover: uv });
+      if (!uv) return;
+      const { snappedUv, result } = inferAt(ws.sketch3d.plane, ws.sketch3d.pts, uv);
+      ws.updateSketch3d({ hover: snappedUv });
+      setInfer(result.kind === 'free' ? null : result);
+      const label = inferKindLabel(result.kind);
+      if (label) ws.setHud({ snap: label });
     };
 
     const onDown = (e: PointerEvent) => {
@@ -176,8 +221,9 @@ export function Sketch3DLayer({ room }: { room: Space }) {
       }
 
       const pl = ws.sketch3d.plane;
-      const uv = projectPointerToUv(pl, camera, x, y, rc);
-      if (!uv) return;
+      const rawUv = projectPointerToUv(pl, camera, x, y, rc);
+      if (!rawUv) return;
+      const { snappedUv: uv } = inferAt(pl, ws.sketch3d.pts, rawUv);
 
       const sh = ws.sketch3dShape;
       const nextPts = [...ws.sketch3d.pts, uv];
@@ -240,8 +286,13 @@ export function Sketch3DLayer({ room }: { room: Space }) {
     return () => {
       el.removeEventListener('pointermove', onMove);
       el.removeEventListener('pointerdown', onDown, true);
+      setInfer(null);
     };
   }, [tool, room.id, camera, scene, gl]);
+
+  useEffect(() => {
+    if (tool !== 'sketch-3d' || !session) setInfer(null);
+  }, [tool, session]);
 
   const preview = useMemo(() => {
     if (tool !== 'sketch-3d' || !session?.plane) return null;
@@ -291,6 +342,25 @@ export function Sketch3DLayer({ room }: { room: Space }) {
     return segs;
   }, [tool, session, shape]);
 
+  const inferOverlay = useMemo(() => {
+    if (!infer || infer.kind === 'free') return null;
+    const color = inferKindColor(infer.kind);
+    const label = inferKindLabel(infer.kind);
+    const markerM = new THREE.Vector3(
+      infer.point.x,
+      infer.point.y,
+      infer.point.z
+    ).multiplyScalar(M);
+    const guide =
+      infer.guide && (infer.kind === 'parallel' || infer.kind.startsWith('axis'))
+        ? [
+            new THREE.Vector3(infer.guide.a.x, infer.guide.a.y, infer.guide.a.z).multiplyScalar(M),
+            new THREE.Vector3(infer.guide.b.x, infer.guide.b.y, infer.guide.b.z).multiplyScalar(M),
+          ]
+        : null;
+    return { color, label, markerM, guide };
+  }, [infer]);
+
   if (tool !== 'sketch-3d') return null;
 
   return (
@@ -298,6 +368,40 @@ export function Sketch3DLayer({ room }: { room: Space }) {
       {preview?.map((pair, i) => (
         <Line key={i} points={pair} color="#22d3ee" lineWidth={1.5} />
       ))}
+      {inferOverlay && (
+        <group>
+          {inferOverlay.guide && (
+            <Line
+              points={inferOverlay.guide}
+              color={inferOverlay.color}
+              lineWidth={1}
+              dashed
+              dashScale={50}
+            />
+          )}
+          <mesh position={inferOverlay.markerM} renderOrder={999}>
+            <sphereGeometry args={[0.012, 12, 12]} />
+            <meshBasicMaterial color={inferOverlay.color} depthTest={false} toneMapped={false} />
+          </mesh>
+          <Html position={inferOverlay.markerM} center distanceFactor={3} zIndexRange={[100, 0]}>
+            <div
+              style={{
+                transform: 'translate(14px, -14px)',
+                whiteSpace: 'nowrap',
+                fontSize: 11,
+                fontWeight: 600,
+                color: '#fff',
+                background: inferOverlay.color,
+                padding: '1px 5px',
+                borderRadius: 4,
+                pointerEvents: 'none',
+              }}
+            >
+              {inferOverlay.label}
+            </div>
+          </Html>
+        </group>
+      )}
     </group>
   );
 }

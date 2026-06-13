@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { Canvas } from '@react-three/fiber';
+import { Canvas, useThree } from '@react-three/fiber';
 import { OrthographicCamera, Environment } from '@react-three/drei';
 import * as THREE from 'three';
 import { useDesignStore } from '../../stores/design.store';
@@ -10,6 +10,7 @@ import {
 } from '../../lib/geometry';
 import { useWorkspaceStore } from '../../stores/workspace.store';
 import { RoomScene } from './Preview3D';
+import { totalJaaliHolesInRoom } from '../../lib/jaaliGlyphs';
 import type { Wall } from '@lamna/types';
 
 const M = 0.001; // mm -> m
@@ -78,7 +79,10 @@ export function ElevationView({
     for (const w of room.walls) h = Math.max(h, w.height ?? 0);
     return h || 2700;
   }, [room]);
-  const view = useMemo(() => (wall ? buildElevationView(wall, roomHeightMm) : null), [wall, roomHeightMm]);
+  const view = useMemo(
+    () => (wall && room ? buildElevationView(wall, roomHeightMm, room.walls) : null),
+    [wall, roomHeightMm, room]
+  );
 
   if (!room) {
     return (
@@ -117,6 +121,20 @@ export function ElevationView({
         </div>
       )}
 
+      {totalJaaliHolesInRoom(room) > 0 ? (
+        <>
+          <div
+            data-testid="jaali-hole-count-elev"
+            data-count={totalJaaliHolesInRoom(room)}
+            className="sr-only"
+            aria-hidden
+          />
+          <div className="absolute bottom-12 left-2 z-10 rounded-md border border-sky-400/40 bg-sky-950/70 px-2 py-1 text-[10px] font-mono text-sky-200">
+            {totalJaaliHolesInRoom(room)} jaali holes
+          </div>
+        </>
+      ) : null}
+
       {!view ? (
         <div className="h-full w-full flex items-center justify-center text-white/60 text-sm">
           No wall faces {facing}.
@@ -134,22 +152,7 @@ export function ElevationView({
           >
             <ambientLight intensity={0.85} />
             <directionalLight position={view.lightPos} intensity={0.6} />
-            <OrthographicCamera
-              makeDefault
-              position={view.cameraPos}
-              up={[0, 1, 0]}
-              zoom={1}
-              near={-50}
-              far={50}
-              left={-view.frustum.halfW}
-              right={view.frustum.halfW}
-              top={view.frustum.halfH}
-              bottom={-view.frustum.halfH}
-              onUpdate={(self) => {
-                self.lookAt(view.lookAt);
-                self.updateProjectionMatrix();
-              }}
-            />
+            <ElevationCamera view={view} />
             <Suspense fallback={null}>
               <Environment preset="apartment" />
               <RoomScene room={room} />
@@ -173,13 +176,57 @@ interface ViewSetup {
   lightPos: [number, number, number];
   frustum: { halfW: number; halfH: number };
   wallLengthMm: number;
+  nearM: number;
+  farM: number;
 }
 
 /**
- * Place the camera 5m off the wall along its outward normal at mid-height,
- * looking at the wall centre. Frustum sized to fit the wall + 1m margin.
+ * Manual orthographic camera sized to the wall frustum.
+ *
+ * `manual` is load-bearing: without it drei resets left/right/top/bottom to
+ * the canvas pixel dimensions on every resize, which shrank a 4 m room to a
+ * few pixels — the "blank gray elevation" bug. The frustum is also expanded
+ * to match the canvas aspect so the wall is never distorted or clipped.
  */
-function buildElevationView(wall: Wall, roomHeightMm: number): ViewSetup {
+function ElevationCamera({ view }: { view: ViewSetup }) {
+  const size = useThree((s) => s.size);
+  const { halfW, halfH } = useMemo(() => {
+    const aspect = size.width / Math.max(1, size.height);
+    let hw = view.frustum.halfW;
+    let hh = view.frustum.halfH;
+    if (hw / hh < aspect) hw = hh * aspect;
+    else hh = hw / aspect;
+    return { halfW: hw, halfH: hh };
+  }, [size, view]);
+  return (
+    <OrthographicCamera
+      manual
+      makeDefault
+      position={view.cameraPos}
+      up={[0, 1, 0]}
+      zoom={1}
+      near={view.nearM}
+      far={view.farM}
+      left={-halfW}
+      right={halfW}
+      top={halfH}
+      bottom={-halfH}
+      onUpdate={(self) => {
+        self.lookAt(view.lookAt);
+        self.updateProjectionMatrix();
+      }}
+    />
+  );
+}
+
+/**
+ * Interior elevation camera. Placed INSIDE the room just short of the
+ * opposite side, looking at the target wall face, with the far plane ending
+ * right behind the wall. Two earlier bugs live here as warnings:
+ *  - camera outside the room → the wall body occludes everything (blank face)
+ *  - camera past the OPPOSITE wall → that wall's back occludes everything
+ */
+function buildElevationView(wall: Wall, roomHeightMm: number, roomWalls: Wall[]): ViewSetup {
   const dx = wall.end.x - wall.start.x;
   const dy = wall.end.y - wall.start.y;
   const len = Math.hypot(dx, dy);
@@ -190,6 +237,8 @@ function buildElevationView(wall: Wall, roomHeightMm: number): ViewSetup {
       lightPos: [5, 5, 5],
       frustum: { halfW: 5, halfH: 3 },
       wallLengthMm: 0,
+      nearM: 0.01,
+      farM: 50,
     };
   }
   // Wall centre point in mm
@@ -203,11 +252,22 @@ function buildElevationView(wall: Wall, roomHeightMm: number): ViewSetup {
   const nx = dy / len;
   const nz = -dx / len;
 
-  const offM = 5; // 5m back so ortho camera is well clear of the scene
+  // Room depth along the interior direction (-normal): how far the room
+  // extends away from this wall. Walk every wall endpoint.
+  let depthMm = 0;
+  for (const w of roomWalls) {
+    for (const p of [w.start, w.end]) {
+      const d = -((p.x - cx) * nx + (p.y - cy) * nz);
+      if (d > depthMm) depthMm = d;
+    }
+  }
+  const depthM = Math.max(0.5, depthMm * M);
+  // Stay 10% inside the room so the opposite wall's body is behind the camera.
+  const offM = depthM * 0.9;
   const cameraPos: [number, number, number] = [
-    cx * M + nx * offM,
+    cx * M - nx * offM,
     heightM / 2,
-    cy * M + nz * offM,
+    cy * M - nz * offM,
   ];
   const lookAt = new THREE.Vector3(cx * M, heightM / 2, cy * M);
 
@@ -223,6 +283,9 @@ function buildElevationView(wall: Wall, roomHeightMm: number): ViewSetup {
     lightPos: [cameraPos[0] + 2, heightM + 2, cameraPos[2] + 2],
     frustum: { halfW, halfH },
     wallLengthMm: len,
+    nearM: 0.01,
+    // Far plane just past the target wall (wall thickness ≤ ~0.3m).
+    farM: offM + 0.5,
   };
 }
 

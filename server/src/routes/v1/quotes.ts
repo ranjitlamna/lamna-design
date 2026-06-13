@@ -99,7 +99,9 @@ router.get(
   asyncHandler(async (req, res) => {
     const user = req.user;
     if (!user) throw Unauthorized();
-    const quote = await buildQuote(user.orgId, req.params.id!, parseQuery(RatesQuery.parse(req.query)));
+    const quote = await buildQuote(user.orgId, req.params.id!, parseQuery(RatesQuery.parse(req.query)), {
+      plusToken: user.token,
+    });
     res.json(quote);
   })
 );
@@ -111,7 +113,9 @@ router.get(
   asyncHandler(async (req, res) => {
     const user = req.user;
     if (!user) throw Unauthorized();
-    const quote = await buildQuote(user.orgId, req.params.id!, parseQuery(RatesQuery.parse(req.query)));
+    const quote = await buildQuote(user.orgId, req.params.id!, parseQuery(RatesQuery.parse(req.query)), {
+      plusToken: user.token,
+    });
     const bytes = await renderQuotePdf(quote);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader(
@@ -173,7 +177,7 @@ router.post(
     if (!user) throw Unauthorized();
     const body = SaveBody.parse(req.body);
     const inputs = body.inputs as QuoteRequest;
-    const quote = await buildQuote(user.orgId, req.params.id!, inputs);
+    const quote = await buildQuote(user.orgId, req.params.id!, inputs, { plusToken: user.token });
 
     // Phase 11 — r4: snapshot the design state + branding alongside the
     // quote so a saved revision can be re-rendered or shared months later

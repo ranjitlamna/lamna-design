@@ -25,6 +25,10 @@ import { downloadFullDesignPhotometricReport } from '../../../services/photometr
 import { useOptionalDesignId } from '../dock/DesignContext';
 import { downloadPresentationDeckPdf } from '../../../services/presentationDeck';
 import { SaveViewButton } from '../SaveViewButton';
+import {
+  TITLE_BLOCK_TEMPLATES,
+  titleBlockFieldsFromTemplate,
+} from '../../../lib/titleBlockTemplates';
 
 const EMPTY_SHEETS: Sheet[] = [];
 
@@ -96,6 +100,19 @@ export function SheetsPanel() {
   const [genOrient, setGenOrient] = useState<Sheet['orientation']>('landscape');
   const [genScale, setGenScale] = useState(50);
   const [appendGenerated, setAppendGenerated] = useState(false);
+  const defaultTemplate = TITLE_BLOCK_TEMPLATES[1]!;
+  const [genTitleTemplate, setGenTitleTemplate] = useState(defaultTemplate.id);
+  const [genClientName, setGenClientName] = useState(defaultTemplate.fields.clientName ?? '');
+  const [genDrawnBy, setGenDrawnBy] = useState(defaultTemplate.fields.drawnBy ?? '');
+  const [genProjectCode, setGenProjectCode] = useState(defaultTemplate.fields.projectCode ?? '');
+
+  const applyTitleTemplate = (templateId: string) => {
+    setGenTitleTemplate(templateId);
+    const fields = titleBlockFieldsFromTemplate(templateId);
+    setGenClientName(fields.clientName ?? '');
+    setGenDrawnBy(fields.drawnBy ?? '');
+    setGenProjectCode(fields.projectCode ?? '');
+  };
 
   const onAdd = () => {
     const id = newId('sheet');
@@ -120,6 +137,9 @@ export function SheetsPanel() {
       orientation: genOrient,
       planScale: genScale,
       currentRevision: revision,
+      clientName: genClientName || st.sheets?.[0]?.titleBlock?.clientName,
+      drawnBy: genDrawnBy || st.sheets?.[0]?.titleBlock?.drawnBy,
+      projectCode: genProjectCode || st.sheets?.[0]?.titleBlock?.projectCode,
     }).map((sh) => ({
       ...sh,
       titleBlock: {
@@ -273,8 +293,43 @@ export function SheetsPanel() {
       {genOpen && (
         <div className="border-b border-[color:var(--border)] px-3 py-2 space-y-2 bg-[color:var(--muted)]/30">
           <div className="text-[10px] text-[color:var(--muted-foreground)]">
-            Floor plans (per floor/room) → elevations (per wall) → sections → schedules. Title block uses org logo
+            Cover + index → floor plans → elevations → sections → schedules. Title block uses org logo
             from Share branding when available.
+          </div>
+          <div className="flex flex-wrap gap-2 items-center">
+            <label className="flex items-center gap-1 text-[10px]">
+              Template
+              <select
+                value={genTitleTemplate}
+                onChange={(e) => applyTitleTemplate(e.target.value)}
+                className="ws-input h-6 text-[10px]"
+                data-testid="sheet-title-template"
+              >
+                {TITLE_BLOCK_TEMPLATES.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <input
+              value={genClientName}
+              onChange={(e) => setGenClientName(e.target.value)}
+              placeholder="Client"
+              className="ws-input h-6 text-[10px] w-28"
+            />
+            <input
+              value={genDrawnBy}
+              onChange={(e) => setGenDrawnBy(e.target.value)}
+              placeholder="Drawn by"
+              className="ws-input h-6 text-[10px] w-28"
+            />
+            <input
+              value={genProjectCode}
+              onChange={(e) => setGenProjectCode(e.target.value)}
+              placeholder="Project code"
+              className="ws-input h-6 text-[10px] w-24 font-mono"
+            />
           </div>
           <div className="flex flex-wrap gap-2 items-center">
             <select
@@ -372,6 +427,13 @@ function SheetRow({
   const previewScale = 0.18;
   const addViewport = (vp: SheetViewport) =>
     onUpdate({ viewports: [...sheet.viewports, vp] });
+  const addSymbol = (kind: NonNullable<Sheet['symbols']>[number]['kind']) =>
+    onUpdate({
+      symbols: [
+        ...(sheet.symbols ?? []),
+        { id: newId('sym'), kind, x: pw * 0.08, y: ph * 0.12, rotationDeg: 0, scale: 1 },
+      ],
+    });
   return (
     <li className="p-3 space-y-2">
       <div className="flex items-center gap-2">
@@ -416,6 +478,23 @@ function SheetRow({
         >
           <TrashIcon className="size-3.5" />
         </button>
+      </div>
+      <div className="flex flex-wrap gap-1" data-testid="sheet-symbol-palette">
+        {(['north-arrow', 'scale-bar', 'door-swing', 'section-cut'] as const).map((kind) => (
+          <button
+            key={kind}
+            type="button"
+            onClick={() => addSymbol(kind)}
+            className="rounded border border-[color:var(--border)] px-1.5 py-0.5 text-[9px] hover:bg-[color:var(--muted)]"
+          >
+            + {kind.replace('-', ' ')}
+          </button>
+        ))}
+        {(sheet.symbols?.length ?? 0) > 0 ? (
+          <span className="text-[9px] text-[color:var(--muted-foreground)] self-center">
+            {sheet.symbols!.length} symbol(s)
+          </span>
+        ) : null}
       </div>
       <div className="flex items-start gap-2">
         <div
@@ -892,6 +971,12 @@ function TitleBlockEditor({
             value={tb.sheetNumber ?? ''}
             placeholder="Sheet #"
             onChange={(e) => set({ sheetNumber: e.target.value })}
+            className="ws-input h-6 text-[10px] font-mono"
+          />
+          <input
+            value={tb.projectCode ?? ''}
+            placeholder="Project code"
+            onChange={(e) => set({ projectCode: e.target.value })}
             className="ws-input h-6 text-[10px] font-mono"
           />
           <input

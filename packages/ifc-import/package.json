@@ -1,9 +1,12 @@
 {
   "name": "@lamna/ifc-import",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
-  "description": "BI-X1 — placeholder for IFC4 → Lamna world import; wire a real parser here."
+  "dependencies": {
+    "@lamna/parametric": "*"
+  },
+  "description": "IFC4 → Lamna design import (re-exports @lamna/parametric/ifcImport)."
 }

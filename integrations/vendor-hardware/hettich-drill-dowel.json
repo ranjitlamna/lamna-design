@@ -1,0 +1,14 @@
+{
+  "vendor": "Hettich",
+  "updated": "2026-06-13",
+  "category": "Drill & dowel",
+  "items": [
+    { "sku": "D35-13", "name": "System 32 hinge cup bore Ø35×13mm", "category": "Drill", "subCategory": "Hinge cup", "diameterMm": 35, "depthMm": 13, "system32": true, "priceInr": 0 },
+    { "sku": "D5-12", "name": "Shelf pin bore Ø5×12mm", "category": "Drill", "subCategory": "Shelf pin", "diameterMm": 5, "depthMm": 12, "priceInr": 0 },
+    { "sku": "D8-35", "name": "Confirmat bore Ø5+8×35mm (2-step)", "category": "Drill", "subCategory": "Confirmat", "diameterMm": 8, "depthMm": 35, "priceInr": 0 },
+    { "sku": "DD-8x30", "name": "Dowel Ø8×30mm beech", "category": "Dowel", "subCategory": "Panel dowel", "diameterMm": 8, "lengthMm": 30, "material": "Beech", "priceInr": 6 },
+    { "sku": "DD-8x35", "name": "Dowel Ø8×35mm beech", "category": "Dowel", "subCategory": "Panel dowel", "diameterMm": 8, "lengthMm": 35, "material": "Beech", "priceInr": 7 },
+    { "sku": "MINIFIX-15", "name": "Minifix 15mm housing bore", "category": "Drill", "subCategory": "Minifix", "diameterMm": 15, "depthMm": 12.5, "priceInr": 0 },
+    { "sku": "VB-20", "name": "VB connector 20mm bore", "category": "Drill", "subCategory": "VB", "diameterMm": 20, "depthMm": 12, "priceInr": 0 }
+  ]
+}

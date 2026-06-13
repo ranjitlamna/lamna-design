@@ -30,6 +30,8 @@ import {
   WrenchScrewdriverIcon,
   VideoCameraIcon,
   ViewfinderCircleIcon,
+  SquaresPlusIcon,
+  SparklesIcon,
 } from '@heroicons/react/24/outline';
 import {
   useWorkspaceStore,
@@ -42,6 +44,8 @@ import { autoDimensionRoom } from '@lamna/parametric';
 import { toast } from 'sonner';
 import { temporalStore, useDesignStore } from '../../stores/design.store';
 import { newId } from '../../lib/ids';
+import { runCsgBooleanFromSelection } from '../../lib/csgSelection';
+import { useOptionalDesignId } from './dock/DesignContext';
 
 interface PaletteAction {
   id: string;
@@ -63,6 +67,7 @@ export function CommandPalette() {
   const setPresentMode = useWorkspaceStore((s) => s.setPresentMode);
   const setShortcutsOpen = useWorkspaceStore((s) => s.setShortcutsOpen);
   const navigate = useNavigate();
+  const designId = useOptionalDesignId();
   const rooms = useDesignStore((s) => s.state.rooms);
   const selectRoom = useDesignStore((s) => s.selectRoom);
 
@@ -91,6 +96,20 @@ export function CommandPalette() {
     { id: 'sketcher', label: 'Sketcher', Icon: PencilSquareIcon, shortcut: 'K' },
     { id: 'furnish', label: 'Furnish', Icon: CubeIcon, shortcut: 'F' },
     { id: 'sketch-3d', label: '3D sketch → massing', Icon: PaintBrushIcon, shortcut: 'E' },
+    { id: 'draft-line', label: 'CAD Line', Icon: PencilSquareIcon, shortcut: 'I' },
+    { id: 'draft-polyline', label: 'CAD Polyline', Icon: PencilSquareIcon, shortcut: 'P' },
+    { id: 'draft-spline', label: 'CAD Spline (curves)', Icon: PencilSquareIcon, shortcut: 'U' },
+    { id: 'hatch', label: 'Hatch', Icon: Squares2X2Icon, shortcut: 'H' },
+    { id: 'offset', label: 'Offset', Icon: ArrowsRightLeftIcon, shortcut: 'J' },
+    { id: 'fillet', label: 'Fillet', Icon: ArrowsRightLeftIcon, shortcut: 'R' },
+    { id: 'trim', label: 'Trim', Icon: ArrowsRightLeftIcon, shortcut: 'X' },
+    { id: 'column', label: 'Column', Icon: CubeIcon, shortcut: 'C' },
+    { id: 'beam', label: 'Beam', Icon: CubeIcon, shortcut: 'Q' },
+    { id: 'sweep', label: 'Sweep / Follow-me', Icon: CubeIcon, shortcut: '' },
+    { id: 'angular', label: 'Angular dimension', Icon: ArrowsRightLeftIcon, shortcut: 'G' },
+    { id: 'worktop', label: 'Worktop', Icon: Squares2X2Icon, shortcut: 'O' },
+    { id: 'filler', label: 'Filler', Icon: Squares2X2Icon, shortcut: 'L' },
+    { id: 'section', label: 'Section plane', Icon: ViewfinderCircleIcon, shortcut: 'S' },
   ];
 
   const views: { id: ViewMode; label: string; Icon: React.ComponentType<{ className?: string }>; shortcut: string }[] = [
@@ -112,6 +131,7 @@ export function CommandPalette() {
     { id: 'catalog', label: 'Catalog panel', Icon: Squares2X2Icon },
     { id: 'structure', label: 'Structure panel', Icon: WrenchScrewdriverIcon },
     { id: 'outputs-hub', label: 'Outputs hub panel', Icon: RectangleStackIcon },
+    { id: 'construction-methods', label: 'Construction methods panel', Icon: WrenchScrewdriverIcon },
     { id: 'cutlist', label: 'Cutlist panel', Icon: ArchiveBoxIcon },
     { id: 'render', label: 'Render panel', Icon: PaintBrushIcon },
     { id: 'rooms', label: 'Rooms panel', Icon: HomeIcon },
@@ -147,6 +167,41 @@ export function CommandPalette() {
   ];
 
   const actions: PaletteAction[] = [
+    {
+      id: 'jaali-wizard',
+      group: 'Build',
+      label: 'Jaali wizard',
+      Icon: SparklesIcon,
+      keywords: ['jaali', 'fretwork', 'pooja', 'motif', 'holes'],
+      run: () => window.dispatchEvent(new CustomEvent('lamna-open-jaali-wizard')),
+    },
+    {
+      id: 'pattern-array',
+      group: 'Edit',
+      label: 'Pattern array',
+      Icon: SquaresPlusIcon,
+      keywords: ['pattern', 'array', 'grid', 'radial', 'jaali'],
+      run: () => window.dispatchEvent(new CustomEvent('lamna-open-pattern-array')),
+    },
+    {
+      id: 'boolean-subtract',
+      group: 'Edit',
+      label: 'Boolean subtract',
+      Icon: CubeIcon,
+      keywords: ['subtract', 'csg', 'boolean', 'solid'],
+      run: () => runCsgBooleanFromSelection('subtract'),
+    },
+    {
+      id: 'goto-manufacturing',
+      group: 'Navigate',
+      label: 'Go to Manufacturing',
+      Icon: WrenchScrewdriverIcon,
+      keywords: ['manufacturing', 'cutlist', 'nest', 'factory', 'produce'],
+      run: () => {
+        if (designId) navigate(`/manufacturing/${designId}`);
+        else toast.error('Open a design first');
+      },
+    },
     {
       id: 'undo',
       group: 'Edit',
@@ -290,7 +345,7 @@ export function CommandPalette() {
                 {panels.map((p) => (
                   <Command.Item
                     key={p.id}
-                    value={`panel ${p.label}`}
+                    value={`panel ${p.label} ${p.id}`}
                     onSelect={() => {
                       openPanel(p.id);
                       close();
@@ -324,7 +379,7 @@ export function CommandPalette() {
                 {actions.map((a) => (
                   <Command.Item
                     key={a.id}
-                    value={`${a.group} ${a.label}`}
+                    value={`${a.group} ${a.label} ${a.keywords?.join(' ') ?? ''}`}
                     onSelect={() => {
                       a.run();
                       close();

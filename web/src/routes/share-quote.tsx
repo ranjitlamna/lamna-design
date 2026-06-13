@@ -6,6 +6,7 @@ import {
   SharePublicPageFrame,
   type PublicOrgBranding,
 } from '../components/share/PublicShareShell';
+import { buildSignatureSvgFromStrokes } from '@lamna/api-client';
 import { env } from '../env';
 
 interface QuoteSharePayload {
@@ -138,16 +139,9 @@ export default function ShareQuoteRoute() {
 
   const signSvg = () => {
     const c = canvasRef.current;
-    if (!c) return '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"/>';
+    if (!c) return buildSignatureSvgFromStrokes([], 400, 200);
     const all = liveRef.current ? [...strokes, liveRef.current] : strokes;
-    const polies = all
-      .map((s) => {
-        const pts = s.trim();
-        if (!pts) return '';
-        return `<polyline points="${pts.split(/\s+/).join(' ')}" fill="none" stroke="#0f172a" stroke-width="2" />`;
-      })
-      .join('');
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${c.width}" height="${c.height}">${polies}</svg>`;
+    return buildSignatureSvgFromStrokes(all, c.width, c.height);
   };
 
   const onPointer = (e: React.PointerEvent) => {

@@ -5,6 +5,7 @@ import { validateBody, validateParams } from '../../middleware/validate.js';
 import { prisma } from '../../db.js';
 import { BadRequest, Conflict, NotFound, Unauthorized } from '../../errors.js';
 import { enqueueRender } from '../../services/render-queue.service.js';
+import { getRenderWorkerHealth } from '../../services/render-worker-health.service.js';
 import * as audit from '../../services/audit.service.js';
 import { logOpsEvent } from '../../services/observability.service.js';
 import { env } from '../../config/env.js';
@@ -13,6 +14,8 @@ import {
   renderCreditsPricingMatrix,
   type RenderEngine,
 } from '../../services/render-pricing.service.js';
+import { refineRenderedImage, publicUrlFromAbsolute } from '../../services/render-refine.service.js';
+import { uploadsPathFromUrl } from '../../services/render-enhance.service.js';
 
 const router = Router();
 const IdParam = z.object({ id: z.string().min(1).max(128) });
@@ -41,6 +44,8 @@ const CreateSchema = z.object({
   lighting: LightingSchema,
   /** 360° equirectangular width tier; larger panos cost more credits. */
   panoResolution: z.enum(['4k', '6k', '8k']).optional(),
+  /** T11.3 — inject cutlist/material slugs into AI enhance prompt (default on). */
+  useProjectMaterials: z.boolean().optional(),
 });
 
 /** Persisted on `RenderJob.payload` for retry. */
@@ -49,6 +54,7 @@ const RenderPayloadSchema = z.object({
   engine: z.enum(['eevee', 'cycles-cpu', 'cycles-gpu']).default('eevee'),
   lighting: LightingSchema.optional(),
   panoResolution: z.enum(['4k', '6k', '8k']).optional(),
+  useProjectMaterials: z.boolean().optional(),
 });
 
 router.get(
@@ -56,12 +62,25 @@ router.get(
   asyncHandler(async (req, res) => {
     const user = req.user;
     if (!user) throw Unauthorized();
+    const designId =
+      typeof req.query.designId === 'string' && req.query.designId.trim()
+        ? req.query.designId.trim()
+        : undefined;
     const items = await prisma.renderJob.findMany({
-      where: { orgId: user.orgId },
+      where: { orgId: user.orgId, ...(designId ? { designId } : {}) },
       orderBy: { createdAt: 'desc' },
-      take: 200,
+      take: designId ? 50 : 200,
     });
     res.json({ items });
+  })
+);
+
+router.get(
+  '/worker-health',
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    res.json(await getRenderWorkerHealth());
   })
 );
 
@@ -133,6 +152,7 @@ router.post(
       engine,
       lighting: body.lighting,
       panoResolution,
+      useProjectMaterials: body.useProjectMaterials ?? true,
     });
 
     const job = await prisma.$transaction(async (tx) => {
@@ -274,6 +294,138 @@ router.post(
       cost,
     });
     res.status(202).json(job);
+  })
+);
+
+const RefineBody = z.object({
+  maskBase64: z.string().max(4_000_000).optional(),
+  prompt: z.string().max(500).optional(),
+});
+
+/** In-paint / region refine on a completed still render (stores pending preview in payload). */
+router.post(
+  '/:id/refine',
+  validateParams(IdParam),
+  validateBody(RefineBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const job = await prisma.renderJob.findFirst({
+      where: { id: req.params.id, orgId: user.orgId },
+    });
+    if (!job) throw NotFound('Render job not found');
+    if (job.status !== 'done' || !job.outputUrl) {
+      throw BadRequest('Refine requires a completed render with output');
+    }
+    if (job.kind !== 'still_4k') {
+      throw BadRequest('Region refine is supported for still renders only');
+    }
+    const fsPath = uploadsPathFromUrl(job.outputUrl);
+    if (!fsPath) throw BadRequest('Output file not found on disk');
+
+    const body = RefineBody.parse(req.body);
+    const result = await refineRenderedImage({
+      inputPath: fsPath,
+      jobId: job.id,
+      orgId: user.orgId,
+      maskBase64: body.maskBase64,
+      prompt: body.prompt,
+    });
+
+    const prior = (job.payload && typeof job.payload === 'object' ? job.payload : {}) as Record<
+      string,
+      unknown
+    >;
+    const pendingUrl =
+      result.refined && result.outputPath !== fsPath
+        ? publicUrlFromAbsolute(result.outputPath)
+        : job.outputUrl;
+
+    const nextPayload = {
+      ...prior,
+      aiRefine: {
+        pending: {
+          outputUrl: pendingUrl,
+          sourceOutputUrl: job.outputUrl,
+          refined: result.refined,
+          note: result.note,
+          prompt: body.prompt?.trim() || undefined,
+        },
+      },
+    };
+
+    const updated = await prisma.renderJob.update({
+      where: { id: job.id },
+      data: { payload: nextPayload as object },
+    });
+    await audit.record({
+      orgId: user.orgId,
+      actorId: user.id,
+      action: 'render.refine',
+      subjectType: 'RenderJob',
+      subjectId: job.id,
+      meta: { refined: result.refined, note: result.note },
+    });
+    res.json(updated);
+  })
+);
+
+const RefineAcceptBody = z.object({ accept: z.boolean() });
+
+/** Accept or reject a pending refine preview. */
+router.post(
+  '/:id/refine/accept',
+  validateParams(IdParam),
+  validateBody(RefineAcceptBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const job = await prisma.renderJob.findFirst({
+      where: { id: req.params.id, orgId: user.orgId },
+    });
+    if (!job) throw NotFound('Render job not found');
+    const prior = (job.payload && typeof job.payload === 'object' ? job.payload : {}) as Record<
+      string,
+      unknown
+    >;
+    const aiRefine = prior.aiRefine as
+      | { pending?: { outputUrl?: string; sourceOutputUrl?: string; refined?: boolean; note?: string } }
+      | undefined;
+    const pending = aiRefine?.pending;
+    if (!pending?.outputUrl) throw BadRequest('No pending refine to accept or reject');
+
+    const { accept } = RefineAcceptBody.parse(req.body);
+    let outputUrl = job.outputUrl;
+    let nextPayload: Record<string, unknown>;
+
+    if (accept && pending.refined && pending.outputUrl !== job.outputUrl) {
+      outputUrl = pending.outputUrl;
+      nextPayload = {
+        ...prior,
+        aiRefine: {
+          accepted: true,
+          sourceOutputUrl: pending.sourceOutputUrl ?? job.outputUrl,
+          note: pending.note,
+        },
+        aiEnhance: {
+          ...(typeof prior.aiEnhance === 'object' && prior.aiEnhance ? prior.aiEnhance : {}),
+          enhanced: true,
+          note: pending.note ?? 'refine',
+          originalOutputUrl: pending.sourceOutputUrl ?? job.outputUrl,
+        },
+      };
+    } else {
+      nextPayload = {
+        ...prior,
+        aiRefine: { rejected: true, note: pending.note },
+      };
+    }
+
+    const updated = await prisma.renderJob.update({
+      where: { id: job.id },
+      data: { outputUrl, payload: nextPayload as object },
+    });
+    res.json(updated);
   })
 );
 

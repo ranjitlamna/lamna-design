@@ -55,6 +55,9 @@ jobs:
       - name: Generate Prisma client
         run: npm -w server exec prisma generate
 
+      - name: Migrate test database
+        run: npm -w server exec prisma migrate deploy
+
       - name: Typecheck
         run: npm run typecheck
 
@@ -71,6 +74,9 @@ jobs:
         run: npm -w server run build
 
       # WS-X-31 — fail PRs that drift the OpenAPI spec from the routes.
+      - name: Regenerate OpenAPI spec
+        run: npm -w server run openapi:generate
+
       - name: OpenAPI route drift check
         run: npm run openapi:check
 
@@ -122,8 +128,13 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build:packages
+      - run: npm -w server exec prisma generate
+      - run: npm -w server exec prisma migrate deploy
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
+      - name: Walkthrough retest smokes (Track 0)
+        run: npx playwright test e2e/walkthrough-retest.spec.ts
+      - name: Full e2e suite (non-blocking)
+        run: npm run test:e2e -- --grep-invert walkthrough-retest
         continue-on-error: true
       - uses: actions/upload-artifact@v4
         if: always()

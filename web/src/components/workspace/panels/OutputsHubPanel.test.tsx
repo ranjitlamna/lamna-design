@@ -29,6 +29,8 @@ describe('OutputsHubPanel (IV-V0 smoke)', () => {
 
     expect(screen.getByRole('heading', { name: /outputs hub/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /design-side manufacturing check/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /production pack/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /download production pack/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Quote' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /BOQ & schedules/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Cutlist & CNC/i })).toBeInTheDocument();

@@ -15,9 +15,14 @@ import { logger } from '../logger.js';
 import { renderWithBlender, blenderEnabled } from '../services/blender-renderer.js';
 import { convertWithBlender } from '../services/blender-convert.js';
 import { prisma } from '../db.js';
+import type { Prisma } from '@prisma/client';
 import path from 'node:path';
 import { recordMesUsage } from '../services/mes-usage.service.js';
 import { scheduleWebhookDeliveries } from '../services/webhook-delivery.service.js';
+import {
+  enhanceRenderedImage,
+  uploadsPathFromUrl,
+} from '../services/render-enhance.service.js';
 
 async function main() {
   if (!env.REDIS_URL) {
@@ -72,6 +77,8 @@ async function main() {
         .catch(() => undefined);
 
       let outputUrl: string;
+      let enhanceMeta: Record<string, unknown> | undefined;
+      let priorPayload: unknown;
       if (job.data.kind === 'still_4k' || job.data.kind === 'panorama_360') {
         ({ outputUrl } = await renderWithBlender({
           jobId: job.data.jobId,
@@ -81,6 +88,39 @@ async function main() {
           lighting: job.data.lighting,
           panoResolution: job.data.panoResolution,
         }));
+
+        if (env.RENDER_AI_ENHANCE) {
+          const row = await prisma.renderJob.findUnique({
+            where: { id: job.data.jobId },
+            select: { orgId: true, payload: true },
+          });
+          priorPayload = row?.payload;
+          const fsPath = uploadsPathFromUrl(outputUrl);
+          const payloadObj =
+            row?.payload && typeof row.payload === 'object'
+              ? (row.payload as { useProjectMaterials?: boolean })
+              : undefined;
+          if (row?.orgId && fsPath) {
+            const enh = await enhanceRenderedImage({
+              inputPath: fsPath,
+              jobId: job.data.jobId,
+              orgId: row.orgId,
+              designId: job.data.designId,
+              useProjectMaterials: payloadObj?.useProjectMaterials ?? true,
+            });
+            enhanceMeta = {
+              aiEnhance: {
+                enhanced: enh.enhanced,
+                note: enh.note,
+                originalOutputUrl: outputUrl,
+              },
+            };
+            if (enh.enhanced && enh.outputPath !== fsPath) {
+              const rel = path.relative(path.resolve(env.UPLOAD_DIR), enh.outputPath);
+              outputUrl = `/uploads/${rel.replace(/\\/g, '/')}`;
+            }
+          }
+        }
       } else {
         const inputPath = job.data.inputPath;
         if (!inputPath) {
@@ -95,7 +135,21 @@ async function main() {
       }
 
       const finished = await prisma.renderJob
-        .update({ where: { id: job.data.jobId }, data: { status: 'done', outputUrl } })
+        .update({
+          where: { id: job.data.jobId },
+          data: {
+            status: 'done',
+            outputUrl,
+            ...(enhanceMeta
+              ? {
+                  payload: {
+                    ...((priorPayload && typeof priorPayload === 'object' ? priorPayload : {}) as object),
+                    ...enhanceMeta,
+                  } as Prisma.InputJsonValue,
+                }
+              : {}),
+          },
+        })
         .catch(() => null);
       if (finished) {
         void recordMesUsage({

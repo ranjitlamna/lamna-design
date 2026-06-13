@@ -57,8 +57,12 @@ export function useFloorPlanCamera(initial?: Partial<CameraState>) {
     setCamera({ scale: 0.2, offsetX: 100, offsetY: 100 });
   }, []);
 
+  const setCameraState = useCallback((next: CameraState) => {
+    setCamera(next);
+  }, []);
+
   return useMemo(
-    () => ({ camera, screenToWorld, worldToScreen, snap, zoomAt, pan, reset }),
-    [camera, screenToWorld, worldToScreen, snap, zoomAt, pan, reset]
+    () => ({ camera, screenToWorld, worldToScreen, snap, zoomAt, pan, reset, setCameraState }),
+    [camera, screenToWorld, worldToScreen, snap, zoomAt, pan, reset, setCameraState]
   );
 }

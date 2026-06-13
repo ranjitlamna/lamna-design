@@ -2,7 +2,7 @@
  * Asset import endpoints for `.skp` (SketchUp) and `.blend` (Blender).
  *
  * The route just queues a conversion job — the heavy lifting happens in the
- * Blender worker (see `tools/render-worker/blender_skp_import.py`). The
+ * Blender worker (see `server/scripts/blender-convert.py` via `render-worker.ts`). The
  * worker:
  *
  *  - For `.skp` files: invokes the open-source `OpenSketchUp` add-on or

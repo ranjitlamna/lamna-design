@@ -2,10 +2,11 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { useDesignMaterials, type DesignMaterial } from '../../../hooks/useMaterials';
 import { useCreateLpMaterial, useLpEdgeBandingMasters } from '../../../hooks/useLamnaPlus';
 import { useDesignStore } from '../../../stores/design.store';
-import { useWorkspaceStore } from '../../../stores/workspace.store';
+import { isCabinetFaceKey, useWorkspaceStore } from '../../../stores/workspace.store';
 import { useOptionalDesignId } from '../dock/DesignContext';
 import { PlusIcon, SwatchIcon, CloudIcon, ServerStackIcon } from '@heroicons/react/24/outline';
 import { toast } from 'sonner';
+import { applyMaterialToModuleFace } from '../../../lib/facePaint';
 import {
   colorForMaterialName,
   LAMNA_DESIGN_MATERIAL_MIME,
@@ -23,6 +24,9 @@ export function MaterialsPanel() {
   const designId = useOptionalDesignId();
   const matsQ = useDesignMaterials(designId);
   const selection = useWorkspaceStore((s) => s.selection);
+  const activeTool = useWorkspaceStore((s) => s.activeTool);
+  const paintMaterialName = useWorkspaceStore((s) => s.paintMaterialName);
+  const setPaintMaterialName = useWorkspaceStore((s) => s.setPaintMaterialName);
   const selectedModuleId = useDesignStore((s) => s.selectedModuleId);
   const updateModule = useDesignStore((s) => s.updateModule);
   const setWallPaint = useDesignStore((s) => s.setWallPaint);
@@ -45,10 +49,13 @@ export function MaterialsPanel() {
       if (selection.kind === 'module' && selection.parentId) {
         updateModule(selection.parentId, selection.id, { material: m.name });
       } else if (
-        (selection.kind === 'module-face' || selection.kind === 'module-door-leaf') &&
+        selection.kind === 'module-face' &&
         selection.parentId &&
-        selectedModuleId
+        selectedModuleId &&
+        isCabinetFaceKey(selection.id)
       ) {
+        applyMaterialToModuleFace(selection.parentId, selectedModuleId, selection.id, m.name);
+      } else if (selection.kind === 'module-door-leaf' && selection.parentId && selectedModuleId) {
         updateModule(selection.parentId, selectedModuleId, { material: m.name });
       } else if (selection.kind === 'wardrobe-internal' && selection.parentId && selectedModuleId) {
         updateModule(selection.parentId, selectedModuleId, { material: m.name });
@@ -87,6 +94,11 @@ export function MaterialsPanel() {
     }
     setShowCreate(false);
     setFocusMaterial(m);
+    if (activeTool === 'tile') {
+      setPaintMaterialName(m.name);
+      toast.message(`Paint: ${m.name}`, { description: 'Click a cabinet face in 3D to apply.' });
+    }
+    if (hasSelection) apply(m);
   };
 
   const showSideColumn = showCreate || focusMaterial !== null;
@@ -139,6 +151,7 @@ export function MaterialsPanel() {
               {filtered.map((m) => {
                 const color = colorForMaterialName(m.name);
                 const active = focusMaterial?.id === m.id;
+                const paintActive = activeTool === 'tile' && paintMaterialName === m.name;
                 return (
                   <li key={m.id}>
                     <div
@@ -156,7 +169,9 @@ export function MaterialsPanel() {
                       }}
                       title={`${m.name}${m.thickness ? ` · ${m.thickness}mm` : ''} — click to edit, drag to plan`}
                       className={`group flex w-full cursor-grab flex-col items-stretch overflow-hidden rounded-md border bg-[color:var(--card)] transition hover:border-[color:var(--primary)] active:cursor-grabbing ${
-                        active
+                        paintActive
+                          ? 'border-[color:var(--primary)] ring-2 ring-[color:var(--primary)]/40'
+                          : active
                           ? 'border-[color:var(--primary)] ring-1 ring-[color:var(--primary)]'
                           : 'border-[color:var(--border)]'
                       }`}
@@ -285,26 +300,31 @@ function CreateMaterialForm({
   lamnaPlusProjectId: number;
   onClose: () => void;
 }) {
-  const [name, setName] = useState('');
+  const [laminateName, setLaminateName] = useState('');
+  const [innerLaminateName, setInnerLaminateName] = useState('');
+  const [woodType, setWoodType] = useState<'BWP' | 'HDHMR' | 'MDF' | 'PLY' | 'PB' | 'BLOCKBOARD' | 'PARTICLE'>('BWP');
   const [thickness, setThickness] = useState<string>('18');
-  const [category, setCategory] = useState<'laminate' | 'inner' | 'wood' | 'edge_band' | 'other'>(
-    'laminate'
-  );
   const [ebmId, setEbmId] = useState<string>('');
   const create = useCreateLpMaterial();
   const ebmQ = useLpEdgeBandingMasters(lamnaPlusProjectId);
 
+  const previewName = useMemo(() => {
+    const inner = innerLaminateName.trim() ? ` / ${innerLaminateName.trim()}` : '';
+    return `${laminateName.trim()}${inner} ${woodType} ${thickness}`.replace(/\s+/g, ' ').trim();
+  }, [laminateName, innerLaminateName, woodType, thickness]);
+
   async function submit() {
-    if (!name.trim()) return;
+    if (!laminateName.trim()) return;
     const res = await create.mutateAsync({
       lamnaPlusProjectId,
-      name: name.trim(),
+      laminateName: laminateName.trim(),
+      innerLaminateName: innerLaminateName.trim() || undefined,
+      woodType,
       thickness: thickness ? Number(thickness) : undefined,
-      category,
       edgeBandingMasterId: ebmId ? Number(ebmId) : undefined,
     });
     if (res.succeeded) {
-      toast.success(`Created "${name}" in LamnaPlus`);
+      toast.success(`Created "${previewName}" in LamnaPlus`);
     } else if (res.outboxId) {
       toast.warning(`Queued for LamnaPlus (network busy)`);
     } else {
@@ -327,17 +347,41 @@ function CreateMaterialForm({
         </button>
       </div>
       <label className="block text-[10px]">
-        <span className="mb-0.5 block text-[color:var(--muted-foreground)]">Name</span>
+        <span className="mb-0.5 block text-[color:var(--muted-foreground)]">Outer laminate</span>
         <input
           autoFocus
           type="text"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="e.g. Walnut Veneer 18mm"
+          value={laminateName}
+          onChange={(e) => setLaminateName(e.target.value)}
+          placeholder="e.g. Walnut Veneer"
           className="ws-input h-7 w-full text-xs"
         />
       </label>
-      <div className="grid grid-cols-1 gap-2">
+      <label className="block text-[10px]">
+        <span className="mb-0.5 block text-[color:var(--muted-foreground)]">Inner laminate (optional)</span>
+        <input
+          type="text"
+          value={innerLaminateName}
+          onChange={(e) => setInnerLaminateName(e.target.value)}
+          placeholder="e.g. White — enables OSL"
+          className="ws-input h-7 w-full text-xs"
+        />
+      </label>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="block text-[10px]">
+          <span className="mb-0.5 block text-[color:var(--muted-foreground)]">Core / wood type</span>
+          <select
+            value={woodType}
+            onChange={(e) => setWoodType(e.target.value as typeof woodType)}
+            className="ws-input h-7 w-full text-xs"
+          >
+            {(['BWP', 'HDHMR', 'MDF', 'PLY', 'PB', 'BLOCKBOARD', 'PARTICLE'] as const).map((w) => (
+              <option key={w} value={w}>
+                {w}
+              </option>
+            ))}
+          </select>
+        </label>
         <label className="block text-[10px]">
           <span className="mb-0.5 block text-[color:var(--muted-foreground)]">Thickness (mm)</span>
           <input
@@ -348,23 +392,12 @@ function CreateMaterialForm({
             className="ws-input h-7 w-full text-xs"
           />
         </label>
-        <label className="block text-[10px]">
-          <span className="mb-0.5 block text-[color:var(--muted-foreground)]">Category</span>
-          <select
-            value={category}
-            onChange={(e) =>
-              setCategory(e.target.value as 'laminate' | 'inner' | 'wood' | 'edge_band' | 'other')
-            }
-            className="ws-input h-7 w-full text-xs"
-          >
-            <option value="laminate">Laminate</option>
-            <option value="inner">Inner</option>
-            <option value="wood">Wood</option>
-            <option value="edge_band">Edge band</option>
-            <option value="other">Other</option>
-          </select>
-        </label>
       </div>
+      {previewName && (
+        <p className="text-[10px] text-[color:var(--muted-foreground)]">
+          Catalog name: <span className="font-medium text-[color:var(--foreground)]">{previewName}</span>
+        </p>
+      )}
       <label className="block text-[10px]">
         <span className="mb-0.5 block text-[color:var(--muted-foreground)]">
           Default edge banding {ebmQ.isLoading && <span className="opacity-60">· loading…</span>}
@@ -395,7 +428,7 @@ function CreateMaterialForm({
         <button
           type="button"
           onClick={submit}
-          disabled={!name.trim() || create.isPending}
+          disabled={!laminateName.trim() || create.isPending}
           className="rounded-md bg-[color:var(--primary)] px-2 py-1 text-xs font-semibold text-[color:var(--primary-foreground)] hover:bg-[color:var(--primary-dim)] disabled:opacity-50"
         >
           {create.isPending ? 'Creating…' : 'Create'}

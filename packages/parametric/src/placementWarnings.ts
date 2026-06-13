@@ -1,6 +1,21 @@
-import type { Module, ModuleStyle } from '@lamna/types';
+import type { Module, ModuleStyle, Point2D } from '@lamna/types';
 
 export type DoorStyleOption = ModuleStyle['doorStyle'] | undefined;
+
+/** Ray-cast point-in-polygon (shared by placement + room bounds checks). */
+export function pointInPolygon(p: Point2D, polygon: Point2D[]): boolean {
+  if (polygon.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const a = polygon[i]!;
+    const b = polygon[j]!;
+    const intersect =
+      a.y > p.y !== b.y > p.y &&
+      p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y || Number.EPSILON) + a.x;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
 
 function footprint(
   m: Pick<Module, 'x' | 'y' | 'width' | 'depth' | 'orientation'>
@@ -62,4 +77,34 @@ export function computeAdjacentSwingDoorWarnings(
     }
   }
   return warnings;
+}
+
+function footprintCorners(
+  m: Pick<Module, 'x' | 'y' | 'width' | 'depth' | 'orientation'>
+): Point2D[] {
+  const { x, y, w, d } = footprint(m);
+  return [
+    { x, y },
+    { x: x + w, y },
+    { x: x + w, y: y + d },
+    { x, y: y + d },
+  ];
+}
+
+/** True when every footprint corner lies inside the room polygon. */
+export function moduleFootprintInsidePolygon(
+  m: Pick<Module, 'x' | 'y' | 'width' | 'depth' | 'orientation'>,
+  polygon: Point2D[]
+): boolean {
+  if (polygon.length < 3) return true;
+  return footprintCorners(m).every((c) => pointInPolygon(c, polygon));
+}
+
+/** T3 — flag when any footprint corner exits the room polygon (L-shape dead zones). */
+export function computeOutsideRoomWarnings(
+  candidate: Pick<Module, 'x' | 'y' | 'width' | 'depth' | 'orientation'>,
+  roomPolygon: Point2D[]
+): string[] {
+  if (roomPolygon.length < 3) return [];
+  return moduleFootprintInsidePolygon(candidate, roomPolygon) ? [] : ['outside-room'];
 }

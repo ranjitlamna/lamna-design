@@ -9,6 +9,11 @@ function noticeKindLabel(kind: string): string {
   if (kind.includes('lock')) return 'Design locks';
   if (kind.includes('quote')) return 'Quotes';
   if (kind === 'design.handoff') return 'Production handoff';
+  // Phase 0.6 — factory events pushed from LamnaPlus.
+  if (kind === 'plus.jobwork.status') return 'Factory · jobworks';
+  if (kind === 'plus.label.scan') return 'Factory · scans';
+  if (kind === 'plus.stock.change') return 'Factory · stock';
+  if (kind === 'factory.comment') return 'Factory · panel notes';
   if (kind.includes('wo') || kind.toLowerCase().includes('work-order')) return 'Production';
   return kind.replace(/\./g, ' ');
 }
@@ -123,7 +128,7 @@ export function NotificationBell() {
               ) : null}
             </div>
           )}
-          {items.length === 0 ? (
+          {(feedItems ?? []).length === 0 ? (
             <p className="px-3 py-6 text-xs text-center text-[color:var(--muted-foreground)]">
               You&apos;re all caught up.
             </p>

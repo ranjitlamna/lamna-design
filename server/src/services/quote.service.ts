@@ -12,6 +12,7 @@ import {
 } from '@lamna/parametric';
 import { getDetail } from './design.service.js';
 import { prisma } from '../db.js';
+import { listMaterialsForProject } from './lamnaplus-cutlist.service.js';
 import {
   parseChannelOverrides,
   resolveCatalogChannelContext,
@@ -384,10 +385,53 @@ async function catalogPricingAddons(
   return { addons, provenance };
 }
 
+/** LamnaPlus material rates keyed by Lamna cutlist material name (lowercase). */
+export async function resolvePlusMaterialRates(
+  orgId: string,
+  designId: string,
+  token: string | undefined
+): Promise<Record<string, number>> {
+  if (!token) return {};
+  const design = await prisma.design.findFirst({
+    where: { id: designId, orgId },
+    select: {
+      lamnaPlusProjectId: true,
+      project: { select: { lamnaPlusProjectId: true } },
+    },
+  });
+  const lpRaw = design?.lamnaPlusProjectId ?? design?.project?.lamnaPlusProjectId;
+  if (!lpRaw) return {};
+  const projectId = Number(lpRaw);
+  if (!Number.isInteger(projectId) || projectId < 1) return {};
+
+  const [mats, maps] = await Promise.all([
+    listMaterialsForProject(token, projectId).catch(() => [] as Awaited<ReturnType<typeof listMaterialsForProject>>),
+    prisma.lamnaPlusMaterialMap.findMany({
+      where: { orgId, lamnaPlusProjectId: String(projectId) },
+    }),
+  ]);
+
+  const byLpId = new Map(mats.map((m) => [m.id, m]));
+  const out: Record<string, number> = {};
+  for (const m of mats) {
+    if (m.pricePerSqm != null && m.pricePerSqm > 0) {
+      out[m.name.toLowerCase()] = m.pricePerSqm;
+    }
+  }
+  for (const map of maps) {
+    const lp = byLpId.get(Number(map.lpMaterialId));
+    if (lp?.pricePerSqm != null && lp.pricePerSqm > 0) {
+      out[map.lamnaMaterialName.toLowerCase()] = lp.pricePerSqm;
+    }
+  }
+  return out;
+}
+
 export async function buildQuote(
   orgId: string,
   designId: string,
-  req: QuoteRequest = {}
+  req: QuoteRequest = {},
+  opts: { plusToken?: string } = {}
 ): Promise<QuoteResponse> {
   const detail = await getDetail(orgId, designId);
   const orgRow = await prisma.org.findUnique({
@@ -402,13 +446,26 @@ export async function buildQuote(
   });
   const modules = collectModules(detail.state, req.spaceId);
   const internals = collectWardrobeInternals(detail.state, req.spaceId);
+  const sweeps = [
+    ...(detail.state.rooms ?? []),
+    ...(detail.state.floors ?? []).flatMap((f) => f.rooms ?? []),
+  ]
+    .filter((r) => !req.spaceId || r.id === req.spaceId)
+    .flatMap((r) => r.sweepSolids ?? []);
   const rows = aggregateRows([
-    ...generateCutlist(modules),
+    ...generateCutlist(modules, undefined, sweeps),
     ...wardrobeInternalsToCutlist(internals, modules),
   ]);
 
+  const plusMaterialRates = await resolvePlusMaterialRates(orgId, designId, opts.plusToken);
+  const mergedMaterialRates = {
+    ...DEFAULT_RATES.materials,
+    ...plusMaterialRates,
+    ...(req.materials || {}),
+  };
+
   const rates: PricingRates = {
-    materials: { ...DEFAULT_RATES.materials, ...(req.materials || {}) },
+    materials: mergedMaterialRates,
     edges: { ...DEFAULT_RATES.edges, ...(req.edges || {}) },
     defaultRate: DEFAULT_RATES.defaultRate,
     defaultEdgeRate: DEFAULT_RATES.defaultEdgeRate,

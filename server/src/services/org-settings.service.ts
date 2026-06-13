@@ -27,6 +27,8 @@ export const OrgSettingsSchema = z
     /** Presets for admin/catalog matrix pickers (Phase C). */
     catalogChannelOptions: z.array(z.string().max(64)).max(50).optional(),
     catalogRegionOptions: z.array(z.string().max(64)).max(50).optional(),
+    /** Phase 3.4 — org-subscribed marketplace asset pack ids. */
+    subscribedAssetPackIds: z.array(z.string().min(1).max(128)).max(32).optional(),
   })
   .strict();
 

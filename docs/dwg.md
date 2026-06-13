@@ -26,6 +26,14 @@ Imports (`parseDxf` / DXF room append) treat **`A-WALL`** like walls and **`A-FU
 
 Binary **DWG** (`GET /api/v1/designs/:id/dwg`) is **optional**. When the host is not configured, the API returns **503** JSON and the **Interop** panel downloads DXF with an amber banner (T-W9b).
 
+## Native DWG geometry import
+
+`POST /api/v1/designs/:id/dwg-import` (multipart `file` = `.dwg`) opens the drawing on the server via `@node-projects/acad-ts`, converts to ASCII DXF, and appends a **new room** with walls/modules/dimensions/hatches — same merge rules as `POST …/dxf-import`.
+
+- **Interop panel:** second file picker when the design is saved (`data-testid="interop-dwg-import"`).
+- **Tracing underlay:** `POST /tracing/dwg` remains for SVG reference only — it does not mutate design geometry.
+- **Fallback:** if the server cannot read the DWG, save as ASCII DXF and use DXF import.
+
 ## Self-host setup
 
 1. Install a Teigha-compatible **File → DWG** converter that can run headless (many teams use ODA File Converter or a licensed ODA Drawings SDK build).

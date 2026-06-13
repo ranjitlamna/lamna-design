@@ -34,4 +34,4 @@ as we ship improvements.
 | 2026-04-21 | Infurnia | [`infurnia-2026-04-21.md`](./infurnia-2026-04-21.md) |
 | 2026-04-22 | Infurnia | [`infurnia-2026-04-22.md`](./infurnia-2026-04-22.md) |
 | 2026-04-23 | Infurnia | [`infurnia-2026-04-23.md`](./infurnia-2026-04-23.md) |
-| 2026-04-24 | Infurnia | [`infurnia-2026-04-24.md`](./infurnia-2026-04-24.md) |
+| 2026-06-13 | SketchUp 2026 | [`sketchup-2026-vs-lamna-core-design.md`](./sketchup-2026-vs-lamna-core-design.md) (rev 7) |

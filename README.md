@@ -60,6 +60,24 @@ npm run build:server
 
 CI runs the same gates on every push/PR (Postgres service + typecheck + tests + build).
 
+### Local photoreal renders (Track 4)
+
+```bash
+# 1. Install Blender 3.6+ — https://www.blender.org/download/
+# 2. Redis for queued jobs (optional but recommended)
+docker run -d --name lamna-redis -p 6379:6379 redis:7-alpine
+
+# 3. server/.env — REDIS_URL=redis://127.0.0.1:6379  (BLENDER_PATH auto-detected)
+
+# Terminal A
+npm run dev
+
+# Terminal B
+npm run render:worker
+```
+
+Full guide: [docs/render-worker.md](docs/render-worker.md). Render panel shows a banner when only CPU preview mode is active.
+
 ---
 
 ## Production deployment

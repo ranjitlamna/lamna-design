@@ -82,6 +82,22 @@ describe('placeModule', () => {
     expect(out.snappedTo).toBe('wall+modules');
   });
 
+  it('allows wall module at same X as base (separate elevation bands)', () => {
+    const baseMod = mkMod('base1', 50, 50, 600, 600);
+    (baseMod as { type: string }).type = 'base';
+    const occupied: Space = { ...room, modules: [baseMod] };
+    const out = placeModule({
+      desired: { x: 100, y: 100 },
+      width: 600,
+      depth: 350,
+      room: occupied,
+      wallSnapMm: 1_000_000,
+      candidateType: 'wall',
+    });
+    expect(out.x).toBe(50);
+    expect(out.y).toBe(50);
+  });
+
   it('with autoRotateNearWall returns a suggestedOrientation (0/90/180/270)', () => {
     const out = placeModule({
       desired: { x: 1000, y: 200 },
@@ -135,5 +151,40 @@ describe('placeModule', () => {
     });
     expect(out.y).toBe(50);
     expect(out.x).toBeGreaterThanOrEqual(1200);
+  });
+
+  it('T3 flags outside-room when footprint exits an L-shaped polygon', () => {
+    const lRoom: Space = {
+      id: 'l1',
+      name: 'L',
+      walls: [
+        { id: 'w1', start: { x: 0, y: 0 }, end: { x: 4000, y: 0 }, height: 2700, thickness: 100 },
+        { id: 'w2', start: { x: 4000, y: 0 }, end: { x: 4000, y: 2000 }, height: 2700, thickness: 100 },
+        { id: 'w3', start: { x: 4000, y: 2000 }, end: { x: 2000, y: 2000 }, height: 2700, thickness: 100 },
+        { id: 'w4', start: { x: 2000, y: 2000 }, end: { x: 2000, y: 4000 }, height: 2700, thickness: 100 },
+        { id: 'w5', start: { x: 2000, y: 4000 }, end: { x: 0, y: 4000 }, height: 2700, thickness: 100 },
+        { id: 'w6', start: { x: 0, y: 4000 }, end: { x: 0, y: 0 }, height: 2700, thickness: 100 },
+      ],
+      modules: [],
+    };
+    const out = placeModule({
+      desired: { x: 3200, y: 3200 },
+      width: 600,
+      depth: 600,
+      room: lRoom,
+      wallSnapMm: 8,
+    });
+    expect(out.placementWarnings).toContain('outside-room');
+  });
+
+  it('T3 valid kitchen placement has no outside-room warning', () => {
+    const out = placeModule({
+      desired: { x: 400, y: 400 },
+      width: 600,
+      depth: 580,
+      room,
+      wallSnapMm: 600,
+    });
+    expect(out.placementWarnings ?? []).not.toContain('outside-room');
   });
 });

@@ -1,17 +1,105 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import QRCode from 'qrcode';
 import type { CutlistRow } from '@lamna/types';
-import { rowsToLabels, sawingCutSequence, type PanelLabel } from '@lamna/parametric';
+import { sawingCutSequence, type PanelLabel } from '@lamna/parametric';
 import type { DisplayLengthUnit } from '../lib/lengthDisplay';
 import { formatLengthMmCompact } from '../lib/lengthDisplay';
 import { env } from '../env';
+import { designApi } from '../lib/api';
+
+interface MintedLabel {
+  panelUuid: string;
+  qrPayload: string;
+  panelIdentifier: string;
+}
+
+/** Thrown when LamnaPlus label minting is required but unavailable. */
+export class LabelsPlusRequiredError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'LabelsPlusRequiredError';
+  }
+}
 
 /**
- * Render a multi-page A4 PDF of panel labels (4 per page). Each label shows
- * the panel name, dimensions, material, edge spec, and a QR code carrying
- * the row metadata so a CNC operator can scan to recall the program.
- *
- * Returns a Blob suitable for `URL.createObjectURL` + `<a download>`.
+ * ADR-0001 — LamnaPlus is the sole label/QR system. Panel UUIDs and unified
+ * v1 QR payloads are minted in Plus (registered for factory scanning).
+ */
+async function mintPlusQrPayloads(
+  rows: CutlistRow[],
+  options: { project?: string; designId?: string; clientRevision?: number; versionId?: string }
+): Promise<MintedLabel[]> {
+  if (!options.designId) {
+    throw new LabelsPlusRequiredError(
+      'Link this design to a LamnaPlus project before generating labels.'
+    );
+  }
+  const panels: Array<{
+    panel: string;
+    copyIndex: number;
+    lengthMm: number;
+    widthMm: number;
+    thickMm: number;
+    material: string;
+  }> = [];
+  let j = 0;
+  for (const r of rows) {
+    for (let c = 1; c <= r.copies; c++) {
+      j++;
+      panels.push({
+        panel: r.panel,
+        copyIndex: j,
+        lengthMm: r.length,
+        widthMm: r.width,
+        thickMm: r.thick,
+        material: r.material,
+      });
+    }
+  }
+  if (panels.length === 0) {
+    throw new LabelsPlusRequiredError('No panels to label.');
+  }
+  const res = await designApi.post<{ panels: MintedLabel[] }>('/lamnaplus/labels/design-batch', {
+    designId: options.designId,
+    projectName: options.project,
+    clientRevision: options.clientRevision,
+    versionId: options.versionId,
+    panels,
+  });
+  const minted = res.data.panels;
+  if (!Array.isArray(minted) || minted.length !== panels.length) {
+    throw new LabelsPlusRequiredError(
+      'LamnaPlus label mint returned an incomplete batch. Release to factory first or retry when Plus is online.'
+    );
+  }
+  return minted;
+}
+
+function labelsFromMinted(rows: CutlistRow[], minted: MintedLabel[]): PanelLabel[] {
+  const out: PanelLabel[] = [];
+  let j = 0;
+  for (const r of rows) {
+    for (let c = 1; c <= r.copies; c++) {
+      const m = minted[j]!;
+      j++;
+      out.push({
+        panel: r.panel,
+        copyIndex: c,
+        length: r.length,
+        width: r.width,
+        thick: r.thick,
+        material: r.material,
+        edges: { f: r.f, b: r.b, l: r.l, r: r.r },
+        qrPayload: m.qrPayload,
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Render a multi-page A4 PDF of panel labels (4 per page). QR payloads come
+ * exclusively from LamnaPlus minting — no local duplicate codec.
  */
 export async function generateLabelsPdf(
   rows: CutlistRow[],
@@ -19,34 +107,31 @@ export async function generateLabelsPdf(
     project?: string;
     title?: string;
     displayUnit?: DisplayLengthUnit;
-    /** BI-Doc3 — panel labels + QR / appendix reference design revision. */
     designId?: string;
     clientRevision?: number;
     versionId?: string;
+    onQrSource?: (source: 'plus') => void;
   } = {}
 ): Promise<Blob> {
-  const api = env.designApiUrl.replace(/\/$/, '');
+  const minted = await mintPlusQrPayloads(rows, options);
+  options.onQrSource?.('plus');
+  const labels = labelsFromMinted(rows, minted);
+  const displayUnit = options.displayUnit ?? 'mm';
   const publicBase = (import.meta.env.VITE_PUBLIC_BASE_URL ?? window.location.origin).replace(/\/$/, '');
   const pageVerify =
     options.designId != null && options.clientRevision != null
       ? `${publicBase}/verify-label/${encodeURIComponent(options.designId)}?atRevision=${options.clientRevision}`
       : undefined;
+  const api = env.designApiUrl.replace(/\/$/, '');
   const apiVerify =
     options.designId != null && options.clientRevision != null
       ? `${api}/public/label-verify/${encodeURIComponent(options.designId)}?atRevision=${options.clientRevision}`
       : undefined;
-  const labels = rowsToLabels(rows, options.project ?? 'lamna', {
-    designId: options.designId,
-    clientRevision: options.clientRevision,
-    versionId: options.versionId,
-    verifyUrl: pageVerify,
-  });
-  const displayUnit = options.displayUnit ?? 'mm';
   const pdf = await PDFDocument.create();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   const fontBold = await pdf.embedFont(StandardFonts.HelveticaBold);
 
-  const A4 = { w: 595, h: 842 }; // points
+  const A4 = { w: 595, h: 842 };
   const cols = 2;
   const rowsPerPage = 2;
   const cellW = (A4.w - 60) / cols;
@@ -63,7 +148,6 @@ export async function generateLabelsPdf(
     const x = 30 + col * cellW;
     const y = A4.h - 30 - (row + 1) * cellH;
 
-    // Card outline
     page.drawRectangle({
       x,
       y,
@@ -73,7 +157,6 @@ export async function generateLabelsPdf(
       borderWidth: 0.5,
     });
 
-    // QR code
     const qrPng = await QRCode.toBuffer(label.qrPayload, {
       type: 'png',
       width: 220,
@@ -92,7 +175,6 @@ export async function generateLabelsPdf(
     i++;
   }
 
-  // WS-P2-19 — appendix sheet: deterministic saw / cut sequence for shop floor.
   const seq = sawingCutSequence(rows);
   if (seq.length > 0) {
     let ap = pdf.addPage([A4.w, A4.h]);
@@ -158,17 +240,13 @@ export async function generateLabelsPdf(
   pdf.setCreator('Lamna Design');
 
   const bytes = await pdf.save();
-  // Wrap in a typed view to satisfy DOM lib BlobPart typing on TS 5.9.
   return new Blob([new Uint8Array(bytes)], { type: 'application/pdf' });
 }
 
 function drawLabelText(
-   
   page: any,
   label: PanelLabel,
-   
   font: any,
-   
   fontBold: any,
   x: number,
   yTop: number,
@@ -226,9 +304,6 @@ function drawLabelText(
   });
 }
 
-/**
- * Browser helper: trigger a download of the labels PDF.
- */
 export async function downloadLabelsPdf(
   rows: CutlistRow[],
   filename = `labels-${Date.now()}.pdf`,

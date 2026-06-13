@@ -7,6 +7,9 @@ import { TrashIcon, ArrowsPointingOutIcon, XMarkIcon } from '@heroicons/react/24
 import { PULL_CATALOG, findPullPreset } from '../../../lib/pullCatalog';
 import { useCatalog } from '../../../hooks/useCatalog';
 import { newId } from '../../../lib/ids';
+import { moduleJaaliHoles } from '../../../lib/jaaliGlyphs';
+import { resolveModuleInDesign } from '../../../lib/resolveModuleSelection';
+import { toast } from 'sonner';
 
 const INSPECTOR_MODULE_TYPES: readonly ModuleType[] = ['base', 'wall', 'corner', 'open', 'custom', 'massing'];
 
@@ -33,23 +36,34 @@ const WARDROBE_KINDS: WardrobeInternal['kind'][] = [
 
 export function ModuleInspector() {
   const selection = useWorkspace((s) => s.selection);
-  const roomId = useDesignStore((s) => s.selectedRoomId);
-  const moduleId = useDesignStore((s) => s.selectedModuleId);
-  const mod = useDesignStore((s) =>
-    s.state.rooms.find((r) => r.id === s.selectedRoomId)?.modules.find((m) => m.id === s.selectedModuleId)
+  const designState = useDesignStore((s) => s.state);
+  const selectedModuleId = useDesignStore((s) => s.selectedModuleId);
+  const selectedRoomId = useDesignStore((s) => s.selectedRoomId);
+  const resolved = useMemo(
+    () => resolveModuleInDesign(designState, selectedModuleId),
+    [designState, selectedModuleId]
   );
+  const roomId = resolved?.room.id ?? selectedRoomId;
+  const moduleId = resolved?.module.id ?? selectedModuleId;
+  const mod = resolved?.module;
+  const room =
+    resolved?.room ?? designState.rooms.find((r) => r.id === roomId);
+  const jaaliHoleCount = mod && room ? moduleJaaliHoles(mod, room).length : 0;
   const updateModule = useDesignStore((s) => s.updateModule);
   const removeModule = useDesignStore((s) => s.removeModule);
   const selectModule = useDesignStore((s) => s.selectModule);
   const style = useDesignStore((s) =>
-    s.state.rooms.find((r) => r.id === s.selectedRoomId)?.moduleStyles?.find((ms) => ms.moduleId === s.selectedModuleId)
+    s.state.rooms
+      .find((r) => r.id === roomId)
+      ?.moduleStyles?.find((ms) => ms.moduleId === moduleId)
   );
   const setModuleStyle = useDesignStore((s) => s.setModuleStyle);
   const addWardrobeInternal = useDesignStore((s) => s.addWardrobeInternal);
   const updateWardrobeInternal = useDesignStore((s) => s.updateWardrobeInternal);
   const removeWardrobeInternal = useDesignStore((s) => s.removeWardrobeInternal);
+  const scaleModuleImportMesh = useDesignStore((s) => s.scaleModuleImportMesh);
   const wardrobeInternals = useDesignStore(
-    (s) => s.state.rooms.find((r) => r.id === s.selectedRoomId)?.wardrobeInternals
+    (s) => s.state.rooms.find((r) => r.id === roomId)?.wardrobeInternals
   );
   const wardrobeRows = useMemo(
     () => (wardrobeInternals ?? []).filter((w) => w.moduleId === moduleId),
@@ -78,6 +92,16 @@ export function ModuleInspector() {
   const doorLeafRowRefs = useRef<Map<number, HTMLDivElement | null>>(new Map());
   const [pulseFace, setPulseFace] = useState<CabinetFaceKey | null>(null);
   const [pulseLeaf, setPulseLeaf] = useState<number | null>(null);
+  const [scaleTargetW, setScaleTargetW] = useState<number | null>(null);
+  const [scaleTargetH, setScaleTargetH] = useState<number | null>(null);
+  const [scaleTargetD, setScaleTargetD] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!mod?.importMeshGeometry) return;
+    setScaleTargetW(mod.width);
+    setScaleTargetH(mod.height);
+    setScaleTargetD(mod.depth);
+  }, [mod?.id, mod?.importMeshGeometry, mod?.width, mod?.height, mod?.depth]);
 
   useEffect(() => {
     if (!focusedFace) return;
@@ -178,7 +202,21 @@ export function ModuleInspector() {
               Adjacent swing doors — check ~450&nbsp;mm clearance
             </span>
           ) : null}
+          {mod.placementWarnings.includes('outside-room') ? (
+            <span className="inline-flex items-center rounded-full border border-red-500/50 bg-red-500/10 px-2 py-0.5 text-[10px] font-medium text-red-900 dark:text-red-100">
+              Outside room bounds — move cabinet inside walls
+            </span>
+          ) : null}
         </div>
+      ) : null}
+
+      {jaaliHoleCount > 0 ? (
+        <p
+          data-testid="jaali-hole-summary"
+          className="mb-2 rounded-md border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-[11px] text-sky-800 dark:text-sky-100"
+        >
+          {jaaliHoleCount} back-panel jaali cutout{jaaliHoleCount === 1 ? '' : 's'} (visible on plan + elevation)
+        </p>
       ) : null}
 
       <SectionHeader title="Dimensions" />
@@ -199,6 +237,71 @@ export function ModuleInspector() {
           </>
         ) : null}
       </p>
+
+      {mod.importMeshGeometry ? (
+        <>
+          <SectionHeader title="Imported mesh" />
+          <label className="flex flex-col gap-1 text-[10px] mb-2">
+            <span className="text-[color:var(--muted-foreground)]">
+              Soften / smooth ({mod.importMeshSmoothAngleDeg ?? 30}°)
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={180}
+              step={1}
+              value={mod.importMeshSmoothAngleDeg ?? 30}
+              onChange={(e) => set({ importMeshSmoothAngleDeg: Number(e.target.value) })}
+              className="w-full accent-[color:var(--primary)]"
+            />
+          </label>
+          <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug -mt-1 mb-2">
+            0° = faceted shading; 180° = fully smooth. Does not change geometry.
+          </p>
+          <SectionHeader title="Scale to dimensions" />
+          <NumberField
+            label="Target W"
+            value={scaleTargetW ?? mod.width}
+            onChange={(v) => setScaleTargetW(v)}
+            min={10}
+            max={6000}
+            step={1}
+          />
+          <NumberField
+            label="Target H"
+            value={scaleTargetH ?? mod.height}
+            onChange={(v) => setScaleTargetH(v)}
+            min={10}
+            max={6000}
+            step={1}
+          />
+          <NumberField
+            label="Target D"
+            value={scaleTargetD ?? mod.depth}
+            onChange={(v) => setScaleTargetD(v)}
+            min={10}
+            max={6000}
+            step={1}
+          />
+          <button
+            type="button"
+            className="mt-1 w-full rounded-md border border-[color:var(--border)] bg-[color:var(--muted)] px-2 py-1.5 text-xs font-medium hover:bg-[color:var(--accent)]"
+            onClick={() => {
+              const w = scaleTargetW ?? mod.width;
+              const h = scaleTargetH ?? mod.height;
+              const d = scaleTargetD ?? mod.depth;
+              if (w <= 0 || h <= 0 || d <= 0) {
+                toast.error('Target dimensions must be positive');
+                return;
+              }
+              scaleModuleImportMesh(roomId, moduleId, w, d, h);
+              toast.success(`Scaled mesh to ${w} × ${d} × ${h} mm`);
+            }}
+          >
+            Apply scale
+          </button>
+        </>
+      ) : null}
 
       <SectionHeader title="Position" action={<ArrowsPointingOutIcon className="size-3 opacity-50" />} />
       <NumberField label="X" value={mod.x} onChange={(x) => set({ x })} step={10} />
@@ -684,6 +787,51 @@ export function ModuleInspector() {
                   max={4000}
                   step={10}
                 />
+                <label className="col-span-2">
+                  <span className="text-[9px] text-[color:var(--muted-foreground)]">Anchor face</span>
+                  <select
+                    className="ws-input w-full h-6 text-[10px]"
+                    value={w.anchor ?? 'shutter'}
+                    onChange={(e) =>
+                      updateWardrobeInternal(roomId, w.id, {
+                        anchor: e.target.value as WardrobeInternal['anchor'],
+                      })
+                    }
+                  >
+                    {(['shutter', 'back', 'left', 'right', 'top', 'bottom'] as const).map((a) => (
+                      <option key={a} value={a}>
+                        {a}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <NumberField
+                  label="U mm"
+                  value={w.u ?? 0}
+                  onChange={(u) => updateWardrobeInternal(roomId, w.id, { u })}
+                  min={0}
+                  max={4000}
+                  step={10}
+                />
+                <NumberField
+                  label="V mm"
+                  value={w.v ?? 0}
+                  onChange={(v) => updateWardrobeInternal(roomId, w.id, { v })}
+                  min={0}
+                  max={4000}
+                  step={10}
+                />
+                {(w.kind === 'tinted-glass' || w.kind === 'sliding-mirror') && (
+                  <label className="col-span-2">
+                    <span className="text-[9px] text-[color:var(--muted-foreground)]">Tint</span>
+                    <input
+                      type="color"
+                      className="ws-input w-full h-6 p-0"
+                      value={w.tint ?? '#446688'}
+                      onChange={(e) => updateWardrobeInternal(roomId, w.id, { tint: e.target.value })}
+                    />
+                  </label>
+                )}
                 <div className="col-span-2">
                   <TextField
                     label="Hardware SKU"

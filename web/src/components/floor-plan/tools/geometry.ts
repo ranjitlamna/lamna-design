@@ -58,3 +58,54 @@ export function distance(a: WorldPoint, b: WorldPoint): number {
 export function angleDeg(a: WorldPoint, b: WorldPoint): number {
   return (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
 }
+
+/** Unit direction and length for a wall segment. */
+export function wallAxis(wall: Wall): { nx: number; ny: number; len: number } | null {
+  const dx = wall.end.x - wall.start.x;
+  const dy = wall.end.y - wall.start.y;
+  const len = Math.hypot(dx, dy);
+  if (len === 0) return null;
+  return { nx: dx / len, ny: dy / len, len };
+}
+
+/** Clamp opening `position` (distance from wall start to opening start) on a wall. */
+export function clampOpeningPosition(wallLength: number, openingWidth: number, position: number): number {
+  const max = Math.max(0, wallLength - openingWidth);
+  return Math.max(0, Math.min(max, position));
+}
+
+/** Opening start position from a world point projected onto the wall. */
+export function openingPositionFromWorld(wall: Wall, openingWidth: number, world: WorldPoint): number {
+  const axis = wallAxis(wall);
+  if (!axis) return 0;
+  const along = (world.x - wall.start.x) * axis.nx + (world.y - wall.start.y) * axis.ny;
+  return clampOpeningPosition(axis.len, openingWidth, along - openingWidth / 2);
+}
+
+/** Slide an opening along its host wall by a world-space delta (mm). */
+export function slideOpeningPosition(
+  wall: Wall,
+  openingWidth: number,
+  startPosition: number,
+  dx: number,
+  dy: number
+): number {
+  const axis = wallAxis(wall);
+  if (!axis) return startPosition;
+  const along = dx * axis.nx + dy * axis.ny;
+  return clampOpeningPosition(axis.len, openingWidth, startPosition + along);
+}
+
+/** World center of a wall-hosted opening (door/window). */
+export function openingCenterOnWall(
+  wall: Wall,
+  opening: { position: number; width: number }
+): WorldPoint | null {
+  const axis = wallAxis(wall);
+  if (!axis) return null;
+  const dist = opening.position + opening.width / 2;
+  return {
+    x: wall.start.x + axis.nx * dist,
+    y: wall.start.y + axis.ny * dist,
+  };
+}

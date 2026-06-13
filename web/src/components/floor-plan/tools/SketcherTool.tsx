@@ -56,6 +56,11 @@ export function resetSketcherTool() {
   emit();
 }
 
+/** In-progress sketcher polyline (plan mm coords) for AI sketch→walls assist. */
+export function getSketcherPolyline(): WorldPoint[] {
+  return [...polyline];
+}
+
 function SketcherOverlay() {
   const [, setTick] = useState(0);
   useEffect(() => {

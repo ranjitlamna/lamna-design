@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "packs": [
+    {
+      "id": "pack:remote-kitchen-stub",
+      "name": "Remote kitchen pack (example)",
+      "vendor": "Partner Co",
+      "description": "Example registry entry — items load when manifestUrl is wired.",
+      "category": "kitchen",
+      "itemCount": 0,
+      "approxSizeMb": 32,
+      "manifestUrl": "https://cdn.example.com/packs/kitchen-stub.json"
+    }
+  ]
+}

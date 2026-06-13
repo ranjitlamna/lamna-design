@@ -2,6 +2,23 @@
  * Tiny fetch helpers for Lamna design + share APIs (web + mobile).
  */
 
+export {
+  buildSignatureSvgFromStrokes,
+  sanitizeSignatureSvg,
+  sanitizeStrokePoints,
+} from './signatureSvg.js';
+
+export {
+  createLamnaClient,
+  runLocalNest,
+  TRUESHAPE_ALGORITHM_ID,
+  type LamnaClient,
+  type LamnaClientOptions,
+  type NestRequest,
+  type NestingRunResult,
+  type NestingMachine,
+} from './client.js';
+
 const jsonHeaders = { 'Content-Type': 'application/json', Accept: 'application/json' } as const;
 
 export async function listDesigns(designApiBase: string, bearerToken: string) {
@@ -61,4 +78,84 @@ export async function postShareAcceptance(
   );
   const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   return { ok: res.ok, status: res.status, data: json };
+}
+
+export interface AssetPackSummary {
+  id: string;
+  name: string;
+  vendor: string;
+  description: string;
+  category: string;
+  itemCount: number;
+  approxSizeMb?: number;
+  subscribed: boolean;
+}
+
+export async function listAssetPacks(designApiBase: string, bearerToken: string) {
+  const res = await fetch(`${designApiBase.replace(/\/$/, '')}/asset-packs`, {
+    headers: { Authorization: `Bearer ${bearerToken}` },
+  });
+  return res.json() as Promise<{ items?: AssetPackSummary[] }>;
+}
+
+export async function getAssetPackSubscriptions(designApiBase: string, bearerToken: string) {
+  const res = await fetch(`${designApiBase.replace(/\/$/, '')}/asset-packs/subscriptions`, {
+    headers: { Authorization: `Bearer ${bearerToken}` },
+  });
+  return res.json() as Promise<{ subscribed?: string[] }>;
+}
+
+export async function subscribeAssetPack(
+  designApiBase: string,
+  bearerToken: string,
+  packId: string
+) {
+  const res = await fetch(
+    `${designApiBase.replace(/\/$/, '')}/asset-packs/${encodeURIComponent(packId)}/subscribe`,
+    {
+      method: 'POST',
+      headers: { ...jsonHeaders, Authorization: `Bearer ${bearerToken}` },
+    }
+  );
+  return res.json() as Promise<{ ok?: boolean; subscribed?: string[] }>;
+}
+
+export async function unsubscribeAssetPack(
+  designApiBase: string,
+  bearerToken: string,
+  packId: string
+) {
+  const res = await fetch(
+    `${designApiBase.replace(/\/$/, '')}/asset-packs/${encodeURIComponent(packId)}/subscribe`,
+    {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${bearerToken}` },
+    }
+  );
+  return res.json() as Promise<{ ok?: boolean; subscribed?: string[] }>;
+}
+
+export async function postAiAssist(
+  designApiBase: string,
+  bearerToken: string,
+  body: {
+    action: 'sketch_to_walls' | 'auto_layout_kitchen' | 'auto_quote_draft';
+    designId?: string;
+    payload?: Record<string, unknown>;
+  }
+) {
+  const res = await fetch(`${designApiBase.replace(/\/$/, '')}/ai/assist`, {
+    method: 'POST',
+    headers: { ...jsonHeaders, Authorization: `Bearer ${bearerToken}` },
+    body: JSON.stringify(body),
+  });
+  const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  return { ok: res.ok, status: res.status, data: json };
+}
+
+export async function getAiStatus(designApiBase: string, bearerToken: string) {
+  const res = await fetch(`${designApiBase.replace(/\/$/, '')}/ai/status`, {
+    headers: { Authorization: `Bearer ${bearerToken}` },
+  });
+  return res.json() as Promise<{ provider?: string; enabled?: boolean; plusProxy?: boolean }>;
 }

@@ -90,10 +90,11 @@ export function StageBar() {
             }`}
           >
             <s.Icon className="size-3.5" />
-            <span className="hidden md:inline">{s.label}</span>
+            {/* Labels need ~300px; below 2xl show only the active stage's label. */}
+            <span className={isActive ? 'inline' : 'hidden 2xl:inline'}>{s.label}</span>
             {s.id === 'produce' && produceBadge && (
               <span
-                className={`hidden sm:inline rounded px-1 py-px text-[9px] font-semibold leading-none ${
+                className={`hidden 2xl:inline rounded px-1 py-px text-[9px] font-semibold leading-none ${
                   produceBadge.tone === 'ok'
                     ? 'bg-emerald-500/15 text-emerald-900 dark:text-emerald-200'
                     : 'bg-amber-500/20 text-amber-950 dark:text-amber-100'

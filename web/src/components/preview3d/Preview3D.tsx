@@ -1,17 +1,19 @@
 import type React from 'react';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Canvas, useFrame, type ThreeEvent } from '@react-three/fiber';
+import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import {
   OrbitControls,
   Environment,
   Grid,
   PointerLockControls,
   ContactShadows,
+  TransformControls,
 } from '@react-three/drei';
 import { XR, createXRStore } from '@react-three/xr';
 import { EffectComposer, SSAO, Bloom } from '@react-three/postprocessing';
 import { BlendFunction } from 'postprocessing';
 import * as THREE from 'three';
+import { orbitMouseButtonsForKeymap, shouldPreventMiddleClickDefault } from '../../lib/sketchupMouse';
 
 /**
  * IWER desktop XR emulation (metaQuest3 + @iwer/sem HDR JSON) is several MiB.
@@ -23,7 +25,9 @@ import * as THREE from 'three';
 const xrStore = createXRStore({
   controller: { teleportPointer: true },
   hand: { teleportPointer: true },
-  emulate: import.meta.env.DEV,
+  // Emulator injects a floating "Enter XR" devtools pill over the UI, so it's
+  // opt-in via VITE_XR_EMULATE=1 instead of always-on in dev.
+  emulate: import.meta.env.DEV && import.meta.env.VITE_XR_EMULATE === '1',
 });
 
 export function enterVR() {
@@ -33,7 +37,12 @@ export function enterAR() {
   xrStore.enterAR();
 }
 import { PresenceLayer3D } from './PresenceLayer3D';
-import { useDesignStore } from '../../stores/design.store';
+import { PresenceCameraPublisher } from '../collab/PresenceCameraPublisher';
+import { JaaliCutoutMeshes } from './JaaliCutoutMeshes';
+import { toast } from 'sonner';
+import { temporalStore, useDesignStore } from '../../stores/design.store';
+import { placeModule, placementWarningsField } from '../../lib/modulePlacement';
+import { ensureThreeMeshBVH } from '../../lib/threeBvh';
 import {
   useWorkspaceStore,
   isCabinetFaceKey,
@@ -41,12 +50,19 @@ import {
 } from '../../stores/workspace.store';
 import {
   registerPreviewCameraCapture,
-  saveCameraViewFromActivePreview,
+  registerPreviewCameraApply,
 } from '../../lib/previewCameraBookmark';
-import { ensureThreeMeshBVH } from '../../lib/threeBvh';
+import { applyFitPerspectiveCamera, bounds3dForRoom } from '../../lib/sceneBounds3d';
 import { MassingGizmo } from './MassingGizmo';
+import { ParametricDimGizmo } from './ParametricDimGizmo';
 import { GltfCatalogModule } from './GltfCatalogModule';
+import { MeshPushPullBody } from './MeshPushPullBody';
+import { importMeshToBufferGeometry } from '../../lib/meshPushPull';
+import { recomputeSmoothNormals } from '../../lib/meshEdit';
+import { applyMaterialToModuleFace } from '../../lib/facePaint';
 import { Sketch3DLayer, Sketch3DToolbar } from './Sketch3DLayer';
+import { SceneInfer3dLayer } from './SceneInfer3dLayer';
+import { Sweep3DLayer } from './Sweep3DLayer';
 import { useLayerVisibility } from '../../hooks/useLayerVisibility';
 import { useCatalog } from '../../hooks/useCatalog';
 import type {
@@ -64,6 +80,7 @@ import type {
   Slab,
   Space,
   Stair,
+  SweepSolid,
   Wall,
   WallTreatment,
   WindowOpening,
@@ -80,6 +97,9 @@ import {
   DECOR_SEED,
   isArcWall,
   luxRampColor,
+  latheSolid,
+  resolveSweepProfile,
+  sweepProfile,
   sunDirection,
   wallLength,
   wallPointAtDistance,
@@ -87,8 +107,6 @@ import {
 } from '@lamna/parametric';
 
 const M = 0.001; // mm -> metres
-
-const EMPTY_CAMERA_BOOKMARKS: CameraBookmark[] = [];
 
 /**
  * Approximate "what colour reads as this construction layer in 3D"
@@ -397,10 +415,181 @@ function colorForMaterial(name: string): string {
  * threading refs through the React tree. The bridge component inside
  * `<Canvas>` keeps them populated.
  */
+/**
+ * While middle-dragging in SketchUp keymap, flag orbit-nav so 3D tools (e.g.
+ * Follow Me) yield to camera control until the button is released.
+ */
+function MiddleOrbitNavSync() {
+  const keymap = useWorkspaceStore((s) => s.keymap);
+  const setOrbitNavActive = useWorkspaceStore((s) => s.setOrbitNavActive);
+  const { gl } = useThree();
+
+  useEffect(() => {
+    if (keymap !== 'sketchup') return;
+    const el = gl.domElement;
+    const onDown = (e: PointerEvent) => {
+      if (e.button === 1) setOrbitNavActive(true);
+    };
+    const onUp = (e: PointerEvent) => {
+      if (e.button === 1) setOrbitNavActive(false);
+    };
+    el.addEventListener('pointerdown', onDown);
+    el.addEventListener('pointerup', onUp);
+    el.addEventListener('pointercancel', onUp);
+    return () => {
+      el.removeEventListener('pointerdown', onDown);
+      el.removeEventListener('pointerup', onUp);
+      el.removeEventListener('pointercancel', onUp);
+    };
+  }, [keymap, gl, setOrbitNavActive]);
+
+  return null;
+}
+
+function SketchUpOrbitControls() {
+  const keymap = useWorkspaceStore((s) => s.keymap);
+  const gizmoDragging = useWorkspaceStore((s) => s.gizmoDragging);
+  const sketchup = keymap === 'sketchup';
+  const [shiftHeld, setShiftHeld] = useState(false);
+
+  useEffect(() => {
+    if (!sketchup) {
+      setShiftHeld(false);
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Shift') setShiftHeld(true);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Shift') setShiftHeld(false);
+    };
+    const onBlur = () => setShiftHeld(false);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [sketchup]);
+
+  const mouseButtons = orbitMouseButtonsForKeymap(sketchup ? 'sketchup' : 'lamna', shiftHeld);
+
+  return (
+    <OrbitControls
+      makeDefault
+      enableDamping
+      dampingFactor={0.08}
+      enabled={!gizmoDragging}
+      enableRotate={!gizmoDragging}
+      enablePan={!gizmoDragging}
+      enableZoom={!gizmoDragging}
+      mouseButtons={mouseButtons}
+      onUpdate={(self) => {
+        cameraRefs.controls = self as unknown as { target: THREE.Vector3; update: () => void };
+      }}
+    />
+  );
+}
+
 const cameraRefs: { camera: THREE.Camera | null; controls: { target?: THREE.Vector3; update?: () => void } | null } = {
   camera: null,
   controls: null,
 };
+
+/**
+ * Shift+Z zoom window for the 3D viewport. HTML overlay (outside the
+ * Canvas) captures a drag box, then re-aims OrbitControls at the box
+ * centre and dollies in proportionally to the box size.
+ */
+function ZoomWindowOverlay3D() {
+  const active = useWorkspaceStore((s) => s.zoomWindowActive);
+  const setActive = useWorkspaceStore((s) => s.setZoomWindowActive);
+  const [rect, setRect] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+  const ref = useRef<HTMLDivElement | null>(null);
+
+  if (!active) return null;
+
+  const finish = (r: { x0: number; y0: number; x1: number; y1: number }) => {
+    setRect(null);
+    setActive(false);
+    const el = ref.current;
+    const cam = cameraRefs.camera as THREE.PerspectiveCamera | null;
+    const controls = cameraRefs.controls;
+    if (!el || !cam || !controls?.target) return;
+    const box = el.getBoundingClientRect();
+    const w = Math.abs(r.x1 - r.x0);
+    const h = Math.abs(r.y1 - r.y0);
+    if (w < 8 || h < 8 || box.width === 0 || box.height === 0) return;
+    const cx = (r.x0 + r.x1) / 2;
+    const cy = (r.y0 + r.y1) / 2;
+    const nx = (cx / box.width) * 2 - 1;
+    const ny = -((cy / box.height) * 2 - 1);
+    const dist = cam.position.distanceTo(controls.target);
+    const dir = new THREE.Vector3(nx, ny, 0.5).unproject(cam).sub(cam.position).normalize();
+    const newTarget = cam.position.clone().add(dir.clone().multiplyScalar(dist));
+    const factor = Math.min(1, Math.max(0.05, Math.max(w / box.width, h / box.height)));
+    cam.position.copy(newTarget.clone().sub(dir.multiplyScalar(dist * factor)));
+    controls.target.copy(newTarget);
+    controls.update?.();
+  };
+
+  return (
+    <div
+      ref={ref}
+      style={{ position: 'absolute', inset: 0, zIndex: 20, cursor: 'crosshair' }}
+      onPointerDown={(e) => {
+        const box = ref.current?.getBoundingClientRect();
+        if (!box) return;
+        const x = e.clientX - box.left;
+        const y = e.clientY - box.top;
+        setRect({ x0: x, y0: y, x1: x, y1: y });
+        (e.target as HTMLElement).setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={(e) => {
+        if (!rect) return;
+        const box = ref.current?.getBoundingClientRect();
+        if (!box) return;
+        setRect({ ...rect, x1: e.clientX - box.left, y1: e.clientY - box.top });
+      }}
+      onPointerUp={() => {
+        if (rect) finish(rect);
+      }}
+    >
+      {rect ? (
+        <div
+          style={{
+            position: 'absolute',
+            left: Math.min(rect.x0, rect.x1),
+            top: Math.min(rect.y0, rect.y1),
+            width: Math.abs(rect.x1 - rect.x0),
+            height: Math.abs(rect.y1 - rect.y0),
+            border: '2px dashed #22c55e',
+            background: 'rgba(34,197,94,0.12)',
+            pointerEvents: 'none',
+          }}
+        />
+      ) : null}
+      <div
+        style={{
+          position: 'absolute',
+          top: 8,
+          left: '50%',
+          transform: 'translateX(-50%)',
+          background: 'rgba(15,18,18,0.75)',
+          color: '#f8fafc',
+          fontSize: 11,
+          padding: '3px 10px',
+          borderRadius: 6,
+          pointerEvents: 'none',
+        }}
+      >
+        Drag a box to zoom · Esc to cancel
+      </div>
+    </div>
+  );
+}
 
 export function Preview3D() {
   const room = useDesignStore((s) => {
@@ -408,6 +597,21 @@ export function Preview3D() {
     return s.state.rooms.find((r) => r.id === id);
   });
   const viewMode = useWorkspaceStore((s) => s.viewMode);
+  const zoomFitRequestId = useWorkspaceStore((s) => s.zoomFitRequestId);
+
+  // Fires only on explicit zoom-extents requests; room is read imperatively
+  // so design edits don't re-frame the camera after the first Z press.
+  useEffect(() => {
+    if (zoomFitRequestId === 0) return;
+    const ds = useDesignStore.getState();
+    const cur = ds.state.rooms.find((r) => r.id === ds.selectedRoomId) ?? ds.state.rooms[0];
+    if (!cur) return;
+    const b = bounds3dForRoom(cur);
+    const cam = cameraRefs.camera as THREE.PerspectiveCamera | null;
+    if (b && cam) {
+      applyFitPerspectiveCamera(b, cam, cameraRefs.controls as { target: THREE.Vector3; update: () => void } | null);
+    }
+  }, [zoomFitRequestId]);
 
   useEffect(() => {
     registerPreviewCameraCapture(() => {
@@ -422,7 +626,25 @@ export function Preview3D() {
         viewMode: vm === 'walkthrough' ? 'walk' : 'perspective',
       };
     });
-    return () => registerPreviewCameraCapture(null);
+    registerPreviewCameraApply((b) => {
+      const cam = cameraRefs.camera as THREE.PerspectiveCamera | null;
+      if (!cam) return;
+      cam.position.set(b.position[0], b.position[1], b.position[2]);
+      if (cam.fov !== b.fov) {
+        cam.fov = b.fov;
+        cam.updateProjectionMatrix();
+      }
+      if (cameraRefs.controls?.target) {
+        cameraRefs.controls.target.set(b.target[0], b.target[1], b.target[2]);
+        cameraRefs.controls.update?.();
+      } else {
+        cam.lookAt(b.target[0], b.target[1], b.target[2]);
+      }
+    });
+    return () => {
+      registerPreviewCameraCapture(null);
+      registerPreviewCameraApply(null);
+    };
   }, []);
   const daylightHour = useWorkspaceStore((s) => s.daylightHour);
   const lightsOn = useWorkspaceStore((s) => s.lightsOn);
@@ -434,6 +656,8 @@ export function Preview3D() {
   const qualityFx = bakeView ? 'low' : qualityFxRaw;
   const isWalk = viewMode === 'walkthrough';
   const sky = sunForHour(daylightHour);
+  // SketchUp-style pale-sky viewport (the only editor layout).
+  const bgColor = '#cfe9f8';
 
   if (!room) {
     return (
@@ -444,15 +668,23 @@ export function Preview3D() {
   }
 
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100%' }}>
-    <CameraBookmarksOverlay />
+    <div
+      style={{ position: 'relative', width: '100%', height: '100%' }}
+      onContextMenu={(e) => {
+        if (shouldPreventMiddleClickDefault(e.nativeEvent)) e.preventDefault();
+      }}
+      onAuxClick={(e) => {
+        if (shouldPreventMiddleClickDefault(e.nativeEvent)) e.preventDefault();
+      }}
+    >
+    <ZoomWindowOverlay3D />
     <PresenceLayer3D />
     <Sketch3DToolbar />
     <Canvas
       camera={{ position: isWalk ? [1.6, 1.7, 1.6] : [4, 4, 4], fov: isWalk ? 75 : 45 }}
       shadows
       dpr={[1, 1.5]}
-      style={{ background: '#0f172a' }}
+      style={{ background: bgColor }}
       gl={{
         antialias: true,
         toneMapping: THREE.ACESFilmicToneMapping,
@@ -465,7 +697,8 @@ export function Preview3D() {
       }}
     >
       <XR store={xrStore}>
-      <color attach="background" args={[sky.bg]} />
+      <color attach="background" args={[bgColor]} />
+      <axesHelper args={[3]} />
       <ambientLight intensity={sky.ambient} color={sky.ambientColor} />
       <directionalLight
         position={sky.sunPos}
@@ -487,6 +720,8 @@ export function Preview3D() {
           sectionThickness={1}
           fadeDistance={40}
           infiniteGrid
+          cellColor="#9db4c4"
+          sectionColor="#7191a8"
         />
         <RoomScene room={room} />
         {qualityFx !== 'low' && (
@@ -523,14 +758,11 @@ export function Preview3D() {
       {isWalk ? (
         <WalkthroughControls />
       ) : (
-        <OrbitControls
-          makeDefault
-          enableDamping
-          dampingFactor={0.08}
-          onUpdate={(self) => {
-            cameraRefs.controls = self as unknown as { target: THREE.Vector3; update: () => void };
-          }}
-        />
+        <>
+          <MiddleOrbitNavSync />
+          <SketchUpOrbitControls />
+          <PresenceCameraPublisher />
+        </>
       )}
       </XR>
     </Canvas>
@@ -538,107 +770,8 @@ export function Preview3D() {
   );
 }
 
-/**
- * Floating overlay (top-right of the 3D canvas) listing saved camera
- * bookmarks. Click "Save view" to capture the current orbit camera +
- * target into the design store; click any chip to fly the camera back
- * to that pose. Bookmarks survive design save/load and round-trip
- * through zod via `CameraBookmarkSchema`.
- */
-function CameraBookmarksOverlay() {
-  const bookmarksRaw = useDesignStore((s) => s.state.cameraBookmarks);
-  const bookmarks = bookmarksRaw ?? EMPTY_CAMERA_BOOKMARKS;
-  const removeBookmark = useDesignStore((s) => s.removeCameraBookmark);
-  const onSave = () => {
-    if (saveCameraViewFromActivePreview() !== 'ok') return;
-  };
-  const onApply = (b: import('@lamna/types').CameraBookmark) => {
-    const cam = cameraRefs.camera as THREE.PerspectiveCamera | null;
-    if (!cam) return;
-    cam.position.set(b.position[0], b.position[1], b.position[2]);
-    if (cam.fov !== b.fov) {
-      cam.fov = b.fov;
-      cam.updateProjectionMatrix();
-    }
-    if (cameraRefs.controls?.target) {
-      cameraRefs.controls.target.set(b.target[0], b.target[1], b.target[2]);
-      cameraRefs.controls.update?.();
-    } else {
-      cam.lookAt(b.target[0], b.target[1], b.target[2]);
-    }
-  };
-  return (
-    <div
-      style={{
-        position: 'absolute',
-        top: 12,
-        right: 12,
-        zIndex: 10,
-        background: 'rgba(15,18,18,0.7)',
-        color: '#f8fafc',
-        padding: 8,
-        borderRadius: 8,
-        fontSize: 11,
-        maxWidth: 220,
-        backdropFilter: 'blur(4px)',
-      }}
-    >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-        <span style={{ textTransform: 'uppercase', fontSize: 10, opacity: 0.7 }}>Cameras</span>
-        <button
-          type="button"
-          onClick={onSave}
-          style={{
-            background: '#0ea5e9',
-            color: '#fff',
-            border: 0,
-            padding: '2px 6px',
-            borderRadius: 4,
-            fontSize: 10,
-            cursor: 'pointer',
-          }}
-        >
-          + Save view
-        </button>
-      </div>
-      {bookmarks.length === 0 ? (
-        <div style={{ opacity: 0.6, fontSize: 10 }}>No saved views yet.</div>
-      ) : (
-        <ul style={{ display: 'flex', flexDirection: 'column', gap: 2, listStyle: 'none', margin: 0, padding: 0 }}>
-          {bookmarks.map((b) => (
-            <li key={b.id} style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-              <button
-                type="button"
-                onClick={() => onApply(b)}
-                title={`fov ${b.fov.toFixed(0)}°`}
-                style={{
-                  flex: 1,
-                  background: 'transparent',
-                  color: '#f8fafc',
-                  border: '1px solid rgba(248,250,252,0.2)',
-                  textAlign: 'left',
-                  padding: '2px 6px',
-                  borderRadius: 4,
-                  fontSize: 11,
-                  cursor: 'pointer',
-                }}
-              >
-                {b.name}
-              </button>
-              <button
-                type="button"
-                onClick={() => removeBookmark(b.id)}
-                style={{ background: 'transparent', color: '#f8fafc', border: 0, opacity: 0.5, cursor: 'pointer', fontSize: 12 }}
-              >
-                ×
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
+// Camera bookmarks UI now lives in the SketchUp scene tabs + Scenes tray
+// section (the floating CameraBookmarksOverlay was retired with the staged layout).
 
 /**
  * First-person walk-through controls. PointerLock + WASD movement at human
@@ -872,17 +1005,26 @@ export function RoomScene({ room }: { room: Space }) {
         .map((beam) => (
         <BeamMesh key={beam.id} beam={beam} />
       ))}
+      {(room.sweepSolids ?? [])
+        .filter((sw) => !sw.hidden)
+        .map((sw) => (
+        <SweepSolidMesh key={sw.id} sweep={sw} roomId={room.id} />
+      ))}
       {room.modules
         .filter((m) => !m.hidden && layerViz.visible(m.layerId))
         .map((m) => {
         const style = (room.moduleStyles ?? []).find((ms) => ms.moduleId === m.id);
         const wis = (room.wardrobeInternals ?? []).filter((w) => w.moduleId === m.id);
         return (
-          <ModuleMesh key={m.id} roomId={room.id} mod={m} style={style} wardrobeInternals={wis} />
+          <ModuleMesh key={m.id} roomId={room.id} room={room} mod={m} style={style} wardrobeInternals={wis} />
         );
       })}
       <MassingGizmoLayer room={room} />
+      <ParametricDimGizmoLayer room={room} />
+      <TransformGizmoLayer room={room} />
       <Sketch3DLayer room={room} />
+      <SceneInfer3dLayer room={room} />
+      <Sweep3DLayer room={room} />
       {(room.stairs ?? [])
         .filter((s) => !s.hidden)
         .map((s) => (
@@ -2133,6 +2275,71 @@ function BeamMesh({ beam }: { beam: Beam }) {
   );
 }
 
+function sweepSolidGeometry(sweep: SweepSolid): THREE.BufferGeometry | null {
+  const profile = resolveSweepProfile(
+    sweep.profileId,
+    sweep.customProfile ?? null,
+    sweep.profileSizeMm ?? 40
+  );
+  const ox = sweep.offsetX ?? 0;
+  const oy = sweep.offsetY ?? 0;
+  let meshData;
+  if (sweep.mode === 'lathe' && sweep.latheCenter) {
+    const center = {
+      x: sweep.latheCenter.x + ox,
+      y: sweep.elevation ?? 0,
+      z: sweep.latheCenter.y + oy,
+    };
+    meshData = latheSolid(profile, center, sweep.latheSegments ?? 32);
+  } else {
+    const path = sweep.path.map((p, i) => ({
+      x: p.x + ox,
+      y: sweep.pathElevations?.[i] ?? sweep.elevation ?? 0,
+      z: p.y + oy,
+    }));
+    meshData = sweepProfile(profile, path, {
+      closedPath: sweep.closedPath === true,
+      capEnds: sweep.closedPath !== true,
+    });
+  }
+  if (meshData.positions.length === 0) return null;
+  const g = new THREE.BufferGeometry();
+  const pos = meshData.positions.map((v) => v * M);
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(meshData.normals, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(meshData.uvs, 2));
+  g.setIndex(meshData.indices);
+  if (sweep.rotationDeg) g.rotateY((sweep.rotationDeg * Math.PI) / 180);
+  return g;
+}
+
+function SweepSolidMesh({ sweep, roomId }: { sweep: SweepSolid; roomId: string }) {
+  const geometry = useMemo(() => sweepSolidGeometry(sweep), [sweep]);
+  const selection = useWorkspaceStore((s) => s.selection);
+  const selected =
+    selection.kind === 'sweep-solid' && selection.id === sweep.id && selection.parentId === roomId;
+  const material = useMemo(() => {
+    const m = mat(selected ? '#38bdf8' : '#c4a574', { roughness: 0.75 });
+    if (selected) {
+      m.emissive = new THREE.Color('#0ea5e9');
+      m.emissiveIntensity = 0.15;
+    }
+    return m;
+  }, [selected]);
+  const pick = useCallback(
+    (e: ThreeEvent<MouseEvent>) => {
+      e.stopPropagation();
+      useDesignStore.getState().selectRoom(roomId);
+      useWorkspaceStore.getState().select({ kind: 'sweep-solid', id: sweep.id, parentId: roomId });
+    },
+    [roomId, sweep.id]
+  );
+  if (!geometry) return null;
+  return (
+    <mesh geometry={geometry} material={material} castShadow receiveShadow onClick={pick} />
+  );
+}
+
 /**
  * Build stair geometry from the parametric helper, then extrude each tread
  * to its riser-relative height. The total run is `steps * riser` tall and
@@ -2796,6 +3003,72 @@ function cabinetFaceFromBoxNormal(n: THREE.Vector3): CabinetFaceKey {
   return n.z > 0 ? 'front' : 'back';
 }
 
+function resolveModuleFaceColor(mod: Module, face: CabinetFaceKey, bodyColor: string): string {
+  const slug = mod.faceFinish?.[face];
+  return slug ? colorForMaterial(slug) : bodyColor;
+}
+
+/** BoxGeometry face order: +X right, -X left, +Y top, -Y bottom, +Z front, -Z back. */
+const BOX_FACE_ORDER: CabinetFaceKey[] = ['right', 'left', 'top', 'bottom', 'front', 'back'];
+
+function buildCabinetFaceMaterials(
+  mod: Module,
+  bodyColor: string,
+  facePickId: CabinetFaceKey | null,
+  faceHover: CabinetFaceKey | null
+): THREE.MeshStandardMaterial[] {
+  return BOX_FACE_ORDER.map((face) => {
+    const color = resolveModuleFaceColor(mod, face, bodyColor);
+    const m = mat(color, { roughness: 0.65, metalness: 0.05 });
+    if (facePickId === face || faceHover === face) {
+      m.emissive = new THREE.Color('#0ea5e9');
+      m.emissiveIntensity =
+        facePickId === face && faceHover === face ? 0.22 : facePickId === face ? 0.16 : 0.1;
+    }
+    return m;
+  });
+}
+
+/** Thin edge-band strips on faces that declare banding — color follows face finish. */
+function EdgeBandStrips({
+  mod,
+  w,
+  bodyH,
+  d,
+  yOffset,
+  bodyColor,
+}: {
+  mod: Module;
+  w: number;
+  bodyH: number;
+  d: number;
+  yOffset: number;
+  bodyColor: string;
+}) {
+  const band = 0.002;
+  const zFront = d / 2 + band / 2;
+  const specs: { face: CabinetFaceKey; pos: [number, number, number]; size: [number, number, number] }[] = [];
+  if (mod.edgeBands?.front) {
+    const c = resolveModuleFaceColor(mod, 'front', bodyColor);
+    specs.push(
+      { face: 'front', pos: [0, yOffset + bodyH / 2 - band / 2, zFront], size: [w, band, band] },
+      { face: 'front', pos: [0, yOffset - bodyH / 2 + band / 2, zFront], size: [w, band, band] },
+      { face: 'front', pos: [-w / 2 + band / 2, yOffset, zFront], size: [band, bodyH, band] },
+      { face: 'front', pos: [w / 2 - band / 2, yOffset, zFront], size: [band, bodyH, band] }
+    );
+    return (
+      <>
+        {specs.map((s, i) => (
+          <mesh key={i} position={s.pos} material={mat(c, { roughness: 0.45, metalness: 0.08 })} castShadow>
+            <boxGeometry args={s.size} />
+          </mesh>
+        ))}
+      </>
+    );
+  }
+  return null;
+}
+
 /** Visible door / drawer fascia opening on local front (+Z), aligned with {@link DoorStyleOverlay}. */
 function shutterOpeningBounds(
   mod: Module,
@@ -2850,6 +3123,47 @@ function WardrobeInsertsInModule({
   roomId: string;
   highlightInternalId: string | null;
 }) {
+  const updateWardrobeInternal = useDesignStore((s) => s.updateWardrobeInternal);
+  const dragRef = useRef<{
+    id: string;
+    u0: number;
+    v0: number;
+    cx: number;
+    cy: number;
+  } | null>(null);
+
+  const startUvDrag = useCallback(
+    (wi: WardrobeInternal, e: { stopPropagation: () => void; nativeEvent: PointerEvent }) => {
+      if (highlightInternalId !== wi.id) return;
+      e.stopPropagation();
+      dragRef.current = {
+        id: wi.id,
+        u0: wi.u ?? 0,
+        v0: wi.v ?? 0,
+        cx: e.nativeEvent.clientX,
+        cy: e.nativeEvent.clientY,
+      };
+      const onMove = (ev: PointerEvent) => {
+        const drag = dragRef.current;
+        if (!drag || drag.id !== wi.id) return;
+        const du = (ev.clientX - drag.cx) * 1.5;
+        const dv = -(ev.clientY - drag.cy) * 1.5;
+        updateWardrobeInternal(roomId, wi.id, {
+          u: Math.max(0, Math.round(drag.u0 + du)),
+          v: Math.max(0, Math.round(drag.v0 + dv)),
+        });
+      };
+      const onUp = () => {
+        dragRef.current = null;
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    },
+    [highlightInternalId, roomId, updateWardrobeInternal]
+  );
+
   if (!inserts.length) return null;
   const y0 = toeH / 2 - bodyH / 2;
   const thin = 0.006;
@@ -2871,6 +3185,10 @@ function WardrobeInsertsInModule({
             id: wi.id,
             parentId: roomId,
           });
+        };
+        const pickDrag = (e: { stopPropagation: () => void; nativeEvent: PointerEvent }) => {
+          pick(e);
+          startUvDrag(wi, e);
         };
 
         const tintHex = wi.tint?.replace('#', '') ?? '446688';
@@ -2940,7 +3258,7 @@ function WardrobeInsertsInModule({
               castShadow
               receiveShadow
               onClick={pick}
-              onPointerDown={(e) => e.stopPropagation()}
+              onPointerDown={pickDrag}
             >
               <cylinderGeometry args={[rodR, rodR, span, 20]} />
             </mesh>
@@ -2962,7 +3280,7 @@ function WardrobeInsertsInModule({
               castShadow
               receiveShadow
               onClick={pick}
-              onPointerDown={(e) => e.stopPropagation()}
+              onPointerDown={pickDrag}
             >
               <boxGeometry args={[divT, divH, d * 0.88]} />
             </mesh>
@@ -2983,7 +3301,7 @@ function WardrobeInsertsInModule({
               castShadow
               receiveShadow
               onClick={pick}
-              onPointerDown={(e) => e.stopPropagation()}
+              onPointerDown={pickDrag}
             >
               <boxGeometry args={[span, slabT, d * 0.88]} />
             </mesh>
@@ -3004,7 +3322,7 @@ function WardrobeInsertsInModule({
               castShadow={false}
               receiveShadow
               onClick={pick}
-              onPointerDown={(e) => e.stopPropagation()}
+              onPointerDown={pickDrag}
             >
               <boxGeometry args={[span, stripH, 0.008]} />
             </mesh>
@@ -3068,11 +3386,13 @@ function WardrobeInsertsInModule({
 
 function ModuleMesh({
   roomId,
+  room,
   mod,
   style,
   wardrobeInternals = [],
 }: {
   roomId: string;
+  room: Space;
   mod: Module;
   style?: ModuleStyle;
   wardrobeInternals?: WardrobeInternal[];
@@ -3178,6 +3498,10 @@ function ModuleMesh({
       const n = e.face?.normal;
       if (!n) return;
       const face = cabinetFaceFromBoxNormal(n);
+      const ws = useWorkspaceStore.getState();
+      if (ws.activeTool === 'tile' && ws.paintMaterialName) {
+        applyMaterialToModuleFace(roomId, mod.id, face, ws.paintMaterialName);
+      }
       useDesignStore.getState().selectRoom(roomId);
       useDesignStore.getState().selectModule(mod.id);
       useWorkspaceStore.getState().select({ kind: 'module-face', id: face, parentId: roomId });
@@ -3214,6 +3538,13 @@ function ModuleMesh({
     return m;
   }, [color, facePickId, faceHover]);
 
+  const carcassFaceMaterials = useMemo(
+    () => buildCabinetFaceMaterials(mod, color, facePickId, faceHover),
+    [mod, color, facePickId, faceHover]
+  );
+
+  const usePerFaceMaterials = !mod.importMeshGeometry;
+
   const toeMaterial = useMemo(() => {
     const m = mat('#1f2937', { roughness: 0.85 });
     if (facePickId === 'bottom' || faceHover === 'bottom') {
@@ -3226,14 +3557,40 @@ function ModuleMesh({
   const explodedMats = useMemo(() => {
     const faces: CabinetFaceKey[] = ['left', 'right', 'top', 'bottom', 'back'];
     return faces.map((face) => {
-      const m = mat(color, { roughness: 0.65, metalness: 0.05 });
+      const fc = resolveModuleFaceColor(mod, face, color);
+      const m = mat(fc, { roughness: 0.65, metalness: 0.05 });
       if (facePickId === face || faceHover === face) {
         m.emissive = new THREE.Color('#0ea5e9');
         m.emissiveIntensity = facePickId === face ? 0.24 : 0.12;
       }
       return m;
     });
-  }, [color, facePickId, faceHover]);
+  }, [mod, color, facePickId, faceHover]);
+
+  const activeTool = useWorkspaceStore((s) => s.activeTool);
+  const pushPullEnabled =
+    activeTool === 'massing' &&
+    selectedModuleId === mod.id &&
+    (selection.kind === 'module' || selection.kind === 'module-face') &&
+    selection.parentId === roomId;
+
+  const carcassGeometry = useMemo(() => {
+    if (mod.importMeshGeometry) {
+      let g = importMeshToBufferGeometry(mod.importMeshGeometry);
+      if (mod.importMeshSmoothAngleDeg != null) {
+        g = recomputeSmoothNormals(g, mod.importMeshSmoothAngleDeg);
+      }
+      return g;
+    }
+    return new THREE.BoxGeometry(w, bodyH, d);
+  }, [mod.importMeshGeometry, mod.importMeshSmoothAngleDeg, w, bodyH, d]);
+
+  const getCarcassBaseGeometry = useCallback(() => {
+    if (mod.importMeshGeometry) {
+      return importMeshToBufferGeometry(mod.importMeshGeometry);
+    }
+    return new THREE.BoxGeometry(w, bodyH, d);
+  }, [mod.importMeshGeometry, w, bodyH, d]);
 
   if (isMassing) {
     const profile = mod.massingProfile;
@@ -3350,15 +3707,21 @@ function ModuleMesh({
 
   return (
     <group position={pos} rotation={rot}>
-      <mesh
+      <MeshPushPullBody
+        geometry={carcassGeometry}
+        material={usePerFaceMaterials ? carcassFaceMaterials : bodyMaterial}
         position={[0, toeH / 2, 0]}
-        material={bodyMaterial}
-        castShadow
-        receiveShadow
+        roomId={roomId}
+        mod={mod}
+        pushPullEnabled={pushPullEnabled}
+        pushPullRequireShift={!mod.importMeshGeometry}
+        getBaseGeometry={getCarcassBaseGeometry}
         onClick={onCarcassBoxClick}
-      >
-        <boxGeometry args={[w, bodyH, d]} />
-      </mesh>
+      />
+      <JaaliCutoutMeshes mod={mod} room={room} w={w} h={h} d={d} toeH={toeH} />
+      {!mod.importMeshGeometry && mod.edgeBands?.front ? (
+        <EdgeBandStrips mod={mod} w={w} bodyH={bodyH} d={d} yOffset={toeH / 2} bodyColor={color} />
+      ) : null}
       {toeEnabled && bodyH > 0 && (
         <mesh
           position={[0, -bodyH / 2 + toeH / 2, -toeD / 2]}
@@ -3871,7 +4234,267 @@ function MassingGizmoLayer({ room }: { room: Space }) {
   if (!selectedModuleId || selectedRoomId !== room.id) return null;
   const mod = room.modules.find((m) => m.id === selectedModuleId);
   if (!mod) return null;
+  // Once CSG mesh edits exist, parametric gizmo pads no longer match the shell —
+  // face-drag push/pull on the mesh body takes over (massing tool, key B).
+  if (mod.importMeshGeometry) return null;
   return <MassingGizmo roomId={room.id} mod={mod} />;
+}
+
+/**
+ * KW-snapped W/H/D grips on selected parametric cabinets (SketchUp Live Components parity).
+ */
+function ParametricDimGizmoLayer({ room }: { room: Space }) {
+  const tool = useWorkspaceStore((s) => s.activeTool);
+  const selectedModuleId = useDesignStore((s) => s.selectedModuleId);
+  const selectedRoomId = useDesignStore((s) => s.selectedRoomId);
+  if (tool !== 'select' && tool !== 'move' && tool !== 'scale') return null;
+  if (!selectedModuleId || selectedRoomId !== room.id) return null;
+  const mod = room.modules.find((m) => m.id === selectedModuleId);
+  if (!mod || mod.hidden) return null;
+  if (mod.type === 'massing' || mod.importMeshGeometry) return null;
+  return <ParametricDimGizmo roomId={room.id} mod={mod} />;
+}
+
+/**
+ * Y-rotate / XZ-translate gizmo on the selected module (rotate + move tools
+ * in 3D). Undo tracking pauses during drag so one zundo step records on
+ * release; move commits route through `placeModule` for collision + snap.
+ */
+function ModuleTransformGizmo({
+  roomId,
+  mod,
+  room,
+  mode,
+}: {
+  roomId: string;
+  mod: Module;
+  room: Space;
+  mode: 'rotate' | 'translate';
+}) {
+  // Callback-ref state (not useRef) so TransformControls re-renders and
+  // attaches once the proxy mesh actually exists.
+  const [mesh, setMesh] = useState<THREE.Mesh | null>(null);
+  const updateModule = useDesignStore((s) => s.updateModule);
+  const setGizmoDragging = useWorkspaceStore((s) => s.setGizmoDragging);
+  const axisLock = useWorkspaceStore((s) => s.infer3dAxisLock);
+  const isWall = mod.type === 'wall';
+  const w = mod.width * M;
+  const h = mod.height * M;
+  const d = mod.depth * M;
+  const baseY = isWall ? 1.4 + h / 2 : h / 2;
+  const pos: [number, number, number] = [mod.x * M + w / 2, baseY, mod.y * M + d / 2];
+
+  // Resume temporal tracking if the component unmounts mid-drag (tool
+  // switch / selection change), otherwise undo history stays paused.
+  useEffect(() => {
+    return () => {
+      temporalStore.getState().resume();
+      useWorkspaceStore.getState().setGizmoDragging(false);
+    };
+  }, []);
+
+  const readRotationDeg = () => {
+    if (!mesh) return mod.orientation ?? 0;
+    const deg = Math.round(THREE.MathUtils.radToDeg(mesh.rotation.y));
+    return ((deg % 360) + 360) % 360;
+  };
+
+  const readPositionMm = () => {
+    if (!mesh) return { x: mod.x, y: mod.y };
+    return {
+      x: (mesh.position.x - w / 2) / M,
+      y: (mesh.position.z - d / 2) / M,
+    };
+  };
+
+  const applyLive = () => {
+    if (mode === 'rotate') {
+      updateModule(roomId, mod.id, { orientation: readRotationDeg() });
+    } else {
+      const p = readPositionMm();
+      updateModule(roomId, mod.id, { x: Math.round(p.x), y: Math.round(p.y) });
+    }
+  };
+
+  const commit = () => {
+    temporalStore.getState().resume();
+    if (mode === 'rotate') {
+      updateModule(roomId, mod.id, { orientation: readRotationDeg() });
+    } else {
+      const p = readPositionMm();
+      const placed = placeModule({
+        desired: { x: p.x, y: p.y },
+        width: mod.width,
+        depth: mod.depth,
+        orientation: mod.orientation,
+        room,
+        ignoreId: mod.id,
+      });
+      updateModule(roomId, mod.id, {
+        x: placed.x,
+        y: placed.y,
+        ...placementWarningsField(placed),
+      });
+    }
+    setGizmoDragging(false);
+  };
+
+  const showX = mode === 'translate' && axisLock !== 'z' && axisLock !== 'y';
+  const showY = mode === 'rotate' || (mode === 'translate' && axisLock !== 'x' && axisLock !== 'z');
+  const showZ = mode === 'translate' && axisLock !== 'x' && axisLock !== 'y';
+
+  return (
+    <>
+      <mesh ref={setMesh} position={pos} rotation={[0, ((mod.orientation ?? 0) * Math.PI) / 180, 0]}>
+        <boxGeometry args={[Math.max(w, 0.05), Math.max(h, 0.05), Math.max(d, 0.05)]} />
+        <meshBasicMaterial visible={false} />
+      </mesh>
+      {mesh ? (
+        <TransformControls
+          // drei's prop type expects Object3D from its own three types —
+          // Mesh is an Object3D; the cast bridges duplicate type identities.
+          object={mesh as unknown as THREE.Object3D}
+          mode={mode}
+          showX={showX}
+          showY={showY}
+          showZ={showZ}
+          onMouseDown={() => {
+            // Pause undo tracking — live drag updates must not create one
+            // zundo step per frame. A single step records on release.
+            temporalStore.getState().pause();
+            setGizmoDragging(true);
+          }}
+          onMouseUp={commit}
+          onObjectChange={applyLive}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function TransformGizmoLayer({ room }: { room: Space }) {
+  const tool = useWorkspaceStore((s) => s.activeTool);
+  const selectedModuleId = useDesignStore((s) => s.selectedModuleId);
+  const selectedRoomId = useDesignStore((s) => s.selectedRoomId);
+  const selection = useWorkspaceStore((s) => s.selection);
+
+  // Scale stays parametric — explain instead of distorting carcass geometry.
+  useEffect(() => {
+    if (tool === 'scale' && selectedModuleId && selectedRoomId === room.id) {
+      toast.message('Catalog modules are parametric — edit W/H/D in Entity Info (Inspector).', {
+        id: 'scale-parametric-hint',
+      });
+    }
+  }, [tool, selectedModuleId, selectedRoomId, room.id]);
+
+  if (tool !== 'rotate' && tool !== 'move') return null;
+
+  if (
+    selection.kind === 'sweep-solid' &&
+    selection.parentId === room.id &&
+    selection.id
+  ) {
+    const sw = room.sweepSolids?.find((s) => s.id === selection.id);
+    if (sw) {
+      return (
+        <SweepTransformGizmo roomId={room.id} sweep={sw} mode={tool === 'rotate' ? 'rotate' : 'translate'} />
+      );
+    }
+  }
+
+  if (!selectedModuleId || selectedRoomId !== room.id) return null;
+  const mod = room.modules.find((m) => m.id === selectedModuleId);
+  if (!mod) return null;
+  return (
+    <ModuleTransformGizmo
+      roomId={room.id}
+      mod={mod}
+      room={room}
+      mode={tool === 'rotate' ? 'rotate' : 'translate'}
+    />
+  );
+}
+
+function SweepTransformGizmo({
+  roomId,
+  sweep,
+  mode,
+}: {
+  roomId: string;
+  sweep: SweepSolid;
+  mode: 'rotate' | 'translate';
+}) {
+  const [mesh, setMesh] = useState<THREE.Mesh | null>(null);
+  const updateSweepSolid = useDesignStore((s) => s.updateSweepSolid);
+  const setGizmoDragging = useWorkspaceStore((s) => s.setGizmoDragging);
+  const axisLock = useWorkspaceStore((s) => s.infer3dAxisLock);
+  const dragStart = useRef({ ox: 0, oy: 0, mx: 0, mz: 0 });
+  const cx = (sweep.path[0]?.x ?? 0) + (sweep.offsetX ?? 0);
+  const cz = (sweep.path[0]?.y ?? 0) + (sweep.offsetY ?? 0);
+  const cy = (sweep.elevation ?? 0) * M;
+  const pos: [number, number, number] = [cx * M, cy + 0.3, cz * M];
+
+  useEffect(() => {
+    return () => {
+      temporalStore.getState().resume();
+      useWorkspaceStore.getState().setGizmoDragging(false);
+    };
+  }, []);
+
+  const applyLive = () => {
+    if (!mesh) return;
+    if (mode === 'rotate') {
+      const deg = Math.round(THREE.MathUtils.radToDeg(mesh.rotation.y));
+      updateSweepSolid(roomId, sweep.id, { rotationDeg: ((deg % 360) + 360) % 360 });
+      return;
+    }
+    const dx = mesh.position.x / M - dragStart.current.mx;
+    const dz = mesh.position.z / M - dragStart.current.mz;
+    updateSweepSolid(roomId, sweep.id, {
+      offsetX: dragStart.current.ox + dx,
+      offsetY: dragStart.current.oy + dz,
+    });
+  };
+
+  const commit = () => {
+    temporalStore.getState().resume();
+    applyLive();
+    setGizmoDragging(false);
+  };
+
+  const showX = mode === 'translate' && axisLock !== 'z' && axisLock !== 'y';
+  const showY = mode === 'rotate' || (mode === 'translate' && axisLock !== 'x' && axisLock !== 'z');
+  const showZ = mode === 'translate' && axisLock !== 'x' && axisLock !== 'y';
+
+  return (
+    <>
+      <mesh ref={setMesh} position={pos} rotation={[0, ((sweep.rotationDeg ?? 0) * Math.PI) / 180, 0]}>
+        <boxGeometry args={[0.2, 0.2, 0.2]} />
+        <meshBasicMaterial visible={false} />
+      </mesh>
+      {mesh ? (
+        <TransformControls
+          object={mesh as unknown as THREE.Object3D}
+          mode={mode}
+          showX={showX}
+          showY={showY}
+          showZ={showZ}
+          onMouseDown={() => {
+            dragStart.current = {
+              ox: sweep.offsetX ?? 0,
+              oy: sweep.offsetY ?? 0,
+              mx: cx,
+              mz: cz,
+            };
+            temporalStore.getState().pause();
+            setGizmoDragging(true);
+          }}
+          onMouseUp={commit}
+          onObjectChange={applyLive}
+        />
+      ) : null}
+    </>
+  );
 }
 
 function groupBy<T, K>(arr: T[], keyFn: (t: T) => K): Map<K, T[]> {

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import multer from 'multer';
+import path from 'node:path';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { dxfToSpace, emitDxf, parseDxf } from '@lamna/dwg';
@@ -9,6 +10,7 @@ import { BadRequest, PayloadTooLarge, Unauthorized } from '../../errors.js';
 import * as designs from '../../services/design.service.js';
 import { env } from '../../config/env.js';
 import * as dwgExport from '../../services/dwg-export.service.js';
+import { dwgBufferToSpace } from '../../services/dwg-import.service.js';
 
 const router = Router();
 const IdParam = z.object({ id: z.string().min(1).max(128) });
@@ -146,6 +148,66 @@ router.post(
         drafts: space.drafts?.length ?? 0,
         layers: parsed.layers,
         roomId: space.id,
+      },
+    });
+  })
+);
+
+/**
+ * Import a **binary DWG** as a new room: server opens via `@node-projects/acad-ts`,
+ * converts to ASCII DXF, then runs the same geometry path as `dxf-import`.
+ */
+router.post(
+  '/:id/dwg-import',
+  validateParams(IdParam),
+  upload.single('file'),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    if (!req.file) throw BadRequest('Missing "file" form field');
+    if (req.file.size > env.MAX_UPLOAD_MB * 1024 * 1024) throw PayloadTooLarge();
+    const ext = path.extname(req.file.originalname || '').toLowerCase();
+    if (ext !== '.dwg') throw BadRequest('Expected a .dwg file');
+
+    let space;
+    let parsed;
+    try {
+      ({ space, parsed } = dwgBufferToSpace(req.file.buffer, {
+        name: (req.body?.roomName as string | undefined)?.trim() || `Imported ${new Date().toISOString().slice(0, 10)}`,
+        idFactory: () => `dwg-${randomUUID()}`,
+      }));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.startsWith('DWG_OPEN_FAILED')) {
+        throw BadRequest(
+          'This DWG could not be read on the server. Save as ASCII DXF and use DXF import instead.'
+        );
+      }
+      throw BadRequest(msg);
+    }
+
+    const detail = await designs.getDetail(user.orgId, req.params.id!);
+    const ifMatch = req.header('if-match');
+    const expectedRevision = parseIfMatch(ifMatch) ?? detail.currentRevision;
+    const nextState = {
+      ...detail.state,
+      rooms: [...detail.state.rooms, space],
+    };
+    const updated = await designs.update(user.orgId, user.id, req.params.id!, {
+      state: nextState,
+      expectedRevision,
+      message: `DWG import: ${space.walls.length} walls, ${space.modules.length} module(s), ${space.dimensions?.length ?? 0} dim(s), ${space.drafts?.length ?? 0} draft(s)`,
+    });
+    res.setHeader('ETag', `W/"${updated.currentRevision}"`).status(201).json({
+      design: updated,
+      summary: {
+        walls: space.walls.length,
+        modules: space.modules.length,
+        dimensions: space.dimensions?.length ?? 0,
+        drafts: space.drafts?.length ?? 0,
+        layers: parsed.layers,
+        roomId: space.id,
+        source: 'dwg',
       },
     });
   })

@@ -26,6 +26,11 @@ export function useCreateComment() {
       anchorX?: number;
       anchorY?: number;
       anchorModuleId?: string;
+      sceneId?: string;
+      cameraJson?: string;
+      threadId?: string;
+      anchorCutlistPanel?: string;
+      anchorWorkOrderId?: string;
     }) => {
       const res = await designApi.post<Comment>('/comments', input);
       return res.data;

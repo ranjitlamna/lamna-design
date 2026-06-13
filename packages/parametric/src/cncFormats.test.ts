@@ -53,6 +53,25 @@ describe('cncFormats', () => {
     expect(contents).toContain('pitch="32"');
   });
 
+  it('rowToPgmx with pgmxFull emits contour outline for shaped panels', () => {
+    const r: CutlistRow = {
+      ...row,
+      panel: 'Curved Front',
+      shape: {
+        kind: 'contour',
+        outlineMm: [
+          [0, 0],
+          [400, 0],
+          [400, 600],
+          [0, 600],
+        ],
+      },
+    };
+    const { contents } = rowToPgmx(r, 1, { pgmxFull: true });
+    expect(contents).toContain('<Outline>');
+    expect(contents).toContain('x1="400.000" y1="0.000" x2="400.000" y2="600.000"');
+  });
+
   it('buildMachineCamCsv includes header and rows', () => {
     const { filename, contents } = buildMachineCamCsv([row], { project: 'P1' });
     expect(filename.endsWith('.csv')).toBe(true);

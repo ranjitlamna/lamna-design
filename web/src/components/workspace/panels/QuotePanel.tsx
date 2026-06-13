@@ -12,6 +12,9 @@ import {
   useCreatePaymentLink,
   usePaymentSession,
   useQuoteDiff,
+  usePublishQuoteToPlus,
+  usePlusPaymentLinks,
+  useCreatePlusPaymentLink,
   quotePdfUrl,
   type QuoteParams,
   type QuoteAddon,
@@ -64,6 +67,10 @@ export function QuotePanel() {
   const createPayment = useCreatePaymentLink(designId);
   const designDetail = useDesign(designId ?? null);
   const salesChannelsQ = useSalesChannels();
+  // Phase 0.7 — one customer-facing LamnaPlus quotation per design.
+  const publishToPlus = usePublishQuoteToPlus(designId);
+  const plusLinks = usePlusPaymentLinks(designId, quoteSubtab === 'revisions');
+  const createPlusLink = useCreatePlusPaymentLink(designId);
 
   useEffect(() => {
     const d = designDetail.data?.salesChannelId;
@@ -532,6 +539,26 @@ export function QuotePanel() {
                       Pay link
                     </button>
                   ) : null}
+                  {r.total && r.total > 0 ? (
+                    <button
+                      type="button"
+                      className="text-[10px] px-1.5 py-0.5 rounded border border-[color:var(--border)] hover:bg-[color:var(--accent)]"
+                      disabled={publishToPlus.isPending}
+                      title="Publish this revision as the customer-facing LamnaPlus quotation"
+                      onClick={async () => {
+                        try {
+                          const out = await publishToPlus.mutateAsync(r.revision);
+                          toast.success(
+                            `Quotation #${out.quotationId} ${out.action} in LamnaPlus (v${r.revision})`
+                          );
+                        } catch (e) {
+                          toast.error(e instanceof Error ? e.message : 'Failed to publish to LamnaPlus');
+                        }
+                      }}
+                    >
+                      → Plus
+                    </button>
+                  ) : null}
                 </span>
               </li>
             ))}
@@ -572,6 +599,63 @@ export function QuotePanel() {
               >
                 {paymentSession.data.checkoutUrl}
               </a>
+            </div>
+          )}
+          {plusLinks.data && (
+            <div className="text-[11px] mt-2 rounded border border-[color:var(--border)] p-2 space-y-1">
+              <div className="flex justify-between items-center">
+                <span className="font-medium">
+                  LamnaPlus quotation #{plusLinks.data.quotationId} · Razorpay links
+                </span>
+                <button
+                  type="button"
+                  className="text-[10px] px-1.5 py-0.5 rounded border border-[color:var(--border)] hover:bg-[color:var(--accent)]"
+                  disabled={createPlusLink.isPending}
+                  title="Mint a Razorpay payment link in LamnaPlus for the quotation grand total"
+                  onClick={async () => {
+                    try {
+                      const link = await createPlusLink.mutateAsync({});
+                      toast.success(`Payment link created: ${link.shortUrl}`);
+                    } catch (e) {
+                      toast.error(e instanceof Error ? e.message : 'Failed to create payment link');
+                    }
+                  }}
+                >
+                  New link
+                </button>
+              </div>
+              {plusLinks.data.items.length === 0 ? (
+                <p className="text-[color:var(--muted-foreground)]">No payment links yet.</p>
+              ) : (
+                plusLinks.data.items.slice(0, 5).map((l) => (
+                  <div key={l.id} className="flex justify-between items-center gap-2">
+                    <a
+                      href={l.shortUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="truncate text-[color:var(--primary)] underline"
+                    >
+                      {l.shortUrl}
+                    </a>
+                    <span className="flex items-center gap-1.5 shrink-0">
+                      <span className="font-mono text-[color:var(--muted-foreground)]">
+                        {fmt(l.currency, Number(l.amount))}
+                      </span>
+                      <span
+                        className={`font-mono uppercase tracking-wider text-[9px] px-1 py-0.5 rounded ${
+                          l.status === 'paid'
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : l.status === 'cancelled' || l.status === 'expired'
+                            ? 'bg-red-500/15 text-red-700 dark:text-red-300'
+                            : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        }`}
+                      >
+                        {l.status}
+                      </span>
+                    </span>
+                  </div>
+                ))
+              )}
             </div>
           )}
           {revisions.data.length >= 2 && (

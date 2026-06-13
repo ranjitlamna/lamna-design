@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { TopRibbon } from '../components/workspace/TopRibbon';
-import { ToolRail } from '../components/workspace/ToolRail';
-import { PanelRail } from '../components/workspace/PanelRail';
 import { CenterStage } from '../components/workspace/CenterStage';
 import { CommandPalette } from '../components/workspace/CommandPalette';
 import { ShortcutsDialog } from '../components/workspace/ShortcutsDialog';
 import { PresentMode } from '../components/workspace/PresentMode';
-import { DockManager } from '../components/workspace/dock/DockManager';
+import { SketchUpLayout } from '../components/workspace/sketchup/SketchUpLayout';
+import { StagedLayout } from '../components/workspace/sketchup/StagedLayout';
 import { registerWorkspacePanels } from '../components/workspace/dock/panels';
 import { DesignIdContext } from '../components/workspace/dock/DesignContext';
 import { useDesign } from '../hooks/useDesigns';
 import { useDesignStore } from '../stores/design.store';
+import { isWorkspaceStage, useWorkspaceStore } from '../stores/workspace.store';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import { useLayoutSync } from '../hooks/useLayoutSync';
 import { useAutosave } from '../hooks/useAutosave';
@@ -21,7 +21,6 @@ import { OnboardingTour } from '../components/workspace/OnboardingTour';
 import { WidePanelDialog } from '../components/workspace/WidePanelDialog';
 import { KwDefaultsWizard } from '../components/workspace/panels/KwDefaultsWizard';
 import { DesignPresenceProvider } from '../components/collab/DesignPresenceContext';
-import { isWorkspaceStage, useWorkspaceStore } from '../stores/workspace.store';
 
 // Register the panels exactly once at module load time. Doing this here keeps
 // the registry coupled to the design route bundle so panel implementations
@@ -36,6 +35,7 @@ export default function DesignRoute() {
   const designQ = useDesign(id ?? null);
   const hydrate = useDesignStore((s) => s.hydrateFromServer);
   const designName = useDesignStore((s) => s.state.designName);
+  const editorLayout = useWorkspaceStore((s) => s.editorLayout);
   const [kwWizardOpen, setKwWizardOpen] = useState(false);
   const handleMissingMaterial = useCallback((names: string[]) => {
     toast.warning(
@@ -93,15 +93,19 @@ export default function DesignRoute() {
     );
   }
 
+  const topBar = <TopRibbon designId={id} designName={designName} />;
+  const center = <CenterStage />;
+  const layout =
+    editorLayout === 'sketchup' ? (
+      <SketchUpLayout topBar={topBar} center={center} />
+    ) : (
+      <StagedLayout topBar={topBar} center={center} />
+    );
+
   return (
     <DesignIdContext.Provider value={id}>
       <DesignPresenceProvider>
-      <DockManager
-        topBar={<TopRibbon designId={id} designName={designName} />}
-        leftRail={<ToolRail />}
-        rightRail={<PanelRail />}
-        center={<CenterStage />}
-      />
+      {layout}
       <WidePanelDialog />
       <CommandPalette />
       <ShortcutsDialog />

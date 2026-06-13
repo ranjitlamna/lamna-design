@@ -75,7 +75,7 @@ export function ViewModeSwitcher() {
           }`}
         >
           <v.Icon className="size-3.5" />
-          <span className="hidden sm:inline">{v.label}</span>
+          <span className={view === v.id ? 'inline' : 'hidden 2xl:inline'}>{v.label}</span>
         </button>
       ))}
       <div className="relative" ref={menuRef}>
@@ -90,7 +90,9 @@ export function ViewModeSwitcher() {
           }`}
         >
           {activeSecondary ? <activeView.Icon className="size-3.5" /> : <EllipsisHorizontalIcon className="size-3.5" />}
-          <span className="hidden sm:inline">{activeSecondary ? activeView.label : 'More'}</span>
+          <span className={activeSecondary ? 'inline' : 'hidden 2xl:inline'}>
+            {activeSecondary ? activeView.label : 'More'}
+          </span>
         </button>
         {open ? (
           <div className="absolute left-0 top-full z-50 mt-2 min-w-[180px] rounded-xl border border-[color:var(--border)] bg-[color:var(--card)] p-1 text-xs shadow-[var(--ws-shadow-strong)]">

@@ -1,7 +1,7 @@
 import { Dialog } from '../ui/Dialog';
 import { CommandLineIcon } from '@heroicons/react/24/outline';
-import { useWorkspace, useWorkspaceStore } from '../../stores/workspace.store';
-import { SHORTCUTS } from '../../hooks/useKeyboardShortcuts';
+import { useWorkspace, useWorkspaceStore, type KeymapProfile } from '../../stores/workspace.store';
+import { shortcutsForProfile } from '../../lib/keymaps';
 
 const SCOPE_LABEL: Record<string, string> = {
   tool: 'Tools',
@@ -13,9 +13,14 @@ const SCOPE_LABEL: Record<string, string> = {
 
 export function ShortcutsDialog() {
   const open = useWorkspace((s) => s.shortcutsOpen);
+  const keymap = useWorkspace((s) => s.keymap);
+  const editorLayout = useWorkspace((s) => s.editorLayout);
   const setOpen = useWorkspaceStore((s) => s.setShortcutsOpen);
+  const setKeymap = useWorkspaceStore((s) => s.setKeymap);
 
-  const grouped = SHORTCUTS.reduce<Record<string, typeof SHORTCUTS>>((acc, s) => {
+  const grouped = shortcutsForProfile(keymap).reduce<
+    Record<string, ReturnType<typeof shortcutsForProfile>>
+  >((acc, s) => {
     (acc[s.scope] ??= []).push(s);
     return acc;
   }, {});
@@ -29,6 +34,28 @@ export function ShortcutsDialog() {
       icon={<CommandLineIcon className="size-5" />}
       size="lg"
     >
+      <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-[color:var(--muted-foreground)]">Keymap profile</span>
+        {editorLayout === 'sketchup' ? (
+          <span className="rounded-md border border-[color:var(--border)] bg-[color:var(--muted)]/30 px-2 py-1 text-xs text-[color:var(--muted-foreground)]">
+            SketchUp layout — {keymap === 'sketchup' ? 'SketchUp keys' : 'Lamna keys'}
+          </span>
+        ) : null}
+        {(['lamna', 'sketchup'] as KeymapProfile[]).map((p) => (
+          <button
+            key={p}
+            type="button"
+            onClick={() => setKeymap(p)}
+            className={`rounded-md border px-2 py-1 text-xs capitalize ${
+              keymap === p
+                ? 'border-[color:var(--primary)] bg-[color:var(--primary)]/10 text-[color:var(--primary)]'
+                : 'border-[color:var(--border)]'
+            }`}
+          >
+            {p === 'sketchup' ? 'SketchUp' : 'Lamna'}
+          </button>
+        ))}
+      </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {Object.entries(grouped).map(([scope, list]) => (
           <section key={scope}>

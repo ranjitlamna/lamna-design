@@ -9,6 +9,7 @@ import { env } from '../../config/env.js';
 import { BadRequest, PayloadTooLarge, Unauthorized, UnprocessableEntity } from '../../errors.js';
 import {
   convertDwgUpload,
+  convertDxfUpload,
   renderDwgTracingView,
   viewSlug,
 } from '../../services/dwg-tracing.service.js';
@@ -101,6 +102,50 @@ router.post(
       if (code === 'DWG_OPEN_FAILED' || msg.startsWith('DWG_OPEN_FAILED')) {
         throw UnprocessableEntity(
           'This DWG could not be read on the server. Save as ASCII DXF from your CAD tool and use Design → DXF import, or upload PNG/JPEG/WebP for image tracing.',
+          { technical: msg }
+        );
+      }
+      throw err;
+    }
+  })
+);
+
+/**
+ * Upload an ASCII `.dxf` as a tracing underlay: parses via `@lamna/dwg`,
+ * writes sidecar DXF + SVG view, returns layer list for UI toggles.
+ */
+router.post(
+  '/dxf',
+  upload.single('file'),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    if (!req.file) throw BadRequest('Missing "file" form field');
+    if (req.file.size > env.MAX_UPLOAD_MB * 1024 * 1024) throw PayloadTooLarge();
+    const ext = path.extname(req.file.originalname).toLowerCase();
+    if (ext !== '.dxf') {
+      throw BadRequest('Expected a .dxf file');
+    }
+    const assetId = randomUUID();
+    try {
+      const out = await convertDxfUpload(req.file.buffer, assetId);
+      res.status(201).json({
+        assetId,
+        url: out.rasterUrl,
+        mime: out.rasterMime,
+        vectorDxfUrl: out.vectorDxfUrl,
+        layers: out.layerNames,
+        ...(out.sourcePixelWidth && out.sourcePixelHeight
+          ? { sourcePixelWidth: out.sourcePixelWidth, sourcePixelHeight: out.sourcePixelHeight }
+          : {}),
+        bytes: req.file.size,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const code = err instanceof Error ? (err as Error & { code?: string }).code : undefined;
+      if (code === 'DXF_PARSE_FAILED' || msg.startsWith('DXF_PARSE_FAILED')) {
+        throw UnprocessableEntity(
+          'This DXF could not be parsed. Re-save as ASCII DXF from your CAD tool, or upload PNG/JPEG for image tracing.',
           { technical: msg }
         );
       }

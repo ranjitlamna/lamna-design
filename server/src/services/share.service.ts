@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { env } from '../config/env.js';
+import { isShareTokenRevoked } from './share-revocation.service.js';
 
 /**
  * Compact, signed, stateless share tokens for read-only design previews.
@@ -85,4 +86,12 @@ export function verifyShareToken(token: string): SharePayload | null {
   if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return null;
   if (scope !== 'preview' && scope !== 'ar') return null;
   return { orgId, designId, exp, scope: scope as 'preview' | 'ar' };
+}
+
+/** Verify signature + expiry + revocation denylist (async for DB check). */
+export async function verifyShareTokenActive(token: string): Promise<SharePayload | null> {
+  const payload = verifyShareToken(token);
+  if (!payload) return null;
+  if (await isShareTokenRevoked(token)) return null;
+  return payload;
 }

@@ -1,13 +1,19 @@
-import { generateCutlist } from '@lamna/parametric';
 import type { Module, CutlistRow, DesignState } from '@lamna/types';
 import { prisma } from '../db.js';
 import { BadRequest, NotFound } from '../errors.js';
 import {
   createCutlist,
-  type LpEdgeBandingSide,
+  type LpLabelBatchPanelInput,
   type LpPanelInput,
 } from './lamnaplus-cutlist.service.js';
 import * as audit from './audit.service.js';
+import { ensureMaterialsForCutlist } from './lp-material-sync.service.js';
+import { cutlistRowsToLpPanels } from './lp-panel-mapper.service.js';
+import {
+  buildModuleProductionRows,
+  buildProductionRows,
+  buildProductionRowsFromState,
+} from './production-cutlist.service.js';
 
 /**
  * Result envelope. We always return the full picture so the UI can reconcile
@@ -33,62 +39,36 @@ interface PushOptions {
   /** When true, only computes the dry-run (mapping + counts). Useful for the UI
    * to preview what *would* be pushed before the user confirms. */
   dryRun?: boolean;
+  /** When true (default), create missing laminates/materials in Plus before push. */
+  autoEnsureMaterials?: boolean;
 }
 
-function collectModules(state: DesignState): Module[] {
-  const out: Module[] = [];
-  // `state.rooms` always represents the active floor's rooms; `state.floors`
-  // (when present) carries snapshots of every other floor. Push pulls from
-  // every floor so the manufacturing handoff covers the whole project.
-  for (const r of state.rooms ?? []) for (const m of r.modules ?? []) out.push(m);
-  for (const f of state.floors ?? []) {
-    for (const r of f.rooms ?? []) for (const m of r.modules ?? []) out.push(m);
+async function resolveLpProjectId(design: {
+  lamnaPlusProjectId: string | null;
+  project: { lamnaPlusProjectId?: string | null } | null;
+}): Promise<string | null> {
+  return design.lamnaPlusProjectId ?? design.project?.lamnaPlusProjectId ?? null;
+}
+
+async function resolvePanelsForRows(
+  token: string,
+  lpProjectId: number,
+  rows: CutlistRow[],
+  opts: { dryRun?: boolean; autoEnsureMaterials?: boolean }
+): Promise<{ panels: LpPanelInput[]; unmapped: string[]; materialsCreated: string[] }> {
+  const unmapped = new Set<string>();
+  const autoEnsure = opts.autoEnsureMaterials !== false;
+  if (autoEnsure && !opts.dryRun) {
+    const ensured = await ensureMaterialsForCutlist(token, lpProjectId, rows);
+    const panels = cutlistRowsToLpPanels(rows, ensured.index, { missing: unmapped });
+    return { panels, unmapped: [...unmapped, ...ensured.stillMissing], materialsCreated: ensured.created };
   }
-  return out;
-}
-
-/** Edge codes in our cutlist look like `C1*0.8*22` (master notation × thickness × width). */
-function parseEdgeCode(code: string): { thickness?: number; width?: number } | null {
-  if (!code || code === '0') return null;
-  const parts = code.split('*');
-  return {
-    thickness: parts[1] ? Number(parts[1]) : undefined,
-    width: parts[2] ? Number(parts[2]) : undefined,
-  };
-}
-
-function rowToPanels(
-  row: CutlistRow,
-  lpMaterialId: number,
-  lpEbMasterId: number | null
-): LpPanelInput {
-  const edge = (raw: string): LpEdgeBandingSide | undefined => {
-    if (!lpEbMasterId) return undefined;
-    const parsed = parseEdgeCode(raw);
-    if (!parsed) return undefined;
-    return {
-      edge_banding_master_id: lpEbMasterId,
-      thickness: parsed.thickness ?? 0.8,
-      width: parsed.width ?? 22,
-      uom: 'mm',
-    };
-  };
-  return {
-    panel_type: row.panel,
-    num_copies: row.copies,
-    description: row.info || undefined,
-    panel: {
-      material_id: lpMaterialId,
-      length: row.length,
-      width: row.width,
-      thickness: row.thick,
-      uom: 'mm',
-    },
-    top_edge_banding: edge(row.f),
-    bottom_edge_banding: edge(row.b),
-    left_edge_banding: edge(row.l),
-    right_edge_banding: edge(row.r),
-  };
+  const { buildMaterialIndex } = await import('./lp-material-sync.service.js');
+  const { listMaterialsForProject } = await import('./lamnaplus-cutlist.service.js');
+  const existing = await listMaterialsForProject(token, lpProjectId);
+  const index = buildMaterialIndex(existing);
+  const panels = cutlistRowsToLpPanels(rows, index, { missing: unmapped });
+  return { panels, unmapped: [...unmapped], materialsCreated: [] };
 }
 
 export async function pushDesignCutlist(
@@ -104,13 +84,10 @@ export async function pushDesignCutlist(
     include: { currentVersion: true, project: true },
   });
   if (!design) throw NotFound('Design not found');
-  if (!design.project) throw BadRequest('Design has no project; link one before pushing.');
-  // Cast for Prisma type lag (lamnaPlusProjectId added via prisma db push).
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const lpProjectId = (design.project as any).lamnaPlusProjectId as string | null;
+  const lpProjectId = await resolveLpProjectId(design);
   if (!lpProjectId) {
     throw BadRequest(
-      'Project is not linked to a LamnaPlus project. Set Project.lamnaPlusProjectId first.'
+      'Design is not linked to a LamnaPlus project. Link the design to a Plus project before pushing.'
     );
   }
 
@@ -149,43 +126,21 @@ export async function pushDesignCutlist(
     };
   }
   const state = JSON.parse(design.currentVersion.state) as DesignState;
-  const modules = collectModules(state);
-  const rows = generateCutlist(modules);
+  const rows = buildProductionRowsFromState(state);
 
-  // 3. Resolve materials via the saved LamnaPlusMaterialMap rows.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const mapRows = (await (prisma as any).lamnaPlusMaterialMap.findMany({
-    where: { orgId: user.orgId, lamnaPlusProjectId: lpProjectId },
-  })) as Array<{
-    lamnaMaterialName: string;
-    lpMaterialId: string;
-    lpEdgeBandingMasterId: string | null;
-  }>;
-  const matMap = new Map(mapRows.map((m) => [m.lamnaMaterialName, m]));
+  const { panels, unmapped, materialsCreated } = await resolvePanelsForRows(
+    user.token,
+    Number(lpProjectId),
+    rows,
+    { dryRun: opts.dryRun, autoEnsureMaterials: opts.autoEnsureMaterials }
+  );
 
-  const unmapped = new Set<string>();
-  const panels: LpPanelInput[] = [];
-  for (const row of rows) {
-    const m = matMap.get(row.material);
-    if (!m) {
-      unmapped.add(row.material);
-      continue;
-    }
-    panels.push(
-      rowToPanels(
-        row,
-        Number(m.lpMaterialId),
-        m.lpEdgeBandingMasterId ? Number(m.lpEdgeBandingMasterId) : null
-      )
-    );
-  }
-
-  if (opts.dryRun || unmapped.size > 0 || panels.length === 0) {
+  if (opts.dryRun || unmapped.length > 0 || panels.length === 0) {
     return {
       pushed: false,
       rowCount: rows.length,
       panelCount: panels.length,
-      unmappedMaterials: [...unmapped],
+      unmappedMaterials: unmapped,
       lamnaPlusCutlistIds: [],
       lamnaPlusSpaceId: spaceId ? String(spaceId) : null,
       lamnaPlusModuleId: moduleId ? String(moduleId) : null,
@@ -228,6 +183,7 @@ export async function pushDesignCutlist(
       moduleId: moduleIdNum,
       panelCount: panels.length,
       cutlistRowIds: ids,
+      materialsCreated,
     },
   });
 
@@ -241,4 +197,210 @@ export async function pushDesignCutlist(
     lamnaPlusModuleId: moduleIdNum ? String(moduleIdNum) : null,
     lamnaPlusLastPushAt: now.toISOString(),
   };
+}
+
+interface ModulePlacement {
+  roomId: string;
+  floorId: string;
+  module: Module;
+}
+
+function collectModulePlacements(state: DesignState): ModulePlacement[] {
+  const out: ModulePlacement[] = [];
+  for (const r of state.rooms ?? []) {
+    for (const m of r.modules ?? []) out.push({ roomId: r.id, floorId: 'ground', module: m });
+  }
+  for (const f of state.floors ?? []) {
+    for (const r of f.rooms ?? []) {
+      for (const m of r.modules ?? []) out.push({ roomId: r.id, floorId: f.id, module: m });
+    }
+  }
+  return out;
+}
+
+export interface FullJobTreePushResult extends PushCutlistResult {
+  modulePushCount: number;
+}
+
+/**
+ * Push cutlists for every linked module (per-space-item). Modules without a
+ * LamnaPlusModuleLink roll up into one push against the design's default space.
+ */
+export async function pushFullJobTreeCutlist(
+  user: { id: string; orgId: string; token?: string },
+  designId: string,
+  opts: PushOptions = {}
+): Promise<FullJobTreePushResult> {
+  if (!user.token) throw BadRequest('No auth token to forward to LamnaPlus');
+
+  const design = await prisma.design.findFirst({
+    where: { id: designId, orgId: user.orgId },
+    include: { currentVersion: true, project: true },
+  });
+  if (!design) throw NotFound('Design not found');
+
+  const lpProjectId = await resolveLpProjectId(design);
+  if (!lpProjectId) {
+    throw BadRequest('Design is not linked to a LamnaPlus project.');
+  }
+
+  if (!design.currentVersion) {
+    return {
+      pushed: false,
+      rowCount: 0,
+      panelCount: 0,
+      unmappedMaterials: [],
+      lamnaPlusCutlistIds: [],
+      lamnaPlusSpaceId: null,
+      lamnaPlusModuleId: null,
+      lamnaPlusLastPushAt: null,
+      modulePushCount: 0,
+    };
+  }
+
+  const state = JSON.parse(design.currentVersion.state) as DesignState;
+  const placements = collectModulePlacements(state);
+  const sweeps = state.rooms.flatMap((r) => r.sweepSolids ?? []);
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const moduleLinks = (await (prisma as any).lamnaPlusModuleLink.findMany({
+    where: { designId: design.id, orgId: user.orgId },
+  })) as Array<{ moduleId: string; lpSpaceId: string; lpSpaceItemId: string }>;
+
+  const linkByModule = new Map(moduleLinks.map((l) => [l.moduleId, l]));
+
+  const allRows = buildProductionRowsFromState(state);
+  const ensured = await ensureMaterialsForCutlist(user.token, Number(lpProjectId), allRows, {
+    dryRun: opts.dryRun,
+  });
+  const matIndex = ensured.index;
+
+  const unmapped = new Set<string>(ensured.stillMissing);
+  const allIds: string[] = [];
+  let totalRows = 0;
+  let totalPanels = 0;
+  let modulePushCount = 0;
+
+  const rowsToPanels = (rows: CutlistRow[]): LpPanelInput[] =>
+    cutlistRowsToLpPanels(rows, matIndex, { missing: unmapped });
+
+  const defaultSpaceId =
+    opts.spaceId ??
+    (design.lamnaPlusSpaceId ? Number(design.lamnaPlusSpaceId) : null);
+
+  const unlinkedModules: Module[] = [];
+
+  for (const { module } of placements) {
+    const link = linkByModule.get(module.id);
+    const modRows = buildModuleProductionRows(module, state);
+    totalRows += modRows.length;
+    if (!link) {
+      unlinkedModules.push(module);
+      continue;
+    }
+    const panels = rowsToPanels(modRows);
+    totalPanels += panels.length;
+    if (opts.dryRun || unmapped.size > 0 || panels.length === 0) continue;
+
+    const created = await createCutlist(user.token, {
+      project_id: Number(lpProjectId),
+      entity_type: 'project',
+      space_id: Number(link.lpSpaceId),
+      module_id: Number(link.lpSpaceItemId),
+      panels,
+    });
+    allIds.push(...created.map((c) => String(c.id)));
+    modulePushCount += 1;
+  }
+
+  if (unlinkedModules.length > 0 && defaultSpaceId) {
+    const rows = buildProductionRows(unlinkedModules, state, sweeps);
+    totalRows += 0; // already counted per-module above for linked; unlinked batch uses aggregate rows
+    const panels = rowsToPanels(rows);
+    totalPanels += panels.length;
+    if (!opts.dryRun && unmapped.size === 0 && panels.length > 0) {
+      const created = await createCutlist(user.token, {
+        project_id: Number(lpProjectId),
+        entity_type: 'project',
+        space_id: defaultSpaceId,
+        panels,
+      });
+      allIds.push(...created.map((c) => String(c.id)));
+      modulePushCount += 1;
+    }
+  } else if (moduleLinks.length === 0 && defaultSpaceId) {
+    return {
+      ...(await pushDesignCutlist(user, designId, opts)),
+      modulePushCount: 1,
+    };
+  }
+
+  if (opts.dryRun || unmapped.size > 0 || totalPanels === 0) {
+    return {
+      pushed: false,
+      rowCount: totalRows,
+      panelCount: totalPanels,
+      unmappedMaterials: [...unmapped],
+      lamnaPlusCutlistIds: [],
+      lamnaPlusSpaceId: defaultSpaceId ? String(defaultSpaceId) : null,
+      lamnaPlusModuleId: null,
+      lamnaPlusLastPushAt: null,
+      modulePushCount: 0,
+    };
+  }
+
+  const now = new Date();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await (prisma as any).design.update({
+    where: { id: design.id },
+    data: {
+      lamnaPlusCutlistIds: JSON.stringify(allIds),
+      lamnaPlusLastPushAt: now,
+    },
+  });
+
+  await audit.record({
+    orgId: user.orgId,
+    actorId: user.id,
+    action: 'design.pushFullJobTreeCutlist',
+    subjectType: 'Design',
+    subjectId: design.id,
+    meta: {
+      lamnaPlusProjectId: lpProjectId,
+      modulePushCount,
+      panelCount: totalPanels,
+      cutlistRowIds: allIds,
+    },
+  });
+
+  return {
+    pushed: true,
+    rowCount: totalRows,
+    panelCount: totalPanels,
+    unmappedMaterials: [],
+    lamnaPlusCutlistIds: allIds,
+    lamnaPlusSpaceId: defaultSpaceId ? String(defaultSpaceId) : null,
+    lamnaPlusModuleId: null,
+    lamnaPlusLastPushAt: now.toISOString(),
+    modulePushCount,
+  };
+}
+
+export function cutlistRowsToLabelPanels(rows: CutlistRow[]): LpLabelBatchPanelInput[] {
+  const panels: LpLabelBatchPanelInput[] = [];
+  let j = 0;
+  for (const r of rows) {
+    for (let c = 1; c <= r.copies; c++) {
+      j += 1;
+      panels.push({
+        panel: r.panel,
+        copyIndex: j,
+        lengthMm: r.length,
+        widthMm: r.width,
+        thickMm: r.thick,
+        material: r.material,
+      });
+    }
+  }
+  return panels;
 }

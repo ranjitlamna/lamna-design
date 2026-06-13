@@ -114,12 +114,12 @@ interface BlenderLighting {
   };
 }
 
-interface BlenderScene {
+export interface BlenderScene {
   rooms: BlenderRoom[];
   lighting?: BlenderLighting;
 }
 
-function projectStateToScene(stateJson: string): BlenderScene {
+export function projectStateToScene(stateJson: string): BlenderScene {
   let parsed: unknown;
   try {
     parsed = JSON.parse(stateJson);
@@ -131,13 +131,27 @@ function projectStateToScene(stateJson: string): BlenderScene {
   if (!Array.isArray(stateRooms)) return { rooms };
   for (const r of stateRooms as Array<Record<string, unknown>>) {
     const walls = Array.isArray(r.walls)
-      ? (r.walls as Array<Record<string, unknown>>).map((w) => ({
-          x: Number((w.start as { x?: number } | undefined)?.x ?? w.x ?? 0),
-          z: Number((w.start as { y?: number } | undefined)?.y ?? w.z ?? 0),
-          length: Number(w.length ?? 1000),
-          angleDeg: Number(w.angleDeg ?? 0),
-          thickness: Number(w.thickness ?? 120),
-        }))
+      ? (r.walls as Array<Record<string, unknown>>).map((w) => {
+          const sx = Number((w.start as { x?: number } | undefined)?.x ?? w.x ?? 0);
+          const sz = Number((w.start as { y?: number } | undefined)?.y ?? w.z ?? 0);
+          const end = w.end as { x?: number; y?: number } | undefined;
+          // Design-schema walls carry start/end points, not length/angle —
+          // derive both so chained/diagonal walls render where they were drawn.
+          const hasEnd = end && typeof end.x === 'number' && typeof end.y === 'number';
+          const length = hasEnd
+            ? Math.hypot(Number(end.x) - sx, Number(end.y) - sz)
+            : Number(w.length ?? 1000);
+          const angleDeg = hasEnd
+            ? (Math.atan2(Number(end.y) - sz, Number(end.x) - sx) * 180) / Math.PI
+            : Number(w.angleDeg ?? 0);
+          return {
+            x: sx,
+            z: sz,
+            length,
+            angleDeg,
+            thickness: Number(w.thickness ?? 120),
+          };
+        })
       : [];
     const modules = Array.isArray(r.modules)
       ? (r.modules as Array<Record<string, unknown>>).map((m) => ({
@@ -171,8 +185,29 @@ function projectStateToScene(stateJson: string): BlenderScene {
         })
       : [];
 
-    const width = Number(r.width ?? 4000);
-    const depth = Number(r.depth ?? 3500);
+    // Spaces don't carry explicit width/depth — derive the footprint from the
+    // wall bounding box when present so floors/cameras match the drawn plan.
+    let derivedW = 0;
+    let derivedD = 0;
+    if (walls.length) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (const w of walls) {
+        const rad = (w.angleDeg * Math.PI) / 180;
+        const ex = w.x + Math.cos(rad) * w.length;
+        const ez = w.z + Math.sin(rad) * w.length;
+        minX = Math.min(minX, w.x, ex);
+        maxX = Math.max(maxX, w.x, ex);
+        minZ = Math.min(minZ, w.z, ez);
+        maxZ = Math.max(maxZ, w.z, ez);
+      }
+      derivedW = maxX - minX;
+      derivedD = maxZ - minZ;
+    }
+    const width = Number(r.width ?? (derivedW > 100 ? derivedW : 4000));
+    const depth = Number(r.depth ?? (derivedD > 100 ? derivedD : 3500));
     const height = Number(r.height ?? 2700);
 
     // Default reflection probes: one centred at eye level, plus extras at
@@ -342,6 +377,13 @@ export async function renderWithBlender(params: {
   if (code !== 0) {
     logger.error({ jobId: params.jobId, code, stderr: stderr.slice(-2000) }, 'blender render failed');
     throw new Error(`Blender exited with code ${code}`);
+  }
+
+  // Never report success without a verified artifact on disk — a "done" job
+  // whose PNG 404s is worse than a failed job.
+  const stat = await fs.stat(outputPath).catch(() => null);
+  if (!stat || stat.size === 0) {
+    throw new Error(`Blender exited 0 but produced no output at ${outputPath}`);
   }
 
   const publicUrl = `/uploads/renders/${params.jobId}.png`;

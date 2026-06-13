@@ -144,7 +144,40 @@ export function InteropPanel() {
     }
   };
 
-  const onFile = async (file: File) => {
+  const onDwgFileServer = async (file: File) => {
+    if (!designId) {
+      setStatus({ kind: 'err', msg: 'Save the design first — DWG geometry import runs on the server.' });
+      return;
+    }
+    setBusy('import-dwg');
+    setStatus(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const revision = useDesignStore.getState().revision;
+      const res = await designApi.post<{
+        design: { state: typeof state; currentRevision: number };
+        summary: { walls: number; modules: number; dimensions: number; drafts: number };
+      }>(`/designs/${designId}/dwg-import`, fd, {
+        headers: {
+          'Content-Type': 'multipart/form-data',
+          'If-Match': `W/"${revision}"`,
+        },
+      });
+      const s = res.data.summary;
+      useDesignStore.getState().hydrateFromServer(res.data.design.state, res.data.design.currentRevision);
+      setStatus({
+        kind: 'ok',
+        msg: `DWG imported ${s.walls} walls, ${s.modules} cabinets, ${s.dimensions} dims, ${s.drafts} drafts (native geometry, not tracing underlay).`,
+      });
+    } catch (err) {
+      setStatus({ kind: 'err', msg: err instanceof Error ? err.message : 'DWG import failed' });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const onDxfFile = async (file: File) => {
     setBusy('import');
     setStatus(null);
     try {
@@ -281,15 +314,28 @@ export function InteropPanel() {
           accept=".dxf,application/dxf,image/vnd.dxf,text/plain"
           onChange={(e) => {
             const f = e.target.files?.[0];
-            if (f) void onFile(f);
+            if (f) void onDxfFile(f);
           }}
           disabled={busy !== null}
           className="block w-full text-[10px] file:mr-2 file:rounded-md file:border file:border-[color:var(--border)] file:bg-[color:var(--background)] file:px-2 file:py-1 file:text-[10px]"
         />
+        {designId && (
+          <input
+            type="file"
+            accept=".dwg,application/acad,application/x-acad"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void onDwgFileServer(f);
+              e.target.value = '';
+            }}
+            disabled={busy !== null}
+            className="block w-full text-[10px] file:mr-2 file:rounded-md file:border border-dashed border-[color:var(--border)] file:bg-[color:var(--background)] file:px-2 file:py-1 file:text-[10px]"
+            data-testid="interop-dwg-import"
+          />
+        )}
         <p className="text-[10px] text-[color:var(--muted-foreground)]">
           <ArrowUpTrayIcon className="inline size-3 mr-1" />
-          Walls land at default 100mm thickness × 2700mm height — tweak
-          per-wall after import if needed.
+          DXF imports locally. <span className="font-medium">DWG</span> opens on the server and merges walls/modules into the saved design (not a tracing underlay).
         </p>
       </section>
 

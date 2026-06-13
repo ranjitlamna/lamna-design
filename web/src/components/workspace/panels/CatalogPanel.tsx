@@ -13,7 +13,8 @@ import {
 } from '../../../hooks/useCatalog';
 import { useDesign, usePatchDesignSalesChannel } from '../../../hooks/useDesigns';
 import { newId } from '../../../lib/ids';
-import { buildDoorStyleMap, placeModule } from '../../../lib/modulePlacement';
+import { buildDoorStyleMap, placeModule, placementWarningsField } from '../../../lib/modulePlacement';
+import { collectRunModuleIds, rebalanceWallRun } from '../../../lib/wallRunPlacement';
 import { roomPolygon } from '../../../lib/geometry';
 import { useFurnishQueue } from '../../floor-plan/tools/FurnishTool';
 import {
@@ -47,6 +48,7 @@ import { CatalogBulkImport } from './CatalogBulkImport';
 import { CatalogTaxonomyManage } from './CatalogTaxonomyManage';
 import { toast } from 'sonner';
 import { usePromoteCatalogToStockModule, useLpDesignLinks } from '../../../hooks/useLamnaPlus';
+import { KwRunApplyDialog } from './KwRunApplyDialog';
 import { useOptionalDesignId } from '../dock/DesignContext';
 import { useAuthStore } from '../../../stores/auth.store';
 
@@ -80,6 +82,7 @@ export function CatalogPanel() {
   const addModule = useDesignStore((s) => s.addModule);
   const setModuleStyle = useDesignStore((s) => s.setModuleStyle);
   const setTool = useWorkspaceStore((s) => s.setTool);
+  const openPanel = useWorkspaceStore((s) => s.openPanel);
   const catalogSalesChannelId = useWorkspaceStore((s) => s.catalogSalesChannelId);
   const setCatalogSalesChannelId = useWorkspaceStore((s) => s.setCatalogSalesChannelId);
   const setPending = useFurnishQueue((s) => s.setPending);
@@ -94,6 +97,7 @@ export function CatalogPanel() {
   const [filter, setFilter] = useState<string>('');
   const [showUpload, setShowUpload] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
+  const [kwRunOpen, setKwRunOpen] = useState(false);
 
   const hiddenSet = useMemo(() => new Set(hiddenQ.data ?? []), [hiddenQ.data]);
   const isBuiltIn = (item: CatalogItem) =>
@@ -373,6 +377,8 @@ export function CatalogPanel() {
     }
     const cat0 = categoryForCatalogItem(item);
     const kw0 = cat0 ? getKwPrefs(useDesignStore.getState().state.kwPrefs, cat0) : undefined;
+    const usePublishedCutlist =
+      item.publishedCustomCutlist && item.publishedCustomCutlist.length > 0;
     const placed = room
       ? placeModule({
           desired,
@@ -386,14 +392,14 @@ export function CatalogPanel() {
           wallSnapMm: 1_000_000,
           gapMm: 5,
           autoRotateNearWall: true,
+          candidateType: usePublishedCutlist ? 'custom' : item.type,
           candidateDoorStyle: kw0?.shutterStyle,
           moduleDoorStyles: room ? buildDoorStyleMap(room) : undefined,
         })
       : { x: 0, y: 0 };
-    const usePublishedCutlist =
-      item.publishedCustomCutlist && item.publishedCustomCutlist.length > 0;
+    const modId = newId('mod');
     const mod: Module = {
-      id: newId('mod'),
+      id: modId,
       type: usePublishedCutlist ? 'custom' : item.type,
       x: placed.x,
       y: placed.y,
@@ -412,10 +418,28 @@ export function CatalogPanel() {
         ? { customPanelsRaw: item.publishedCustomPanelsRaw }
         : {}),
       ...(item.id ? { catalogItemId: item.id } : {}),
-      ...(room && 'placementWarnings' in placed && placed.placementWarnings?.length
-        ? { placementWarnings: placed.placementWarnings }
-        : {}),
+      ...(room ? placementWarningsField(placed as ReturnType<typeof placeModule>) : {}),
     };
+    if (room && (mod.type === 'base' || mod.type === 'wall')) {
+      const roomWithNew = { ...room, modules: [...room.modules, mod] };
+      const runIds = collectRunModuleIds(roomWithNew, mod);
+      const rebalanced = rebalanceWallRun(roomWithNew, runIds);
+      if (rebalanced && rebalanced.positions.length > 1) {
+        for (const p of rebalanced.positions) {
+          if (p.id === modId) {
+            mod.x = p.x;
+            mod.y = p.y;
+          } else {
+            updateModule(selectedRoomId, p.id, { x: p.x, y: p.y });
+          }
+        }
+        if (rebalanced.gapMm > 0) {
+          toast.message(`Wall run rebalanced — ${rebalanced.gapMm} mm equal gaps`, {
+            description: `${rebalanced.positions.length} modules on wall`,
+          });
+        }
+      }
+    }
     // Apply Kitchen / Wardrobe global prefs so the carcass / finish / handle
     // defaults flow into every fresh placement.
     const cat = categoryForCatalogItem(item);
@@ -581,6 +605,27 @@ export function CatalogPanel() {
             );
           })}
         </div>
+        {groupSlug === 'modular-furniture' && (
+          <>
+            <button
+              type="button"
+              onClick={() => openPanel('kw-prefs', { toggle: false })}
+              className="shrink-0 rounded border border-[color:var(--border)] px-2 py-0.5 text-[10px] font-medium hover:bg-[color:var(--muted)]"
+              title="Kitchen & wardrobe defaults — shutter, laminate, hardware"
+            >
+              K&amp;W defaults
+            </button>
+            <button
+              type="button"
+              onClick={() => setKwRunOpen(true)}
+              disabled={!selectedModuleId}
+              className="shrink-0 rounded border border-[color:var(--border)] px-2 py-0.5 text-[10px] font-medium hover:bg-[color:var(--muted)] disabled:opacity-40"
+              title="Apply saved K&W defaults to selected module or wall run"
+            >
+              Apply to run
+            </button>
+          </>
+        )}
         <div className="relative w-full min-w-[140px] max-w-xs sm:ml-auto sm:w-48">
           <MagnifyingGlassIcon className="absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-[color:var(--muted-foreground)]" />
           <input
@@ -889,6 +934,7 @@ export function CatalogPanel() {
           </ul>
         )}
       </div>
+      <KwRunApplyDialog open={kwRunOpen} onClose={() => setKwRunOpen(false)} />
     </div>
   );
 }

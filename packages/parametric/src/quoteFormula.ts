@@ -1,4 +1,5 @@
 import type { CutlistRow } from '@lamna/types';
+import { rowContourLengthM, rowTrueAreaMm2, type ShapedCutlistRow } from './panelShape.js';
 
 /**
  * Quote DSL v3 — tiny formula evaluator for `QuoteRule.formula` strings.
@@ -20,16 +21,21 @@ export interface QuoteFormulaMetrics {
   rowCount: number;
   /** Materials price subtotal (no addons / margin / tax). */
   subtotal: number;
+  /** Total contoured edge length (m) for shaped-part machining. */
+  contourLengthM: number;
 }
 
 export function deriveFormulaMetrics(rows: CutlistRow[], subtotal = 0): QuoteFormulaMetrics {
   let totalAreaSqm = 0;
   let panelCount = 0;
+  let contourLengthM = 0;
   const materialAreaSqm: Record<string, number> = {};
   for (const r of rows) {
-    const a = ((r.width / 1000) * (r.length / 1000)) * r.copies;
+    const shaped = r as ShapedCutlistRow;
+    const a = rowTrueAreaMm2(shaped) / 1_000_000;
     totalAreaSqm += a;
     panelCount += r.copies;
+    contourLengthM += rowContourLengthM(shaped);
     const key = r.material.toLowerCase();
     materialAreaSqm[key] = (materialAreaSqm[key] ?? 0) + a;
   }
@@ -39,6 +45,7 @@ export function deriveFormulaMetrics(rows: CutlistRow[], subtotal = 0): QuoteFor
     panelCount,
     rowCount: rows.length,
     subtotal,
+    contourLengthM,
   };
 }
 

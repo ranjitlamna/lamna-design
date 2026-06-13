@@ -12,6 +12,6 @@ Lamna ships four **product portals** in the web app. Each portal is a named shel
 ## Notes
 
 - **Auth** — all tabled API calls (except public share) sit behind `authMiddleware` and are scoped by `orgId` from the JWT.
-- **Send to Production (BI-P2)** — `POST /api/v1/designs/:id/send-to-production` requires `designer`. Body `{ "mode": "shared" | "cloned" }` (default `shared`). It upserts a **pending** `ProductionDesign` row pinned to the current `DesignVersion`, then fans out `design.handoff`. Manufacturing rules run only when Production calls `POST /production-designs/:id/verify-publish`, which creates the **draft work order**.
+- **Publish to factory (BI-P2, unified handoff)** — Designers use **Publish to factory** in the Outputs hub (SketchUp **Outputs** flyout). Under the hood this chains `POST /api/v1/designs/:id/send-to-production` (pins a **pending** `ProductionDesign` snapshot) with the Plus release flow (cutlist, labels, work order). Body for handoff alone: `{ "mode": "shared" | "cloned" }` (default `shared`). Manufacturing rules still gate final publish when Production calls `POST /production-designs/:id/verify-publish`.
 - **REQUIRE_PRODUCTION_DESIGN_FOR_WO** — when `REQUIRE_PRODUCTION_DESIGN_FOR_WO=1`, `POST /api/v1/work-orders` is rejected; work orders may only be created via `verify-publish` after a handoff.
 - **LamnaPlus** — org and project metadata still originate from LamnaPlus; portal split is **Lamna Design** navigation and permissions only.

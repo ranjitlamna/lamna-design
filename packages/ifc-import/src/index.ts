@@ -1,6 +1,6 @@
 /**
- * BI-X1 — IFC4 import (stub). Future: stream STEP-21, map IfcWall/Slab/Window to our `DesignState` subset.
+ * @lamna/ifc-import — canonical re-export of the live IFC STEP parser.
+ * The implementation lives in `@lamna/parametric` (`ifcImport.ts`); this
+ * package exists so downstream tools can depend on a stable import path.
  */
-export function parseIfc4Stub(_stepText: string): { entityCount: number; note: string } {
-  return { entityCount: 0, note: 'not implemented — use server POST /designs/:id/ifc-import for the live path' };
-}
+export { importIfc, type IfcImportResult } from '@lamna/parametric';

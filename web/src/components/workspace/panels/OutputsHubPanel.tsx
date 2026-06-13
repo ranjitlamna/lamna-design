@@ -4,7 +4,9 @@ import { toast } from 'sonner';
 import { applyMfgRules, generateCutlist, summariseRuleApplication } from '@lamna/parametric';
 import {
   ArchiveBoxIcon,
+  ArrowDownTrayIcon,
   ArrowTopRightOnSquareIcon,
+  BuildingLibraryIcon,
   ClipboardDocumentListIcon,
   CurrencyRupeeIcon,
   LightBulbIcon,
@@ -13,6 +15,7 @@ import {
   ShieldCheckIcon,
   WrenchScrewdriverIcon,
 } from '@heroicons/react/24/outline';
+import type { CutlistRow } from '@lamna/types';
 import { useOptionalDesignId } from '../dock/DesignContext';
 import { useDesignStore, moduleSignature } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
@@ -26,9 +29,13 @@ import {
   useProductionDesigns,
   useVerifyPublishProductionDesign,
 } from '../../../hooks/useProductionDesigns';
-import { useSendDesignToProduction } from '../../../hooks/useDesigns';
+import { usePublishToFactory } from '../../../hooks/usePublishToFactory';
 import { useWorkOrders, parseArtifacts, type WorkOrder } from '../../../hooks/useWorkOrders';
 import type { PanelId } from '../../../stores/workspace.store';
+import { designApi } from '../../../lib/api';
+import { downloadProductionPackZip } from '../../../services/productionPack';
+import { BoqSummaryBlock } from './BoqSummaryBlock';
+import { publishDrawingSetWithToast } from '../../../lib/publishDrawingSet';
 
 function formatHandoffAt(iso: string | null | undefined): string {
   if (!iso) return 'Never';
@@ -84,6 +91,7 @@ export function OutputsHubPanel() {
   const catalogRegion = useWorkspaceStore((s) => s.catalogRegion);
   const canProduction = useAuthStore((s) => s.hasRole('production'));
 
+  const displayLengthUnit = useWorkspaceStore((s) => s.displayLengthUnit);
   const signature = useDesignStore((s) => moduleSignature(s.state));
   const mfgRules = useDesignStore((s) => s.state.mfgRules);
   const revision = useDesignStore((s) => s.revision);
@@ -111,6 +119,15 @@ export function OutputsHubPanel() {
     return `${rows.length} rows · ${ruleHits} rule row-hits · ${flagged} flagged`;
   }, [signature, mfgRules]);
 
+  const packRows: CutlistRow[] = useMemo(() => {
+    void signature;
+    const st = useDesignStore.getState().state;
+    const modules = st.rooms.flatMap((r) => r.modules);
+    const sweeps = st.rooms.flatMap((r) => r.sweepSolids ?? []);
+    const base = generateCutlist(modules, undefined, sweeps);
+    return applyMfgRules(base, mfgRules ?? []);
+  }, [signature, mfgRules]);
+
   const quoteParams = useMemo(
     () => ({
       overheadPct: 0.1,
@@ -122,7 +139,7 @@ export function OutputsHubPanel() {
     [catalogChannel, catalogRegion]
   );
   const quoteQ = useQuote(designId, quoteParams);
-  const quoteSummary = quoteQ.data
+  const quoteSummary = quoteQ.data?.summary
     ? `${quoteQ.data.summary.currency} ${quoteQ.data.summary.total.toLocaleString('en-IN', { maximumFractionDigits: 0 })} total · ${quoteQ.data.rooms.length} room(s)`
     : quoteQ.isLoading
       ? 'Loading quote…'
@@ -155,7 +172,7 @@ export function OutputsHubPanel() {
   );
 
   const verifyMut = useVerifyPublishProductionDesign();
-  const sendHandoff = useSendDesignToProduction();
+  const publishToFactory = usePublishToFactory(designId ?? '');
   const woQ = useWorkOrders();
   const wosForDesign = useMemo(() => {
     if (!designId || !woQ.data) return [];
@@ -169,6 +186,11 @@ export function OutputsHubPanel() {
     workOrderId: string;
   } | null>(null);
   const [lastHandoff, setLastHandoff] = useState<{ productionDesignId: string } | null>(null);
+  const [ifcBusy, setIfcBusy] = useState(false);
+  const [drawingSetBusy, setDrawingSetBusy] = useState(false);
+  const [packBusy, setPackBusy] = useState(false);
+  const [packProgress, setPackProgress] = useState<string | null>(null);
+  const designName = useDesignStore((s) => s.state.designName);
 
   const mesSummary =
     woQ.isLoading ? 'Loading work orders…' : `${wosForDesign.length} work order(s) for this design`;
@@ -206,6 +228,27 @@ export function OutputsHubPanel() {
   const openMfgRulesToFirstIssue = () => {
     if (cutlistHealth.firstRuleId) setMfgRulesHighlightRuleId(cutlistHealth.firstRuleId);
     openPanel('mfg-rules', { toggle: false });
+  };
+
+  const downloadIfc = async () => {
+    if (!designId) return;
+    setIfcBusy(true);
+    try {
+      const res = await designApi.get(`/designs/${designId}/export.ifc`, { responseType: 'blob' });
+      const url = URL.createObjectURL(res.data as Blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${(designName || designId).replace(/[^\w-]+/g, '_')}.ifc`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success('IFC4 downloaded — opens in Revit / ArchiCAD / Solibri.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'IFC export failed');
+    } finally {
+      setIfcBusy(false);
+    }
   };
 
   if (!designId) {
@@ -262,6 +305,65 @@ export function OutputsHubPanel() {
         )}
       </section>
 
+      <section className="rounded-lg border border-[color:var(--border)] bg-[color:var(--card)] p-3 space-y-2">
+        <div className="flex items-center gap-2">
+          <ArchiveBoxIcon className="size-4 text-[color:var(--muted-foreground)]" />
+          <h3 className="text-xs font-semibold">Production pack</h3>
+        </div>
+        <p className="text-[11px] text-[color:var(--muted-foreground)] leading-snug">
+          One ZIP for the shop floor: part-list CSV, guillotine cut sheets, nest summary, and Plus-minted label PDF.
+          No work order required — same outputs Production portal attaches after verify.
+        </p>
+        <button
+          type="button"
+          disabled={packBusy || cutlistHealth.rowCount === 0 || !designId}
+          onClick={() => {
+            void (async () => {
+              if (!designId) return;
+              setPackBusy(true);
+              setPackProgress(null);
+              try {
+                const result = await downloadProductionPackZip({
+                  rows: packRows,
+                  designId,
+                  designName: designName || designId,
+                  clientRevision: revision,
+                  serverRevision,
+                  displayUnit: displayLengthUnit,
+                  onProgress: setPackProgress,
+                });
+                const util =
+                  result.utilizationPct != null ? ` · ${result.utilizationPct.toFixed(1)}% sheet use` : '';
+                const labelsNote = result.includedLabels ? '' : ' · labels skipped (link LamnaPlus)';
+                const warn =
+                  result.unplacedCount > 0 ? ` · ${result.unplacedCount} panel(s) unplaced` : '';
+                const sourceNote =
+                  result.source === 'local' ? ' (local nest preview — Plus offline)' : '';
+                toast.success(
+                  `Production pack downloaded — ${result.boardCount} board(s)${util}${labelsNote}${warn}${sourceNote}`
+                );
+              } catch (err) {
+                toast.error(err instanceof Error ? err.message : 'Production pack failed');
+              } finally {
+                setPackBusy(false);
+                setPackProgress(null);
+              }
+            })();
+          }}
+          className="inline-flex items-center gap-1.5 rounded border border-[color:var(--border)] bg-[color:var(--muted)]/30 px-2 py-1 text-[11px] font-medium hover:bg-[color:var(--muted)] disabled:opacity-50"
+        >
+          <ArrowDownTrayIcon className="size-3.5 shrink-0" />
+          {packBusy ? packProgress ?? 'Building pack…' : 'Download production pack'}
+        </button>
+        {cutlistHealth.rowCount === 0 && (
+          <p className="text-[10px] text-[color:var(--muted-foreground)]">
+            Add cabinet modules to generate a cutlist first.
+          </p>
+        )}
+      </section>
+
+      <BoqSummaryBlock />
+
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <HubCard
           title="Quote"
@@ -278,6 +380,21 @@ export function OutputsHubPanel() {
               : 'No sheet frames yet — add layouts for schedules and plans.'
           }
           panelId="sheets"
+          footer={
+            <button
+              type="button"
+              data-testid="publish-drawing-set"
+              disabled={drawingSetBusy}
+              onClick={() => {
+                setDrawingSetBusy(true);
+                void publishDrawingSetWithToast({ designName: designName || designId })
+                  .finally(() => setDrawingSetBusy(false));
+              }}
+              className="rounded border border-[color:var(--border)] bg-[color:var(--card)] px-2 py-1 text-[11px] font-medium hover:bg-[color:var(--muted)] disabled:opacity-50"
+            >
+              {drawingSetBusy ? 'Publishing…' : 'Publish drawing set'}
+            </button>
+          }
         />
         <HubCard
           title="Cutlist & CNC"
@@ -286,6 +403,22 @@ export function OutputsHubPanel() {
           panelId="cutlist"
         />
         <HubCard title="Render" icon={PaintBrushIcon} summary={renderSummary} panelId="render" />
+        <HubCard
+          title="IFC / BIM export"
+          icon={BuildingLibraryIcon}
+          summary="IFC4 STEP — walls, slab, modules for Revit, ArchiCAD, SketchUp bridge."
+          panelId="interop"
+          footer={
+            <button
+              type="button"
+              disabled={ifcBusy}
+              onClick={() => void downloadIfc()}
+              className="rounded border border-[color:var(--border)] bg-[color:var(--card)] px-2 py-1 text-[11px] font-medium hover:bg-[color:var(--muted)] disabled:opacity-50"
+            >
+              {ifcBusy ? 'Exporting…' : 'Download .ifc'}
+            </button>
+          }
+        />
         <HubCard
           title="Photometric"
           icon={LightBulbIcon}
@@ -392,7 +525,7 @@ export function OutputsHubPanel() {
       <section className="rounded-lg border border-[color:var(--border)] bg-[color:var(--muted)]/20 p-3 space-y-2">
         <div className="flex items-center gap-2">
           <WrenchScrewdriverIcon className="size-4 text-[color:var(--muted-foreground)]" />
-          <h3 className="text-xs font-semibold">Work order publish</h3>
+          <h3 className="text-xs font-semibold">Publish to factory</h3>
         </div>
         <dl className="grid grid-cols-[minmax(0,auto)_1fr] gap-x-2 gap-y-1 text-[11px]">
           <dt className="text-[color:var(--muted-foreground)]">Current draft</dt>
@@ -429,29 +562,37 @@ export function OutputsHubPanel() {
           </div>
         )}
         <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug">
-          Queues a pinned snapshot for Production (
-          <code className="text-[9px]">POST /designs/:id/send-to-production</code>). CNC bundles and label PDFs attach
-          to the work order after verify — open Production for the full manifest.
+          One action: pin a Production snapshot, push cutlist to LamnaPlus, mint labels, and create/update the work
+          order. Production verify still runs in the portal for rule gates.
         </p>
         <button
           type="button"
-          disabled={sendHandoff.isPending || cutlistHealth.publishBlocked > 0}
+          data-testid="publish-to-factory"
+          disabled={!designId || publishToFactory.isPending || cutlistHealth.publishBlocked > 0}
           onClick={() => {
+            if (!designId) return;
             void (async () => {
               try {
-                const r = await sendHandoff.mutateAsync({ designId });
-                setLastHandoff({ productionDesignId: r.productionDesignId });
-                toast.success(r.created ? 'Handoff created' : 'Handoff refreshed');
+                const r = await publishToFactory.mutateAsync({});
+                setLastHandoff({ productionDesignId: r.handoff.productionDesignId });
+                if (r.release) {
+                  toast.success(
+                    `Published — WO …${r.release.workOrderId.slice(-6)} · ${r.release.labelCount} labels`
+                  );
+                } else if (r.releaseError) {
+                  toast.warning(`Handoff queued — Plus release failed: ${r.releaseError}`);
+                } else {
+                  toast.success(r.handoff.created ? 'Handoff queued' : 'Handoff refreshed');
+                }
               } catch (err) {
-                 
                 const msg = (err as any)?.response?.data?.error?.message;
-                toast.error(typeof msg === 'string' ? msg : 'Send to production failed');
+                toast.error(typeof msg === 'string' ? msg : 'Publish to factory failed');
               }
             })();
           }}
           className="rounded border border-[color:var(--border)] bg-[color:var(--card)] px-2 py-1 text-[11px] font-medium hover:bg-[color:var(--muted)] disabled:opacity-50"
         >
-          {sendHandoff.isPending ? 'Publishing…' : 'Publish draft to production'}
+          {publishToFactory.isPending ? 'Publishing…' : 'Publish to factory'}
         </button>
         {verifiedPd && (
           <p className="text-[11px] text-[color:var(--muted-foreground)]">

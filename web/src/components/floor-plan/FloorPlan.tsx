@@ -3,6 +3,7 @@ import { Arc, Stage, Layer, Line, Rect, Group, Text, Circle, Image as KonvaImage
 import type Konva from 'konva';
 import { Grid } from './Grid';
 import { useFloorPlanCamera } from './hooks';
+import { isPlanMiddlePanPointer, shouldPreventMiddleClickDefault } from '../../lib/sketchupMouse';
 import { useDesignStore } from '../../stores/design.store';
 import {
   useWorkspaceStore,
@@ -13,6 +14,7 @@ import {
 import type {
   BackgroundTrace,
   Beam,
+  CameraBookmark,
   Column,
   Dimension,
   Door,
@@ -31,6 +33,8 @@ import { PlanSnapChip } from './SnapBadge';
 import { AutoDimensions } from './overlays/AutoDimensions';
 import { FloorTilingShape, WallTreatmentShape } from './Decorations';
 import { DraftLayer } from './DraftLayer';
+import { ModuleJaaliPlanGlyphs } from './ModuleJaaliPlanGlyphs';
+import { totalJaaliHolesInRoom } from '../../lib/jaaliGlyphs';
 import {
   AngularDimShape,
   ArcWallShape,
@@ -41,7 +45,9 @@ import {
   StairShape,
 } from './DesignShapes';
 import { newId } from '../../lib/ids';
-import { buildDoorStyleMap, placeModule } from '../../lib/modulePlacement';
+import { boundsForRoom, cameraForBounds, type WorldBounds } from '../../lib/planBounds';
+import { buildDoorStyleMap, placeModule, placementWarningsField } from '../../lib/modulePlacement';
+import { planElevationBand, UPPER_BAND_PLAN_INSET_MM } from '../../lib/planElevationBand';
 import {
   applyCatalogModuleDefaults,
   applyKwPrefs,
@@ -58,12 +64,15 @@ import { snapEnabledForMode } from '../../lib/planSnaps';
 import type { CatalogItem } from '@lamna/types';
 import { useOptionalDesignId } from '../workspace/dock/DesignContext';
 import { useComments, usePatchComment } from '../../hooks/useComments';
+import { applyCameraBookmark } from '../../lib/previewCameraBookmark';
 import { useLayerVisibility } from '../../hooks/useLayerVisibility';
 import { ConstraintsLayer } from './ConstraintsLayer';
 import { collectMarqueeSelections, normalizeWorldRect, type WorldRect } from '../../lib/planMarquee';
 import { useAuthStore } from '../../stores/auth.store';
 import { useDesignPresence } from '../collab/DesignPresenceContext';
 import { colorForMaterialName, LAMNA_DESIGN_MATERIAL_MIME } from '../../lib/materialDisplay';
+import { applyMaterialToModuleFace } from '../../lib/facePaint';
+import { isCabinetFaceKey } from '../../stores/workspace.store';
 
 interface FloorPlanProps {
   width: number;
@@ -186,6 +195,15 @@ function tryApplyMaterialDrop(
     updateModule(room.id, sel.id, { material: materialName });
     return true;
   }
+  if (
+    sel.kind === 'module-face' &&
+    sel.parentId === room.id &&
+    selectedModuleId &&
+    isCabinetFaceKey(sel.id)
+  ) {
+    applyMaterialToModuleFace(room.id, selectedModuleId, sel.id, materialName);
+    return true;
+  }
   if (sel.kind === 'wardrobe-internal' && sel.parentId === room.id && selectedModuleId) {
     updateModule(room.id, selectedModuleId, { material: materialName });
     return true;
@@ -205,7 +223,8 @@ function tryApplyMaterialDrop(
  */
 export function FloorPlan({ width, height }: FloorPlanProps) {
   const stageRef = useRef<Konva.Stage>(null);
-  const { camera, screenToWorld, snap, zoomAt, pan, worldToScreen } = useFloorPlanCamera();
+  const { camera, screenToWorld, snap, zoomAt, pan, worldToScreen, setCameraState } =
+    useFloorPlanCamera();
   const myUserId = useAuthStore((s) => s.user?.id);
   const { peers: presPeers, sendCursor, sendSelection } = useDesignPresence();
   const room = useDesignStore((s) => {
@@ -247,10 +266,19 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
   const hudSnapBadge = useWorkspace((s) => s.hudSnapBadge);
   const setPlanViewport = useWorkspaceStore((s) => s.setPlanViewport);
   const activeTool = useWorkspace((s) => s.activeTool);
+  const publicViewerMode = useWorkspace((s) => s.publicViewerMode);
+  const viewerTool: typeof activeTool =
+    publicViewerMode && !['pan', 'measure', 'select'].includes(activeTool) ? 'pan' : activeTool;
+  const zoomFitRequestId = useWorkspace((s) => s.zoomFitRequestId);
+  const zoomWindowActive = useWorkspace((s) => s.zoomWindowActive);
+  const setZoomWindowActive = useWorkspaceStore((s) => s.setZoomWindowActive);
+  const middlePanRef = useRef<{ x: number; y: number } | null>(null);
+  const zoomWindowDrag = useRef<{ start: { x: number; y: number }; end: { x: number; y: number } } | null>(null);
+  const [zoomWindowWorld, setZoomWindowWorld] = useState<WorldBounds | null>(null);
   const showGrid = useWorkspace((s) => s.showGrid);
   const showSnap = useWorkspace((s) => s.showSnapGuides);
   const showAuto = useWorkspace((s) => s.showAutoDimensions);
-  const handler = TOOL_HANDLERS[activeTool];
+  const handler = TOOL_HANDLERS[viewerTool];
   const layerViz = useLayerVisibility();
 
   const polygon = useMemo(() => (room ? roomPolygon(room) : []), [room?.walls]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -349,6 +377,21 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
     });
   }, [room, camera, width, height, screenToWorld, setPlanViewport]);
 
+  // Only re-frame when the user explicitly requests zoom extents — room is
+  // read imperatively so design edits don't keep re-firing the fit.
+  useEffect(() => {
+    if (zoomFitRequestId === 0) return;
+    const ds = useDesignStore.getState();
+    const cur = ds.state.rooms.find((r) => r.id === ds.selectedRoomId) ?? ds.state.rooms[0];
+    if (!cur) return;
+    const override = useWorkspaceStore.getState().zoomFitBounds;
+    const b = override ?? boundsForRoom(cur);
+    if (!b) return;
+    setCameraState(cameraForBounds(b, { width, height }));
+    if (override) useWorkspaceStore.setState({ zoomFitBounds: null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [zoomFitRequestId]);
+
   // ESC clears any tool's in-flight buffer
   useEffect(() => {
     const onEsc = (e: KeyboardEvent) => {
@@ -385,6 +428,25 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
   }, [screenToWorld]);
 
   const isPanTool = activeTool === 'pan';
+
+  const finishZoomWindow = useCallback(() => {
+    const drag = zoomWindowDrag.current;
+    zoomWindowDrag.current = null;
+    setZoomWindowWorld(null);
+    setZoomWindowActive(false);
+    if (!drag) return;
+    const rect = normalizeWorldRect(drag.start, drag.end);
+    const dx = rect.maxX - rect.minX;
+    const dy = rect.maxY - rect.minY;
+    if (dx < 15 && dy < 15) return;
+    const bounds: WorldBounds = {
+      minX: rect.minX,
+      minY: rect.minY,
+      maxX: rect.maxX,
+      maxY: rect.maxY,
+    };
+    setCameraState(cameraForBounds(bounds, { width, height }));
+  }, [height, setCameraState, setZoomWindowActive, width]);
 
   const finishMarquee = useCallback(() => {
     const drag = marqueeDrag.current;
@@ -536,6 +598,21 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
 
   const onStageMouseDown = useCallback(
     (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
+      if (e.evt instanceof MouseEvent && isPlanMiddlePanPointer(e.evt)) {
+        e.evt.preventDefault();
+        const stage = stageRef.current;
+        const pos = stage?.getPointerPosition();
+        if (pos) middlePanRef.current = { x: pos.x, y: pos.y };
+        return;
+      }
+      if (zoomWindowActive && e.evt instanceof MouseEvent && e.evt.button === 0) {
+        const w = getWorld();
+        if (w) {
+          zoomWindowDrag.current = { start: { ...w }, end: { ...w } };
+          setZoomWindowWorld({ minX: w.x, minY: w.y, maxX: w.x, maxY: w.y });
+        }
+        return;
+      }
       if (activeTool === 'select' && room && e.evt instanceof MouseEvent && e.evt.button === 0) {
         const stage = e.target.getStage();
         if (stage && e.target === stage) {
@@ -552,26 +629,66 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
       }
       handlePointerDown(e);
     },
-    [activeTool, room, getWorld, handlePointerDown]
+    [activeTool, room, getWorld, handlePointerDown, zoomWindowActive]
   );
 
-  const onStageMouseMove = useCallback(() => {
-    handlePointerMove();
-    const w = getWorld();
-    if (w) sendCursor(w.x, w.y);
-    const drag = marqueeDrag.current;
-    if (activeTool === 'select' && drag) {
-      if (w) {
-        drag.end = w;
-        setMarqueeWorld(normalizeWorldRect(drag.start, w));
+  const onStageMouseMove = useCallback(
+    (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
+      if (middlePanRef.current && e.evt instanceof MouseEvent && (e.evt.buttons & 4) !== 0) {
+        const stage = stageRef.current;
+        const pos = stage?.getPointerPosition();
+        if (pos) {
+          pan(pos.x - middlePanRef.current.x, pos.y - middlePanRef.current.y);
+          middlePanRef.current = { x: pos.x, y: pos.y };
+        }
+        return;
       }
-    }
-  }, [activeTool, handlePointerMove, getWorld, sendCursor]);
+      handlePointerMove();
+      const w = getWorld();
+      if (w) sendCursor(w.x, w.y);
+      const drag = marqueeDrag.current;
+      if (activeTool === 'select' && drag) {
+        if (w) {
+          drag.end = w;
+          setMarqueeWorld(normalizeWorldRect(drag.start, w));
+        }
+      }
+      const zw = zoomWindowDrag.current;
+      if (zoomWindowActive && zw && w) {
+        zw.end = w;
+        setZoomWindowWorld({
+          minX: Math.min(zw.start.x, w.x),
+          minY: Math.min(zw.start.y, w.y),
+          maxX: Math.max(zw.start.x, w.x),
+          maxY: Math.max(zw.start.y, w.y),
+        });
+      }
+    },
+    [activeTool, handlePointerMove, getWorld, sendCursor, pan, zoomWindowActive]
+  );
 
-  const onStageMouseUp = useCallback(() => {
-    handlePointerUp();
-    finishMarquee();
-  }, [handlePointerUp, finishMarquee]);
+  const onStageMouseUp = useCallback(
+    (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
+      if (e.evt instanceof MouseEvent && isPlanMiddlePanPointer(e.evt)) {
+        middlePanRef.current = null;
+        return;
+      }
+      handlePointerUp();
+      if (zoomWindowActive && zoomWindowDrag.current) {
+        finishZoomWindow();
+        return;
+      }
+      finishMarquee();
+    },
+    [handlePointerUp, finishMarquee, finishZoomWindow, zoomWindowActive]
+  );
+
+  useEffect(() => {
+    if (!zoomWindowActive) {
+      zoomWindowDrag.current = null;
+      setZoomWindowWorld(null);
+    }
+  }, [zoomWindowActive]);
 
   useEffect(() => {
     if (activeTool !== 'select') {
@@ -618,6 +735,8 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
         const kw = cat ? getKwPrefs(ds.state.kwPrefs, cat) : undefined;
         // Snap to wall + slide past existing modules so HTML5 drops behave
         // identically to the click-to-place path.
+        const usePublishedCutlist =
+          item.publishedCustomCutlist && item.publishedCustomCutlist.length > 0;
         const placed = placeModule({
           desired: snapped,
           width: item.defaultWidth,
@@ -627,11 +746,10 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
           gapMm: 0,
           autoRotateNearWall: true,
           suppressCornerSnap: e.altKey,
+          candidateType: usePublishedCutlist ? 'custom' : item.type,
           candidateDoorStyle: kw?.shutterStyle,
           moduleDoorStyles: buildDoorStyleMap(room),
         });
-        const usePublishedCutlist =
-          item.publishedCustomCutlist && item.publishedCustomCutlist.length > 0;
         const mod: Module = {
           id: newId('mod'),
           type: usePublishedCutlist ? 'custom' : item.type,
@@ -652,7 +770,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
             ? { customPanelsRaw: item.publishedCustomPanelsRaw }
             : {}),
           ...(item.id ? { catalogItemId: item.id } : {}),
-          ...(placed.placementWarnings?.length ? { placementWarnings: placed.placementWarnings } : {}),
+          ...placementWarningsField(placed),
         };
         const applied = applyKwPrefs(mod, kw);
         const placedMod = applyCatalogModuleDefaults(item, applied.module);
@@ -684,14 +802,28 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
     );
   }
 
-  const cursor = handler?.cursor ?? (isPanTool ? 'grab' : 'default');
+  const cursor = zoomWindowActive ? 'crosshair' : handler?.cursor ?? (isPanTool ? 'grab' : 'default');
 
   return (
     <div
       style={{ width, height, position: 'relative' }}
       onDrop={handleDrop}
       onDragOver={handleDragOver}
+      onContextMenu={(e) => {
+        if (shouldPreventMiddleClickDefault(e.nativeEvent)) e.preventDefault();
+      }}
+      onAuxClick={(e) => {
+        if (shouldPreventMiddleClickDefault(e.nativeEvent)) e.preventDefault();
+      }}
     >
+      {totalJaaliHolesInRoom(room) > 0 ? (
+        <div
+          data-testid="jaali-hole-count"
+          data-count={totalJaaliHolesInRoom(room)}
+          className="sr-only"
+          aria-hidden
+        />
+      ) : null}
     <Stage
       ref={stageRef}
       width={width}
@@ -711,6 +843,9 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
       onMouseDown={onStageMouseDown}
       onMouseMove={onStageMouseMove}
       onMouseUp={onStageMouseUp}
+      onContextMenu={(e) => {
+        e.evt.preventDefault();
+      }}
       onTouchStart={handlePointerDown}
       onTouchMove={handlePointerMove}
       onTouchEnd={handlePointerUp}
@@ -895,7 +1030,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
             key={l.id}
             fixture={l}
             onSelect={() => pick({ kind: 'module', id: l.id, parentId: room.id }, false)}
-            onDrag={activeTool === 'select' ? (patch) => updateLight(room.id, l.id, patch) : undefined}
+            onDrag={!publicViewerMode && activeTool === 'select' ? (patch) => updateLight(room.id, l.id, patch) : undefined}
           />
         ))}
         {room.modules
@@ -904,6 +1039,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
           <ModuleShape
             key={mod.id}
             mod={mod}
+            room={room}
             style={(room.moduleStyles ?? []).find((s) => s.moduleId === mod.id)}
             isSelected={
               mod.id === selectedModuleId ||
@@ -925,16 +1061,17 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
                 room,
                 ignoreId: mod.id,
                 gapMm: 0,
+                candidateType: mod.type,
                 candidateDoorStyle: ms?.doorStyle,
                 moduleDoorStyles: buildDoorStyleMap(room),
               });
               updateModule(room.id, mod.id, {
                 x: placed.x,
                 y: placed.y,
-                ...(placed.placementWarnings?.length ? { placementWarnings: placed.placementWarnings } : {}),
+                ...placementWarningsField(placed),
               });
             }}
-            disabled={false}
+            disabled={publicViewerMode}
           />
         ))}
         {showSnap && <SnapGuides />}
@@ -944,6 +1081,19 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
             y={hudSnapBadge.y}
             kind={hudSnapBadge.kind as SnapKind}
             invScale={1 / Math.max(0.05, camera.scale)}
+          />
+        )}
+        {zoomWindowWorld && (
+          <Rect
+            x={zoomWindowWorld.minX}
+            y={zoomWindowWorld.minY}
+            width={zoomWindowWorld.maxX - zoomWindowWorld.minX}
+            height={zoomWindowWorld.maxY - zoomWindowWorld.minY}
+            fill="rgba(34,197,94,0.12)"
+            stroke="#22c55e"
+            strokeWidth={8}
+            dash={[32, 24]}
+            listening={false}
           />
         )}
         {marqueeWorld && (
@@ -1019,6 +1169,11 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
         </Group>
       </Layer>
     </Stage>
+    {totalJaaliHolesInRoom(room) > 0 ? (
+      <div className="pointer-events-none absolute bottom-3 left-3 z-10 rounded-md border border-sky-500/40 bg-sky-950/80 px-2 py-1 text-[10px] font-mono text-sky-200">
+        {totalJaaliHolesInRoom(room)} jaali holes
+      </div>
+    ) : null}
     <PlanChrome scale={camera.scale} width={width} height={height} />
     </div>
   );
@@ -1164,32 +1319,59 @@ function FillerWorktopLayer({ roomId }: { roomId: string }) {
  * Comment pins anchored to a world point on the floor plan. Pulls the
  * server-backed comment list for the open design and renders a small
  * teal bubble with the comment number at each (x,y) anchor in the
- * active room. Resolved comments fade to grey. Click toggles
- * resolved/unresolved so designers can sweep through review threads
- * without leaving the canvas.
+ * active room. Resolved comments fade to grey. Click selects the thread and
+ * restores the saved camera when present; double-click toggles resolved.
  */
 function CommentPinsLayer({ roomId }: { roomId: string }) {
   const designId = useOptionalDesignId();
   const list = useComments(designId);
   const patch = usePatchComment();
   const wsSelect = useWorkspaceStore((s) => s.select);
+  const openPanel = useWorkspaceStore((s) => s.openPanel);
   const room = useDesignStore((s) => s.state.rooms.find((r) => r.id === roomId));
   if (!designId || !roomId || !room) return null;
-  // Resolve each comment's anchor to a 2D point. Point-anchored comments
-  // use (anchorX, anchorY) verbatim; module-anchored comments resolve to
-  // the centre of the referenced module's footprint so the pin tracks
-  // the cabinet when it moves.
-  const items: Array<{ id: string; x: number; y: number; resolved: boolean }> = [];
-  for (const c of list.data ?? []) {
+  const comments = list.data ?? [];
+  const items: Array<{
+    id: string;
+    x: number;
+    y: number;
+    resolved: boolean;
+    cameraJson?: string;
+  }> = [];
+  for (const c of comments) {
     if (c.anchorRoomId !== roomId) continue;
     if (c.anchorModuleId) {
       const m = room.modules.find((mod) => mod.id === c.anchorModuleId);
       if (!m) continue;
-      items.push({ id: c.id, x: m.x + m.width / 2, y: m.y + m.depth / 2, resolved: c.resolved });
+      items.push({
+        id: c.id,
+        x: m.x + m.width / 2,
+        y: m.y + m.depth / 2,
+        resolved: c.resolved,
+        cameraJson: c.cameraJson,
+      });
     } else if (typeof c.anchorX === 'number' && typeof c.anchorY === 'number') {
-      items.push({ id: c.id, x: c.anchorX, y: c.anchorY, resolved: c.resolved });
+      items.push({
+        id: c.id,
+        x: c.anchorX,
+        y: c.anchorY,
+        resolved: c.resolved,
+        cameraJson: c.cameraJson,
+      });
     }
   }
+  const focusComment = (commentId: string) => {
+    openPanel('comments', { toggle: false });
+    wsSelect({ kind: 'comment', id: commentId, parentId: roomId });
+  };
+  const restoreCamera = (cameraJson?: string) => {
+    if (!cameraJson) return;
+    try {
+      applyCameraBookmark(JSON.parse(cameraJson) as CameraBookmark);
+    } catch {
+      /* ignore malformed */
+    }
+  };
   if (items.length === 0) return null;
   return (
     <>
@@ -1202,12 +1384,17 @@ function CommentPinsLayer({ roomId }: { roomId: string }) {
             y={c.y}
             onClick={(e) => {
               e.cancelBubble = true;
-              wsSelect({ kind: 'comment', id: c.id, parentId: roomId });
+              focusComment(c.id);
+              restoreCamera(c.cameraJson);
+            }}
+            onDblClick={(e) => {
+              e.cancelBubble = true;
               patch.mutate({ id: c.id, designId: designId, resolved: !c.resolved });
             }}
             onTap={(e) => {
               e.cancelBubble = true;
-              wsSelect({ kind: 'comment', id: c.id, parentId: roomId });
+              focusComment(c.id);
+              restoreCamera(c.cameraJson);
             }}
           >
             <Circle radius={120} fill={fill} stroke="#fff" strokeWidth={20} />
@@ -1614,6 +1801,7 @@ function BeamShape({
 
 function ModuleShape({
   mod,
+  room,
   style,
   isSelected,
   onSelect,
@@ -1621,12 +1809,15 @@ function ModuleShape({
   disabled,
 }: {
   mod: Module;
+  room: Space;
   style?: ModuleStyle;
   isSelected: boolean;
   onSelect: (shiftKey: boolean) => void;
   onDragEnd: (p: { x: number; y: number }) => void;
   disabled?: boolean;
 }) {
+  const upperBand = planElevationBand(mod.type) === 'upper';
+  const inset = upperBand ? UPPER_BAND_PLAN_INSET_MM : 0;
   return (
     <Group
       x={mod.x}
@@ -1647,11 +1838,14 @@ function ModuleShape({
       }}
     >
       <Rect
-        width={mod.width}
-        height={mod.depth}
-        fill={isSelected ? 'rgba(0,143,163,0.18)' : '#fff7ed'}
-        stroke={isSelected ? '#008fa3' : '#9a8866'}
+        x={inset}
+        y={inset}
+        width={Math.max(0, mod.width - inset * 2)}
+        height={Math.max(0, mod.depth - inset * 2)}
+        fill={isSelected ? 'rgba(0,143,163,0.18)' : upperBand ? 'rgba(255,247,237,0.55)' : '#fff7ed'}
+        stroke={isSelected ? '#008fa3' : upperBand ? '#6366f1' : '#9a8866'}
         strokeWidth={isSelected ? 30 : 15}
+        dash={upperBand ? [50, 35] : undefined}
         cornerRadius={20}
       />
       {style?.toeKick && style.toeKick.enabled !== false && (
@@ -1669,10 +1863,11 @@ function ModuleShape({
         />
       )}
       {style && <ModuleDoorSwings width={mod.width} depth={mod.depth} style={style} />}
+      <ModuleJaaliPlanGlyphs mod={mod} room={room} />
       <Text
         x={40}
         y={40}
-        text={`${mod.type} ${mod.width}×${mod.depth}`}
+        text={`${mod.type} ${mod.width}×${mod.depth}${upperBand ? ' ↑1400' : ''}`}
         fontSize={90}
         fill="#1f2937"
         listening={false}

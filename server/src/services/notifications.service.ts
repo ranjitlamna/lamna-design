@@ -20,6 +20,13 @@ export type NotificationKind =
   | 'design.pipeline'
   /** BI-P1 — designer sent a design to the Production portal (WO created or already linked). */
   | 'design.handoff'
+  /** Phase 0.6 — factory events pushed from LamnaPlus (webhook channel). */
+  | 'plus.jobwork.status'
+  | 'plus.label.scan'
+  | 'plus.stock.change'
+  | 'plus.catalog.change'
+  /** R7-P1.4 — factory-anchored panel comment on released work order. */
+  | 'factory.comment'
   | 'info';
 
 export interface NotifyInput {
@@ -116,13 +123,20 @@ async function deliverPushFor(input: NotifyInput): Promise<void> {
 }
 
 /** Fan out to every user in the org (e.g. broadcasts). */
-export async function notifyOrg(input: Omit<NotifyInput, 'userId'>): Promise<void> {
+export async function notifyOrg(
+  input: Omit<NotifyInput, 'userId'> & { excludeUserIds?: string[] }
+): Promise<void> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const users = await (prisma as any).user.findMany({
     where: { orgId: input.orgId },
     select: { id: true },
   });
-  await Promise.all(users.map((u: { id: string }) => notify({ ...input, userId: u.id })));
+  const exclude = new Set(input.excludeUserIds ?? []);
+  await Promise.all(
+    users
+      .filter((u: { id: string }) => !exclude.has(u.id))
+      .map((u: { id: string }) => notify({ ...input, userId: u.id }))
+  );
 }
 
 export interface NotificationRow {

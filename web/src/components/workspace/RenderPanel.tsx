@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { Link } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { toast } from 'sonner';
@@ -6,8 +6,12 @@ import {
   useEnqueueRender,
   useRenderCredits,
   useRenderJobs,
+  useRenderWorkerHealth,
   useRetryRenderJob,
+  useRefineRenderJob,
+  useAcceptRenderRefine,
   type RenderEngineId,
+  type RenderJob,
 } from '../../hooks/useRender';
 import { useEnqueueBakeAll } from '../../hooks/useBakeView';
 import { useDesignStore } from '../../stores/design.store';
@@ -27,6 +31,21 @@ const TIME_OF_DAY_OPTIONS: { id: TimeOfDay; label: string; emoji: string }[] = [
   { id: 'night', label: 'Night', emoji: '🌙' },
 ];
 
+type RenderPreset = {
+  id: string;
+  label: string;
+  timeOfDay: TimeOfDay;
+  exposure: number;
+  engine: RenderEngineId;
+};
+
+const RENDER_PRESETS: RenderPreset[] = [
+  { id: 'interior-day', label: 'Interior Day', timeOfDay: 'noon', exposure: 0, engine: 'eevee' },
+  { id: 'kitchen-showcase', label: 'Kitchen Showcase', timeOfDay: 'dawn', exposure: 0.4, engine: 'cycles-gpu' },
+  { id: 'evening-mood', label: 'Evening Mood', timeOfDay: 'dusk', exposure: -0.2, engine: 'eevee' },
+  { id: 'night-interior', label: 'Night Interior', timeOfDay: 'night', exposure: 0.6, engine: 'cycles-gpu' },
+];
+
 const STATUS_TONE: Record<string, string> = {
   queued: 'text-amber-600 bg-amber-50',
   running: 'text-blue-600 bg-blue-50',
@@ -38,9 +57,12 @@ const EMPTY_TOURS: DesignTour[] = [];
 
 export function RenderPanel({ designId }: Props) {
   const credits = useRenderCredits();
-  const jobs = useRenderJobs();
+  const workerHealth = useRenderWorkerHealth();
+  const jobs = useRenderJobs(designId);
   const enqueue = useEnqueueRender();
   const retryJob = useRetryRenderJob();
+  const refineJob = useRefineRenderJob();
+  const acceptRefine = useAcceptRenderRefine();
   const bakeAll = useEnqueueBakeAll(designId);
   const tours = useDesignStore((s) => s.state.tours) ?? EMPTY_TOURS;
   const createTourShare = useCreateShareToken();
@@ -50,6 +72,8 @@ export function RenderPanel({ designId }: Props) {
   const [exposure, setExposure] = useState(0);
   const [engine, setEngine] = useState<RenderEngineId>('eevee');
   const [panoRes, setPanoRes] = useState<'4k' | '6k' | '8k'>('4k');
+  const [activePresetId, setActivePresetId] = useState<string | null>(null);
+  const [useProjectMaterials, setUseProjectMaterials] = useState(true);
 
   const stillCost = credits.data?.pricing?.still[engine] ?? 0;
   const panoCost = credits.data?.pricing?.pano[panoRes][engine] ?? 0;
@@ -60,6 +84,7 @@ export function RenderPanel({ designId }: Props) {
     kind,
     engine,
     lighting: { timeOfDay, exposure },
+    useProjectMaterials,
     ...(kind === 'panorama_360' ? { panoResolution: panoRes } : {}),
   });
 
@@ -72,6 +97,33 @@ export function RenderPanel({ designId }: Props) {
         else toast.error('Failed to enqueue render');
       },
     });
+
+  const applyPreset = (preset: RenderPreset) => {
+    setActivePresetId(preset.id);
+    setTimeOfDay(preset.timeOfDay);
+    setExposure(preset.exposure);
+    setEngine(preset.engine);
+  };
+
+  const queuePresetStill = (preset: RenderPreset) => {
+    applyPreset(preset);
+    enqueue.mutate(
+      {
+        designId,
+        kind: 'still_4k',
+        engine: preset.engine,
+        lighting: { timeOfDay: preset.timeOfDay, exposure: preset.exposure },
+        useProjectMaterials,
+      },
+      {
+        onSuccess: () => toast.success(`${preset.label} render queued`),
+        onError: (err: any) => {
+          if (err?.response?.status === 409) toast.error('Insufficient render credits');
+          else toast.error('Failed to enqueue render');
+        },
+      }
+    );
+  };
 
   const onRetryFailed = (jobId: string) =>
     retryJob.mutate(jobId, {
@@ -117,8 +169,69 @@ export function RenderPanel({ designId }: Props) {
     }
   }, [tours, tourQr]);
 
+  const recentJobs = jobs.data ?? [];
+  const recentFailures = recentJobs.slice(0, 5).filter((j) => j.status === 'failed').length;
+  const health = workerHealth.data;
+  const showWorkerBanner =
+    workerHealth.isSuccess && health && !health.photorealReady;
+  const showInlineFallbackBanner =
+    workerHealth.isSuccess &&
+    health?.photorealReady &&
+    health.mode === 'bullmq' &&
+    !health.workerListening;
+  const showFailureBanner = recentFailures >= 3;
+
   return (
     <section className="bg-white rounded-lg border border-slate-200 p-4">
+      {showWorkerBanner ? (
+        <div
+          className="mb-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-[11px] text-amber-950 leading-snug"
+          data-testid="render-worker-offline-banner"
+        >
+          <p className="font-semibold text-amber-900">Photoreal render unavailable</p>
+          <p className="mt-0.5">{health!.message}</p>
+          {health!.setupSteps?.length ? (
+            <ol className="mt-2 list-decimal pl-4 space-y-0.5">
+              {health!.setupSteps.map((step) => (
+                <li key={step}>{step}</li>
+              ))}
+            </ol>
+          ) : null}
+          <p className="mt-2 text-[10px] text-amber-800">
+            See <span className="font-mono font-medium">docs/render-worker.md</span> in the repo for
+            Blender install paths (Windows / macOS / Linux).
+            {health!.blenderPath ? (
+              <>
+                {' '}
+                · detected Blender:{' '}
+                <code className="font-mono text-[10px]">{health!.blenderPath}</code>
+              </>
+            ) : null}
+          </p>
+        </div>
+      ) : null}
+      {showInlineFallbackBanner ? (
+        <div
+          className="mb-3 rounded-md border border-blue-200 bg-blue-50 p-3 text-[11px] text-blue-950 leading-snug"
+          data-testid="render-inline-fallback-banner"
+        >
+          <p className="font-semibold text-blue-900">Inline photoreal fallback active</p>
+          <p className="mt-0.5">{health!.message}</p>
+          <p className="mt-1 text-[10px] text-blue-800">
+            Queue a preset or still below — EEVEE/Cycles runs in the API process until a background worker is
+            online.
+          </p>
+        </div>
+      ) : null}
+      {showFailureBanner && !showWorkerBanner ? (
+        <div className="mb-3 rounded-md border border-red-200 bg-red-50 p-3 text-[11px] text-red-900">
+          <p className="font-semibold">Recent renders failing</p>
+          <p className="mt-0.5">
+            Last {recentFailures} jobs failed. Check worker logs or retry after fixing{' '}
+            <code className="font-mono">BLENDER_PATH</code> / Redis.
+          </p>
+        </div>
+      ) : null}
       <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
         <SaveViewButton className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-50" />
       </div>
@@ -230,13 +343,49 @@ export function RenderPanel({ designId }: Props) {
         {panoRes.toUpperCase()} pano: <span className="font-medium text-slate-700">{fmtCr(panoCost)}</span>
       </p>
 
+      <div className="mb-3">
+        <p className="text-[11px] text-slate-500 mb-1">Presets — one click queues a 4K still</p>
+        <div className="flex flex-wrap gap-1">
+          {RENDER_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              data-testid={`render-preset-${preset.id}`}
+              onClick={() => queuePresetStill(preset)}
+              disabled={enqueue.isPending}
+              className={`rounded border px-2 py-1 text-[11px] ${
+                activePresetId === preset.id
+                  ? 'border-blue-600 bg-blue-600 text-white'
+                  : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+              } disabled:opacity-50`}
+              title={`${preset.label} · ${preset.engine} · ${preset.timeOfDay}`}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <label className="mb-3 flex items-center gap-2 text-[11px] text-slate-600">
+        <input
+          type="checkbox"
+          checked={useProjectMaterials}
+          onChange={(e) => setUseProjectMaterials(e.target.checked)}
+          data-testid="render-use-project-materials"
+        />
+        Use project materials in AI enhance
+      </label>
+
       <div className="mb-3 space-y-2">
         <div className="flex items-center gap-1">
           {TIME_OF_DAY_OPTIONS.map((t) => (
             <button
               key={t.id}
               type="button"
-              onClick={() => setTimeOfDay(t.id)}
+              onClick={() => {
+                setActivePresetId(null);
+                setTimeOfDay(t.id);
+              }}
               className={`flex-1 text-xs py-1 rounded border ${
                 timeOfDay === t.id
                   ? 'bg-blue-600 border-blue-600 text-white'
@@ -362,6 +511,11 @@ export function RenderPanel({ designId }: Props) {
                   >
                     {j.status}
                   </span>
+                  {j.payload?.previewFallback ? (
+                    <span className="text-[10px] text-amber-700" title={j.payload.note}>
+                      Preview
+                    </span>
+                  ) : null}
                   {j.outputUrl && (
                     <a
                       href={j.outputUrl}
@@ -369,7 +523,17 @@ export function RenderPanel({ designId }: Props) {
                       rel="noopener noreferrer"
                       className="text-blue-600 hover:underline"
                     >
-                      Open
+                      {j.payload?.aiEnhance?.enhanced ? 'Enhanced' : 'Open'}
+                    </a>
+                  )}
+                  {j.payload?.aiEnhance?.originalOutputUrl && j.payload.aiEnhance.enhanced && (
+                    <a
+                      href={j.payload.aiEnhance.originalOutputUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-slate-500 hover:underline"
+                    >
+                      Raw
                     </a>
                   )}
                   {j.status === 'failed' && (
@@ -389,6 +553,48 @@ export function RenderPanel({ designId }: Props) {
                   )}
                 </div>
               </div>
+              {j.payload?.aiEnhance?.enhanced && j.outputUrl && j.payload.aiEnhance.originalOutputUrl ? (
+                <div className="flex gap-1 items-center">
+                  <img
+                    src={j.payload.aiEnhance.originalOutputUrl}
+                    alt="Raw render"
+                    className="h-14 w-20 object-cover rounded border border-slate-200"
+                    title="Blender raw"
+                  />
+                  <span className="text-slate-400">→</span>
+                  <img
+                    src={j.outputUrl}
+                    alt="AI enhanced"
+                    className="h-14 w-20 object-cover rounded border border-emerald-300"
+                    title={`Enhanced (${j.payload.aiEnhance.note ?? 'ai'})`}
+                  />
+                </div>
+              ) : null}
+              {j.status === 'done' && j.kind === 'still_4k' && j.outputUrl ? (
+                <RenderRefineBlock
+                  job={j}
+                  onRefine={(maskBase64, prompt) =>
+                    refineJob.mutate(
+                      { jobId: j.id, maskBase64, prompt },
+                      {
+                        onSuccess: () => toast.success('Refine preview ready'),
+                        onError: () => toast.error('Refine failed'),
+                      }
+                    )
+                  }
+                  onAccept={(accept) =>
+                    acceptRefine.mutate(
+                      { jobId: j.id, accept },
+                      {
+                        onSuccess: () =>
+                          toast.success(accept ? 'Refined render accepted' : 'Refine discarded'),
+                        onError: () => toast.error('Could not update refine'),
+                      }
+                    )
+                  }
+                  busy={refineJob.isPending || acceptRefine.isPending}
+                />
+              ) : null}
               {j.status === 'failed' && j.error ? (
                 <p className="text-[10px] text-red-700 leading-snug line-clamp-3" title={j.error}>
                   {j.error}
@@ -399,5 +605,159 @@ export function RenderPanel({ designId }: Props) {
         </ul>
       )}
     </section>
+  );
+}
+
+function RenderRefineBlock({
+  job,
+  onRefine,
+  onAccept,
+  busy,
+}: {
+  job: RenderJob;
+  onRefine: (maskBase64?: string, prompt?: string) => void;
+  onAccept: (accept: boolean) => void;
+  busy: boolean;
+}) {
+  // Image stays a plain <img> background; strokes go on a transparent overlay
+  // canvas so the exported mask is exactly what the user painted (no taint,
+  // no false positives from bright render pixels).
+  const overlayRef = useRef<HTMLCanvasElement | null>(null);
+  const [prompt, setPrompt] = useState('');
+  const [painting, setPainting] = useState(false);
+  const [hasStrokes, setHasStrokes] = useState(false);
+  const pending = job.payload?.aiRefine?.pending;
+
+  useEffect(() => {
+    // New job/output: reset overlay.
+    const canvas = overlayRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (canvas && ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+    setHasStrokes(false);
+  }, [job.outputUrl, job.id]);
+
+  const paint = (e: MouseEvent<HTMLCanvasElement>) => {
+    if (!painting) return;
+    const canvas = overlayRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / rect.width) * canvas.width;
+    const y = ((e.clientY - rect.top) / rect.height) * canvas.height;
+    ctx.fillStyle = 'rgba(139, 92, 246, 0.65)';
+    ctx.beginPath();
+    ctx.arc(x, y, 14, 0, Math.PI * 2);
+    ctx.fill();
+    setHasStrokes(true);
+  };
+
+  const clearMask = () => {
+    const canvas = overlayRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (canvas && ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+    setHasStrokes(false);
+  };
+
+  const exportMask = (): string | undefined => {
+    const canvas = overlayRef.current;
+    if (!canvas || !hasStrokes) return undefined;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return undefined;
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const mask = document.createElement('canvas');
+    mask.width = canvas.width;
+    mask.height = canvas.height;
+    const mctx = mask.getContext('2d');
+    if (!mctx) return undefined;
+    const out = mctx.createImageData(canvas.width, canvas.height);
+    for (let i = 0; i < img.data.length; i += 4) {
+      // Painted = any overlay alpha; white in the mask means "refine here".
+      const v = img.data[i + 3]! > 16 ? 255 : 0;
+      out.data[i] = v;
+      out.data[i + 1] = v;
+      out.data[i + 2] = v;
+      out.data[i + 3] = 255;
+    }
+    mctx.putImageData(out, 0, 0);
+    return mask.toDataURL('image/png').split(',')[1];
+  };
+
+  return (
+    <div className="mt-1 pt-1 border-t border-slate-100 space-y-1">
+      <p className="text-[10px] text-slate-500">
+        Region refine — paint the area to adjust (purple), optional prompt, refine. No mask = whole frame.
+      </p>
+      <div className="relative w-full aspect-[16/9] rounded border border-slate-200 overflow-hidden bg-black">
+        {job.outputUrl ? (
+          <img
+            src={job.outputUrl}
+            alt="Render to refine"
+            className="absolute inset-0 w-full h-full object-cover select-none pointer-events-none"
+            draggable={false}
+          />
+        ) : null}
+        <canvas
+          ref={overlayRef}
+          width={320}
+          height={180}
+          className="absolute inset-0 w-full h-full cursor-crosshair"
+          onMouseDown={() => setPainting(true)}
+          onMouseUp={() => setPainting(false)}
+          onMouseLeave={() => setPainting(false)}
+          onMouseMove={paint}
+        />
+      </div>
+      <input
+        type="text"
+        value={prompt}
+        onChange={(e) => setPrompt(e.target.value)}
+        placeholder="Optional refine prompt…"
+        className="w-full text-[10px] border border-slate-200 rounded px-1.5 py-0.5"
+      />
+      <div className="flex gap-1">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onRefine(exportMask(), prompt.trim() || undefined)}
+          className="text-[10px] px-2 py-0.5 rounded border border-slate-300 hover:bg-slate-50 disabled:opacity-50"
+        >
+          {busy ? 'Working…' : hasStrokes ? 'Refine masked region' : 'Refine whole frame'}
+        </button>
+        {hasStrokes ? (
+          <button
+            type="button"
+            onClick={clearMask}
+            className="text-[10px] px-2 py-0.5 rounded border border-slate-200 text-slate-500 hover:bg-slate-50"
+          >
+            Clear mask
+          </button>
+        ) : null}
+      </div>
+      {pending?.outputUrl ? (
+        <div className="flex gap-1 items-center flex-wrap">
+          <img
+            src={pending.outputUrl}
+            alt="Refine preview"
+            className="h-14 w-20 object-cover rounded border border-violet-300"
+          />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onAccept(true)}
+            className="text-[10px] px-2 py-0.5 rounded bg-emerald-600 text-white disabled:opacity-50"
+          >
+            Accept
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onAccept(false)}
+            className="text-[10px] px-2 py-0.5 rounded border border-slate-300 disabled:opacity-50"
+          >
+            Reject
+          </button>
+        </div>
+      ) : null}
+    </div>
   );
 }

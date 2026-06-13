@@ -1,6 +1,10 @@
 import type { Module, ModuleStyle, Point2D, Space, Wall } from '@lamna/types';
-import { computeAdjacentSwingDoorWarnings } from '@lamna/parametric';
+import {
+  computeAdjacentSwingDoorWarnings,
+  computeOutsideRoomWarnings,
+} from '@lamna/parametric';
 import { roomPolygon } from './geometry';
+import { planElevationBand } from './planElevationBand';
 
 /** Map module id → door style for swing-clearance checks (T-W7a). */
 export function buildDoorStyleMap(
@@ -65,6 +69,8 @@ export interface PlacementOpts {
   candidateDoorStyle?: ModuleStyle['doorStyle'];
   /** T-W7a — neighbour module id → door style (from `room.moduleStyles`). */
   moduleDoorStyles?: Record<string, ModuleStyle['doorStyle'] | undefined>;
+  /** Wall-band placement — upper (wall/loft) vs floor (base/tall) overlap sets. */
+  candidateType?: Module['type'];
 }
 
 export interface PlacementResult {
@@ -372,8 +378,11 @@ function placeModuleAtOrientation(opts: PlacementOpts, orientationDeg: number): 
     };
   }
 
+  const candidateBand = planElevationBand(opts.candidateType);
   const otherRects: Rect[] = opts.room.modules
-    .filter((m) => m.id !== opts.ignoreId)
+    .filter(
+      (m) => m.id !== opts.ignoreId && planElevationBand(m.type) === candidateBand
+    )
     .map(moduleRect);
 
   const blockers = otherRects.filter((b) => rectsOverlap(rect, b));
@@ -400,13 +409,17 @@ function placeModuleAtOrientation(opts: PlacementOpts, orientationDeg: number): 
     depth: opts.depth,
     orientation: orientationDeg,
   };
-  const neighbourModules = opts.room.modules.filter((m) => m.id !== opts.ignoreId);
-  const placementWarnings = computeAdjacentSwingDoorWarnings(
+  const neighbourModules = opts.room.modules.filter(
+    (m) => m.id !== opts.ignoreId && planElevationBand(m.type) === candidateBand
+  );
+  const swingWarnings = computeAdjacentSwingDoorWarnings(
     candidateMod,
     opts.candidateDoorStyle,
     neighbourModules,
     opts.moduleDoorStyles
   );
+  const outsideWarnings = computeOutsideRoomWarnings(candidateMod, polygon);
+  const placementWarnings = [...new Set([...outsideWarnings, ...swingWarnings])];
 
   return {
     x: Math.round(rect.x),
@@ -414,8 +427,13 @@ function placeModuleAtOrientation(opts: PlacementOpts, orientationDeg: number): 
     footprint: fp,
     snappedTo,
     ...(cornerSnapped ? { cornerSnapped: true } : {}),
-    ...(placementWarnings.length ? { placementWarnings } : {}),
+    placementWarnings,
   };
+}
+
+/** Always set on module updates so stale tags clear when placement is fixed. */
+export function placementWarningsField(placed: PlacementResult): { placementWarnings: string[] } {
+  return { placementWarnings: placed.placementWarnings ?? [] };
 }
 
 export function placeModule(opts: PlacementOpts): PlacementResult {

@@ -2,6 +2,8 @@ import { useNavigate } from 'react-router-dom';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { autoDimensionRoom } from '@lamna/parametric';
+import { runCsgBooleanFromSelection, runCsgBatchSubtractFromSelection } from '../../lib/csgSelection';
+import { PatternArrayDialog } from './PatternArrayDialog';
 import {
   ArrowLeftIcon,
   ArrowUturnLeftIcon,
@@ -15,14 +17,13 @@ import {
   WrenchScrewdriverIcon,
 } from '@heroicons/react/24/outline';
 import { temporalStore, useDesignStore, useTemporal } from '../../stores/design.store';
-import { useSendDesignToProduction, useUpdateDesign } from '../../hooks/useDesigns';
+import { useUpdateDesign } from '../../hooks/useDesigns';
+import { usePublishToFactory } from '../../hooks/usePublishToFactory';
 import { useAuthStore } from '../../stores/auth.store';
 import { PortalSwitcher } from '../layout/PortalSwitcher';
 import { useWorkspaceStore } from '../../stores/workspace.store';
 import { PresenceBadge } from './PresenceBadge';
 import { SyncStatusPill } from './SyncStatusPill';
-import { ViewModeSwitcher } from './ViewModeSwitcher';
-import { StageBar } from './StageBar';
 import { NotificationBell } from './NotificationBell';
 import { DesignLockBadge } from './DesignLockBadge';
 import { useAutoDesignLock } from '../../hooks/useAutoDesignLock';
@@ -46,9 +47,13 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
   const updateDesign = useUpdateDesign();
   const togglePalette = useWorkspaceStore((s) => s.togglePalette);
   const setPresent = useWorkspaceStore((s) => s.setPresentMode);
+  const keymap = useWorkspaceStore((s) => s.keymap);
+  const setKeymap = useWorkspaceStore((s) => s.setKeymap);
+  const editorLayout = useWorkspaceStore((s) => s.editorLayout);
+  const setEditorLayout = useWorkspaceStore((s) => s.setEditorLayout);
   const { takeOver } = useAutoDesignLock(designId);
   const canDesigner = useAuthStore((s) => s.hasRole('designer'));
-  const sendToProduction = useSendDesignToProduction();
+  const publishToFactory = usePublishToFactory(designId);
   const selectedRoomId = useDesignStore((s) => s.selectedRoomId);
   const replaceRoomLinearDimensions = useDesignStore((s) => s.replaceRoomLinearDimensions);
 
@@ -70,6 +75,7 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
   };
 
   const [saveVersionOpen, setSaveVersionOpen] = useState(false);
+  const [arrayDialogOpen, setArrayDialogOpen] = useState(false);
   const [versionName, setVersionName] = useState('');
   const [versionNote, setVersionNote] = useState('');
   const [handoffMode, setHandoffMode] = useState<'shared' | 'cloned'>('shared');
@@ -105,18 +111,25 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
     }
   };
 
-  const onSendToProduction = async () => {
+  const onPublishToFactory = async () => {
     try {
-      const r = await sendToProduction.mutateAsync({ designId, mode: handoffMode });
-      toast.success(
-        r.created
-          ? 'Queued for Production — pinned snapshot for review'
-          : 'Pending Production snapshot updated to the latest saved revision'
-      );
+      const r = await publishToFactory.mutateAsync({ mode: handoffMode });
+      if (r.release) {
+        toast.success(
+          `Published to factory — WO …${r.release.workOrderId.slice(-6)} · ${r.release.labelCount} labels`
+        );
+      } else if (r.releaseError) {
+        toast.warning(`Handoff queued, but Plus release failed: ${r.releaseError}`);
+      } else {
+        toast.success(
+          r.handoff.created
+            ? 'Handoff queued — link LamnaPlus to push cutlist + labels'
+            : 'Handoff refreshed to latest revision'
+        );
+      }
     } catch (err) {
-       
       const msg = (err as any)?.response?.data?.error?.message ?? (err as Error)?.message;
-      toast.error(typeof msg === 'string' ? msg : 'Send to Production failed');
+      toast.error(typeof msg === 'string' ? msg : 'Publish to factory failed');
     }
   };
 
@@ -152,8 +165,8 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
 
   return (
     <>
-      <div className="flex min-h-16 flex-wrap items-center gap-3 border-b border-[color:var(--border)] bg-[color:var(--card)] px-4 py-2 shadow-[var(--ws-shadow-soft)]">
-        <div className="flex min-w-[240px] flex-1 items-center gap-2">
+      <div className="flex min-h-10 flex-wrap items-center gap-2 border-b border-[color:var(--border)] bg-[color:var(--card)] px-3 py-1 shadow-[var(--ws-shadow-soft)]">
+        <div className="flex min-w-0 shrink items-center gap-2">
           <PortalSwitcher compact tone="workspace" />
           <button
             onClick={() => navigate('/projects')}
@@ -164,7 +177,10 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
             Projects
           </button>
           <div className="flex min-w-0 items-center gap-1.5">
-            <div className="truncate text-sm font-semibold text-[color:var(--foreground)]" title={designName}>
+            <div
+              className="min-w-[4rem] max-w-[220px] truncate text-sm font-semibold text-[color:var(--foreground)]"
+              title={designName}
+            >
               {designName}
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
@@ -179,20 +195,6 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
           </div>
         </div>
 
-        <div className="flex min-w-[280px] flex-1 items-center justify-center gap-2">
-          {/* Produce-tab rule-health badge lives in StageBar (IV-Q1). */}
-          <StageBar />
-          <ViewModeSwitcher />
-          <button
-            type="button"
-            onClick={onAutoDimAllWalls}
-            className="hidden rounded-lg border border-[color:var(--border)] px-2.5 py-1.5 text-xs font-medium text-[color:var(--muted-foreground)] hover:border-[color:var(--primary)] hover:text-[color:var(--foreground)] lg:inline-flex"
-            title="Replace linear dimensions with overall + opening chains for every wall (WS-P2-16)"
-          >
-            Auto-dim
-          </button>
-        </div>
-
         <div className="flex flex-1 items-center justify-end gap-1.5" ref={menuRef}>
           <SyncStatusPill designId={designId} />
           <PresenceBadge designId={designId} />
@@ -205,6 +207,7 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
               active={openMenu === 'edit'}
               onClick={() => setOpenMenu(openMenu === 'edit' ? null : 'edit')}
               tourId="command-palette"
+              testId="top-ribbon-edit"
             />
             {openMenu === 'edit' ? (
               <RibbonMenu>
@@ -243,6 +246,65 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
                     setSaveVersionOpen(true);
                   }}
                 />
+                <MenuAction
+                  label="Auto-dimension walls"
+                  hint="all walls"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    onAutoDimAllWalls();
+                  }}
+                />
+                <MenuAction
+                  label="Boolean subtract"
+                  hint="2 solids selected"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    runCsgBooleanFromSelection('subtract');
+                  }}
+                />
+                <MenuAction
+                  label="Boolean union"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    runCsgBooleanFromSelection('union');
+                  }}
+                />
+                <MenuAction
+                  label="Boolean intersect"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    runCsgBooleanFromSelection('intersect');
+                  }}
+                />
+                <MenuAction
+                  label="Batch subtract"
+                  hint="panel + N cutters"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    runCsgBatchSubtractFromSelection();
+                  }}
+                />
+                <MenuAction
+                  label="Pattern array…"
+                  hint="grid / radial"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    setArrayDialogOpen(true);
+                  }}
+                />
+                <MenuAction
+                  label={`Keymap: ${keymap === 'sketchup' ? 'SketchUp keys' : 'Lamna keys'}`}
+                  hint="switch"
+                  onClick={() => setKeymap(keymap === 'sketchup' ? 'lamna' : 'sketchup')}
+                />
+                <MenuAction
+                  label={`Layout: ${editorLayout === 'sketchup' ? 'SketchUp' : 'Staged'}`}
+                  hint="toggle"
+                  onClick={() => {
+                    setEditorLayout(editorLayout === 'sketchup' ? 'staged' : 'sketchup');
+                    setOpenMenu(null);
+                  }}
+                />
               </RibbonMenu>
             ) : null}
           </div>
@@ -253,6 +315,7 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
               icon={<WrenchScrewdriverIcon className="size-3.5" />}
               active={openMenu === 'handoff'}
               onClick={() => setOpenMenu(openMenu === 'handoff' ? null : 'handoff')}
+              testId="top-ribbon-build"
             />
             {openMenu === 'handoff' ? (
               <RibbonMenu align="right">
@@ -268,7 +331,7 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
                 {canDesigner ? (
                   <>
                     <label className="block px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--muted-foreground)]">
-                      Production handoff
+                      Factory publish
                     </label>
                     <select
                       value={handoffMode}
@@ -281,9 +344,9 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
                     </select>
                     <MenuAction
                       icon={<PaperAirplaneIcon className="size-4" />}
-                      label={sendToProduction.isPending ? 'Sending…' : 'Send to Production'}
-                      disabled={sendToProduction.isPending}
-                      onClick={() => void onSendToProduction()}
+                      label={publishToFactory.isPending ? 'Publishing…' : 'Publish to factory'}
+                      disabled={publishToFactory.isPending}
+                      onClick={() => void onPublishToFactory()}
                     />
                   </>
                 ) : null}
@@ -293,7 +356,7 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
 
           <button
             onClick={() => setPresent(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[color:var(--border)] px-2.5 py-1.5 text-xs font-medium hover:bg-[color:var(--muted)]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[color:var(--border)] px-2.5 py-1 text-xs font-medium hover:bg-[color:var(--muted)]"
             title="Present mode"
           >
             <PresentationChartLineIcon className="size-3.5" />
@@ -302,13 +365,14 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
           <button
             onClick={onSave}
             disabled={updateDesign.isPending}
-            className="inline-flex items-center gap-1 rounded-lg bg-[color:var(--primary)] px-3 py-1.5 text-xs font-semibold text-[color:var(--primary-foreground)] hover:bg-[color:var(--primary-dim)] disabled:opacity-50"
+            className="inline-flex items-center gap-1 rounded-lg bg-[color:var(--primary)] px-3 py-1 text-xs font-semibold text-[color:var(--primary-foreground)] hover:bg-[color:var(--primary-dim)] disabled:opacity-50"
           >
             {updateDesign.isPending ? 'Saving…' : 'Save'}
           </button>
         </div>
       </div>
 
+      <PatternArrayDialog open={arrayDialogOpen} onClose={() => setArrayDialogOpen(false)} />
       {saveVersionOpen ? (
         <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/40 p-4">
           <div className="w-full max-w-sm space-y-2 rounded-lg border border-[color:var(--border)] bg-[color:var(--card)] p-4 text-xs shadow-xl">
@@ -362,19 +426,22 @@ function RibbonMenuButton({
   active,
   onClick,
   tourId,
+  testId,
 }: {
   label: string;
   icon: ReactNode;
   active: boolean;
   onClick: () => void;
   tourId?: string;
+  testId?: string;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      data-testid={testId}
       data-tour={tourId}
-      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium ${
         active
           ? 'border-[color:var(--primary)] bg-[color:var(--ws-rail-active-bg)] text-[color:var(--primary)]'
           : 'border-[color:var(--border)] hover:bg-[color:var(--muted)]'

@@ -21,6 +21,9 @@ export type MesUsageKind =
   | 'render.done'
   | 'render.failed'
   | 'panel.cut'
+  | 'label.scan'
+  | 'queue.claimed'
+  | 'queue.completed'
   | 'other';
 
 export interface MesUsageInput {

@@ -1,0 +1,17 @@
+# Large / generated — keep graph build within local RAM
+node_modules/
+dist/
+build/
+coverage/
+playwright-report/
+test-results/
+e2e/
+server/prisma/migrations/
+server/src/openapi/openapi.generated.json
+server/logs/
+renders/
+uploads/
+docs/
+sbom.cdx.json
+*.md
+!README.md

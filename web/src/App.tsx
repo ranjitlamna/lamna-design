@@ -23,10 +23,12 @@ const AdminSettingsPage = lazy(() => import('./routes/admin-settings-page'));
 const AdminBrandingPage = lazy(() => import('./routes/admin-branding-page'));
 const ComponentDesignerRoute = lazy(() => import('./routes/component-designer'));
 const StationRoute = lazy(() => import('./routes/station'));
+const StationQueueRoute = lazy(() => import('./routes/station-queue'));
 const ProductionRoute = lazy(() => import('./routes/production'));
 const ShareRoute = lazy(() => import('./routes/share'));
 const ShareQuoteRoute = lazy(() => import('./routes/share-quote'));
 const ShareTourRoute = lazy(() => import('./routes/share-tour'));
+const ViewRoute = lazy(() => import('./routes/view'));
 
 function PageFallback() {
   return (
@@ -96,6 +98,12 @@ export const router = createBrowserRouter([
     ),
   },
   {
+    path: '/station/queue/:kind',
+    element: (
+      <RequireAuth role="production">{withSuspense(<StationQueueRoute />)}</RequireAuth>
+    ),
+  },
+  {
     path: '/station/:id?',
     element: <RequireAuth>{withSuspense(<StationRoute />)}</RequireAuth>,
   },
@@ -104,6 +112,7 @@ export const router = createBrowserRouter([
   { path: '/share/:id/quote', element: withSuspense(<ShareQuoteRoute />) },
   { path: '/verify-label/:id', element: withSuspense(<VerifyLabelRoute />) },
   { path: '/share/:id', element: withSuspense(<ShareRoute />) },
+  { path: '/view/:designId', element: withSuspense(<ViewRoute />) },
   { path: '/', element: <Navigate to="/projects" replace /> },
   { path: '*', element: <Navigate to="/projects" replace /> },
 ]);

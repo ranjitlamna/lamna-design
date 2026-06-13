@@ -23,6 +23,7 @@ export interface LpMaterial {
   name: string;
   thickness?: number | null;
   edgeBandingMasterId?: number | null;
+  pricePerSqm?: number | null;
 }
 export interface LpMaterialMap {
   id: string;
@@ -327,6 +328,34 @@ export function useLpEdgeBandingMasters(projectId: number | null) {
   });
 }
 
+export function useLpBoqSections(projectId: number | null) {
+  return useQuery({
+    queryKey: ['lp', 'boq-sections', projectId],
+    enabled: projectId != null,
+    staleTime: 60_000,
+    queryFn: async () => {
+      const res = await designApi.get<{
+        items: Array<{
+          id: number | string;
+          name: string;
+          key: string;
+          totalValue: number;
+          isCustom?: boolean;
+          items: Array<{
+            id: number;
+            name: string;
+            category: string;
+            value: number;
+            quantity: number;
+            unit: string | null;
+          }>;
+        }>;
+      }>(`/lamnaplus/projects/${projectId}/boq-sections`);
+      return res.data.items;
+    },
+  });
+}
+
 export function useLpDesignLinks(designId: string | null) {
   return useQuery({
     queryKey: ['lp', 'design-links', designId],
@@ -389,7 +418,11 @@ export function useCreateLpMaterial() {
   return useMutation({
     mutationFn: async (vars: {
       lamnaPlusProjectId: number;
-      name: string;
+      /** Legacy — parsed server-side when composite fields omitted. */
+      name?: string;
+      laminateName?: string;
+      innerLaminateName?: string;
+      woodType?: 'BWP' | 'HDHMR' | 'MDF' | 'PLY' | 'PB' | 'BLOCKBOARD' | 'PARTICLE';
       thickness?: number;
       edgeBandingMasterId?: number;
       category?: 'laminate' | 'inner' | 'wood' | 'edge_band' | 'other';

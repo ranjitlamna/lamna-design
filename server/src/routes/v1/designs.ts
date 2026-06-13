@@ -15,8 +15,15 @@ import { requireRole } from '../../middleware/auth.js';
 import { prisma } from '../../db.js';
 import { sendDesignToProduction } from '../../services/design-production-handoff.service.js';
 import { pushDesignCutlist } from '../../services/push-cutlist.service.js';
+import { releaseDesignToFactory } from '../../services/release-to-factory.service.js';
 import { scheduleWebhookDeliveries } from '../../services/webhook-delivery.service.js';
 import { logOpsEvent } from '../../services/observability.service.js';
+import {
+  mintShareToken,
+  revokeShareTokenRoute,
+  ShareCreateBody,
+  ShareRevokeBody,
+} from './share.js';
 
 const router = Router();
 
@@ -358,6 +365,43 @@ router.post(
     );
     res.json(result);
   })
+);
+
+const ReleaseBody = z.object({
+  dryRun: z.boolean().optional(),
+  notes: z.string().max(2000).optional(),
+});
+
+router.post(
+  '/:id/release-to-factory',
+  validateParams(IdParam),
+  validateBody(ReleaseBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const body = ReleaseBody.parse(req.body);
+    const result = await releaseDesignToFactory(
+      { id: user.id, orgId: user.orgId, token: user.token },
+      req.params.id!,
+      { dryRun: body.dryRun, notes: body.notes }
+    );
+    res.status(result.idempotent ? 200 : 201).json(result);
+  })
+);
+
+/** Track 7.1 — tokenized share links under /designs/:id (not /share/designs/:id). */
+router.post(
+  '/:id/share-links',
+  validateParams(IdParam),
+  validateBody(ShareCreateBody),
+  asyncHandler(async (req, res) => mintShareToken(req, res))
+);
+
+router.post(
+  '/:id/revoke-share',
+  validateParams(IdParam),
+  validateBody(ShareRevokeBody),
+  asyncHandler(async (req, res) => revokeShareTokenRoute(req, res))
 );
 
 function parseIfMatch(header: string | undefined): number | undefined {

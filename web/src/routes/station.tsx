@@ -13,6 +13,7 @@ import {
 import {
   parseArtifacts,
   TRANSITIONS,
+  useMarkPanelCut,
   useTransitionWorkOrder,
   useWorkOrder,
   useWorkOrderCoverage,
@@ -20,12 +21,27 @@ import {
   type WorkOrderState,
 } from '../hooks/useWorkOrders';
 import { PortalSwitcher } from '../components/layout/PortalSwitcher';
+import { useComments } from '../hooks/useComments';
+import { designApi } from '../lib/api';
+
+async function resolveQrToWorkOrderId(qrRaw: string): Promise<{ id: string | null; message?: string }> {
+  try {
+    const res = await designApi.post<{
+      workOrderId?: string;
+      reason?: string;
+    }>('/lamnaplus/labels/resolve-station', { qrRaw });
+    if (res.data.workOrderId) return { id: res.data.workOrderId };
+    return { id: null, message: res.data.reason ?? 'Could not resolve work order from this label.' };
+  } catch {
+    return { id: null, message: 'Label resolve failed — try entering the work-order id manually.' };
+  }
+}
 
 /**
- * Shop-floor MES station. Operators land here from the URL printed on the
- * panel-label QR code (`/station/<work-order-id>`), the route resolves the
- * work order, shows the next legal state transitions, and exposes any
- * attached artifacts (cutlist CSV, label PDF, vendor CNC bundle, etc.).
+ * Shop-floor MES station. Operators open a work order (`/station/<id>`) to see
+ * state transitions and attached artifacts. Panel-label QR codes (Plus v1 spec)
+ * encode `did` + client revision — resolved via `POST /lamnaplus/labels/resolve-station`.
+ * Factory panel scans are recorded in LamnaPlus (`label.scan` → Design webhook).
  *
  * The route is intentionally low-chrome: large hit targets, monospaced ids,
  * single-column layout — designed to be usable on a tablet bolted to a CNC.
@@ -39,7 +55,9 @@ export default function StationRoute() {
 function StationView({ id }: { id: string }) {
   const woQ = useWorkOrder(id);
   const coverageQ = useWorkOrderCoverage(id);
+  const commentsQ = useComments(woQ.data?.designId ?? null);
   const transition = useTransitionWorkOrder(id);
+  const markCut = useMarkPanelCut(id);
   const navigate = useNavigate();
   const [showDrift, setShowDrift] = useState(false);
 
@@ -47,6 +65,25 @@ function StationView({ id }: { id: string }) {
   const artifacts = useMemo(() => parseArtifacts(wo?.artifacts), [wo?.artifacts]);
   const next = wo ? TRANSITIONS[wo.state] : [];
   const driftActive = !!coverageQ.data?.drift;
+  const cutKeys = new Set(coverageQ.data?.cutPanelKeys ?? []);
+  const designCommentByPanel = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const c of commentsQ.data ?? []) {
+      const key = c.anchorCutlistPanel?.trim();
+      if (!key) continue;
+      map.set(key, (map.get(key) ?? 0) + 1);
+    }
+    return map;
+  }, [commentsQ.data]);
+
+  const onMarkCut = async (panelKey: string, panel: string) => {
+    try {
+      const r = await markCut.mutateAsync(panelKey);
+      toast.success(r.alreadyCut ? `${panel} already marked cut` : `Marked ${panel} cut`);
+    } catch {
+      toast.error('Could not mark panel cut');
+    }
+  };
 
   const onTransition = async (state: WorkOrderState) => {
     try {
@@ -241,6 +278,54 @@ function StationView({ id }: { id: string }) {
           )}
         </Section>
 
+        {coverageQ.data && coverageQ.data.enriched.length > 0 && (
+          <Section
+            title={`Panels (${coverageQ.data.cutCount ?? 0}/${coverageQ.data.rowCount} cut)`}
+          >
+            <ul className="divide-y divide-slate-200 rounded-md border border-slate-200 overflow-hidden bg-white max-h-80 overflow-y-auto">
+              {coverageQ.data.enriched.map((r) => {
+                const key = r.panelId ?? `${r.panel}|${r.length}|${r.width}|${r.thick}|${r.material}`;
+                const done = cutKeys.has(key);
+                return (
+                  <li key={key} className="flex items-center gap-3 px-3 py-2">
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-medium truncate flex items-center gap-2">
+                        {r.panel}
+                        {(designCommentByPanel.get(r.panel) ?? 0) > 0 ? (
+                          <span
+                            className="shrink-0 rounded-full bg-violet-100 text-violet-800 px-2 py-0.5 text-[10px] font-semibold"
+                            data-testid="station-design-comment-chip"
+                            title="Design comment anchored on this panel"
+                          >
+                            Design note ×{designCommentByPanel.get(r.panel)}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="text-[11px] text-slate-500 font-mono truncate">
+                        {r.length}×{r.width}×{r.thick} · {r.material} · ×{r.copies}
+                      </div>
+                    </div>
+                    {done ? (
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                        <CheckCircleIcon className="size-4" /> Cut
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={markCut.isPending || wo.state === 'shipped'}
+                        onClick={() => onMarkCut(key, r.panel)}
+                        className="rounded-md bg-slate-900 text-white px-3 py-2 text-xs font-semibold disabled:opacity-50"
+                      >
+                        Mark cut
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </Section>
+        )}
+
         {wo.notes && (
           <Section title="Notes">
             <p className="whitespace-pre-wrap text-sm text-slate-700">{wo.notes}</p>
@@ -289,12 +374,13 @@ function ScannerLanding() {
           try {
             const codes = await detector.detect(v);
             if (codes && codes[0]?.rawValue) {
-              const id = extractIdFromQr(codes[0].rawValue);
+              const { id, message } = await resolveQrToWorkOrderId(codes[0].rawValue);
               if (id) {
                 cancelled = true;
                 navigate(`/station/${id}`);
                 return;
               }
+              if (message) setScanError(message);
             }
           } catch {
             /* swallow per-frame errors */
@@ -314,11 +400,20 @@ function ScannerLanding() {
     };
   }, [scanning, supported, navigate, Detector]);
 
-  const onManualSubmit = (e: React.FormEvent) => {
+  const onManualSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const id = manualId.trim();
-    if (!id) return;
-    navigate(`/station/${extractIdFromQr(id) ?? id}`);
+    const raw = manualId.trim();
+    if (!raw) return;
+    const { id, message } = await resolveQrToWorkOrderId(raw);
+    if (id) {
+      navigate(`/station/${id}`);
+      return;
+    }
+    if (/^[a-z0-9_-]{6,}$/i.test(raw)) {
+      navigate(`/station/${raw}`);
+      return;
+    }
+    setScanError(message ?? 'Enter a work-order id or scan a released panel label.');
   };
 
   return (
@@ -393,17 +488,29 @@ function ScannerLanding() {
             </button>
           </div>
         </form>
+
+        <div className="border-t border-slate-700 pt-4 space-y-2">
+          <p className="text-xs uppercase tracking-wider text-slate-400">Station job queue</p>
+          <div className="grid grid-cols-2 gap-2">
+            {(['beam-saw', 'panel-saw', 'cnc', 'edgeband'] as const).map((kind) => (
+              <button
+                key={kind}
+                type="button"
+                onClick={() => navigate(`/station/queue/${kind}`)}
+                className="rounded-md bg-slate-800 border border-slate-700 px-3 py-2 text-sm hover:bg-slate-700 capitalize"
+              >
+                {kind.replace('-', ' ')}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
     </div>
   );
 }
 
 /**
- * Pull the work-order id out of a label QR payload. Labels generated by
- * `@lamna/parametric/postprocessor.rowsToLabels` encode JSON like
- * `{"p":"<project>","n":"<panel>","i":<copy>,"d":"…","m":"…"}` — none of
- * which is the work-order id. Stations that print stickers per work-order
- * should encode the id directly (or as a URL); this helper accepts either.
+ * Legacy helper — prefer `resolveQrToWorkOrderId` (Plus v1 + server lookup).
  */
 function extractIdFromQr(raw: string): string | null {
   if (!raw) return null;

@@ -1,4 +1,6 @@
 import { usePresence } from '../../hooks/usePresence';
+import { applyCameraBookmark } from '../../lib/previewCameraBookmark';
+import { toast } from 'sonner';
 
 interface Props {
   designId: string;
@@ -15,22 +17,47 @@ export function PresenceBadge({ designId }: Props) {
   const { peers, connected } = usePresence({ designId });
   if (!connected && peers.length === 0) return null;
 
+  const followPeer = (peerId: string) => {
+    const peer = peers.find((p) => p.userId === peerId);
+    if (!peer?.camera) {
+      toast.message('Peer has no 3D view to follow yet — ask them to open 3D.');
+      return;
+    }
+    applyCameraBookmark({
+      id: `follow-${peerId}`,
+      name: peer.name ?? 'Peer',
+      position: peer.camera.position,
+      target: peer.camera.target,
+      fov: peer.camera.fov ?? 45,
+      viewMode: 'perspective',
+      editorViewMode: '3d',
+    });
+    toast.success(`Following ${peer.name?.trim() || peerId.slice(0, 6)}`);
+  };
+
   return (
-    <div className="flex items-center gap-1" title={`${peers.length} other(s) viewing`}>
+    <div
+      className="flex items-center gap-1"
+      title={`${peers.length} other(s) viewing`}
+      data-testid="presence-badge"
+      data-peer-count={peers.length}
+    >
       <span
         className={`w-2 h-2 rounded-full ${connected ? 'bg-emerald-400' : 'bg-slate-300'}`}
         title={connected ? 'Live' : 'Disconnected'}
       />
       <div className="flex -space-x-1">
         {peers.slice(0, 4).map((p) => (
-          <span
+          <button
             key={p.userId}
-            className="w-6 h-6 rounded-full text-xs flex items-center justify-center text-white border-2 border-white font-medium"
+            type="button"
+            onClick={() => followPeer(p.userId)}
+            className="w-6 h-6 rounded-full text-xs flex items-center justify-center text-white border-2 border-white font-medium hover:ring-2 hover:ring-violet-400"
             style={{ background: colorFor(p.userId) }}
-            title={p.userId}
+            title={`Follow ${p.name?.trim() || p.userId}`}
           >
-            {p.userId.slice(0, 2).toUpperCase()}
-          </span>
+            {(p.name?.trim() || p.userId).slice(0, 2).toUpperCase()}
+          </button>
         ))}
         {peers.length > 4 && (
           <span className="w-6 h-6 rounded-full text-xs flex items-center justify-center bg-slate-300 text-slate-700 border-2 border-white">

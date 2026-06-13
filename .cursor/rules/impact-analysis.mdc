@@ -1,0 +1,91 @@
+---
+description: Always trace impact of every code change before and after editing; report breakage risks to user
+alwaysApply: true
+---
+
+# Impact analysis (mandatory before + after every change)
+
+Before changing any file, **trace every consumer**. After changing it, **verify nothing else broke**. If a fix forces a behavioural change in callers/consumers, **stop and report to the user** before propagating it.
+
+## Pre-edit (always do this)
+
+For every symbol you're about to change (function, type, prop, route, query key, env var, DB column, migration, public URL, query param, response shape, exported constant):
+
+1. **Find all consumers** with Grep / SemanticSearch / Glob:
+   - Renaming/removing/changing a function signature → grep the function name across `web/`, `server/`, `apps/mobile/`, `packages/`, `docs/`.
+   - Changing a Prisma model → grep `prisma.<model>.`, generated types, services under `server/src/services/`, routes under `server/src/routes/`, tests, seed scripts, migrations history.
+   - Changing an API route or response shape → grep the path in `web/src/**` and `apps/mobile/**` (api-client calls, `useQuery`/`useMutation`), `server/tests/**`, `packages/api-client/**`, OpenAPI spec (`server/src/openapi/`).
+   - Changing a shared package export (`packages/parametric`, `packages/api-client`, `packages/types`, `@lamna/cutlist-engine` in lamnaplus) → grep across BOTH this repo and `lamnaplus` consumers; rebuild the package.
+   - Changing a TanStack Query key → grep the key array shape; check `invalidateQueries`, `setQueryData`, persistence rules, staleTime defaults.
+   - Changing a Zod schema or TS type → grep the type name; check downstream `infer` usages.
+   - Changing env var or feature-flag → grep `process.env.<NAME>` and `import.meta.env.<NAME>`; update `server/.env.example` AND any docker / CI workflow / docs.
+   - Changing a shared component prop → grep the component name; check tests and all call sites for default-prop assumptions.
+   - Changing Zustand store shape (`design.store`, `workspace.store`) → grep every selector; check zundo temporal/persistence implications.
+   - Changing a CSS class string / Tailwind token → grep the class string.
+2. **Read the relevant consumer code** — don't assume; open the files.
+3. **Map the blast radius** explicitly in the plan or todos. If >5 consumers, list them.
+
+## Post-edit (always do this)
+
+After saving the change:
+
+1. **Lint check** the edited files with ReadLints.
+2. **Type-check / build** when possible (typecheck, prisma generate, tsc --noEmit). Don't skip even if "small".
+3. **Run targeted tests** that cover the change. Web: `npm -w web test -- <pattern>`. Server: `npm -w server test -- <pattern>`. Packages: `npm -w packages/<name> test`.
+4. **Re-grep** for the old symbol/string to confirm zero stragglers.
+5. **Verify side files updated together**:
+   - Prisma schema change → migration created? `prisma generate` run?
+   - API route change → web/mobile caller updated? `packages/api-client` synced? OpenAPI regenerated?
+   - Query key change → invalidations updated? persisted-cache version bumped if shape changed?
+   - Component prop change → all call sites pass new contract?
+   - Env var added → `server/.env.example`, deploy config, README updated?
+   - lamnaplus integration change (webhooks, proxy routes, shared secrets) → both repos updated together; spec docs in `lamnaplus/docs/architecture/engine-consolidation/` synced?
+
+## When change forces breakage in consumers
+
+If your fix to file X **requires** changes in files Y/Z to keep working, **STOP** and report to the user **before** touching Y/Z:
+
+```
+Heads up — the change in X forces:
+  - Y must be updated because <reason>
+  - Z must be updated because <reason>
+  - 3 tests will fail until updated: <list>
+Proceed with cascading edits, or do you want a different approach?
+```
+
+Wait for explicit go-ahead unless the cascading edit is purely mechanical (e.g. import path rename) AND user already approved the parent change.
+
+## Always-on constraints (never violate)
+
+- **Never** change a Prisma schema or migration without grepping every service / route / test that touches that model.
+- **Never** rename or remove an exported function/type/constant without grepping all consumers first — including cross-repo consumers in `lamnaplus`.
+- **Never** change a public API route, response shape, or query param without checking every web/mobile call site AND every test.
+- **Never** change a TanStack Query key shape without checking invalidations + persistence rules.
+- **Never** silently change a default value, enum value, or status string — call it out in the report.
+- **Never** delete a file without grepping its imports.
+- **Never** edit `.env.example` keys without checking config consumers (`server/src/config/env.ts`, docker, CI).
+- **Never** change the lamnaplus↔design integration contract (event payloads, shared-secret headers, proxy routes) on one side only.
+
+## Reporting format
+
+When reporting cascading impact, use this structure:
+
+```
+Impact of changing <thing> in <file>:
+
+Direct consumers (must update):
+  - <file:line> — <why>
+
+Indirect consumers (may break):
+  - <file:line> — <why>
+
+Tests that will fail:
+  - <test path> — <why>
+
+Side files that need syncing:
+  - <file> — <env / migration / docs / config>
+
+Recommended path: <option A: cascade in same PR | option B: keep backward-compat shim | option C: revert and pick different approach>
+```
+
+Always wait for user choice before doing option A across many files.

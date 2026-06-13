@@ -5,6 +5,7 @@ import {
   evaluateQuoteFormula,
   QuoteFormulaError,
 } from './quoteFormula.js';
+import { rowTrueAreaMm2, type ShapedCutlistRow } from './panelShape.js';
 
 /**
  * Per-material rates expressed in money-per-square-metre. Lookup is
@@ -219,6 +220,8 @@ export interface QuoteOptions {
   fx?: FxRateTable;
   /** Subset of `fx.rates` to expose on the quote (defaults to all). */
   displayCurrencies?: string[];
+  /** ₹ per linear metre of contoured edge machining (Track P shaped parts). */
+  contourMachiningRatePerM?: number;
 }
 
 const lc = (s: string) => s.toLowerCase().trim();
@@ -247,7 +250,8 @@ export function priceCutlist(rows: CutlistRow[], opts: QuoteOptions): QuoteSumma
 
   for (const row of rows) {
     const copies = row.copies || 1;
-    const areaPerPanel = (row.width / 1000) * (row.length / 1000); // m²
+    const shaped = row as ShapedCutlistRow;
+    const areaPerPanel = rowTrueAreaMm2({ ...shaped, copies: 1 }) / 1_000_000;
     const area = areaPerPanel * copies;
     const perimeterMm =
       (row.f && row.f !== 'none' ? row.width : 0) +
@@ -333,6 +337,23 @@ export function priceCutlist(rows: CutlistRow[], opts: QuoteOptions): QuoteSumma
   // gates its children with the same predicate vocabulary.
   for (const node of opts.ruleNodes ?? []) {
     walkRuleNode(node, rows, rawSubtotal, addons, '');
+  }
+
+  const metrics = deriveFormulaMetrics(rows, rawSubtotal);
+  const contourRate = opts.contourMachiningRatePerM ?? 0;
+  if (contourRate > 0 && metrics.contourLengthM > 0) {
+    const hasContour = rows.some(
+      (r) =>
+        (r as ShapedCutlistRow).shape?.kind === 'contour' ||
+        (r as ShapedCutlistRow).footprint === 'contour'
+    );
+    if (hasContour) {
+      addons.push({
+        label: 'Contour machining',
+        amount: round2(metrics.contourLengthM * contourRate),
+        source: 'shaped-part',
+      });
+    }
   }
 
   const addonsSubtotal = round2(addons.reduce((s, a) => s + a.amount, 0));

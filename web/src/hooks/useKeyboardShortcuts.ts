@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { toast } from 'sonner';
 import { temporalStore, useDesignStore } from '../stores/design.store';
 import {
   useWorkspaceStore,
@@ -9,6 +10,23 @@ import {
   type Selection,
 } from '../stores/workspace.store';
 import type { Space } from '@lamna/types';
+import {
+  LAMNA_SHORTCUTS,
+  SHORTCUTS,
+  VIEW_KEYS,
+  panelToggleForKey,
+  shortcutsForProfile,
+  toolKeysForProfile,
+} from '../lib/keymaps';
+import { commitMoveDistanceMm } from '../components/floor-plan/tools/MoveTool';
+import { applyRotateDegrees } from '../components/floor-plan/tools/RotateTool';
+import { setMoveToolAxis } from '../components/floor-plan/tools/MoveTool';
+import { commitWallLengthMm } from '../components/floor-plan/tools/WallTool';
+import { commitSplineVcbPoint } from '../components/floor-plan/tools/DraftTools';
+import { runCsgBooleanFromSelection } from '../lib/csgSelection';
+
+export type { ShortcutEntry } from '../lib/keymaps';
+export { LAMNA_SHORTCUTS, SHORTCUTS, shortcutsForProfile };
 
 function removeDesignItem(
   ds: ReturnType<typeof useDesignStore.getState>,
@@ -40,6 +58,9 @@ function removeDesignItem(
       break;
     case 'beam':
       ds.removeBeam(roomId, id);
+      break;
+    case 'sweep-solid':
+      ds.removeSweepSolid(roomId, id);
       break;
     case 'dimension':
       if (room.dimensions?.some((d) => d.id === id)) ds.removeDimension(roomId, id);
@@ -73,110 +94,52 @@ const DELETE_KIND_ORDER: Partial<Record<Selection['kind'], number>> = {
   stair: 5,
   column: 6,
   beam: 7,
+  'sweep-solid': 7,
   wall: 10,
 };
 
-export interface ShortcutEntry {
-  combo: string;
-  description: string;
-  scope: 'global' | 'tool' | 'view' | 'edit' | 'panel';
-}
-
-export const SHORTCUTS: ShortcutEntry[] = [
-  { combo: 'V', description: 'Select tool', scope: 'tool' },
-  { combo: 'W', description: 'Wall tool', scope: 'tool' },
-  { combo: 'D', description: 'Door tool', scope: 'tool' },
-  { combo: 'N', description: 'Window tool', scope: 'tool' },
-  { combo: 'T', description: 'Tile tool', scope: 'tool' },
-  { combo: 'M', description: 'Measure tool', scope: 'tool' },
-  { combo: 'K', description: 'Sketcher tool', scope: 'tool' },
-  { combo: 'F', description: 'Furnish tool', scope: 'tool' },
-  { combo: 'Space', description: 'Pan (hold)', scope: 'tool' },
-  { combo: '1', description: 'Plan view', scope: 'view' },
-  { combo: '2', description: '3D view', scope: 'view' },
-  { combo: '3', description: 'Split view', scope: 'view' },
-  { combo: '0', description: 'Plan + elevation view', scope: 'view' },
-  { combo: '4', description: 'Elevation view', scope: 'view' },
-  { combo: '5', description: 'Section view', scope: 'view' },
-  { combo: '6', description: 'Quad view', scope: 'view' },
-  { combo: '7', description: 'Walk-through view', scope: 'view' },
-  { combo: '8', description: 'Triple view (plan + 3D + elevation)', scope: 'view' },
-  { combo: 'C', description: 'Column tool', scope: 'tool' },
-  { combo: 'Q', description: 'Beam tool', scope: 'tool' },
-  { combo: 'B', description: 'Massing (3D push/pull)', scope: 'tool' },
-  { combo: 'E', description: '3D sketch on face → massing', scope: 'tool' },
-  { combo: 'Ctrl+K / ⌘K', description: 'Command palette', scope: 'global' },
-  { combo: 'Shift+L', description: 'Toggle Floors panel', scope: 'panel' },
-  { combo: 'Shift+I', description: 'Toggle Inspector panel', scope: 'panel' },
-  { combo: 'Shift+C', description: 'Toggle Catalog panel', scope: 'panel' },
-  { combo: 'O', description: 'Worktop tool', scope: 'tool' },
-  { combo: 'Y', description: 'Comment tool', scope: 'tool' },
-  { combo: 'I', description: 'CAD Line tool', scope: 'tool' },
-  { combo: 'P', description: 'CAD Polyline tool', scope: 'tool' },
-  {
-    combo: 'H',
-    description:
-      'Hatch tool (other tools); in Select: H hide selection, Shift+H isolate, Alt+H unhide all',
-    scope: 'tool',
-  },
-  { combo: 'J', description: 'Offset tool', scope: 'tool' },
-  { combo: 'R', description: 'Fillet tool', scope: 'tool' },
-  { combo: 'X', description: 'Trim tool', scope: 'tool' },
-  { combo: 'Ctrl+Z', description: 'Undo', scope: 'edit' },
-  { combo: 'Ctrl+Shift+Z / Ctrl+Y', description: 'Redo', scope: 'edit' },
-  {
-    combo: 'Delete / Backspace',
-    description:
-      'Remove selected item (module, wall, door, window, column, beam, dimension, wardrobe insert)',
-    scope: 'edit',
-  },
-  { combo: 'Esc', description: 'Cancel current action', scope: 'global' },
-  { combo: '?', description: 'Show shortcuts', scope: 'global' },
-];
-
-const TOOL_KEYS: Record<string, Tool> = {
-  v: 'select',
-  w: 'wall',
-  d: 'door',
-  n: 'window',
-  t: 'tile',
-  m: 'measure',
-  k: 'sketcher',
-  f: 'furnish',
-  c: 'column',
-  q: 'beam',
-  b: 'massing',
-  e: 'sketch-3d',
-  s: 'section',
-  l: 'filler',
-  g: 'angular',
-  o: 'worktop',
-  y: 'comment',
-  // Batch 4 — CAD draft primitives.
-  i: 'draft-line',
-  p: 'draft-polyline',
-  h: 'hatch',
-  j: 'offset',
-  r: 'fillet',
-  x: 'trim',
-};
-
-const VIEW_KEYS: Record<string, ViewMode> = {
-  '0': 'split-pe',
-  '1': 'plan',
-  '2': '3d',
-  '3': 'split',
-  '4': 'elevation',
-  '5': 'section',
-  '6': 'quad',
-  '7': 'walkthrough',
-  '8': 'triple',
-};
-
-// Defer to the unified workspace opener so rail / palette / shortcut all
-// produce the same surface (wide dialog vs right dock) for a given panel.
 function togglePanelById(ws: ReturnType<typeof useWorkspaceStore.getState>, id: PanelId) {
   ws.openPanel(id);
+}
+
+/** Tools that consume the VCB measurements box. */
+export const VCB_TOOLS: ReadonlySet<Tool> = new Set([
+  'wall',
+  'move',
+  'rotate',
+  'measure',
+  'draft-spline',
+  'sweep',
+]);
+
+/**
+ * Apply the typed VCB value for the active tool. Exported so the
+ * MeasurementHUD input can commit on Enter (the global keydown handler
+ * ignores events originating inside inputs).
+ */
+export function applyVcbEnter(ws = useWorkspaceStore.getState()) {
+  const raw = ws.vcbDraft.trim();
+  if (!raw) return;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return;
+  const tool = ws.activeTool;
+  const roomId = useDesignStore.getState().selectedRoomId;
+  if (tool === 'wall' && roomId) {
+    if (commitWallLengthMm(roomId, n)) ws.setVcbDraft('');
+    return;
+  }
+  if (tool === 'move' && roomId) {
+    if (commitMoveDistanceMm(roomId, n)) ws.setVcbDraft('');
+    return;
+  }
+  if (tool === 'rotate') {
+    if (applyRotateDegrees(n)) ws.setVcbDraft('');
+    return;
+  }
+  if (tool === 'draft-spline' && roomId && raw.includes(',')) {
+    if (commitSplineVcbPoint(raw, roomId)) ws.setVcbDraft('');
+    return;
+  }
 }
 
 export function useKeyboardShortcuts() {
@@ -198,6 +161,13 @@ export function useKeyboardShortcuts() {
       if (isTypingTarget(e.target)) return;
       const meta = e.ctrlKey || e.metaKey;
       const ws = useWorkspaceStore.getState();
+      const profile = ws.keymap;
+      const toolKeys = toolKeysForProfile(profile);
+
+      if (e.key === 'Enter' && ws.vcbDraft.trim()) {
+        applyVcbEnter(ws);
+        return;
+      }
 
       // Edit
       if (meta && e.key.toLowerCase() === 'z' && !e.shiftKey) {
@@ -245,10 +215,6 @@ export function useKeyboardShortcuts() {
             return;
           }
         }
-        // The workspace selection is the source of truth for *what kind* of
-        // thing is selected (wall, door, dimension, …). The legacy
-        // ds.selectedModuleId path stays as a fallback for tools that only
-        // touch the design store.
         const roomId = sel.parentId ?? ds.selectedRoomId;
         const id = sel.id || ds.selectedModuleId;
         if (!id || !roomId) return;
@@ -271,12 +237,10 @@ export function useKeyboardShortcuts() {
           window: ds.removeWindow,
           column: ds.removeColumn,
           beam: ds.removeBeam,
+          'sweep-solid': ds.removeSweepSolid,
           dimension: ds.removeDimension,
           tiling: ds.removeFloorTiling,
         };
-        // Prefer the typed selection; if it's `none` (e.g. user only used the
-        // legacy module-click path that never set ws.selection), fall back to
-        // removing the selected module.
         const kind = sel.kind !== 'none' ? sel.kind : 'module';
         const remove = removers[kind];
         if (!remove) return;
@@ -286,36 +250,88 @@ export function useKeyboardShortcuts() {
         return;
       }
 
-      // Esc — cancel current action / drop back to select
       if (e.key === 'Escape') {
-        if (ws.activeTool === 'sketch-3d') {
-          ws.clearSketch3d();
-          ws.setHud({ snap: null });
+        if (ws.zoomWindowActive) {
+          ws.setZoomWindowActive(false);
+          return;
         }
+        if (ws.activeTool === 'sketch-3d') ws.clearSketch3d();
+        ws.setInfer3dAxisLock(null);
+        ws.setOrbitNavActive(false);
         ws.setTool('select');
         ws.clearSelection();
+        ws.setVcbDraft('');
         useDesignStore.getState().selectModule(null);
         return;
       }
 
-      // ? cheat-sheet
+      if (
+        e.shiftKey &&
+        !meta &&
+        !e.altKey &&
+        (ws.activeTool === 'massing' || ws.activeTool === 'select' || ws.activeTool === 'sketch-3d')
+      ) {
+        if (e.code === 'ArrowRight') {
+          e.preventDefault();
+          ws.setInfer3dAxisLock('x');
+          ws.setHud({ snap: 'On X axis (locked)' });
+          return;
+        }
+        if (e.code === 'ArrowUp') {
+          e.preventDefault();
+          ws.setInfer3dAxisLock('y');
+          ws.setHud({ snap: 'On Y axis (locked)' });
+          return;
+        }
+        if (e.code === 'ArrowLeft') {
+          e.preventDefault();
+          ws.setInfer3dAxisLock('z');
+          ws.setHud({ snap: 'On Z axis (locked)' });
+          return;
+        }
+        if (e.code === 'ArrowDown') {
+          e.preventDefault();
+          ws.setInfer3dAxisLock(null);
+          ws.setHud({ snap: null });
+          return;
+        }
+      }
+
+      if (ws.activeTool === 'move' && !meta && !e.shiftKey && !e.altKey) {
+        if (e.code === 'ArrowRight' || e.code === 'ArrowLeft') {
+          e.preventDefault();
+          setMoveToolAxis('x');
+          return;
+        }
+        if (e.code === 'ArrowUp' || e.code === 'ArrowDown') {
+          e.preventDefault();
+          setMoveToolAxis('y');
+          return;
+        }
+      }
+
       if (e.key === '?' && !meta) {
         e.preventDefault();
         ws.setShortcutsOpen(true);
         return;
       }
 
-      // Pan modifier — hold space to pan, release to revert
-      if (e.code === 'Space' && !meta && !spaceDown) {
+      // Pan modifier — Lamna only: hold Space to pan
+      if (profile === 'lamna' && e.code === 'Space' && !meta && !spaceDown) {
         e.preventDefault();
         spaceDown = true;
         ws.pushTool('pan');
         return;
       }
 
-      // H — in Select: hide / isolate / unhide plan entities (Infurnia-style).
-      // Otherwise `h` activates Hatch (`TOOL_KEYS.h`).
-      if (e.code === 'KeyH' && !meta && ws.activeTool === 'select') {
+      // SketchUp: Space selects
+      if (profile === 'sketchup' && e.code === 'Space' && !meta) {
+        e.preventDefault();
+        ws.setTool('select');
+        return;
+      }
+
+      if (ws.activeTool === 'select' && e.code === 'KeyH' && !meta) {
         const ds = useDesignStore.getState();
         if (e.altKey) {
           e.preventDefault();
@@ -324,9 +340,7 @@ export function useKeyboardShortcuts() {
         }
         const hasPick =
           ws.selectionMulti.length > 0 || (ws.selection.kind !== 'none' && !!ws.selection.id);
-        if (!hasPick) {
-          // fall through to hatch when plain H with no selection
-        } else {
+        if (hasPick && profile === 'lamna') {
           const planHideKinds = new Set<Selection['kind']>([
             'wall',
             'module',
@@ -343,8 +357,7 @@ export function useKeyboardShortcuts() {
             'filler',
             'worktop',
           ]);
-          const picked =
-            ws.selectionMulti.length > 0 ? ws.selectionMulti : [ws.selection];
+          const picked = ws.selectionMulti.length > 0 ? ws.selectionMulti : [ws.selection];
           const usable = picked.filter((s) => planHideKinds.has(s.kind));
           const usableKeys = usable.map(selectionKey);
           if (usableKeys.length > 0) {
@@ -363,34 +376,50 @@ export function useKeyboardShortcuts() {
         }
       }
 
-      // Panel toggles use Shift+letter so they never collide with the
-      // single-key tool map below. (UX-G21 fix: previously plain 'L' was
-      // advertised for Floors but the Filler tool always won.)
-      if (e.shiftKey && !meta && !e.altKey) {
-        const k = e.key.toLowerCase();
-        if (k === 'l') {
+      const panelId = panelToggleForKey(profile, e.key.toLowerCase(), e.shiftKey);
+      if (panelId) {
+        e.preventDefault();
+        togglePanelById(ws, panelId);
+        return;
+      }
+
+      if (!meta && !e.altKey) {
+        if (e.key.toLowerCase() === 'z' && e.shiftKey) {
           e.preventDefault();
-          ws.openPanel('floors');
+          ws.setZoomWindowActive(true);
           return;
         }
-        if (k === 'i') {
+        if (e.key.toLowerCase() === 'z' && !e.shiftKey) {
           e.preventDefault();
-          togglePanelById(ws, 'inspector');
-          return;
-        }
-        if (k === 'c') {
-          e.preventDefault();
-          togglePanelById(ws, 'catalog');
+          ws.requestZoomExtents();
           return;
         }
       }
 
-      // Tool single-key shortcuts (only when no modifier)
       if (!meta && !e.shiftKey && !e.altKey) {
-        const tool = TOOL_KEYS[e.key.toLowerCase()];
+        if (profile === 'sketchup' && e.key.toLowerCase() === 'b') {
+          e.preventDefault();
+          ws.openPanel('materials');
+          return;
+        }
+        if (profile === 'sketchup' && e.key.toLowerCase() === 'o') {
+          e.preventDefault();
+          ws.setViewMode('3d');
+          ws.setOrbitNavActive(true);
+          return;
+        }
+
+        const key = e.code === 'Space' ? ' ' : e.key.toLowerCase();
+        const tool = toolKeys[key] as Tool | undefined;
         if (tool) {
           e.preventDefault();
-          ws.setTool(tool);
+          if (tool === 'orbit') {
+            ws.setViewMode('3d');
+            ws.setOrbitNavActive(true);
+          } else {
+            ws.setTool(tool);
+            if (tool !== 'pan') ws.setOrbitNavActive(false);
+          }
           return;
         }
         const view = VIEW_KEYS[e.key];
@@ -403,17 +432,29 @@ export function useKeyboardShortcuts() {
     }
 
     function onUp(e: KeyboardEvent) {
-      if (e.code === 'Space' && spaceDown) {
+      if (profile === 'lamna' && e.code === 'Space' && spaceDown) {
         spaceDown = false;
         useWorkspaceStore.getState().popTool();
       }
     }
 
-    window.addEventListener('keydown', onKey);
-    window.addEventListener('keyup', onUp);
+    let profile = useWorkspaceStore.getState().keymap;
+
+    function onKeyWrapped(e: KeyboardEvent) {
+      profile = useWorkspaceStore.getState().keymap;
+      onKey(e);
+    }
+
+    function onUpWrapped(e: KeyboardEvent) {
+      profile = useWorkspaceStore.getState().keymap;
+      onUp(e);
+    }
+
+    window.addEventListener('keydown', onKeyWrapped);
+    window.addEventListener('keyup', onUpWrapped);
     return () => {
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('keyup', onUp);
+      window.removeEventListener('keydown', onKeyWrapped);
+      window.removeEventListener('keyup', onUpWrapped);
     };
   }, []);
 }

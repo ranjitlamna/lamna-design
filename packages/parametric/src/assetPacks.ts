@@ -1,5 +1,63 @@
 import type { CatalogItem } from '@lamna/types';
 import { DECOR_SEED } from './decorCatalog.js';
+import { defaultCabinetLibrary, type DefaultCabinetItem } from './defaultCabinetLibrary.js';
+
+function libraryItemToCatalog(it: DefaultCabinetItem): CatalogItem {
+  return {
+    id: `pack:${it.id}`,
+    name: it.name,
+    type: it.type,
+    category: it.category,
+    defaultWidth: it.defaultWidth,
+    defaultHeight: it.defaultHeight,
+    defaultDepth: it.defaultDepth,
+    defaultThick: it.defaultThick,
+    defaultShelves: it.defaultShelves,
+    defaultDrawers: it.defaultDrawers,
+  };
+}
+
+const LIB = defaultCabinetLibrary();
+const KITCHEN_PACK_ITEMS = LIB.filter((i) => i.category.startsWith('kitchen-')).slice(0, 15).map(libraryItemToCatalog);
+const WARDROBE_PACK_ITEMS = LIB.filter((i) => i.category.startsWith('wardrobe-')).slice(0, 12).map(libraryItemToCatalog);
+const JAALI_PACK_ITEMS: CatalogItem[] = [
+  {
+    id: 'pack:jaali-geometric-600',
+    name: 'Jaali · Geometric 600',
+    type: 'custom',
+    category: 'jaali',
+    defaultWidth: 600,
+    defaultHeight: 600,
+    defaultDepth: 18,
+    defaultThick: 18,
+    defaultShelves: 0,
+    defaultDrawers: 0,
+  },
+  {
+    id: 'pack:jaali-floral-900',
+    name: 'Jaali · Floral 900',
+    type: 'custom',
+    category: 'jaali',
+    defaultWidth: 900,
+    defaultHeight: 600,
+    defaultDepth: 18,
+    defaultThick: 18,
+    defaultShelves: 0,
+    defaultDrawers: 0,
+  },
+  {
+    id: 'pack:jaali-arches-1200',
+    name: 'Jaali · Arches 1200',
+    type: 'custom',
+    category: 'jaali',
+    defaultWidth: 1200,
+    defaultHeight: 400,
+    defaultDepth: 18,
+    defaultThick: 18,
+    defaultShelves: 0,
+    defaultDrawers: 0,
+  },
+];
 
 /**
  * Asset-pack registry. Each pack bundles a set of `CatalogItem`s — usually
@@ -36,23 +94,30 @@ export const ASSET_PACKS: AssetPack[] = [
   },
   {
     id: 'pack:lamna-kitchen-glb-stub',
-    name: 'Lamna · Kitchen GLB pack (stub)',
+    name: 'Lamna · Kitchen bases pack',
     vendor: 'Lamna',
-    description:
-      'Stub for the upcoming GLB kitchen pack (modular base + wall units, sink, hob, hood). When the server lands, subscribing pulls real .glb assets.',
+    description: 'Factory-ready kitchen base, wall, and tall modules with cutlist defaults.',
     category: 'kitchen',
-    items: [],
-    approxSizeMb: 32,
+    items: KITCHEN_PACK_ITEMS,
+    approxSizeMb: 2,
   },
   {
     id: 'pack:lamna-wardrobe-glb-stub',
-    name: 'Lamna · Wardrobe GLB pack (stub)',
+    name: 'Lamna · Wardrobe internals pack',
     vendor: 'Lamna',
-    description:
-      'Stub for hinged + sliding wardrobe systems with hardware-accurate hinges and runners.',
+    description: 'Hinged and sliding wardrobe carcasses with shelf/drawer presets.',
     category: 'wardrobe',
-    items: [],
-    approxSizeMb: 24,
+    items: WARDROBE_PACK_ITEMS,
+    approxSizeMb: 2,
+  },
+  {
+    id: 'pack:lamna-jaali-motifs',
+    name: 'Lamna · Jaali motifs',
+    vendor: 'Lamna',
+    description: 'CNC-ready jaali panels — geometric, floral, and arch patterns.',
+    category: 'misc',
+    items: JAALI_PACK_ITEMS,
+    approxSizeMb: 1,
   },
 ];
 

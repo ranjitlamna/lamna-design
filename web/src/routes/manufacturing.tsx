@@ -4,11 +4,22 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { generateCutlist } from '@lamna/parametric';
 import type { BoardSpec } from '@lamna/parametric';
 import { useDesign } from '../hooks/useDesigns';
-import { useNesting } from '../hooks/useNesting';
-import { useMaterials } from '../hooks/useMaterials';
+import { useNesting, TRUESHAPE_ALGORITHM_ID } from '../hooks/useNesting';
+import { GuillotineNestingBoard, downloadGuillotineCutSheet, downloadBoardLayoutPdf } from '../components/workspace/GuillotineNestingBoard';
+import type { GuillotineBoardLayout } from '@lamna/parametric';
+import { useDesignMaterials } from '../hooks/useMaterials';
+import { useLpBoqSections, useLpDesignLinks } from '../hooks/useLamnaPlus';
 import { RenderPanel } from '../components/workspace/RenderPanel';
 import type { Module } from '@lamna/types';
 import { downloadServerCncBundle, useCncFormats } from '../services/cnc';
+import { useComments } from '../hooks/useComments';
+import type { Comment } from '@lamna/types';
+
+const MATERIAL_RATE_FALLBACK: Record<string, number> = {
+  'mdf-18': 950,
+  plywood: 1450,
+  'white laminate': 1100,
+};
 
 const DEFAULT_BOARD = { width: 1220, length: 2440, kerf: 4 };
 
@@ -16,18 +27,46 @@ export default function ManufacturingRoute() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const designQ = useDesign(id ?? null);
-  const materialsQ = useMaterials();
+  const linksQ = useLpDesignLinks(id ?? null);
+  const lpProjectId = linksQ.data?.design?.lamnaPlusProjectId
+    ? Number(linksQ.data.design.lamnaPlusProjectId)
+    : null;
+  const lpBoqQ = useLpBoqSections(lpProjectId);
+  const materialsQ = useDesignMaterials(id ?? null);
   const nesting = useNesting();
+  const [machine, setMachine] = useState<'cnc-router' | 'beam-saw' | 'panel-saw'>('cnc-router');
+  const [trueShape, setTrueShape] = useState(false);
   const [boardSize, setBoardSize] = useState(DEFAULT_BOARD);
   const [cncBundleBusy, setCncBundleBusy] = useState(false);
   const cncFormats = useCncFormats();
   const cncEnabled = (cncFormats.data?.enabled?.length ?? 0) > 0;
+  const commentsQ = useComments(id ?? null);
+
+  const factoryComments = useMemo(
+    () => (commentsQ.data ?? []).filter((c) => c.anchorCutlistPanel?.trim()),
+    [commentsQ.data]
+  );
+
+  const commentsByPanel = useMemo(() => {
+    const map = new Map<string, Comment[]>();
+    for (const c of factoryComments) {
+      const key = c.anchorCutlistPanel!.trim();
+      const list = map.get(key) ?? [];
+      list.push(c);
+      map.set(key, list);
+    }
+    return map;
+  }, [factoryComments]);
 
   const modules: Module[] = useMemo(
     () => designQ.data?.state.rooms.flatMap((r) => r.modules) ?? [],
     [designQ.data]
   );
-  const cutlist = useMemo(() => generateCutlist(modules), [modules]);
+  const sweeps = useMemo(
+    () => designQ.data?.state.rooms.flatMap((r) => r.sweepSolids ?? []) ?? [],
+    [designQ.data]
+  );
+  const cutlist = useMemo(() => generateCutlist(modules, undefined, sweeps), [modules, sweeps]);
 
   // Build one board spec per (material+thickness) pair found in the cutlist.
   const boards: BoardSpec[] = useMemo(() => {
@@ -41,20 +80,49 @@ export default function ManufacturingRoute() {
     return Array.from(seen.values());
   }, [cutlist, boardSize]);
 
-  const onNest = () => nesting.mutate({ rows: cutlist, boards });
+  const onNest = () =>
+    nesting.mutate(
+      {
+        rows: cutlist,
+        boards,
+        machine,
+        algorithm: trueShape && machine === 'cnc-router' ? TRUESHAPE_ALGORITHM_ID : undefined,
+      },
+      {
+        onSuccess: (result) => {
+          if (result.source === 'local' && result.fallbackReason) {
+            toast.warning(result.fallbackReason);
+          }
+        },
+        onError: (err) => {
+          const msg =
+            (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
+            'Nesting failed — check the cutlist rows and board sizes.';
+          toast.error(msg);
+        },
+      }
+    );
 
-  // BOQ: aggregate by material with sqm + price.
-  const boq = useMemo(() => {
+  // Design-time sqm preview (not production BOQ — Plus owns BOQ when linked).
+  const designBoqPreview = useMemo(() => {
     const sqmByMaterial = new Map<string, number>();
     for (const r of cutlist) {
       const sqm = (r.width * r.length * r.copies) / 1_000_000;
       sqmByMaterial.set(r.material, (sqmByMaterial.get(r.material) ?? 0) + sqm);
     }
     return Array.from(sqmByMaterial.entries()).map(([name, sqm]) => {
-      const price = materialsQ.data?.find((m) => m.name === name)?.pricePerSqm ?? 0;
+      const price =
+        materialsQ.data?.find((m) => m.name === name)?.pricePerSqm ??
+        MATERIAL_RATE_FALLBACK[name.toLowerCase()] ??
+        0;
       return { material: name, sqm, total: sqm * price, pricePerSqm: price };
     });
   }, [cutlist, materialsQ.data]);
+
+  const lpBoqTotal = useMemo(
+    () => (lpBoqQ.data ?? []).reduce((sum, s) => sum + (s.totalValue ?? 0), 0),
+    [lpBoqQ.data]
+  );
 
   if (!id) return <div className="p-6">Missing design id.</div>;
   if (designQ.isLoading) return <div className="p-6">Loading design...</div>;
@@ -77,42 +145,196 @@ export default function ManufacturingRoute() {
       <main className="p-6 grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6 max-w-7xl mx-auto">
         <RenderPanel designId={id} />
         <section className="bg-white rounded-lg border border-slate-200 p-4">
-          <h2 className="font-medium mb-3">Bill of Quantities</h2>
-          {boq.length === 0 ? (
-            <p className="text-sm text-slate-500">No materials in this design yet.</p>
+          <h2 className="font-medium mb-1">Bill of Quantities</h2>
+          {lpProjectId ? (
+            <>
+              <p className="text-[11px] text-slate-500 mb-3">
+                Production BOQ from LamnaPlus project #{lpProjectId} (system of record).
+              </p>
+              {lpBoqQ.isLoading ? (
+                <p className="text-sm text-slate-500">Loading Plus BOQ…</p>
+              ) : (lpBoqQ.data ?? []).length === 0 ? (
+                <p className="text-sm text-slate-500">No BOQ sections in Plus yet.</p>
+              ) : (
+                <div className="space-y-3 text-sm">
+                  {(lpBoqQ.data ?? []).map((section) => (
+                    <div key={String(section.id)} className="border-t border-slate-100 pt-2">
+                      <div className="flex justify-between font-medium">
+                        <span>{section.name}</span>
+                        <span className="font-mono">₹{section.totalValue.toFixed(2)}</span>
+                      </div>
+                      {section.items.length > 0 && (
+                        <ul className="mt-1 text-xs text-slate-600 space-y-0.5">
+                          {section.items.slice(0, 6).map((it) => (
+                            <li key={it.id} className="flex justify-between gap-2">
+                              <span className="truncate">{it.name}</span>
+                              <span className="font-mono shrink-0">
+                                {it.quantity} × ₹{it.value.toFixed(2)}
+                              </span>
+                            </li>
+                          ))}
+                          {section.items.length > 6 && (
+                            <li className="text-slate-400">+{section.items.length - 6} more…</li>
+                          )}
+                        </ul>
+                      )}
+                    </div>
+                  ))}
+                  <div className="border-t border-slate-300 pt-2 flex justify-between font-semibold">
+                    <span>Total</span>
+                    <span className="font-mono">₹{lpBoqTotal.toFixed(2)}</span>
+                  </div>
+                </div>
+              )}
+            </>
           ) : (
-            <table className="w-full text-sm">
-              <thead className="text-slate-500 text-xs uppercase">
-                <tr>
-                  <th className="text-left py-1">Material</th>
-                  <th className="text-right py-1">Area (m²)</th>
-                  <th className="text-right py-1">₹ / m²</th>
-                  <th className="text-right py-1">Subtotal</th>
-                </tr>
-              </thead>
-              <tbody>
-                {boq.map((b) => (
-                  <tr key={b.material} className="border-t border-slate-100">
-                    <td className="py-1">{b.material}</td>
-                    <td className="text-right py-1 font-mono">{b.sqm.toFixed(2)}</td>
-                    <td className="text-right py-1 font-mono">{b.pricePerSqm.toFixed(2)}</td>
-                    <td className="text-right py-1 font-mono">{b.total.toFixed(2)}</td>
-                  </tr>
-                ))}
-                <tr className="border-t border-slate-300 font-semibold">
-                  <td className="py-1.5">Total</td>
-                  <td colSpan={2}></td>
-                  <td className="text-right py-1.5 font-mono">
-                    {boq.reduce((s, b) => s + b.total, 0).toFixed(2)}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+            <>
+              <p className="text-[11px] text-amber-700 mb-3">
+                Link this design to a LamnaPlus project for the production BOQ. Table below is a
+                design-time material preview only.
+              </p>
+              {designBoqPreview.length === 0 ? (
+                <p className="text-sm text-slate-500">No materials in this design yet.</p>
+              ) : (
+                <table className="w-full text-sm">
+                  <thead className="text-slate-500 text-xs uppercase">
+                    <tr>
+                      <th className="text-left py-1">Material</th>
+                      <th className="text-right py-1">Area (m²)</th>
+                      <th className="text-right py-1">₹ / m²</th>
+                      <th className="text-right py-1">Subtotal</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {designBoqPreview.map((b) => (
+                      <tr key={b.material} className="border-t border-slate-100">
+                        <td className="py-1">{b.material}</td>
+                        <td className="text-right py-1 font-mono">{b.sqm.toFixed(2)}</td>
+                        <td className="text-right py-1 font-mono">{b.pricePerSqm.toFixed(2)}</td>
+                        <td className="text-right py-1 font-mono">{b.total.toFixed(2)}</td>
+                      </tr>
+                    ))}
+                    <tr className="border-t border-slate-300 font-semibold">
+                      <td className="py-1.5">Preview total</td>
+                      <td colSpan={2}></td>
+                      <td className="text-right py-1.5 font-mono">
+                        {designBoqPreview.reduce((s, b) => s + b.total, 0).toFixed(2)}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              )}
+            </>
+          )}
+        </section>
+
+        <section className="bg-white rounded-lg border border-slate-200 p-4 lg:col-span-2">
+          <h2 className="font-medium mb-1">Design comments (factory)</h2>
+          <p className="text-[11px] text-slate-500 mb-3">
+            Comments anchored to cutlist panels in the design workspace appear here for shop review.
+          </p>
+          {commentsQ.isLoading ? (
+            <p className="text-sm text-slate-500">Loading comments…</p>
+          ) : factoryComments.length === 0 ? (
+            <p className="text-sm text-slate-500">No factory-anchored comments yet.</p>
+          ) : (
+            <ul className="space-y-2 text-sm">
+              {factoryComments.map((c) => (
+                <li key={c.id} className="border border-slate-100 rounded px-2 py-1.5">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                    <span className="font-medium text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded">
+                      {c.anchorCutlistPanel}
+                    </span>
+                    {c.anchorWorkOrderId ? (
+                      <span className="font-mono">WO {c.anchorWorkOrderId.slice(0, 8)}</span>
+                    ) : null}
+                    <span>{c.authorName ?? 'Designer'}</span>
+                    {c.resolved ? (
+                      <span className="text-slate-400">resolved</span>
+                    ) : (
+                      <span className="text-amber-600">open</span>
+                    )}
+                  </div>
+                  <p className="mt-1 text-slate-800">{c.body}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {cutlist.length > 0 && (
+            <div className="mt-4 border-t border-slate-100 pt-3">
+              <h3 className="text-xs font-medium text-slate-600 mb-2 uppercase tracking-wide">
+                Cutlist · comment chips
+              </h3>
+              <div className="max-h-48 overflow-auto">
+                <table className="w-full text-xs">
+                  <thead className="text-slate-500">
+                    <tr>
+                      <th className="text-left py-1 pr-2">Panel</th>
+                      <th className="text-right py-1 pr-2">Size</th>
+                      <th className="text-left py-1">Notes</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {cutlist.slice(0, 80).map((row, idx) => {
+                      const panelComments = commentsByPanel.get(row.panel) ?? [];
+                      return (
+                        <tr key={`${row.panel}-${idx}`} className="border-t border-slate-50">
+                          <td className="py-1 pr-2">{row.panel}</td>
+                          <td className="text-right py-1 pr-2 font-mono whitespace-nowrap">
+                            {row.width}×{row.length}×{row.thick}
+                          </td>
+                          <td className="py-1">
+                            {panelComments.length > 0 ? (
+                              <span
+                                className="inline-flex items-center gap-1 rounded bg-teal-50 text-teal-800 px-1.5 py-0.5"
+                                title={panelComments.map((c) => c.body).join('\n')}
+                              >
+                                design comment · {panelComments.length}
+                              </span>
+                            ) : (
+                              <span className="text-slate-300">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                {cutlist.length > 80 && (
+                  <p className="text-[10px] text-slate-400 mt-1">+{cutlist.length - 80} more rows…</p>
+                )}
+              </div>
+            </div>
           )}
         </section>
 
         <section className="bg-white rounded-lg border border-slate-200 p-4">
           <h2 className="font-medium mb-3">Board nesting</h2>
+
+          <label className="block space-y-1 text-sm mb-3">
+            <span className="text-slate-500 text-xs">Machine</span>
+            <select
+              value={machine}
+              onChange={(e) => setMachine(e.target.value as typeof machine)}
+              className="w-full max-w-xs px-2 py-1 border border-slate-200 rounded"
+            >
+              <option value="cnc-router">CNC router (free-form nesting)</option>
+              <option value="beam-saw">Beam saw (guillotine rip + crosscut)</option>
+              <option value="panel-saw">Panel saw (head cuts allowed)</option>
+            </select>
+          </label>
+
+          {machine === 'cnc-router' && (
+            <label className="flex items-center gap-2 text-sm mb-3">
+              <input
+                type="checkbox"
+                checked={trueShape}
+                onChange={(e) => setTrueShape(e.target.checked)}
+              />
+              <span>True-shape nesting (rotation optimization)</span>
+            </label>
+          )}
 
           <div className="grid grid-cols-3 gap-2 text-sm mb-3">
             <label className="space-y-1">
@@ -187,6 +409,12 @@ export default function ManufacturingRoute() {
 
           {nesting.data && (
             <div className="mt-4 space-y-3">
+              {nesting.data.source === 'local' && (
+                <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-700">
+                  Offline preview — LamnaPlus optimizer unreachable. This run isn’t recorded factory-side;
+                  re-run when back online.
+                </p>
+              )}
               <p className="text-sm text-slate-600">
                 {nesting.data.boards.length} board(s),{' '}
                 {nesting.data.unplaced.length > 0
@@ -209,27 +437,65 @@ export default function ManufacturingRoute() {
                 </p>
               )}
               <ul className="space-y-2">
-                {nesting.data.boards.map((b, i) => (
-                  <li key={i} className="border border-slate-200 rounded p-2">
-                    <div className="text-xs text-slate-500 mb-1">
-                      Board {i + 1} · {b.board.material} · {b.board.thick}mm ·{' '}
-                      {(b.utilization * 100).toFixed(1)}% used · {b.placed.length} panels
-                    </div>
-                    <BoardPreview layout={b} />
-                    {b.remnants && b.remnants.length > 0 && (
-                      <ul className="mt-1.5 text-[10px] text-slate-600 space-y-0.5 list-disc list-inside">
-                        <li className="list-none font-medium text-slate-500 -ml-0.5">Remnant hints</li>
-                        {b.remnants.map((rm, j) => (
-                          <li key={j}>
-                            ~{Math.round(rm.w)}×{Math.round(rm.h)} mm off-cut (
-                            {(rm.areaMm2 / 1_000_000).toFixed(2)} m²)
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </li>
-                ))}
+                {nesting.data.boards.map((b, i) => {
+                  const isGuillotine =
+                    (machine === 'beam-saw' || machine === 'panel-saw') &&
+                    'cuts' in b &&
+                    Array.isArray((b as GuillotineBoardLayout).cuts);
+                  const label = `Board ${i + 1} · ${b.board.material} · ${b.board.thick}mm · ${(b.utilization * 100).toFixed(1)}% used · ${b.placed.length} panels`;
+                  return (
+                    <li key={i} className="border border-slate-200 rounded p-2">
+                      {isGuillotine ? (
+                        <GuillotineNestingBoard layout={b as GuillotineBoardLayout} boardLabel={label} />
+                      ) : (
+                        <>
+                          <div className="text-xs text-slate-500 mb-1">{label}</div>
+                          <BoardPreview layout={b} />
+                        </>
+                      )}
+                      {b.remnants && b.remnants.length > 0 && (
+                        <ul className="mt-1.5 text-[10px] text-slate-600 space-y-0.5 list-disc list-inside">
+                          <li className="list-none font-medium text-slate-500 -ml-0.5">Remnant hints</li>
+                          {b.remnants.map((rm, j) => (
+                            <li key={j}>
+                              ~{Math.round(rm.w)}×{Math.round(rm.h)} mm off-cut (
+                              {(rm.areaMm2 / 1_000_000).toFixed(2)} m²)
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
+              {(machine === 'beam-saw' || machine === 'panel-saw') && nesting.data.boards.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadBoardLayoutPdf(
+                        nesting.data!.boards as GuillotineBoardLayout[],
+                        'board-layouts.pdf'
+                      ).catch(() => undefined)
+                    }
+                    className="px-3 py-1.5 border border-slate-300 text-xs rounded hover:bg-slate-100"
+                  >
+                    Download board PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadGuillotineCutSheet(
+                        nesting.data!.boards as GuillotineBoardLayout[],
+                        'cut-sheets.html'
+                      )
+                    }
+                    className="px-3 py-1.5 border border-slate-300 text-xs rounded hover:bg-slate-100"
+                  >
+                    Print cut sheets (HTML)
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </section>

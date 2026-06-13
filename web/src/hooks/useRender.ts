@@ -17,6 +17,34 @@ export type RenderCreditsResponse = {
   paidCreditsAttributedThisMonth?: number;
 };
 
+export interface RenderJobPayload {
+  kind?: 'still_4k' | 'panorama_360';
+  engine?: 'eevee' | 'cycles-cpu' | 'cycles-gpu';
+  lighting?: RenderLightingInput;
+  panoResolution?: '4k' | '6k' | '8k';
+  useProjectMaterials?: boolean;
+  previewFallback?: boolean;
+  note?: string;
+  aiEnhance?: {
+    enhanced?: boolean;
+    note?: string;
+    originalOutputUrl?: string;
+  };
+  aiRefine?: {
+    pending?: {
+      outputUrl?: string;
+      sourceOutputUrl?: string;
+      refined?: boolean;
+      note?: string;
+      prompt?: string;
+    };
+    accepted?: boolean;
+    rejected?: boolean;
+    note?: string;
+    sourceOutputUrl?: string;
+  };
+}
+
 export interface RenderJob {
   id: string;
   designId: string;
@@ -27,13 +55,7 @@ export interface RenderJob {
   /** Aligned with Prisma RenderJob.outputUrl. */
   outputUrl?: string | null;
   error?: string | null;
-  /** Stored enqueue params for POST /render/:id/retry. */
-  payload?: {
-    kind: 'still_4k' | 'panorama_360';
-    engine?: 'eevee' | 'cycles-cpu' | 'cycles-gpu';
-    lighting?: RenderLightingInput;
-    panoResolution?: '4k' | '6k' | '8k';
-  } | null;
+  payload?: RenderJobPayload | null;
   createdAt: string;
 }
 
@@ -48,15 +70,39 @@ export function useRenderCredits() {
   });
 }
 
-export function useRenderJobs() {
+export type RenderWorkerHealth = {
+  mode: 'bullmq' | 'inline-blender' | 'cpu-preview';
+  blenderConfigured: boolean;
+  blenderPath: string | null;
+  redisConfigured: boolean;
+  workerListening: boolean;
+  photorealReady: boolean;
+  message: string;
+  setupSteps: string[];
+  docsPath: string;
+};
+
+export function useRenderWorkerHealth() {
   return useQuery({
-    queryKey: ['render-jobs'],
+    queryKey: ['render-worker-health'],
     queryFn: async () => {
-      const res = await designApi.get<{ items: RenderJob[] }>('/render');
+      const res = await designApi.get<RenderWorkerHealth>('/render/worker-health');
+      return res.data;
+    },
+    staleTime: 15_000,
+    refetchInterval: 20_000,
+  });
+}
+
+export function useRenderJobs(designId?: string) {
+  return useQuery({
+    queryKey: ['render-jobs', designId ?? 'all'],
+    queryFn: async () => {
+      const q = designId ? `?designId=${encodeURIComponent(designId)}` : '';
+      const res = await designApi.get<{ items: RenderJob[] }>(`/render${q}`);
       return res.data.items;
     },
     refetchInterval: (q) =>
-       
       ((q.state.data as RenderJob[]) ?? []).some((j) => j.status === 'queued' || j.status === 'running')
         ? 4000
         : false,
@@ -80,6 +126,7 @@ export function useEnqueueRender() {
       engine?: 'eevee' | 'cycles-cpu' | 'cycles-gpu';
       lighting?: RenderLightingInput;
       panoResolution?: '4k' | '6k' | '8k';
+      useProjectMaterials?: boolean;
     }) => {
       const res = await designApi.post<RenderJob>('/render', input);
       return res.data;
@@ -102,6 +149,37 @@ export function useRetryRenderJob() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['render-jobs'] });
       qc.invalidateQueries({ queryKey: ['render-credits'] });
+    },
+  });
+}
+
+export function useRefineRenderJob() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { jobId: string; maskBase64?: string; prompt?: string }) => {
+      const res = await designApi.post<RenderJob>(`/render/${input.jobId}/refine`, {
+        maskBase64: input.maskBase64,
+        prompt: input.prompt,
+      });
+      return res.data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['render-jobs'] });
+    },
+  });
+}
+
+export function useAcceptRenderRefine() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { jobId: string; accept: boolean }) => {
+      const res = await designApi.post<RenderJob>(`/render/${input.jobId}/refine/accept`, {
+        accept: input.accept,
+      });
+      return res.data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['render-jobs'] });
     },
   });
 }

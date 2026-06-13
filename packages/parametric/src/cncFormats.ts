@@ -10,85 +10,18 @@ export type CncFormatOpts = {
   pgmxFull?: boolean;
 };
 
-/**
- * Parsed bore/dado ops derived from a {@link CutlistRow} `info` string.
- *
- * Recognised mini-DSL (case-insensitive, comma- or `;`-separated):
- *  - `bore F x=32 y=8 d=5 z=12.5`         → drill on face F (front), Ø5 mm bore at (32,8) 12.5 mm deep
- *  - `bore B x=32 y=8 d=5 z=12.5`         → drill on face B (back)
- *  - `dado F x1=0 y1=20 x2=580 y2=20 z=10`→ groove on face F at full panel width, 10 mm deep
- *  - `system32 F y=37 d=5 z=13`           → System-32 row of Ø5 holes spaced 32 mm along X
- *
- * Anything not matching this shape is ignored. The same string can carry
- * any number of ops; tokens after `info|` (legacy comment) are kept intact.
- */
-export interface PanelBore {
-  face: 'F' | 'B';
-  x: number;
-  y: number;
-  diameter: number;
-  depth: number;
-}
-export interface PanelDado {
-  face: 'F' | 'B';
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-  depth: number;
-}
-export interface PanelSystem32 {
-  face: 'F' | 'B';
-  /** Row offset from the long edge in mm (typical: 37 mm). */
-  y: number;
-  diameter: number;
-  depth: number;
-}
-export interface ParsedMachining {
-  bores: PanelBore[];
-  dados: PanelDado[];
-  system32: PanelSystem32[];
-}
-
-/** Parse an `info` string for embedded bore/dado/System-32 ops. Pure & total. */
-export function parseMachiningOps(info: string | undefined): ParsedMachining {
-  const out: ParsedMachining = { bores: [], dados: [], system32: [] };
-  if (!info) return out;
-  const tokens = info.split(/[,;]/);
-  for (const raw of tokens) {
-    const t = raw.trim();
-    if (!t) continue;
-    const lower = t.toLowerCase();
-    const face = / [fb] /i.test(` ${t} `)
-      ? (t.match(/\b([FB])\b/i)?.[1]?.toUpperCase() as 'F' | 'B' | undefined) ?? 'F'
-      : 'F';
-    const num = (key: string): number | null => {
-      const m = lower.match(new RegExp(`\\b${key}\\s*=\\s*(-?\\d+(?:\\.\\d+)?)`));
-      return m && m[1] != null ? Number(m[1]) : null;
-    };
-    if (lower.startsWith('bore')) {
-      const x = num('x');
-      const y = num('y');
-      const d = num('d') ?? 5;
-      const z = num('z') ?? 12.5;
-      if (x != null && y != null) out.bores.push({ face, x, y, diameter: d, depth: z });
-    } else if (lower.startsWith('dado') || lower.startsWith('groove')) {
-      const x1 = num('x1');
-      const y1 = num('y1');
-      const x2 = num('x2');
-      const y2 = num('y2');
-      const z = num('z') ?? 10;
-      if (x1 != null && y1 != null && x2 != null && y2 != null)
-        out.dados.push({ face, x1, y1, x2, y2, depth: z });
-    } else if (lower.startsWith('system32') || lower.startsWith('sys32')) {
-      const y = num('y') ?? 37;
-      const d = num('d') ?? 5;
-      const z = num('z') ?? 13;
-      out.system32.push({ face, y, diameter: d, depth: z });
-    }
-  }
-  return out;
-}
+// Machining DSL (bore/dado/system32) moved to `@lamna/cutlist-engine`
+// (ADR-0001 / Phase 0.2); imported for local use and re-exported for API
+// stability.
+import {
+  parseMachiningOps,
+  type PanelBore,
+  type PanelDado,
+  type PanelSystem32,
+  type ParsedMachining,
+} from '@lamna/cutlist-engine';
+export { parseMachiningOps };
+export type { PanelBore, PanelDado, PanelSystem32, ParsedMachining };
 
 /** Formats supported by `POST /cnc/bundle` (server) and listed for operators. */
 export const CNC_BUNDLE_FORMATS = [
@@ -145,17 +78,48 @@ export function rowToPgmx(
   ];
   if (opts.pgmxFull) {
     const ops = parseMachiningOps(row.info);
-    const inset = Math.min(32, L / 4, W / 4);
-    lines.push(
-      `    <Machining>`,
-      `      <Outline>`,
-      `        <Line x1="0" y1="0" x2="${L.toFixed(3)}" y2="0" z="0"/>`,
-      `        <Line x1="${L.toFixed(3)}" y1="0" x2="${L.toFixed(3)}" y2="${W.toFixed(3)}" z="0"/>`,
-      `        <Line x1="${L.toFixed(3)}" y1="${W.toFixed(3)}" x2="0" y2="${W.toFixed(3)}" z="0"/>`,
-      `        <Line x1="0" y1="${W.toFixed(3)}" x2="0" y2="0" z="0"/>`,
-      `      </Outline>`
-    );
+    const shaped = row as CutlistRow & {
+      shape?:
+        | { kind: 'rect'; holesMm?: [number, number][][] }
+        | { kind: 'contour'; outlineMm: [number, number][]; holesMm?: [number, number][][] };
+    };
+    lines.push(`    <Machining>`, `      <Outline>`);
+    if (shaped.shape?.kind === 'contour' && shaped.shape.outlineMm.length >= 3) {
+      const verts = shaped.shape.outlineMm;
+      for (let i = 0; i < verts.length; i++) {
+        const [x1, y1] = verts[i]!;
+        const [x2, y2] = verts[(i + 1) % verts.length]!;
+        lines.push(
+          `        <Line x1="${x1.toFixed(3)}" y1="${y1.toFixed(3)}" x2="${x2.toFixed(3)}" y2="${y2.toFixed(3)}" z="0"/>`
+        );
+      }
+    } else {
+      lines.push(
+        `        <Line x1="0" y1="0" x2="${L.toFixed(3)}" y2="0" z="0"/>`,
+        `        <Line x1="${L.toFixed(3)}" y1="0" x2="${L.toFixed(3)}" y2="${W.toFixed(3)}" z="0"/>`,
+        `        <Line x1="${L.toFixed(3)}" y1="${W.toFixed(3)}" x2="0" y2="${W.toFixed(3)}" z="0"/>`,
+        `        <Line x1="0" y1="${W.toFixed(3)}" x2="0" y2="0" z="0"/>`
+      );
+    }
+    lines.push(`      </Outline>`);
 
+    // Inner contours (jaali / fretwork cut-outs) — routed through the panel.
+    const holes = shaped.shape?.holesMm ?? [];
+    for (let h = 0; h < holes.length; h++) {
+      const verts = holes[h]!;
+      if (verts.length < 3) continue;
+      lines.push(`      <InnerContour index="${h + 1}" through="true">`);
+      for (let i = 0; i < verts.length; i++) {
+        const [x1, y1] = verts[i]!;
+        const [x2, y2] = verts[(i + 1) % verts.length]!;
+        lines.push(
+          `        <Line x1="${x1.toFixed(3)}" y1="${y1.toFixed(3)}" x2="${x2.toFixed(3)}" y2="${y2.toFixed(3)}" z="0"/>`
+        );
+      }
+      lines.push(`      </InnerContour>`);
+    }
+
+    const inset = Math.min(32, L / 4, W / 4);
     // Default 4-corner connector dowels (legacy demo behaviour) when info had no explicit bores.
     if (ops.bores.length === 0) {
       lines.push(

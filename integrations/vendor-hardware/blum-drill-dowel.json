@@ -1,0 +1,13 @@
+{
+  "vendor": "Blum",
+  "updated": "2026-06-13",
+  "category": "Drill & dowel",
+  "items": [
+    { "sku": "BLUM-35-13", "name": "CLIP top hinge cup Ø35×13mm", "category": "Drill", "subCategory": "Hinge cup", "diameterMm": 35, "depthMm": 13, "system32": true, "priceInr": 0 },
+    { "sku": "BLUM-5-12", "name": "Standard shelf pin bore Ø5×12mm", "category": "Drill", "subCategory": "Shelf pin", "diameterMm": 5, "depthMm": 12, "priceInr": 0 },
+    { "sku": "BLUM-10-12", "name": "EXPANDO dowel bore Ø10×12mm", "category": "Drill", "subCategory": "Expando", "diameterMm": 10, "depthMm": 12, "priceInr": 0 },
+    { "sku": "EXP-8", "name": "EXPANDO T dowel Ø8mm", "category": "Dowel", "subCategory": "Expando", "diameterMm": 8, "lengthMm": 30, "material": "Plastic", "priceInr": 18 },
+    { "sku": "BLUM-8x30", "name": "Wooden dowel Ø8×30mm", "category": "Dowel", "subCategory": "Panel dowel", "diameterMm": 8, "lengthMm": 30, "material": "Beech", "priceInr": 5 },
+    { "sku": "TIP-ON-10", "name": "TIP-ON striker bore Ø10×10mm", "category": "Drill", "subCategory": "TIP-ON", "diameterMm": 10, "depthMm": 10, "priceInr": 0 }
+  ]
+}

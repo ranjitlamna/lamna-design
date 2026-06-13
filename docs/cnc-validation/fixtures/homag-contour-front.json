@@ -1,0 +1,38 @@
+{
+  "vendor": "homag",
+  "project": "contour-front",
+  "index": 1,
+  "row": {
+    "panel": "curved-front",
+    "length": 720,
+    "width": 480,
+    "thick": 18,
+    "copies": 1,
+    "material": "Walnut Veneer",
+    "f": "PVC-2",
+    "b": "none",
+    "l": "none",
+    "r": "none",
+    "grain": "length",
+    "info": "",
+    "shape": {
+      "kind": "contour",
+      "outlineMm": [
+        [0, 0],
+        [480, 0],
+        [480, 720],
+        [240, 680],
+        [0, 720]
+      ]
+    },
+    "footprint": "contour"
+  },
+  "expectedSnippets": [
+    "L=720.000",
+    "W=480.000",
+    "T=18.000",
+    "<Outline>",
+    "x1=\"0.000\" y1=\"0.000\" x2=\"480.000\" y2=\"0.000\"",
+    "x1=\"240.000\" y1=\"680.000\" x2=\"0.000\" y2=\"720.000\""
+  ]
+}

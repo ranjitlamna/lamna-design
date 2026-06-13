@@ -1,5 +1,6 @@
 import { applyMfgRules, generateCutlist, summariseRuleApplication } from '@lamna/parametric';
-import type { DesignState, Module } from '@lamna/types';
+import type { CutlistRow, DesignState, Module } from '@lamna/types';
+import { applyMfgRuleScripts } from './mfg-script-eval.service.js';
 
 export function collectModules(state: DesignState): Module[] {
   const out: Module[] = [];
@@ -10,6 +11,10 @@ export function collectModules(state: DesignState): Module[] {
   return out;
 }
 
+function moduleForRow(modules: Module[], row: CutlistRow): Module | undefined {
+  return modules.find((m) => row.panel.includes(m.id.slice(0, 8)));
+}
+
 /**
  * Run mfg-rules against the design's current cutlist and return the rows
  * that were flagged for review along with per-rule hit counts. Shared by
@@ -18,7 +23,14 @@ export function collectModules(state: DesignState): Module[] {
 export function evaluateRulesForDesign(state: DesignState) {
   const modules = collectModules(state);
   const rows = generateCutlist(modules);
-  const enriched = applyMfgRules(rows, state.mfgRules ?? []);
+  const ruleOpts = {
+    moduleResolver: (row: CutlistRow) => moduleForRow(modules, row),
+  };
+  const enriched = applyMfgRuleScripts(
+    applyMfgRules(rows, state.mfgRules ?? [], ruleOpts),
+    state.mfgRules ?? [],
+    ruleOpts
+  );
   const flagged = enriched.filter((r) => r.reviewFlags && r.reviewFlags.length > 0);
   const publishBlocked = enriched.filter(
     (r) => r.publishBlockReasons && r.publishBlockReasons.length > 0

@@ -60,7 +60,8 @@ export function sheetsToPdfBlob(sheets: Sheet[], rooms: Space[]): Blob {
   return doc.output('blob');
 }
 
-function buildSheetsPdfDocument(sheets: Sheet[], rooms: Space[]): jsPDF | null {
+/** In-memory PDF for ZIP packaging (T-W9c) and benchmark scripts. */
+export function buildSheetsPdfDocument(sheets: Sheet[], rooms: Space[]): jsPDF | null {
   if (sheets.length === 0) return null;
   let doc: jsPDF | null = null;
   for (const sheet of sheets) {
@@ -79,6 +80,13 @@ function buildSheetsPdfDocument(sheets: Sheet[], rooms: Space[]): jsPDF | null {
     drawTitleBlock(doc, sheet, pw, ph);
   }
   return doc;
+}
+
+/** Node-friendly PDF bytes (benchmark artifact generation). */
+export function sheetsToPdfArrayBuffer(sheets: Sheet[], rooms: Space[]): ArrayBuffer | null {
+  const doc = buildSheetsPdfDocument(sheets, rooms);
+  if (!doc) return null;
+  return doc.output('arraybuffer');
 }
 
 /**
@@ -106,8 +114,104 @@ function drawSheetPageContent(doc: jsPDF, sheet: Sheet, rooms: Space[], pw: numb
   doc.setDrawColor(120);
   doc.setLineWidth(0.2);
   doc.rect(2, 2, pw - 4, ph - 4);
+  if (sheet.sheetKind === 'cover') {
+    drawCoverPage(doc, sheet, pw, ph);
+    return;
+  }
+  if (sheet.sheetKind === 'index') {
+    drawIndexPage(doc, sheet, pw, ph);
+    return;
+  }
   for (const v of sheet.viewports) {
     paintViewport(doc, rooms, v);
+  }
+  paintSheetSymbols(doc, sheet, pw, ph);
+}
+
+function paintSheetSymbols(doc: jsPDF, sheet: Sheet, pw: number, ph: number) {
+  const tbH = 16;
+  const symbols = sheet.symbols ?? [];
+  for (const sym of symbols) {
+    const x = sym.x;
+    const y = sym.y;
+    doc.setDrawColor(40);
+    doc.setLineWidth(0.25);
+    const s = sym.scale ?? 1;
+    if (sym.kind === 'north-arrow') {
+      doc.line(x, y, x, y - 8 * s);
+      doc.line(x, y - 8 * s, x - 2 * s, y - 5 * s);
+      doc.line(x, y - 8 * s, x + 2 * s, y - 5 * s);
+      doc.setFontSize(6);
+      doc.text('N', x - 1.5, y - 9 * s);
+    } else if (sym.kind === 'scale-bar') {
+      doc.line(x, y, x + 20 * s, y);
+      doc.line(x, y - 1, x, y + 1);
+      doc.line(x + 20 * s, y - 1, x + 20 * s, y + 1);
+      doc.setFontSize(5);
+      doc.text('1 m', x + 6 * s, y + 3);
+    } else if (sym.kind === 'door-swing') {
+      doc.circle(x, y, 4 * s);
+      doc.line(x, y, x + 4 * s, y);
+    } else {
+      doc.line(x, y, x, y - 10 * s);
+      doc.line(x - 3 * s, y - 10 * s, x + 3 * s, y - 10 * s);
+    }
+  }
+  void tbH;
+}
+
+function drawCoverPage(doc: jsPDF, sheet: Sheet, pw: number, ph: number) {
+  const tb = sheet.titleBlock ?? ({} as NonNullable<Sheet['titleBlock']>);
+  const tbH = 16;
+  const cx = pw / 2;
+  const cy = (ph - tbH) / 2 - 8;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(22);
+  doc.setTextColor(20);
+  doc.text(tb.projectName ?? sheet.name, cx, cy, { align: 'center' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(11);
+  doc.setTextColor(60);
+  if (tb.projectCode) doc.text(`Project ${tb.projectCode}`, cx, cy + 10, { align: 'center' });
+  if (tb.clientName) doc.text(`Client: ${tb.clientName}`, cx, cy + 18, { align: 'center' });
+  if (tb.drawnBy) doc.text(`Drawn by: ${tb.drawnBy}`, cx, cy + 26, { align: 'center' });
+  if (tb.date) doc.text(tb.date, cx, cy + 34, { align: 'center' });
+  doc.setFontSize(9);
+  doc.setTextColor(100);
+  doc.text('Working drawing set — Lamna Design', cx, cy + 44, { align: 'center' });
+}
+
+function drawIndexPage(doc: jsPDF, sheet: Sheet, pw: number, ph: number) {
+  const rows = sheet.indexRows ?? [];
+  const tbH = 16;
+  let y = 14;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.setTextColor(20);
+  doc.text('Sheet index', 8, y);
+  y += 8;
+  doc.setFontSize(8);
+  doc.setTextColor(80);
+  doc.text('Sheet no.', 8, y);
+  doc.text('Title', 38, y);
+  y += 4;
+  doc.setDrawColor(120);
+  doc.setLineWidth(0.15);
+  doc.line(6, y, pw - 6, y);
+  y += 5;
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(30);
+  const lineH = 4.5;
+  const maxRows = Math.floor((ph - tbH - y - 6) / lineH);
+  for (let i = 0; i < Math.min(rows.length, maxRows); i++) {
+    const row = rows[i]!;
+    doc.text(row.sheetNumber, 8, y);
+    doc.text(truncate(row.title, 72), 38, y);
+    y += lineH;
+  }
+  if (rows.length > maxRows) {
+    doc.setTextColor(100);
+    doc.text(`+${rows.length - maxRows} more sheets`, 8, ph - tbH - 6);
   }
 }
 
@@ -254,6 +358,43 @@ function drawPlanViewport(
   doc.setDrawColor(120);
   for (const m of room.modules) {
     doc.rect(tx(m.x), ty(m.y), m.width * fit, m.depth * fit);
+  }
+  // Room dimensions (Phase 1.4 — LayOut-style annotation on plan sheets).
+  const dims = room.dimensions ?? [];
+  if (dims.length > 0) {
+    doc.setLineWidth(0.12);
+    doc.setDrawColor(37, 99, 235);
+    doc.setFontSize(5);
+    for (const dim of dims) {
+      if (dim.hidden) continue;
+      const x1 = tx(dim.start.x);
+      const y1 = ty(dim.start.y);
+      const x2 = tx(dim.end.x);
+      const y2 = ty(dim.end.y);
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const len = Math.hypot(dx, dy);
+      if (len < 2) continue;
+      // dim.offset is world mm — scale into page mm; clamp so the dimension
+      // line stays near the plan even at small scales.
+      const offWorld = dim.offset ?? 150;
+      const offPage =
+        Math.max(2, Math.min(12, Math.abs(offWorld) * fit)) * (offWorld >= 0 ? 1 : -1);
+      const nx = (-dy / len) * offPage;
+      const ny = (dx / len) * offPage;
+      const ox1 = x1 + nx;
+      const oy1 = y1 + ny;
+      const ox2 = x2 + nx;
+      const oy2 = y2 + ny;
+      doc.line(x1, y1, ox1, oy1);
+      doc.line(x2, y2, ox2, oy2);
+      doc.line(ox1, oy1, ox2, oy2);
+      const midX = (ox1 + ox2) / 2;
+      const midY = (oy1 + oy2) / 2;
+      const label =
+        dim.label ?? `${Math.round(Math.hypot(dim.end.x - dim.start.x, dim.end.y - dim.start.y))}`;
+      doc.text(label, midX, midY - 1, { align: 'center' });
+    }
   }
 }
 
@@ -414,8 +555,9 @@ function drawTitleBlock(doc: jsPDF, sheet: Sheet, pw: number, ph: number) {
   doc.setFontSize(7);
   doc.setTextColor(60);
   if (tb.clientName) doc.text(`Client: ${tb.clientName}`, 5, ph - tbH + 9);
-  if (tb.drawnBy) doc.text(`Drawn: ${tb.drawnBy}`, 5, ph - tbH + 13);
-  if (tb.approvedBy) doc.text(`Approved: ${tb.approvedBy}`, 60, ph - tbH + 13);
+  if (tb.projectCode) doc.text(`Project: ${tb.projectCode}`, 5, ph - tbH + 13);
+  if (tb.drawnBy) doc.text(`Drawn: ${tb.drawnBy}`, tb.projectCode ? 60 : 5, ph - tbH + 13);
+  if (tb.approvedBy) doc.text(`Approved: ${tb.approvedBy}`, 60, tb.projectCode ? ph - tbH + 13 : ph - tbH + 13);
   if (tb.scale) doc.text(`Scale: ${tb.scale}`, 60, ph - tbH + 9);
   if (tb.date) doc.text(tb.date, 60, ph - tbH + 4);
   if (tb.revisionStamp) {

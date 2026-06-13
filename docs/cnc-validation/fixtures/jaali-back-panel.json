@@ -1,0 +1,41 @@
+{
+  "vendor": "scm",
+  "project": "jaali-demo",
+  "index": 1,
+  "row": {
+    "panel": "Back Panel",
+    "length": 684,
+    "width": 564,
+    "thick": 18,
+    "copies": 1,
+    "material": "White Laminate",
+    "f": "",
+    "b": "",
+    "l": "",
+    "r": "",
+    "info": "jaali:12 cutouts",
+    "shape": {
+      "kind": "rect",
+      "holesMm": [
+        [
+          [200, 200],
+          [280, 200],
+          [280, 320],
+          [200, 320]
+        ],
+        [
+          [320, 200],
+          [400, 200],
+          [400, 320],
+          [320, 320]
+        ]
+      ]
+    }
+  },
+  "expectedSnippets": [
+    "<InnerContour index=\"1\" through=\"true\">",
+    "<InnerContour index=\"2\" through=\"true\">",
+    "564.00",
+    "684.00"
+  ]
+}

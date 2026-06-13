@@ -15,6 +15,7 @@ import { Unauthorized, BadRequest } from '../../errors.js';
 import * as designs from '../../services/design.service.js';
 import { designToIfc, importIfc } from '@lamna/parametric';
 import { exportDesignBlend, blenderEnabled } from '../../services/blender-renderer.js';
+import { findFirstBakedGlbPath, readGlbFileIfExists } from '../../services/ar-share-assets.service.js';
 import { createReadStream } from 'node:fs';
 import { stat, unlink } from 'node:fs/promises';
 
@@ -73,6 +74,43 @@ router.get(
       `attachment; filename="${snap.name.replace(/[^\w.-]+/g, '_')}-r${snap.revision}.ifc"`
     );
     res.send(ifc);
+  })
+);
+
+/**
+ * BI-X4 deepen — pinned GLB from baked room view (requires prior bake).
+ */
+router.get(
+  '/:id/versions/:versionId/export.glb',
+  validateParams(VersionIfParam),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const snap = await designs.getVersionSnapshot(
+      user.orgId,
+      req.params.id!,
+      req.params.versionId!
+    );
+    const glbPath = findFirstBakedGlbPath(snap.state);
+    if (!glbPath) {
+      res.status(404).json({
+        error: 'No baked GLB on this version — run POST /designs/:id/bake/:roomId first',
+      });
+      return;
+    }
+    const buf = await readGlbFileIfExists(glbPath);
+    if (!buf) {
+      res.status(404).json({ error: 'Baked GLB file missing on disk' });
+      return;
+    }
+    res.setHeader('Content-Type', 'model/gltf-binary');
+    res.setHeader('ETag', `W/"ver-glb-${snap.versionId}"`);
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${snap.name.replace(/[^\w.-]+/g, '_')}-r${snap.revision}.glb"`
+    );
+    res.send(buf);
   })
 );
 

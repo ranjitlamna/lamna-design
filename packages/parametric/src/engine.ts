@@ -1,7 +1,34 @@
-import type { CutlistRow, Module, WardrobeInternal } from '@lamna/types';
+import type { CutlistRow, Module, SweepSolid, WardrobeInternal } from '@lamna/types';
+import { aggregateRows } from '@lamna/cutlist-engine';
 import { DEFAULT_PANEL_KEYWORDS, getEdgeForPanel } from './edge.js';
 import { buildCarcassParamEnv, resolveAllPanels } from './customModuleExpr.js';
 import { panelsToCutlistRows } from './cutlist.js';
+import {
+  contouredCutlistRow,
+  type ContourOutlineMm,
+  type PanelShape,
+  type ShapedCutlistRow,
+} from './panelShape.js';
+
+type FaceKey = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom';
+
+/** Map cutlist panel label → carcass face for per-face material override. */
+function panelNameToFaceKey(panel: string): FaceKey | null {
+  const lower = panel.toLowerCase();
+  if (lower.includes('drawer front')) return 'front';
+  if (lower.includes('left panel')) return 'left';
+  if (lower.includes('right panel')) return 'right';
+  if (lower.includes('top panel')) return 'top';
+  if (lower.includes('bottom panel')) return 'bottom';
+  if (lower.includes('back panel')) return 'back';
+  return null;
+}
+
+function materialForPanel(mod: Module, panel: string): string {
+  const face = panelNameToFaceKey(panel);
+  if (face && mod.faceFinish?.[face]) return mod.faceFinish[face]!;
+  return mod.material || 'White Laminate';
+}
 
 /**
  * Generate cutlist rows for a single module. Pure & deterministic.
@@ -39,7 +66,6 @@ export function moduleToCutlist(
   const w = mod.width;
   const h = mod.height;
   const d = mod.depth;
-  const material = mod.material || 'White Laminate';
   const rows: CutlistRow[] = [];
 
   const addRow = (panel: string, width: number, length: number, copies = 1) => {
@@ -50,7 +76,7 @@ export function moduleToCutlist(
       thick: t,
       width: Math.round(width),
       length: Math.round(length),
-      material,
+      material: materialForPanel(mod, panel),
       f: panelEdge,
       b: panelEdge,
       l: panelEdge,
@@ -105,29 +131,142 @@ export function moduleToCutlist(
   return rows;
 }
 
-/**
- * Aggregate identical cutlist rows. The key includes panel name, dimensions,
- * material, and *all four* edge-band specs so that panels with different
- * edge requirements are not silently merged.
- */
-export function aggregateRows(rows: CutlistRow[]): CutlistRow[] {
-  const map = new Map<string, CutlistRow>();
-  for (const r of rows) {
-    const key = `${r.panel}|${r.thick}|${r.width}|${r.length}|${r.material}|${r.f}|${r.b}|${r.l}|${r.r}`;
-    const existing = map.get(key);
-    if (existing) existing.copies += r.copies;
-    else map.set(key, { ...r });
-  }
-  return Array.from(map.values());
-}
+// Implementation moved to `@lamna/cutlist-engine` (ADR-0001 / Phase 0.2);
+// re-exported via the import at the top of this file for API stability.
+export { aggregateRows };
 
 export function generateCutlist(
   modules: Module[],
-  keywords: Record<string, string> = DEFAULT_PANEL_KEYWORDS
+  keywords: Record<string, string> = DEFAULT_PANEL_KEYWORDS,
+  sweepSolids: SweepSolid[] = []
 ): CutlistRow[] {
   const rows: CutlistRow[] = [];
-  for (const mod of modules) rows.push(...moduleToCutlist(mod, keywords));
-  return aggregateRows(rows);
+  const cutterIds = new Set<string>();
+  for (const mod of modules) {
+    const modRows = moduleToCutlist(mod, keywords);
+    const holes = deriveModuleCutHoles(mod, modules, sweepSolids);
+    if (holes.length) attachHolesToBackPanel(modRows, holes);
+    for (const op of mod.csgOps ?? []) {
+      if (op.op === 'subtract') cutterIds.add(op.toolRef.entityId);
+    }
+    rows.push(...modRows);
+  }
+  for (const sweep of sweepSolids) {
+    // Solids consumed as boolean cutters are tooling geometry, not parts.
+    if (cutterIds.has(sweep.id)) continue;
+    const row = sweepSolidToCutlistRow(sweep);
+    if (row) rows.push(row);
+  }
+  // `aggregateRows` keys on dims/material/edges only — a holed panel must
+  // never merge with (or into) a plain panel of the same size, so shaped
+  // rows aggregate separately with the hole geometry folded into the key.
+  const plain: CutlistRow[] = [];
+  const holed: ShapedCutlistRow[] = [];
+  for (const r of rows) {
+    const s = r as ShapedCutlistRow;
+    if (s.shape?.holesMm?.length) holed.push(s);
+    else plain.push(r);
+  }
+  if (!holed.length) return aggregateRows(rows);
+  const holedAgg = new Map<string, ShapedCutlistRow>();
+  for (const r of holed) {
+    const key = `${r.panel}|${r.thick}|${r.width}|${r.length}|${r.material}|${r.f}|${r.b}|${r.l}|${r.r}|${JSON.stringify(r.shape)}`;
+    const existing = holedAgg.get(key);
+    if (existing) existing.copies += r.copies;
+    else holedAgg.set(key, { ...r });
+  }
+  return [...aggregateRows(plain), ...holedAgg.values()];
+}
+
+/**
+ * Project a module's `subtract` CSG cutters into panel-local holes (jaali /
+ * fretwork → production data).
+ *
+ * Geometry note: sweep-solid cutters are vertical prisms over a plan path at
+ * `elevation … elevation + profileSizeMm`. Where such a prism crosses a
+ * vertical panel, the panel-face hole is exactly the rectangle
+ * (horizontal overlap) × (elevation range) — so rectangular holes here are
+ * not an approximation for prism cutters. Module cutters use their bbox the
+ * same way. Holes are expressed in the back/front panel's local mm
+ * (u along width, v along height from panel bottom).
+ */
+export function deriveModuleCutHoles(
+  mod: Module,
+  allModules: Module[],
+  sweepSolids: SweepSolid[]
+): ContourOutlineMm[] {
+  if (!mod.csgOps?.length) return [];
+  const holes: ContourOutlineMm[] = [];
+  const modMinX = mod.x;
+  const modMaxX = mod.x + mod.width;
+  for (const op of mod.csgOps) {
+    if (op.op !== 'subtract') continue;
+    let cMinX = Infinity;
+    let cMaxX = -Infinity;
+    let v0 = 0;
+    let v1 = 0;
+    if (op.toolRef.kind === 'sweep-solid') {
+      const sw = sweepSolids.find((s) => s.id === op.toolRef.entityId);
+      if (!sw?.path?.length) continue;
+      const ox = sw.offsetX ?? 0;
+      for (const p of sw.path) {
+        cMinX = Math.min(cMinX, p.x + ox);
+        cMaxX = Math.max(cMaxX, p.x + ox);
+      }
+      v0 = sw.elevation ?? 0;
+      v1 = v0 + (sw.profileSizeMm ?? 50);
+    } else {
+      const tool = allModules.find((m) => m.id === op.toolRef.entityId);
+      if (!tool) continue;
+      cMinX = tool.x;
+      cMaxX = tool.x + tool.width;
+      v0 = 0;
+      v1 = tool.height;
+    }
+    const u0 = Math.max(cMinX, modMinX) - modMinX;
+    const u1 = Math.min(cMaxX, modMaxX) - modMinX;
+    const vv0 = Math.max(0, Math.min(v0, mod.height));
+    const vv1 = Math.max(0, Math.min(v1, mod.height));
+    if (u1 - u0 < 1 || vv1 - vv0 < 1) continue; // no real overlap
+    holes.push([
+      [u0, vv0],
+      [u1, vv0],
+      [u1, vv1],
+      [u0, vv1],
+    ]);
+  }
+  return holes;
+}
+
+/** Attach derived holes to the module's Back Panel row(s) as PanelShape data. */
+function attachHolesToBackPanel(rows: CutlistRow[], holes: ContourOutlineMm[]): void {
+  for (const row of rows) {
+    if (!row.panel.toLowerCase().includes('back panel')) continue;
+    const shaped = row as ShapedCutlistRow;
+    const shape: PanelShape =
+      shaped.shape?.kind === 'contour'
+        ? { ...shaped.shape, holesMm: [...(shaped.shape.holesMm ?? []), ...holes] }
+        : { kind: 'rect', holesMm: [...(shaped.shape?.holesMm ?? []), ...holes] };
+    shaped.shape = shape;
+    // Make holes part of the merge identity + visible to operators.
+    row.info = `${row.info ? `${row.info} ` : ''}jaali:${holes.length} cutouts`;
+  }
+}
+
+/** Emit a contoured cutlist row from a plan-path sweep (F3 curved fronts). */
+export function sweepSolidToCutlistRow(sweep: SweepSolid): ShapedCutlistRow | null {
+  if (sweep.hidden || !sweep.path?.length || sweep.path.length < 2) return null;
+  const ox = sweep.offsetX ?? 0;
+  const oy = sweep.offsetY ?? 0;
+  let outline: [number, number][] = sweep.path.map((p) => [p.x + ox, p.y + oy]);
+  if (sweep.closedPath && outline.length >= 3) {
+    const [fx, fy] = outline[0]!;
+    const [lx, ly] = outline[outline.length - 1]!;
+    if (fx !== lx || fy !== ly) outline = [...outline, [fx, fy]];
+  }
+  const thick = sweep.profileSizeMm ?? 18;
+  const material = sweep.materialId ?? 'White Laminate';
+  return contouredCutlistRow(`Sweep ${sweep.id.slice(0, 8)}`, outline, thick, material);
 }
 
 function wardrobeInsertMaterial(kind: WardrobeInternal['kind']): string {

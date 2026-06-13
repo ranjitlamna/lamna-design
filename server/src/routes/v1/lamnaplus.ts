@@ -13,12 +13,22 @@ import {
   listHardwareForProject,
   createStockModule,
   attachCutlistArtifacts,
+  mintDesignLabelBatch,
+  listBoqSectionsForProject,
 } from '../../services/lamnaplus-cutlist.service.js';
+import { resolveStationFromLabelQr } from '../../services/label-station-resolve.service.js';
 import {
   dispatchOrEnqueue,
   getStatus,
   retryFailed,
 } from '../../services/lamnaplus-outbox.service.js';
+import {
+  getProjectQuoteContext,
+  createPlusQuotation,
+  updatePlusQuotation,
+  listPlusPaymentLinks,
+  createPlusPaymentLink,
+} from '../../services/lamnaplus-quote.service.js';
 
 const router = Router();
 
@@ -92,6 +102,235 @@ router.get(
       listMaterialsForProject(user.token, Number(req.params.projectId))
     );
     res.json({ items: mats });
+  })
+);
+
+// ---------------------------------------------------------------------------
+// Labels (ADR-0001 / Phase 0.5) — LamnaPlus mints panelUuids + QR payloads and
+// owns the scan lifecycle; Design renders the PDF from the returned payloads.
+// ---------------------------------------------------------------------------
+
+const LabelBatchBody = z.object({
+  designId: z.string().min(1).max(128),
+  projectName: z.string().max(200).optional(),
+  clientRevision: z.number().int().nonnegative().optional(),
+  versionId: z.string().max(128).optional(),
+  panels: z
+    .array(
+      z.object({
+        panel: z.string().min(1).max(120),
+        copyIndex: z.number().int().min(1).max(100_000),
+        lengthMm: z.number().positive().max(100_000),
+        widthMm: z.number().positive().max(100_000),
+        thickMm: z.number().positive().max(1000),
+        material: z.string().max(120),
+        partNumber: z.string().max(60).optional(),
+        space: z.string().max(120).optional(),
+        module: z.string().max(120).optional(),
+        info: z.string().max(500).optional(),
+      })
+    )
+    .min(1)
+    .max(5000),
+});
+
+router.post(
+  '/labels/design-batch',
+  validateBody(LabelBatchBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const body = LabelBatchBody.parse(req.body);
+
+    const design = await prisma.design.findFirst({
+      where: { id: body.designId, orgId: user.orgId },
+      select: { id: true, name: true, lamnaPlusProjectId: true },
+    });
+    if (!design) throw BadRequest('Design not found');
+    const lpProjectId = Number(design.lamnaPlusProjectId);
+    if (!design.lamnaPlusProjectId || !Number.isInteger(lpProjectId) || lpProjectId < 1) {
+      throw BadRequest(
+        'Design is not linked to a LamnaPlus project — link it first (Production panel) to mint scannable labels.'
+      );
+    }
+
+    const minted = await withLpErrors(
+      mintDesignLabelBatch(user.token, {
+        lamnaPlusProjectId: lpProjectId,
+        projectName: body.projectName ?? design.name ?? undefined,
+        designId: design.id,
+        clientRevision: body.clientRevision,
+        versionId: body.versionId,
+        panels: body.panels,
+      })
+    );
+    res.json({ panels: minted });
+  })
+);
+
+const ResolveStationLabelBody = z.object({
+  qrRaw: z.string().min(1).max(8000),
+});
+
+router.post(
+  '/labels/resolve-station',
+  validateBody(ResolveStationLabelBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const { qrRaw } = ResolveStationLabelBody.parse(req.body);
+    const result = await resolveStationFromLabelQr(user.orgId, qrRaw);
+    res.json(result);
+  })
+);
+
+router.get(
+  '/projects/:projectId/boq-sections',
+  validateParams(ProjectIdParam),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const sections = await withLpErrors(
+      listBoqSectionsForProject(user.token, Number(req.params.projectId))
+    );
+    res.json({ items: sections });
+  })
+);
+
+// ---------------------------------------------------------------------------
+// Quote reconciliation (ADR-0001 / Phase 0.7) — both quote engines stay, but a
+// design publishes to ONE LamnaPlus Quotation (the customer-facing number).
+// Payment links (Razorpay) are owned by LamnaPlus and proxied here.
+// ---------------------------------------------------------------------------
+
+const QuotePublishBody = z.object({
+  designId: z.string().min(1).max(128),
+  /** Saved QuoteRevision.revision to publish. */
+  revision: z.coerce.number().int().min(1),
+});
+
+router.post(
+  '/quotes/publish',
+  validateBody(QuotePublishBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const body = QuotePublishBody.parse(req.body);
+
+    const design = await prisma.design.findFirst({
+      where: { id: body.designId, orgId: user.orgId },
+      select: { id: true, name: true, lamnaPlusProjectId: true, lamnaPlusQuotationId: true },
+    });
+    if (!design) throw BadRequest('Design not found');
+    const lpProjectId = Number(design.lamnaPlusProjectId);
+    if (!design.lamnaPlusProjectId || !Number.isInteger(lpProjectId) || lpProjectId < 1) {
+      throw BadRequest('Design is not linked to a LamnaPlus project — link it first (Production panel).');
+    }
+
+    const rev = await prisma.quoteRevision.findFirst({
+      where: { designId: design.id, orgId: user.orgId, revision: body.revision },
+      select: { revision: true, payload: true, label: true },
+    });
+    if (!rev) throw BadRequest(`Quote revision ${body.revision} not found`);
+    let total = 0;
+    let currency = 'INR';
+    try {
+      const p = JSON.parse(rev.payload) as { quote?: { summary?: { total?: number; currency?: string } } };
+      total = Number(p?.quote?.summary?.total ?? 0);
+      currency = String(p?.quote?.summary?.currency ?? 'INR');
+    } catch {
+      throw BadRequest('Saved revision payload is unreadable');
+    }
+    if (!Number.isFinite(total) || total <= 0) {
+      throw BadRequest('Revision has no positive total to publish');
+    }
+    if (currency !== 'INR') {
+      // LamnaPlus quotations + Razorpay links are INR-only today. Refuse rather
+      // than silently mislabel an amount in a different currency.
+      throw BadRequest(`LamnaPlus quotations are INR-only (revision is ${currency})`);
+    }
+
+    const quotationName = `${design.name} — Design rev ${rev.revision}`;
+    let quotationId = Number(design.lamnaPlusQuotationId);
+    let action: 'created' | 'updated';
+    if (Number.isInteger(quotationId) && quotationId >= 1) {
+      await withLpErrors(updatePlusQuotation(user.token, quotationId, { quotationName, grandTotal: total }));
+      action = 'updated';
+    } else {
+      const ctx = await withLpErrors(getProjectQuoteContext(user.token, lpProjectId));
+      quotationId = await withLpErrors(
+        createPlusQuotation(user.token, {
+          quotationName,
+          grandTotal: total,
+          clientPropertyId: ctx.clientPropertyId,
+          clientName: ctx.clientName,
+          clientEmail: ctx.clientEmail,
+          clientContact: ctx.clientContact,
+        })
+      );
+      await prisma.design.update({
+        where: { id: design.id },
+        data: { lamnaPlusQuotationId: String(quotationId) },
+      });
+      action = 'created';
+    }
+    res.json({ quotationId, action, total, revision: rev.revision });
+  })
+);
+
+const QuoteLinksQuery = z.object({ designId: z.string().min(1).max(128) });
+
+/** Resolve a design (org-scoped) to its mapped Plus quotation id, or 400. */
+async function requireMappedQuotation(orgId: string, designId: string): Promise<number> {
+  const design = await prisma.design.findFirst({
+    where: { id: designId, orgId },
+    select: { lamnaPlusQuotationId: true },
+  });
+  if (!design) throw BadRequest('Design not found');
+  const qid = Number(design.lamnaPlusQuotationId);
+  if (!design.lamnaPlusQuotationId || !Number.isInteger(qid) || qid < 1) {
+    throw BadRequest('Quote not published to LamnaPlus yet — publish a revision first.');
+  }
+  return qid;
+}
+
+router.get(
+  '/quotes/payment-links',
+  validateQuery(QuoteLinksQuery),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const q = QuoteLinksQuery.parse(req.query);
+    const quotationId = await requireMappedQuotation(user.orgId, q.designId);
+    const items = await withLpErrors(listPlusPaymentLinks(user.token, quotationId));
+    res.json({ quotationId, items });
+  })
+);
+
+const CreateLinkBody = z.object({
+  designId: z.string().min(1).max(128),
+  /** Rupees. Omit to use the quotation's grand total. */
+  amount: z.number().positive().max(1_000_000_000).optional(),
+  description: z.string().max(255).optional(),
+  notes: z.string().max(500).optional(),
+});
+
+router.post(
+  '/quotes/payment-links',
+  validateBody(CreateLinkBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const body = CreateLinkBody.parse(req.body);
+    const quotationId = await requireMappedQuotation(user.orgId, body.designId);
+    const link = await withLpErrors(
+      createPlusPaymentLink(user.token, quotationId, {
+        amount: body.amount,
+        description: body.description,
+        notes: body.notes,
+      })
+    );
+    res.status(201).json(link);
   })
 );
 
@@ -436,13 +675,57 @@ router.post(
   })
 );
 
+const MaterialEnsureBody = z.object({
+  lamnaPlusProjectId: z.coerce.number().int().min(1),
+  materialNames: z.array(z.string().min(1).max(200)).min(1).max(200),
+});
+
+router.post(
+  '/materials/ensure',
+  validateBody(MaterialEnsureBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const body = MaterialEnsureBody.parse(req.body);
+    const { ensureMaterialsForCutlist } = await import('../../services/lp-material-sync.service.js');
+    const rows = body.materialNames.map((material) => ({
+      panel: 'ensure',
+      copies: 1,
+      thick: 18,
+      width: 1,
+      length: 1,
+      material,
+      f: '0',
+      b: '0',
+      l: '0',
+      r: '0',
+      info: '',
+    }));
+    const result = await ensureMaterialsForCutlist(user.token, body.lamnaPlusProjectId, rows);
+    res.json({
+      created: result.created,
+      stillMissing: result.stillMissing,
+      materialCount: result.index.size,
+    });
+  })
+);
+
 const MaterialCreateBody = z.object({
   lamnaPlusProjectId: z.coerce.number().int().min(1),
-  name: z.string().min(1).max(200),
+  /** Legacy single-line name — parsed when composite fields omitted. */
+  name: z.string().min(1).max(200).optional(),
+  laminateName: z.string().min(1).max(120).optional(),
+  innerLaminateName: z.string().min(1).max(120).optional(),
+  woodType: z.enum(['BWP', 'HDHMR', 'MDF', 'PLY', 'PB', 'BLOCKBOARD', 'PARTICLE']).optional(),
   thickness: z.coerce.number().positive().optional(),
   edgeBandingMasterId: z.coerce.number().int().min(1).optional(),
   category: z.enum(['laminate', 'inner', 'wood', 'edge_band', 'other']).optional(),
-});
+}).refine(
+  (b) =>
+    (b.laminateName && b.woodType) ||
+    (b.name && b.name.trim().length > 0),
+  { message: 'Provide laminateName + woodType, or name' }
+);
 
 router.post(
   '/materials',
@@ -457,6 +740,9 @@ router.post(
       payload: {
         lpProjectId: body.lamnaPlusProjectId,
         name: body.name,
+        laminateName: body.laminateName,
+        innerLaminateName: body.innerLaminateName,
+        woodType: body.woodType,
         thickness: body.thickness,
         edgeBandingMasterId: body.edgeBandingMasterId,
         category: body.category,

@@ -26,7 +26,7 @@
 import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { DesignState, Module, Space } from '@lamna/types';
-import { moduleToCutlist } from '@lamna/parametric';
+import { applyMfgRules, moduleToCutlist } from '@lamna/parametric';
 import { useDesignStore } from '../stores/design.store';
 import {
   lpSyncApi,
@@ -36,6 +36,9 @@ import {
   type LpMaterial,
 } from './useLamnaPlus';
 import { buildFloorContextMap, composeSpaceName } from '../lib/floor-naming';
+import { moduleDisplayName } from '../lib/moduleDisplayName';
+import { designApi } from '../lib/api';
+import type { CutlistRow } from '@lamna/types';
 
 const STRUCTURAL_DEBOUNCE_MS = 300;
 const CUTLIST_DEBOUNCE_MS = 800;
@@ -230,7 +233,7 @@ export function useLiveSync(opts: UseLiveSyncOptions): {
         const lpSpaceId = Number(sl.lpSpaceId);
         for (const mod of room.modules) {
           seenModuleIds.add(mod.id);
-          const desiredName = mod.id; // designers don't name modules; LP uses our id as a stable label
+          const desiredName = moduleDisplayName(mod);
           const link = moduleByLink.get(mod.id);
           if (!link) {
             activity++;
@@ -290,6 +293,38 @@ export function useLiveSync(opts: UseLiveSyncOptions): {
       const cutlistLink = new Map<string, (typeof links.cutlistLinks)[number]>();
       for (const cl of links.cutlistLinks) cutlistLink.set(cl.moduleId, cl);
 
+      const pendingMaterialNames = new Set<string>();
+      for (const { room } of iterateRooms(state)) {
+        for (const mod of room.modules) {
+          if (!moduleLink.get(mod.id)) continue;
+          for (const r of moduleProductionRows(mod, state)) {
+            if (!matIndex.has(normalizeMaterialName(r.material))) pendingMaterialNames.add(r.material);
+          }
+        }
+      }
+      if (pendingMaterialNames.size > 0) {
+        try {
+          await designApi.post('/lamnaplus/materials/ensure', {
+            lamnaPlusProjectId: lpProj,
+            materialNames: [...pendingMaterialNames],
+          });
+          await qc.invalidateQueries({ queryKey: ['lp', 'materials', lpProj] });
+        } catch {
+          /* cutlist reconcile will surface missing names */
+        }
+      }
+      let activeIndex = matIndex;
+      if (pendingMaterialNames.size > 0) {
+        try {
+          const res = await designApi.get<{ items: LpMaterial[] }>(
+            `/lamnaplus/projects/${lpProj}/materials`
+          );
+          activeIndex = buildMaterialIndex(res.data.items);
+        } catch {
+          activeIndex = matIndex;
+        }
+      }
+
       const writes: Promise<unknown>[] = [];
       const missingMaterials = new Set<string>();
       let activity = 0;
@@ -299,7 +334,7 @@ export function useLiveSync(opts: UseLiveSyncOptions): {
           const link = moduleLink.get(mod.id);
           if (!link) continue; // module not yet space-item'd
 
-          const panels = panelsForModule(mod, matIndex, missingMaterials);
+          const panels = panelsForModule(mod, state, activeIndex, missingMaterials);
           const contentHash = hashCutlist(panels);
           const existing = cutlistLink.get(mod.id);
           if (existing?.contentHash === contentHash) continue;
@@ -378,15 +413,28 @@ export function useLiveSync(opts: UseLiveSyncOptions): {
   };
 }
 
+function moduleProductionRows(mod: Module, state: DesignState): CutlistRow[] {
+  return applyMfgRules(moduleToCutlist(mod), state.mfgRules ?? [], {
+    moduleResolver: () => mod,
+  });
+}
+
+function parseEdgeCode(code: string): { thickness?: number; width?: number } | null {
+  if (!code || code === '0') return null;
+  const parts = code.split('*');
+  return {
+    thickness: parts[1] ? Number(parts[1]) : undefined,
+    width: parts[2] ? Number(parts[2]) : undefined,
+  };
+}
+
 /**
  * Generates LamnaPlus-shaped panel inputs for a single module. Material lookup
- * is by case-insensitive name match against the org's LP material catalog;
- * panels referencing an unknown material are emitted with a sentinel id of -1
- * AND the missing name is added to the `missing` set so the caller can surface
- * a "create this material in LamnaPlus" prompt.
+ * is by case-insensitive name match against the org's LP material catalog.
  */
 function panelsForModule(
   mod: Module,
+  state: DesignState,
   matIndex: Map<string, LpMaterial>,
   missing: Set<string>
 ): Array<{
@@ -394,8 +442,12 @@ function panelsForModule(
   num_copies: number;
   description?: string;
   panel: { material_id: number; length: number; width: number; thickness: number; uom: 'mm' };
+  top_edge_banding?: { edge_banding_master_id: number; thickness?: number; width?: number; uom: 'mm' };
+  bottom_edge_banding?: { edge_banding_master_id: number; thickness?: number; width?: number; uom: 'mm' };
+  left_edge_banding?: { edge_banding_master_id: number; thickness?: number; width?: number; uom: 'mm' };
+  right_edge_banding?: { edge_banding_master_id: number; thickness?: number; width?: number; uom: 'mm' };
 }> {
-  const rows = moduleToCutlist(mod);
+  const rows = moduleProductionRows(mod, state);
   const panels: ReturnType<typeof panelsForModule> = [];
   for (const r of rows) {
     const mat = matIndex.get(normalizeMaterialName(r.material));
@@ -403,6 +455,18 @@ function panelsForModule(
       missing.add(r.material);
       continue;
     }
+    const defaultEb = mat.edgeBandingMasterId ?? null;
+    const edge = (raw: string) => {
+      if (!defaultEb) return undefined;
+      const parsed = parseEdgeCode(raw);
+      if (!parsed && (!raw || raw === '0')) return undefined;
+      return {
+        edge_banding_master_id: defaultEb,
+        thickness: parsed?.thickness ?? 0.8,
+        width: parsed?.width ?? 22,
+        uom: 'mm' as const,
+      };
+    };
     panels.push({
       panel_type: r.panel,
       num_copies: r.copies,
@@ -414,6 +478,10 @@ function panelsForModule(
         thickness: r.thick,
         uom: 'mm',
       },
+      top_edge_banding: edge(r.f),
+      bottom_edge_banding: edge(r.b),
+      left_edge_banding: edge(r.l),
+      right_edge_banding: edge(r.r),
     });
   }
   return panels;

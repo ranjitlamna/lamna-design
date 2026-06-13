@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuthStore } from '../stores/auth.store';
 
+export interface PresenceCamera {
+  position: [number, number, number];
+  target: [number, number, number];
+  fov?: number;
+}
+
 export interface PresencePeer {
   userId: string;
   name?: string;
   cursor?: { x: number; y: number };
   selection?: { kind: string; id: string; roomId?: string; at?: number } | null;
+  camera?: PresenceCamera;
 }
 
 interface PresenceOptions {
@@ -18,8 +25,7 @@ interface PresenceOptions {
 
 /**
  * Lightweight presence hook. Connects to /ws/design/:id with the in-memory
- * access token, exposes peers + a sendCursor(x, y) function. CRDT integration
- * (Yjs) lands on top of the same socket via the 'op' message kind.
+ * access token, exposes peers + cursor/camera broadcast.
  */
 export function usePresence({ designId, enabled = true, displayName, shareToken }: PresenceOptions) {
   const accessToken = useAuthStore((s) => s.token);
@@ -27,6 +33,7 @@ export function usePresence({ designId, enabled = true, displayName, shareToken 
   const [connected, setConnected] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
   const lastCursorSentRef = useRef(0);
+  const lastCameraSentRef = useRef(0);
   const lastSelectionSent = useRef(0);
   const myName = displayName?.trim() || undefined;
 
@@ -96,6 +103,22 @@ export function usePresence({ designId, enabled = true, displayName, shareToken 
           }
           break;
         }
+        case 'camera': {
+          const peerId = msg.peerId as string;
+          const position = msg.position as PresenceCamera['position'] | undefined;
+          const target = msg.target as PresenceCamera['target'] | undefined;
+          const fov = msg.fov as number | undefined;
+          if (peerId && position && target) {
+            setPeers((prev) => ({
+              ...prev,
+              [peerId]: {
+                ...(prev[peerId] ?? { userId: peerId }),
+                camera: { position, target, fov },
+              },
+            }));
+          }
+          break;
+        }
         case 'selection': {
           const peerId = msg.peerId as string;
           const kind = msg.kind as string;
@@ -135,9 +158,18 @@ export function usePresence({ designId, enabled = true, displayName, shareToken 
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     const now = performance.now();
-    if (now - lastCursorSentRef.current < 50) return; // throttle to 20Hz
+    if (now - lastCursorSentRef.current < 50) return;
     lastCursorSentRef.current = now;
     ws.send(JSON.stringify({ type: 'cursor', x, y, ...(myName ? { name: myName } : {}) }));
+  }, [myName]);
+
+  const sendCamera = useCallback((camera: PresenceCamera) => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const now = performance.now();
+    if (now - lastCameraSentRef.current < 400) return;
+    lastCameraSentRef.current = now;
+    ws.send(JSON.stringify({ type: 'camera', ...camera, ...(myName ? { name: myName } : {}) }));
   }, [myName]);
 
   const sendSelection = useCallback((s: { kind: string; id: string; roomId?: string } | null) => {
@@ -155,5 +187,5 @@ export function usePresence({ designId, enabled = true, displayName, shareToken 
 
   const peerList = useMemo(() => Object.values(peers), [peers]);
 
-  return { peers: peerList, connected, sendCursor, sendSelection };
+  return { peers: peerList, connected, sendCursor, sendCamera, sendSelection };
 }

@@ -22,6 +22,7 @@ export interface WorkOrderArtifact {
     | 'cutlist_tsv'
     | 'cix_bundle'
     | 'cnc_bundle'
+    | 'edgeband_csv'
     | 'gcode'
     | 'labels_pdf'
     | 'quote_pdf'
@@ -42,6 +43,7 @@ export interface WorkOrder {
   artifacts?: string | null;
   /** Design revision captured when the WO was created (MES vs live design). */
   pinnedDesignRevision?: number | null;
+  factoryJobId?: string | null;
   createdAt: string;
   updatedAt: string;
   design?: {
@@ -130,6 +132,9 @@ export interface WorkOrderCoverage {
     removed: WorkOrderCoverageEnrichedRow[];
     changed: Array<{ key: string; panel: string; fields: string[] }>;
   };
+  /** Panel row keys marked cut on the shop floor (MES ledger). */
+  cutPanelKeys?: string[];
+  cutCount?: number;
 }
 
 export function useWorkOrderCoverage(id: string | null) {
@@ -178,6 +183,39 @@ export function useAttachCncBundleWorkOrder(id: string | null) {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['work-order', id] });
       void qc.invalidateQueries({ queryKey: ['work-orders'] });
+    },
+  });
+}
+
+export function useAttachEdgebandBundleWorkOrder(id: string | null) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      if (!id) throw new Error('Missing work order id');
+      const res = await designApi.post(`/work-orders/${id}/edgeband-bundle`, {});
+      return res.data as WorkOrder;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['work-order', id] });
+      void qc.invalidateQueries({ queryKey: ['work-orders'] });
+    },
+  });
+}
+
+export function useMarkPanelCut(id: string | null) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (panelKey: string) => {
+      if (!id) throw new Error('Missing work order id');
+      const res = await designApi.post<{
+        panelKey: string;
+        alreadyCut: boolean;
+        cutPanelKeys: string[];
+      }>(`/work-orders/${id}/panels/mark-cut`, { panelKey });
+      return res.data;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['work-order-coverage', id] });
     },
   });
 }

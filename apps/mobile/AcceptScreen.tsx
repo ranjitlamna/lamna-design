@@ -8,6 +8,8 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { buildSignatureSvgFromStrokes } from '@lamna/api-client';
+import { postShareAcceptance } from '@lamna/api-client';
 import Svg, { Polyline } from 'react-native-svg';
 import { captureRef } from 'react-native-view-shot';
 
@@ -24,6 +26,7 @@ export function AcceptScreen(props: {
   const [live, setLive] = useState('');
   const liveRef = useRef('');
   const padRef = useRef<View>(null);
+  const [padDimensions, setPadDimensions] = useState({ width: 400, height: 200 });
   const [busy, setBusy] = useState(false);
 
   const onStart = (e: GestureResponderEvent) => {
@@ -79,34 +82,22 @@ export function AcceptScreen(props: {
         Alert.alert('Signature too small', 'Draw your signature on the pad.');
         return;
       }
-      const polyLines = merged
-        .map(
-          (pts) =>
-            `<polyline points="${pts.trim().split(/\s+/).join(' ')}" fill="none" stroke="#0f172a" stroke-width="2" />`
-        )
-        .join('');
-      const signatureSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200">${polyLines}</svg>`;
-      const url = `${designApi.replace(/\/$/, '')}/share/designs/${encodeURIComponent(designId)}/accept?t=${encodeURIComponent(token)}`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
-        },
-        body: JSON.stringify({
-          signerName: signerName.trim(),
-          signerEmail: signerEmail.trim() || undefined,
-          signaturePng: b64,
-          signatureSvg,
-        }),
+      const signatureSvg = buildSignatureSvgFromStrokes(
+        merged,
+        padDimensions.width,
+        padDimensions.height
+      );
+      const { ok, data } = await postShareAcceptance(designApi, designId, token, {
+        signerName: signerName.trim(),
+        signerEmail: signerEmail.trim() || undefined,
+        signaturePng: b64,
+        signatureSvg,
       });
-      const json = (await res.json()) as { id?: string; digest?: string; error?: string };
-      if (!res.ok) {
-        Alert.alert('Accept failed', JSON.stringify(json).slice(0, 400));
+      if (!ok) {
+        Alert.alert('Accept failed', JSON.stringify(data).slice(0, 400));
         return;
       }
-      Alert.alert('Thank you', `Signed. Reference ${json.id ?? 'ok'}`);
+      Alert.alert('Thank you', `Signed. Reference ${(data as { id?: string }).id ?? 'ok'}`);
       onClose();
     } catch (e) {
       Alert.alert('Error', String(e));
@@ -136,6 +127,13 @@ export function AcceptScreen(props: {
         ref={padRef}
         collapsable={false}
         style={styles.pad}
+        onLayout={(e) => {
+          const { width, height } = e.nativeEvent.layout;
+          setPadDimensions({
+            width: Math.max(1, Math.round(width)),
+            height: Math.max(1, Math.round(height)),
+          });
+        }}
         onTouchStart={onStart}
         onTouchMove={onMove}
         onTouchEnd={onEnd}
