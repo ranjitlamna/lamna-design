@@ -5,6 +5,8 @@ import { env } from '../config/env.js';
 import { Forbidden, Unauthorized } from '../errors.js';
 import { resolveOrgIdFromProfile } from '../services/lamnaplus.service.js';
 import { ensureTenant } from '../services/tenant.service.js';
+import { isLamnaApiKey } from '../lib/apiKeyCrypto.js';
+import { apiKeyAllowsMethod, resolveApiKeyToken } from '../services/api-key.service.js';
 
 /**
  * Server-side request user. The shared `AuthUser` schema treats `orgId` /
@@ -22,6 +24,9 @@ export interface RequestUser {
   /** Raw JWT used to authenticate this request — forwarded server-to-server
    * to LamnaPlus when we proxy cutlist / project lookups on behalf of the user. */
   token?: string;
+  /** Set when auth was `Bearer lmk_…` (X1). */
+  apiKeyId?: string;
+  apiKeyScopes?: string[];
 }
 
 declare global {
@@ -60,6 +65,21 @@ export const authMiddleware: RequestHandler = async (req, _res, next) => {
   try {
     const token = extractToken(req);
     if (!token) throw Unauthorized('Access token required');
+
+    if (isLamnaApiKey(token)) {
+      const resolved = await resolveApiKeyToken(token);
+      if (!resolved) throw Unauthorized('Invalid API key');
+      req.user = {
+        id: resolved.userId,
+        orgId: resolved.orgId,
+        email: resolved.email,
+        roles: resolved.roles,
+        apiKeyId: resolved.apiKeyId,
+        apiKeyScopes: resolved.scopes,
+      };
+      await ensureTenant(req.user);
+      return next();
+    }
 
     const decoded = jwt.verify(token, env.JWT_SECRET, {
       algorithms: [env.JWT_ALGORITHM],
@@ -113,3 +133,12 @@ export function requireRole(min: Role): RequestHandler {
     next();
   };
 }
+
+export const requireApiKeyScope: RequestHandler = (req, _res, next) => {
+  const scopes = req.user?.apiKeyScopes;
+  if (!scopes) return next();
+  if (!apiKeyAllowsMethod(scopes, req.method)) {
+    return next(Forbidden('API key lacks write scope'));
+  }
+  next();
+};

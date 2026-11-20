@@ -1,4 +1,4 @@
-import { applyMfgRules, generateCutlist, summariseRuleApplication } from '@lamna/parametric';
+import { applyMfgRules, generateCutlistFromState, summariseRuleApplication } from '@lamna/parametric';
 import type { CutlistRow, DesignState, Module } from '@lamna/types';
 import { applyMfgRuleScripts } from './mfg-script-eval.service.js';
 
@@ -22,7 +22,7 @@ function moduleForRow(modules: Module[], row: CutlistRow): Module | undefined {
  */
 export function evaluateRulesForDesign(state: DesignState) {
   const modules = collectModules(state);
-  const rows = generateCutlist(modules);
+  const rows = generateCutlistFromState(state);
   const ruleOpts = {
     moduleResolver: (row: CutlistRow) => moduleForRow(modules, row),
   };

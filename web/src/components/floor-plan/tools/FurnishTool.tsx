@@ -10,8 +10,10 @@ import {
   catalogDropModuleStyle,
   categoryForCatalogItem,
   getKwPrefs,
+  placementDepthMm,
 } from '@lamna/parametric';
 import type { CatalogItem, Module, Space } from '@lamna/types';
+import { dispatchOpenKwWizard } from '../../../lib/kwWizardPrompt';
 import type { ToolHandler } from './types';
 
 /**
@@ -57,11 +59,12 @@ export const furnishTool: ToolHandler = {
     // closest wall and slides past existing cabinets so we never overlap.
     const usePublishedCutlist =
       item.publishedCustomCutlist && item.publishedCustomCutlist.length > 0;
+    const placeDepth = placementDepthMm(item);
     const placed: PlacementResult | { x: number; y: number } = room
       ? placeModule({
           desired: p,
           width: item.defaultWidth,
-          depth: item.defaultDepth,
+          depth: placeDepth,
           orientation: 0,
           room,
           gapMm: 0,
@@ -78,7 +81,7 @@ export const furnishTool: ToolHandler = {
       y: placed.y,
       width: item.defaultWidth,
       height: item.defaultHeight,
-      depth: item.defaultDepth,
+      depth: placeDepth,
       thick: item.defaultThick,
       shelves: item.defaultShelves,
       drawers: item.defaultDrawers,
@@ -101,6 +104,14 @@ export const furnishTool: ToolHandler = {
     ds.addModule(ctx.roomId, placedMod);
     const styleRow = catalogDropModuleStyle(item, placedMod.id, applied.style);
     if (styleRow) ds.setModuleStyle(ctx.roomId, styleRow);
+    const catSlug = categoryForCatalogItem(item);
+    if (catSlug === 'kitchen') {
+      const after = resolveRoom(ctx.roomId);
+      const kitchenMods =
+        after?.modules.filter((m) => m.type === 'base' || m.type === 'wall' || m.type === 'corner').length ??
+        0;
+      if (kitchenMods === 1) dispatchOpenKwWizard({ reason: 'first-kitchen-module' });
+    }
     // Keep the queue sticky — power-users want to drop multiples. ESC clears.
   },
   onPointerMove: (world, ctx) => {
@@ -142,11 +153,12 @@ function FurnishGhost() {
   const kwG = catG ? getKwPrefs(dsGhost.state.kwPrefs, catG) : undefined;
   const ghostCutlist =
     pending.publishedCustomCutlist && pending.publishedCustomCutlist.length > 0;
+  const ghostDepth = placementDepthMm(pending);
   const placement = room
     ? placeModule({
         desired: cursorWorld,
         width: pending.defaultWidth,
-        depth: pending.defaultDepth,
+        depth: ghostDepth,
         orientation: 0,
         room,
         gapMm: 0,
@@ -158,7 +170,7 @@ function FurnishGhost() {
     : {
         x: cursorWorld.x,
         y: cursorWorld.y,
-        footprint: { width: pending.defaultWidth, depth: pending.defaultDepth },
+        footprint: { width: pending.defaultWidth, depth: ghostDepth },
         snappedTo: 'none' as const,
       };
 

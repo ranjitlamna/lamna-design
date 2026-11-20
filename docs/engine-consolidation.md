@@ -13,9 +13,9 @@ Summary of decisions affecting this repo:
 | Cutlist engine | Single codebase `@lamna/cutlist-engine` in lamnaplus repo; consumed here at **build time**; `@lamna/parametric` re-exports it (API stable) |
 | Optimizer | lamnaplus runtime API; `server/src/routes/v1/nesting.ts` becomes a proxy |
 | Label/QR | lamnaplus runtime API; Design renders PDF from Plus-minted v1 payloads (`web/src/services/labels.ts`). Local `rowsToLabels` deprecated |
-| Production BOQ | lamnaplus `GET /boq-sections/project/:id`; Design proxies via `/lamnaplus/projects/:id/boq-sections` |
+| Production BOQ | lamnaplus `GET /boq-sections/project/:id`; Design proxies via `/lamnaplus/projects/:id/boq-sections`. Design pin upserts Hardware section via `POST /cutlists/design-hardware-boq` |
 | Quote engine | Kept here (design-time); reconciliation map to Plus `Quotation` |
 | Parametric modules | Kept here (`CustomModule`); must emit canonical cutlist rows |
-| Manual Plus cutlist | Additive — Design `cutlist.replace` deletes only row ids it previously pushed (`LamnaPlusCutlistLink.lpCutlistIds`); manual rows on same space-item are preserved |
+| Manual Plus cutlist | Additive — Design replace deletes prior Design-origin ids **except** `importIntent.plusOverride`. Extra Plus-only rows stay. Shop edit = Plus user responsibility (full audit snapshot). |
 
-Task tracking: `TASKS.md` (repo root), Phase 0.
+Task tracking: [`BACKLOG.md`](BACKLOG.md) (live) · Phase 0 history in [`TRACKER.md`](TRACKER.md).

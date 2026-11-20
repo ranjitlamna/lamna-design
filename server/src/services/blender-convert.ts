@@ -24,7 +24,13 @@ import { logger } from '../logger.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-export type ConvertMode = 'import_blend' | 'import_skp' | 'import_ifc' | 'export_blend';
+export type ConvertMode =
+  | 'import_blend'
+  | 'import_skp'
+  | 'import_ifc'
+  | 'import_obj'
+  | 'import_fbx'
+  | 'export_blend';
 
 export interface ConvertParams {
   mode: ConvertMode;

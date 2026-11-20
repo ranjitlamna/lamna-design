@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { applyMfgRules, generateCutlist } from '@lamna/parametric';
+import { applyMfgRules, generateCutlistFromState } from '@lamna/parametric';
 import { useDesignStore, moduleSignature } from '../stores/design.store';
 
 /** Client-side cutlist + mfg-rule pass/fail for Outputs Hub + Produce stage badge (IV-Q1). */
@@ -8,8 +8,7 @@ export function useCutlistRuleHealth() {
   const mfgRules = useDesignStore((s) => s.state.mfgRules);
 
   return useMemo(() => {
-    const modules = useDesignStore.getState().state.rooms.flatMap((r) => r.modules);
-    const base = generateCutlist(modules);
+    const base = generateCutlistFromState(useDesignStore.getState().state);
     const rows = applyMfgRules(base, mfgRules ?? []);
     const flagged = rows.filter((r) => r.reviewFlags && r.reviewFlags.length > 0).length;
     const blockedRows = rows.filter((r) => r.publishBlockReasons && r.publishBlockReasons.length > 0);

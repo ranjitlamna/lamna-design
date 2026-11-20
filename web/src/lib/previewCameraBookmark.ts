@@ -3,8 +3,19 @@ import type { CameraBookmark } from '@lamna/types';
 import { resolveLayerStates } from './layerVisibility';
 import { useDesignStore } from '../stores/design.store';
 import { useWorkspaceStore, type ViewMode } from '../stores/workspace.store';
+import {
+  clearRenderCompareOverlay,
+  overlayFromCameraBookmark,
+  showRenderCompareOverlay,
+} from './renderCompareOverlay';
 
 export type PreviewCameraPose = Pick<CameraBookmark, 'position' | 'target' | 'fov' | 'viewMode'>;
+
+export interface RenderCompareScenePayload {
+  renderUrl: string;
+  modelUrl?: string | null;
+  opacity?: number;
+}
 
 let capture: (() => PreviewCameraPose | null) | null = null;
 let applyPose: ((b: CameraBookmark) => void) | null = null;
@@ -76,6 +87,32 @@ export function saveCameraViewFromActivePreview(): 'ok' | 'no-camera' {
   return 'ok';
 }
 
+/** Save render compare overlay + camera as a named scene (rev 16 P1). */
+export function saveRenderCompareAsScene(payload: RenderCompareScenePayload): 'ok' | 'no-camera' {
+  const pose = getPreviewCameraPoseOrNull();
+  if (!pose) return 'no-camera';
+  const bookmarks = useDesignStore.getState().state.cameraBookmarks ?? [];
+  const editorViewMode = useWorkspaceStore.getState().viewMode;
+  useDesignStore.getState().addCameraBookmark({
+    id: `cam_${Date.now().toString(36)}`,
+    name: `Render ${bookmarks.length + 1}`,
+    ...pose,
+    editorViewMode,
+    layerVisibility: snapshotLayerVisibility(),
+    renderCompareUrl: payload.renderUrl,
+    renderCompareModelUrl: payload.modelUrl ?? undefined,
+    renderCompareOpacity: payload.opacity ?? 35,
+    createdAt: new Date().toISOString(),
+  });
+  showRenderCompareOverlay({
+    sceneName: `Render ${bookmarks.length + 1}`,
+    renderUrl: payload.renderUrl,
+    modelUrl: payload.modelUrl ?? undefined,
+    opacity: payload.opacity ?? 35,
+  });
+  return 'ok';
+}
+
 /** Scene-tab save with user feedback (3D canvas must be mounted to capture). */
 export function saveSceneOrToast(): void {
   if (saveCameraViewFromActivePreview() === 'no-camera') {
@@ -98,12 +135,14 @@ export function updateSceneFromCurrentView(id: string): void {
   toast.success('Scene updated from current view');
 }
 
-/** Restore camera pose plus optional workspace view + layer visibility. */
 export function applyCameraBookmark(b: CameraBookmark): void {
   if (b.editorViewMode && VALID_VIEW_MODES.has(b.editorViewMode)) {
     useWorkspaceStore.getState().setViewMode(b.editorViewMode as ViewMode);
   }
   applyLayerVisibilitySnapshot(b.layerVisibility);
+  const overlay = overlayFromCameraBookmark(b);
+  if (overlay) showRenderCompareOverlay(overlay);
+  else clearRenderCompareOverlay();
   if (applyPose) {
     applyPose(b);
   } else {

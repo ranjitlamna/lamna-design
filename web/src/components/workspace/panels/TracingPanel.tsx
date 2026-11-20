@@ -14,6 +14,7 @@ import { newId } from '../../../lib/ids';
 import { designApi } from '../../../lib/api';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
+import { isPdfFile, rasterizePdfFirstPage } from '../../../lib/pdfFirstPage';
 
 function toastApiError(err: unknown, fallback: string) {
   if (axios.isAxiosError(err)) {
@@ -53,8 +54,17 @@ export function TracingPanel() {
 
   async function onImageFile(file: File) {
     if (!room) return;
-    if (!file.type.startsWith('image/')) {
-      toast.error('Use a PNG, JPEG, or WebP image for tracing (PDF import is tracked separately).');
+    let upload = file;
+    if (isPdfFile(file)) {
+      try {
+        const blob = await rasterizePdfFirstPage(file);
+        upload = new File([blob], file.name.replace(/\.pdf$/i, '.png'), { type: 'image/png' });
+      } catch {
+        toast.error('Could not rasterise PDF first page — upload a PNG/JPEG scan instead.');
+        return;
+      }
+    } else if (!file.type.startsWith('image/')) {
+      toast.error('Use a PNG, JPEG, WebP, or PDF for tracing.');
       return;
     }
     setUploading(true);
@@ -357,7 +367,7 @@ export function TracingPanel() {
         ref={fileRef}
         type="file"
         className="hidden"
-        accept="image/png,image/jpeg,image/webp"
+        accept="image/png,image/jpeg,image/webp,application/pdf,.pdf"
         onChange={(e) => {
           const f = e.target.files?.[0];
           if (f) void onImageFile(f);

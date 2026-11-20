@@ -29,6 +29,7 @@ import {
   listPlusPaymentLinks,
   createPlusPaymentLink,
 } from '../../services/lamnaplus-quote.service.js';
+import { resolveEffectiveLpProjectId } from '../../lib/lp-project-id.js';
 
 const router = Router();
 
@@ -128,6 +129,7 @@ const LabelBatchBody = z.object({
         space: z.string().max(120).optional(),
         module: z.string().max(120).optional(),
         info: z.string().max(500).optional(),
+        boardId: z.string().max(32).optional(),
       })
     )
     .min(1)
@@ -625,6 +627,10 @@ const PanelInputSchema = z.object({
   right_edge_banding: z.unknown().optional(),
   bottom_edge_banding: z.unknown().optional(),
   left_edge_banding: z.unknown().optional(),
+  machining: z.unknown().optional(),
+  machining_status: z.string().max(40).optional(),
+  importGroupId: z.string().max(200).optional(),
+  importIntent: z.record(z.unknown()).optional(),
 });
 
 const CutlistReplaceBody = z.object({
@@ -667,7 +673,17 @@ router.post(
         lpSpaceId: body.lpSpaceId,
         lpSpaceItemId: body.lpSpaceItemId,
         contentHash: body.contentHash,
-        panels: body.panels,
+        panels: body.panels.map((p) => ({
+          ...p,
+          importGroupId: p.importGroupId ?? `lamna-design:${body.designId}:${body.moduleId}`,
+          importIntent: {
+            source: 'lamna-design',
+            designId: body.designId,
+            moduleId: body.moduleId,
+            panelKey: p.panel_type,
+            ...(p.importIntent ?? {}),
+          },
+        })),
       },
       token: user.token,
     });
@@ -886,12 +902,32 @@ router.get(
         where: { id: designId, orgId: user.orgId },
         select: {
           id: true,
+          projectId: true,
           lamnaPlusProjectId: true,
           lamnaPlusLastSyncAt: true,
+          project: { select: { lamnaPlusProjectId: true } },
         },
       }),
     ]);
-    res.json({ design, spaceLinks, moduleLinks, cutlistLinks });
+    const resolvedLp = design
+      ? resolveEffectiveLpProjectId({
+          designLpProjectId: design.lamnaPlusProjectId,
+          projectLpProjectId: design.project?.lamnaPlusProjectId,
+          designProjectId: design.projectId,
+        })
+      : null;
+    res.json({
+      design: design
+        ? {
+            id: design.id,
+            lamnaPlusProjectId: resolvedLp != null ? String(resolvedLp) : design.lamnaPlusProjectId,
+            lamnaPlusLastSyncAt: design.lamnaPlusLastSyncAt,
+          }
+        : null,
+      spaceLinks,
+      moduleLinks,
+      cutlistLinks,
+    });
   })
 );
 
@@ -921,14 +957,21 @@ router.put(
       return;
     }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const nextLp = body.lamnaPlusProjectId == null ? null : String(body.lamnaPlusProjectId);
     const updated = await (prisma as any).design.update({
       where: { id: design.id },
       data: {
-        lamnaPlusProjectId: body.lamnaPlusProjectId == null ? null : String(body.lamnaPlusProjectId),
+        lamnaPlusProjectId: nextLp,
       },
-      select: { id: true, lamnaPlusProjectId: true },
+      select: { id: true, projectId: true, lamnaPlusProjectId: true },
     });
-    res.json(updated);
+    if (updated.projectId && nextLp != null) {
+      await (prisma as any).project.updateMany({
+        where: { id: updated.projectId, orgId: user.orgId },
+        data: { lamnaPlusProjectId: nextLp },
+      });
+    }
+    res.json({ id: updated.id, lamnaPlusProjectId: updated.lamnaPlusProjectId });
   })
 );
 

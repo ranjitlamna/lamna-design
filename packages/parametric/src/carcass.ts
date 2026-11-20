@@ -1,4 +1,19 @@
 import type { PanelDefinition, PanelType } from '@lamna/types';
+import {
+  backLayout,
+  drawerPack,
+  isSink,
+  shelfLayout,
+  sideDepthMm,
+  topSpanMm,
+  TOP_RAIL_DEPTH_MM,
+  TWO_LEAF_MIN_WIDTH_MM,
+  wantsDoor,
+  SHUTTER_GAP_MM,
+  DRAWER_BOTTOM_EXT_MM,
+  DRAWER_BOTTOM_THICK_MM,
+  type ConstructionModule,
+} from './carcassConstruction.js';
 
 /**
  * Component-Designer carcass generator.
@@ -31,8 +46,12 @@ export interface CarcassInput {
   drawers?: number;
   /** Height of each drawer front when `drawers > 0`. Defaults to 150 mm. */
   drawerHeight?: number;
-  /** Back panel inset from the rear face. 0 = flush, default 12 mm rabbet. */
+  /** Back board setback from the rear face. Default 12 mm. */
   backInset?: number;
+  /** Back board thickness. Default 8 mm. */
+  backThickMm?: number;
+  /** Catalog id so sink rails, sliding extras, and blind doors match the placed module. */
+  catalogItemId?: string;
   /** Optional id prefix so two carcasses in the same module don't collide. */
   idPrefix?: string;
 }
@@ -78,41 +97,61 @@ export function buildStandardCarcass(input: CarcassInput): PanelDefinition[] {
     material,
     shelves = 0,
     drawers = 0,
-    drawerHeight = 150,
+    drawerHeight = 85,
     backInset = 12,
+    backThickMm,
+    catalogItemId,
     idPrefix = 'p',
   } = input;
 
   if (width <= 2 * thick) throw new Error('Carcass width must exceed 2 × thickness');
   if (height <= 2 * thick) throw new Error('Carcass height must exceed 2 × thickness');
-  if (depth <= thick + backInset) throw new Error('Carcass depth must exceed thickness + backInset');
+  if (depth <= 60) throw new Error('Carcass depth must exceed the shelf front and back clearances');
   if (shelves < 0 || drawers < 0) throw new Error('shelves / drawers must be non-negative');
 
-  const interiorWidth = width - 2 * thick;
+  const spec: ConstructionModule = {
+    type: 'base',
+    width,
+    height,
+    depth,
+    thick,
+    shelves,
+    drawers,
+    catalogItemId,
+    backOffsetMm: backInset,
+    backThickMm,
+  };
   const interiorHeight = height - 2 * thick;
-  const sideLength = depth;
-  const topBottomLength = interiorWidth;
-  const backWidth = width - 2 * 2; // 2 mm relief either side, common default
-  const backHeight = height - 2 * 2;
-  const shelfLength = interiorWidth;
-  const shelfWidth = depth - backInset - thick; // sit forward of the back panel
+  const back = backLayout(spec);
+  const sideD = sideDepthMm(spec);
+  const span = topSpanMm(spec);
 
   const out: PanelDefinition[] = [
-    panel(`${idPrefix}-left`, 'left', 'Left side', sideLength, height, thick, material, { f: FRONT }, 1),
-    panel(`${idPrefix}-right`, 'right', 'Right side', sideLength, height, thick, material, { f: FRONT }, 1),
-    panel(`${idPrefix}-top`, 'top', 'Top', topBottomLength, depth, thick, material, { f: FRONT }, 1),
-    panel(`${idPrefix}-bottom`, 'bottom', 'Bottom', topBottomLength, depth, thick, material, { f: FRONT }, 1),
-    panel(`${idPrefix}-back`, 'back', 'Back', backWidth, backHeight, thick, material, {}, 1),
+    panel(`${idPrefix}-left`, 'left', 'Left side', sideD, height, thick, material, { f: FRONT }, 1),
+    panel(`${idPrefix}-right`, 'right', 'Right side', sideD, height, thick, material, { f: FRONT }, 1),
   ];
+  if (isSink(spec)) {
+    out.push(
+      panel(`${idPrefix}-rail-f`, 'top', 'Top Rail Front', span, TOP_RAIL_DEPTH_MM, thick, material, { f: FRONT }, 1),
+      panel(`${idPrefix}-rail-b`, 'top', 'Top Rail Back', span, TOP_RAIL_DEPTH_MM, thick, material, { f: FRONT }, 1)
+    );
+  } else {
+    out.push(panel(`${idPrefix}-top`, 'top', 'Top', span, depth, thick, material, { f: FRONT }, 1));
+  }
+  out.push(
+    panel(`${idPrefix}-bottom`, 'bottom', 'Bottom', width - 2 * thick, depth, thick, material, { f: FRONT }, 1),
+    panel(`${idPrefix}-back`, 'back', 'Back', back.span, back.height, back.thick, material, {}, 1)
+  );
 
-  if (shelves > 0) {
+  const shelf = shelfLayout(spec);
+  if (shelves > 0 && shelf) {
     out.push(
       panel(
         `${idPrefix}-shelf`,
         'shelf',
         'Shelf',
-        shelfWidth,
-        shelfLength,
+        shelf.span,
+        shelf.depth,
         thick,
         material,
         { f: FRONT_BACK },
@@ -121,26 +160,91 @@ export function buildStandardCarcass(input: CarcassInput): PanelDefinition[] {
     );
   }
 
-  if (drawers > 0) {
-    const drawerFrontWidth = width;
+  if (drawers > 0 && drawers * drawerHeight > interiorHeight) {
+    throw new Error('Stacked drawer fronts exceed interior height');
+  }
+
+  const pack = drawerPack(spec, drawerHeight);
+  if (pack) {
+    const frontW = Math.round(width - 2 * SHUTTER_GAP_MM);
     out.push(
       panel(
         `${idPrefix}-drawer-front`,
         'drawer_front',
         'Drawer front',
-        drawerFrontWidth,
-        drawerHeight,
+        frontW,
+        pack.frontH,
         thick,
         material,
         { f: ALL_EDGES, b: ALL_EDGES, l: ALL_EDGES, r: ALL_EDGES },
-        drawers
+        pack.n
+      ),
+      panel(
+        `${idPrefix}-drawer-side`,
+        'drawer_side',
+        'Drawer side',
+        pack.sideLen,
+        pack.boxH,
+        pack.sideT,
+        material,
+        { f: FRONT },
+        pack.n * 2
+      ),
+      panel(
+        `${idPrefix}-drawer-box-front`,
+        'other',
+        'Drawer box front',
+        pack.innerW,
+        pack.boxH,
+        pack.sideT,
+        material,
+        {},
+        pack.n
+      ),
+      panel(
+        `${idPrefix}-drawer-back`,
+        'drawer_back',
+        'Drawer back',
+        pack.innerW,
+        pack.boxH,
+        pack.sideT,
+        material,
+        {},
+        pack.n
+      ),
+      panel(
+        `${idPrefix}-drawer-bottom`,
+        'drawer_bottom',
+        'Drawer bottom',
+        pack.innerW + 2 * DRAWER_BOTTOM_EXT_MM,
+        pack.sideLen - 2 * pack.sideT + 2 * DRAWER_BOTTOM_EXT_MM,
+        DRAWER_BOTTOM_THICK_MM,
+        material,
+        {},
+        pack.n
       )
     );
   }
 
-  // sanity: interior height must accommodate all stacked drawers
-  if (drawers > 0 && drawers * drawerHeight > interiorHeight) {
-    throw new Error('Stacked drawer fronts exceed interior height');
+  if (drawers === 0 && wantsDoor(spec)) {
+    const leaves = width > TWO_LEAF_MIN_WIDTH_MM ? 2 : 1;
+    const leafW =
+      leaves === 1
+        ? Math.round(width - 2 * SHUTTER_GAP_MM)
+        : Math.round((width - 3 * SHUTTER_GAP_MM) / 2);
+    out.push(
+      panel(
+        `${idPrefix}-shutter`,
+        'shutter',
+        leaves === 1 ? 'Shutter' : 'Shutter leaf',
+        leafW,
+        Math.round(height - 2 * SHUTTER_GAP_MM),
+        thick,
+        material,
+        { f: ALL_EDGES, b: ALL_EDGES, l: ALL_EDGES, r: ALL_EDGES },
+        leaves
+      )
+    );
   }
 
   return out;

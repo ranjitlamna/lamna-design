@@ -42,8 +42,9 @@ export function HistoryPanel() {
       const updated = await restore.mutateAsync({ designId, versionId });
       hydrate(updated.state, updated.currentRevision);
       toast.success(`Restored to version ${updated.currentRevision}`);
-    } catch {
-      toast.error('Restore failed');
+    } catch (err) {
+      const status = (err as { response?: { status?: number } })?.response?.status;
+      toast.error(status === 423 ? 'Unlock the file before restoring a version.' : 'Restore failed');
     }
   };
 

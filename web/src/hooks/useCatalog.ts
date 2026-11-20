@@ -298,6 +298,7 @@ export function useUploadCatalogItem() {
       defaultShelves?: number;
       defaultDrawers?: number;
       file?: File;
+      companionFiles?: File[];
       /** JSON string `{ defaultFaceFinish?, defaultEdgeBands? }` for A6.1 drop merge. */
       placementDefaults?: string;
       /** Leaf category slug (must exist in merged org taxonomy for filtering). */
@@ -309,7 +310,9 @@ export function useUploadCatalogItem() {
       catalogGroupSlug?: string;
       sortOrder?: number;
     }) => {
-      const modelFile = input.file ? await prepareCatalogModelFile(input.file) : undefined;
+      const modelFile = input.file
+        ? await prepareCatalogModelFile(input.file, input.companionFiles ?? [])
+        : undefined;
       const fd = new FormData();
       fd.append('name', input.name);
       fd.append('type', input.type);

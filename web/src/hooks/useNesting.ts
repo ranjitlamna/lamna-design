@@ -19,7 +19,7 @@ interface NestArgs {
   boards: BoardSpec[];
   /** Use server (default true). Falls back to local engine on transport failures. */
   useServer?: boolean;
-  /** cnc-router = MAXRECTS-BSSF; beam-saw / panel-saw = guillotine-strip@1 */
+  /** cnc-router = MAXRECTS-BSSF; beam-saw / panel-saw = maxrects-guillotine@1 */
   machine?: NestingMachine;
   /** trueshape-simple@1 enables rotation-optimized true-shape nesting (CNC). */
   algorithm?: string;
@@ -100,7 +100,7 @@ export function useNesting() {
 
 export { TRUESHAPE_ALGORITHM_ID };
 
-export type StationKind = 'beam-saw' | 'panel-saw' | 'cnc' | 'edgeband';
+export type StationKind = 'beam-saw' | 'panel-saw' | 'cnc' | 'edgeband' | 'drilling' | 'qc' | 'packing';
 
 export interface StationQueueItem {
   id: string;

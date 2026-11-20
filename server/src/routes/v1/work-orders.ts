@@ -21,11 +21,26 @@ import {
   normalizeBundleFormats,
   parseCncExportFormats,
 } from '../../services/cnc/cnc-bundle.service.js';
-import { isCncBundleFormat, type CncBundleFormat, type EnrichedCutlistRow } from '@lamna/parametric';
+import {
+  isCncBundleFormat,
+  parseArtifactArray,
+  readFactoryHandoffMeta,
+  upsertFactoryHandoffMeta,
+  type CncBundleFormat,
+  type EnrichedCutlistRow,
+  WORK_ORDER_STATES,
+  canTransition,
+  explodeRowsForStation,
+  missingPanelKeys,
+  packingCartons,
+  packagingMetrics,
+  type PackRow,
+} from '@lamna/parametric';
 import type { CutlistRow, DesignState } from '@lamna/types';
 import { evaluateRulesForDesign } from '../../services/mfg-workorder-eval.service.js';
-import { listCutPanelKeys, markPanelCut, panelRowKey } from '../../services/panel-cut.service.js';
+import { listCutPanelKeys, listPanelKeysByKind, markPanelCut, markPanelStage, panelRowKey } from '../../services/panel-cut.service.js';
 import { buildEdgebandBundleCsv } from '../../services/edgeband/edgeband-bundle.service.js';
+import { hashDesignCutlist } from '../../services/cutlist-hash.js';
 
 const router = Router();
 const IdParam = z.object({ id: z.string().min(1).max(128) });
@@ -38,7 +53,6 @@ const CoverageQuerySchema = z
     withDiff: o.withDiff === '1' || o.withDiff === 'true' || o.withDiff === 'yes',
   }));
 
-const WORK_ORDER_STATES = ['draft', 'cutting', 'edging', 'assembly', 'shipped'] as const;
 const WorkOrderState = z.enum(WORK_ORDER_STATES);
 
 const CreateSchema = z.object({
@@ -208,13 +222,21 @@ const MarkPanelCutBody = z.object({
   panelKey: z.string().min(1).max(512),
 });
 
-const TRANSITIONS: Record<typeof WORK_ORDER_STATES[number], typeof WORK_ORDER_STATES[number][]> = {
-  draft: ['cutting'],
-  cutting: ['edging', 'draft'],
-  edging: ['assembly', 'cutting'],
-  assembly: ['shipped', 'edging'],
-  shipped: [],
-};
+const MarkPanelStageBody = z.object({
+  panelKey: z.string().min(1).max(512),
+  kind: z.enum(['panel.cut', 'panel.drill', 'panel.qc', 'panel.pack']),
+});
+
+function enrichedToPackRows(rows: EnrichedCutlistRow[]): PackRow[] {
+  return rows.map((r) => ({
+    panel: r.panel,
+    length: r.length,
+    width: r.width,
+    thick: r.thick,
+    material: r.material,
+    copies: r.copies,
+  }));
+}
 
 router.get(
   '/',
@@ -403,6 +425,7 @@ router.post(
           designId: design.id,
           notes: body.notes ?? null,
           pinnedDesignRevision,
+          productionDesignId: productionDesign?.id ?? null,
         },
       });
       if (productionDesign) {
@@ -418,6 +441,25 @@ router.post(
       }
       return created;
     });
+    if (evaluationStateJson) {
+      try {
+        const hash = hashDesignCutlist(JSON.parse(evaluationStateJson) as DesignState);
+        await prisma.workOrder.update({
+          where: { id: wo.id },
+          data: {
+            artifacts: JSON.stringify(
+              upsertFactoryHandoffMeta([], {
+                cutlistHash: hash,
+                pinnedRevision: pinnedDesignRevision,
+                createdAt: new Date().toISOString(),
+              })
+            ),
+          },
+        });
+      } catch {
+        // Pin still recorded on WO; hash is best-effort.
+      }
+    }
     await audit.record({
       orgId: user.orgId,
       actorId: user.id,
@@ -446,7 +488,7 @@ router.post(
       designId: wo.designId,
       pinnedDesignRevision,
     });
-    void recordMesUsage({
+    await recordMesUsage({
       orgId: user.orgId,
       kind: 'wo.created',
       subjectId: wo.id,
@@ -474,12 +516,34 @@ router.patch(
     });
     if (!wo) throw NotFound('Work order not found');
     const next = TransitionSchema.parse(req.body).state;
-    const allowed =
-      TRANSITIONS[wo.state as keyof typeof TRANSITIONS]?.includes(next) ?? false;
-    if (!allowed)
+    if (!canTransition(wo.state, next))
       return res
         .status(409)
         .json({ error: { code: 'INVALID_TRANSITION', message: `Cannot move from ${wo.state} to ${next}` } });
+    if (next === 'shipped') {
+      const full = await prisma.workOrder.findFirst({
+        where: { id: wo.id },
+        include: { design: { include: { currentVersion: { select: { state: true } } } } },
+      });
+      const pinnedState = await loadPinnedDesignState(
+        { designId: wo.designId, pinnedDesignRevision: wo.pinnedDesignRevision },
+        full?.design.currentVersion?.state
+      );
+      if (pinnedState) {
+        const packRows = enrichedToPackRows(evaluateRulesForDesign(pinnedState).enriched);
+        const cutKeys = await listCutPanelKeys(user.orgId, wo.id);
+        const missing = missingPanelKeys(packRows, cutKeys);
+        if (missing.length > 0) {
+          return res.status(409).json({
+            error: {
+              code: 'MISSING_PANELS',
+              message: `${missing.length} panel(s) never scanned cut — cannot ship`,
+              missing,
+            },
+          });
+        }
+      }
+    }
     const updated = await prisma.workOrder.update({
       where: { id: wo.id },
       data: { state: next },
@@ -492,14 +556,18 @@ router.patch(
       subjectId: wo.id,
       meta: { from: wo.state, to: next },
     });
-    // Phase 11 (q5) — fan out a notification on terminal transitions so the
-    // bell UI surfaces "ready for assembly" / "shipped" without a refresh.
-    if (next === 'assembly' || next === 'shipped') {
+    if (next === 'assembly' || next === 'qc' || next === 'dispatch' || next === 'shipped') {
+      const titles: Record<string, string> = {
+        assembly: `Work order ${wo.id.slice(-6)} ready for assembly`,
+        qc: `Work order ${wo.id.slice(-6)} at QC`,
+        dispatch: `Work order ${wo.id.slice(-6)} ready to pack`,
+        shipped: `Work order ${wo.id.slice(-6)} shipped`,
+      };
       await notifications
         .notifyOrg({
           orgId: user.orgId,
           kind: next === 'shipped' ? 'workorder.shipped' : 'workorder.ready',
-          title: next === 'shipped' ? `Work order ${wo.id.slice(-6)} shipped` : `Work order ${wo.id.slice(-6)} ready for assembly`,
+          title: titles[next] ?? `Work order ${wo.id.slice(-6)} → ${next}`,
           href: `/designs/${wo.designId}`,
           meta: { workOrderId: wo.id, designId: wo.designId, state: next },
         })
@@ -515,7 +583,7 @@ router.patch(
       orgId: user.orgId,
       kind: 'wo.transition',
       subjectId: updated.id,
-      meta: { from: wo.state, to: next, designId: updated.designId },
+      meta: { from: wo.state, to: next, designId: updated.designId, actorId: user.id },
     });
     logOpsEvent('work_order', 'transition', {
       workOrderId: updated.id,
@@ -550,12 +618,21 @@ router.put(
       ...a,
       createdAt: new Date().toISOString(),
     }));
+    const keep = readFactoryHandoffMeta(parseArtifactArray(wo.artifacts));
+    const next = keep
+      ? upsertFactoryHandoffMeta(stamped, {
+          cutlistHash: keep.cutlistHash,
+          pinnedRevision: keep.pinnedRevision,
+          nestUtilizationPct: keep.nestUtilizationPct,
+          createdAt: keep.createdAt,
+        })
+      : stamped;
     // Use raw cast to bypass client-type lag if `artifacts` column was just
     // added via prisma db push but not yet reflected in the generated client.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const updated = await (prisma as any).workOrder.update({
       where: { id: wo.id },
-      data: { artifacts: JSON.stringify(stamped) },
+      data: { artifacts: JSON.stringify(next) },
     });
     await audit.record({
       orgId: user.orgId,
@@ -620,13 +697,51 @@ router.get(
         enriched: [],
         cutPanelKeys: [],
         cutCount: 0,
+        drillPanelKeys: [],
+        qcPanelKeys: [],
+        packedPanelKeys: [],
+        missingCutKeys: [],
+        pack: { metrics: { panelCount: 0, volumeM3: 0, totalAreaSqm: 0 }, cartons: [], exploded: [] },
+        timeline: [],
       });
       return;
     }
 
     const pinnedEval = evaluateRulesForDesign(pinnedState);
     const wirePinned = coverageWireFromEval(pinnedEval);
-    const cutPanelKeys = await listCutPanelKeys(user.orgId, wo.id);
+    const [cutPanelKeys, drillPanelKeys, qcPanelKeys, packedPanelKeys, timelineRows] = await Promise.all([
+      listCutPanelKeys(user.orgId, wo.id),
+      listPanelKeysByKind(user.orgId, wo.id, 'panel.drill'),
+      listPanelKeysByKind(user.orgId, wo.id, 'panel.qc'),
+      listPanelKeysByKind(user.orgId, wo.id, 'panel.pack'),
+      prisma.mesUsageRecord.findMany({
+        where: { orgId: user.orgId, kind: 'wo.transition', subjectId: wo.id },
+        orderBy: { recordedAt: 'asc' },
+        take: 80,
+      }),
+    ]);
+    const packRows = enrichedToPackRows(pinnedEval.enriched);
+    const pack = {
+      metrics: packagingMetrics(packRows),
+      cartons: packingCartons(packRows),
+      exploded: explodeRowsForStation(packRows),
+    };
+    const missingCutKeys = missingPanelKeys(packRows, cutPanelKeys);
+    const timeline = timelineRows.map((row) => {
+      let meta: Record<string, unknown> = {};
+      try {
+        meta = row.meta ? (JSON.parse(row.meta) as Record<string, unknown>) : {};
+      } catch {
+        meta = {};
+      }
+      return {
+        at: row.recordedAt.toISOString(),
+        from: typeof meta.from === 'string' ? meta.from : null,
+        to: typeof meta.to === 'string' ? meta.to : null,
+        trigger: typeof meta.trigger === 'string' ? meta.trigger : 'operator',
+        actorId: typeof meta.actorId === 'string' ? meta.actorId : null,
+      };
+    });
     const drift =
       wo.pinnedDesignRevision != null &&
       liveRev != null &&
@@ -666,6 +781,12 @@ router.get(
       liveSummary,
       cutPanelKeys,
       cutCount: cutPanelKeys.length,
+      drillPanelKeys,
+      qcPanelKeys,
+      packedPanelKeys,
+      missingCutKeys,
+      pack,
+      timeline,
       ...(liveEnriched ? { liveEnriched } : {}),
       ...(rowDiff ? { rowDiff } : {}),
       ...wirePinned,
@@ -727,6 +848,63 @@ router.post(
       subjectType: 'WorkOrder',
       subjectId: wo.id,
       meta: { panelKey: body.panelKey, alreadyCut: result.alreadyCut },
+    });
+
+    res.json(result);
+  })
+);
+
+router.post(
+  '/:id/panels/mark-stage',
+  requireRole('production'),
+  validateParams(IdParam),
+  validateBody(MarkPanelStageBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const body = MarkPanelStageBody.parse(req.body);
+
+    const wo = await prisma.workOrder.findFirst({
+      where: { id: req.params.id, orgId: user.orgId },
+      include: {
+        design: {
+          select: {
+            currentVersion: { select: { state: true } },
+          },
+        },
+      },
+    });
+    if (!wo) throw NotFound('Work order not found');
+
+    const pinnedState = await loadPinnedDesignState(
+      { designId: wo.designId, pinnedDesignRevision: wo.pinnedDesignRevision },
+      wo.design.currentVersion?.state
+    );
+    if (!pinnedState) throw BadRequest('No design snapshot for this work order.');
+
+    const evalResult = evaluateRulesForDesign(pinnedState);
+    const row = evalResult.enriched.find((r) => panelRowKey(r) === body.panelKey);
+    if (!row) {
+      throw BadRequest('Panel key is not on this work order cutlist.');
+    }
+
+    const result = await markPanelStage({
+      orgId: user.orgId,
+      workOrderId: wo.id,
+      panelKey: body.panelKey,
+      kind: body.kind,
+      panel: row.panel,
+      actorId: user.id,
+      quantity: row.copies,
+    });
+
+    await audit.record({
+      orgId: user.orgId,
+      actorId: user.id,
+      action: 'workOrder.markPanelStage',
+      subjectType: 'WorkOrder',
+      subjectId: wo.id,
+      meta: { panelKey: body.panelKey, kind: body.kind, already: result.already },
     });
 
     res.json(result);

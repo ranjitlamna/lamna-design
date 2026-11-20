@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720">
+  <rect width="1200" height="720" fill="#f8fafc"/>
+  <rect x="0" y="0" width="1200" height="56" fill="#131f33"/>
+  <text x="24" y="36" font-family="Arial,sans-serif" font-size="22" font-weight="700" fill="#fff">Step 3 — Connect Panels with Bolt (Part 2) and Lock Cam</text>
+  <text x="1176" y="36" text-anchor="end" font-family="Arial,sans-serif" font-size="14" fill="#ffbd59">Lamna Plus · Assembly SOP</text>
+  
+  
+  <rect x="80" y="200" width="260" height="380" fill="#d4a574" stroke="#a67c52" stroke-width="2"/>
+  <text x="210" y="390" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" fill="#131f33">Side</text>
+  
+  <rect x="340" y="480" width="480" height="140" fill="#d4a574" stroke="#a67c52" stroke-width="2"/>
+  <text x="580" y="550" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" fill="#131f33">Bottom</text>
+  <line x1="210" y1="400" x2="420" y2="520" stroke="#94a3b8" stroke-width="10" stroke-linecap="round"/>
+  <ellipse cx="420" cy="520" rx="34" ry="20" fill="#475569" stroke="#131f33" stroke-width="2"/>
+  <path d="M 600 520 A 40 40 0 1 1 560 480" fill="none" stroke="#ffbd59" stroke-width="4"/>
+  <text x="610" y="510" font-family="Arial,sans-serif" font-size="16" font-weight="700" fill="#ffbd59">180°</text>
+  
+  <circle cx="620" cy="440" r="16" fill="#ffbd59" stroke="#131f33" stroke-width="2"/>
+  <text x="620" y="445" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" font-weight="700" fill="#131f33">1</text>
+  <text x="644" y="445" font-family="Arial,sans-serif" font-size="15" font-weight="600" fill="#131f33">Insert bolt through cam into anchor — hand-start only</text>
+  
+  <circle cx="620" cy="480" r="16" fill="#ffbd59" stroke="#131f33" stroke-width="2"/>
+  <text x="620" y="485" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" font-weight="700" fill="#131f33">2</text>
+  <text x="644" y="485" font-family="Arial,sans-serif" font-size="15" font-weight="600" fill="#131f33">Bring panels square; clamp diagonal before final lock</text>
+  
+  <circle cx="620" cy="520" r="16" fill="#ffbd59" stroke="#131f33" stroke-width="2"/>
+  <text x="620" y="525" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" font-weight="700" fill="#131f33">3</text>
+  <text x="644" y="525" font-family="Arial,sans-serif" font-size="15" font-weight="600" fill="#131f33">Turn cam 180° with 4 mm Allen until tight — do not over-torque</text>
+  
+  <circle cx="620" cy="560" r="16" fill="#ffbd59" stroke="#131f33" stroke-width="2"/>
+  <text x="620" y="565" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" font-weight="700" fill="#131f33">4</text>
+  <text x="644" y="565" font-family="Arial,sans-serif" font-size="15" font-weight="600" fill="#131f33">Pull test: no gap at joint; re-square if diagonal off > 1 mm</text>
+  <rect x="80" y="600" width="520" height="80" rx="8" fill="#f0fdf4" stroke="#bbf7d0"/>
+  <text x="100" y="635" font-family="Arial,sans-serif" font-size="14" fill="#15803d">Correct: joint tight, cam fully rotated, no visible gap at laminate edge</text>
+  <rect x="620" y="600" width="500" height="80" rx="8" fill="#fef2f2" stroke="#fecaca"/>
+  <text x="640" y="635" font-family="Arial,sans-serif" font-size="14" fill="#dc2626">Wrong: cam only 90° — panel will separate in transit</text>
+  
+</svg>

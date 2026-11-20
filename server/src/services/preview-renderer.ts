@@ -15,6 +15,7 @@ import { prisma } from '../db.js';
 import { env } from '../config/env.js';
 import { logger } from '../logger.js';
 import { projectStateToScene, type BlenderScene } from './blender-renderer.js';
+import { requireDesignVersionId } from './pinned-design-version.js';
 
 interface Box {
   /** Center in plan, mm. */
@@ -140,9 +141,17 @@ export function renderScenePreviewPng(
   const { boxes, floor } = sceneToBoxes(scene);
   const all = floor ? [floor, ...boxes] : boxes;
 
-  // View: yaw/pitch ortho. Project all corners, fit to canvas.
-  const yaw = (32 * Math.PI) / 180;
-  const pitch = (28 * Math.PI) / 180;
+  // View: yaw/pitch ortho. Viewport camera (Blender Z-up metres) when present (E4).
+  let yaw = (32 * Math.PI) / 180;
+  let pitch = (28 * Math.PI) / 180;
+  const cam = scene.camera;
+  if (cam?.pos && cam?.target) {
+    const dx = cam.target[0] - cam.pos[0];
+    const dy = cam.target[2] - cam.pos[2];
+    const dz = cam.target[1] - cam.pos[1];
+    yaw = Math.atan2(dz, dx);
+    pitch = Math.atan2(dy, Math.hypot(dx, dz));
+  }
   const cy = Math.cos(yaw);
   const sy = Math.sin(yaw);
   const cp = Math.cos(pitch);
@@ -281,16 +290,21 @@ export function renderScenePreviewPng(
 export async function renderPreviewForJob(params: {
   jobId: string;
   designId: string;
+  designVersionId?: string;
+  camera?: BlenderScene['camera'];
 }): Promise<{ outputUrl: string }> {
+  const designVersionId = requireDesignVersionId(
+    params.designVersionId,
+    `Render job ${params.jobId}`
+  );
   const version = await prisma.designVersion.findFirst({
-    where: { designId: params.designId },
-    orderBy: { createdAt: 'desc' },
+    where: { id: designVersionId, designId: params.designId },
     select: { state: true },
   });
   if (!version?.state) {
     throw new Error(`No DesignVersion for design ${params.designId} — nothing to render`);
   }
-  const scene = projectStateToScene(version.state);
+  const scene = projectStateToScene(version.state, params.camera);
   const buf = renderScenePreviewPng(scene);
 
   const renderDir = path.join(path.resolve(env.UPLOAD_DIR), 'renders');

@@ -1,0 +1,42 @@
+intro:
+  en: Factory process flow from design release to dispatch. Follow Lamna Plus work order sequence at each station.
+  hi: डिज़ाइन रिलीज़ से डिस्पैच तक फैक्ट्री प्रक्रिया प्रवाह। प्रत्येक स्टेशन पर Lamna Plus वर्क ऑर्डर अनुक्रम का पालन करें।
+  kn: ವಿನ್ಯಾಸ ಬಿಡುಗಡೆಯಿಂದ ರವಾನೆ ವರೆಗೆ ಕಾರ್ಖಾನೆ ಪ್ರಕ್ರಿಯೆ ಹರಿವು. ಪ್ರತಿ ಸ್ಟೇಷನ್‌ನಲ್ಲಿ Lamna Plus ಕಾರ್ಯ ಆದೇಶ ಅನುಕ್ರಮವನ್ನು ಅನುಸರಿಸಿ.
+  or: ଡିଜାଇନ୍ ମୁକ୍ତିରୁ ଡିସପାଚ୍ ପର୍ଯ୍ୟନ୍ତ ଫ୍ୟାକ୍ଟୋରୀ ପ୍ରକ୍ରିୟା ପ୍ରବାହ। ପ୍ରତ୍ୟେକ ଷ୍ଟେସନ୍‌ରେ Lamna Plus ୱର୍କ୍ ଅର୍ଡର୍ କ୍ରମ ଅନୁସରଣ କରନ୍ତୁ।
+steps:
+  en:
+    - Design / cutlist release
+    - Panel saw / beam saw
+    - CNC routing
+    - Edge banding
+    - Multi boring
+    - Cold press (if required)
+    - Assembly
+    - Packing & dispatch
+  hi:
+    - डिज़ाइन / cutlist रिलीज़
+    - पैनल saw / beam saw
+    - CNC routing
+    - Edge banding
+    - Multi boring
+    - Cold press (यदि आवश्यक)
+    - Assembly
+    - Packing और dispatch
+  kn:
+    - ವಿನ್ಯಾಸ / cutlist ಬಿಡುಗಡೆ
+    - Panel saw / beam saw
+    - CNC routing
+    - Edge banding
+    - Multi boring
+    - Cold press (ಅಗತ್ಯವಿದ್ದರೆ)
+    - Assembly
+    - Packing ಮತ್ತು dispatch
+  or:
+    - ଡିଜାଇନ୍ / cutlist ମୁକ୍ତି
+    - Panel saw / beam saw
+    - CNC routing
+    - Edge banding
+    - Multi boring
+    - Cold press (ଆବଶ୍ୟକ ହେଲେ)
+    - Assembly
+    - Packing ଏବଂ dispatch

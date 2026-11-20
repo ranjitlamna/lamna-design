@@ -34,7 +34,7 @@ export function MeasurementHUD() {
     return null;
 
   const vcbLabel =
-    tool === 'rotate' ? 'Angle' : tool === 'move' || tool === 'wall' || tool === 'measure' ? 'Length' : 'Value';
+    tool === 'rotate' ? 'Angle' : tool === 'arc-wall' ? 'Radius' : tool === 'move' || tool === 'wall' || tool === 'measure' ? 'Length' : 'Value';
 
   return (
     <div className="ws-hud flex items-end gap-3" style={{ left: 12, bottom: 12, right: 12 }}>

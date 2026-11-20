@@ -18,6 +18,7 @@ const ListQuery = z.object({
 
 const VerifyBody = z.object({
   force: z.boolean().optional(),
+  workOrderId: z.string().min(1).max(128).optional(),
 });
 
 router.get(

@@ -25,6 +25,7 @@ import {
   resolveCatalogChannelContext,
 } from '../../services/catalog-channel.service.js';
 import { convertSketchupOrBlendToGlb } from '../../services/asset-convert.service.js';
+import { catalogItemVisibleToUser, deriveCatalogScope } from '../../lib/catalogScope.js';
 
 const router = Router();
 const IdParam = z.object({ id: z.string().min(1).max(128) });
@@ -47,6 +48,8 @@ const CatalogListQuery = z.object({
   admin: z.enum(['all']).optional(),
   /** BI-C4 — comma-separated subset of `default,org,personal,vendor`; omit = all scopes. */
   scopes: z.string().max(120).optional(),
+  /** X3 — optional branch filter; omit = org-wide. */
+  businessUnitId: z.string().min(1).max(128).optional(),
 });
 
 function parseScopesQueryParam(raw: string | undefined): Set<CatalogScopeKey> | null {
@@ -62,16 +65,6 @@ function parseScopesQueryParam(raw: string | undefined): Set<CatalogScopeKey> | 
   }
   if (out.size === 0 || out.size === CATALOG_SCOPE_KEYS.length) return null;
   return out;
-}
-
-function deriveCatalogScope(row: {
-  orgId: string | null;
-  customModuleId: string | null;
-  promotedToOrgCatalog: boolean | null;
-}): CatalogScopeKey {
-  if (!row.orgId) return 'default';
-  if (row.customModuleId && !row.promotedToOrgCatalog) return 'personal';
-  return 'org';
 }
 
 function filterCatalogItemsByScopes<T extends { scope?: CatalogScopeKey }>(
@@ -421,6 +414,7 @@ function catalogRowToApi(row: any) {
     orgId: row.orgId ?? null,
     customModuleId: row.customModuleId ?? null,
     promotedToOrgCatalog: Boolean(rawPromoted),
+    ownerUserId: row.ownerUserId ?? null,
   });
   out.scope = scope;
   out.promotedToOrgCatalog = Boolean(rawPromoted);
@@ -540,9 +534,15 @@ router.get(
       orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
       include: { brand: { select: { id: true, slug: true, name: true } } },
     });
-    const filtered = adminAll
+    const channelFiltered = adminAll
       ? items
       : items.filter((row) => catalogItemMatchesChannelRegion(row, channel, region));
+    const buFiltered = q.businessUnitId
+      ? channelFiltered.filter((row) => !row.businessUnitId || row.businessUnitId === q.businessUnitId)
+      : channelFiltered;
+    const filtered = adminAll
+      ? buFiltered
+      : buFiltered.filter((row) => catalogItemVisibleToUser(row, user.id));
     // Built-in catalogue is **open** — every org sees the same ~470+ cabinets
     // / decor / appliance entries without seeding the DB. DB-backed SKUs are
     // platform-global (`orgId` null); they win on id collision vs built-ins when
@@ -582,6 +582,7 @@ router.get(
         adminAll,
         domain: domainFilter ?? null,
         scopes: scopeSet ? [...scopeSet] : null,
+        businessUnitId: q.businessUnitId ?? null,
       },
     });
   })
@@ -795,6 +796,7 @@ router.post(
         return prisma.catalogItem.create({
           data: {
             orgId: null,
+            ownerUserId: user.id,
             name: body.name,
             type: body.type,
             domain: body.domain ?? 'module',
@@ -855,7 +857,7 @@ router.post(
     if (req.file) {
       if (req.file.size > env.MAX_UPLOAD_MB * 1024 * 1024) throw PayloadTooLarge();
       const ext = path.extname(req.file.originalname).toLowerCase();
-      if (ext === '.skp' || ext === '.blend') {
+      if (ext === '.skp' || ext === '.blend' || ext === '.obj' || ext === '.fbx') {
         try {
           const out = await convertSketchupOrBlendToGlb(req.file.buffer, req.file.originalname);
           modelUrl = out.modelUrl;
@@ -871,13 +873,14 @@ router.post(
         await fs.writeFile(path.join(dir, safeName), req.file.buffer);
         modelUrl = `/uploads/${safeName}`;
       } else {
-        throw BadRequest('Only .glb, .gltf, .skp, or .blend models are allowed');
+        throw BadRequest('Only .glb, .gltf, .obj, .fbx, .skp, or .blend models are allowed');
       }
     }
 
     const created = await prisma.catalogItem.create({
       data: {
         orgId: null,
+        ownerUserId: user.id,
         name: body.name,
         type: body.type,
         domain: body.domain ?? 'module',

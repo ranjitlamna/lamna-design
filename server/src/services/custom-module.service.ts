@@ -106,6 +106,7 @@ export async function publishToOrgCatalog(orgId: string, actorId: string, custom
   const item = await prisma.catalogItem.create({
     data: {
       orgId,
+      ownerUserId: actorId,
       name: cm.name,
       type: 'custom',
       domain: 'module',

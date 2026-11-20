@@ -9,6 +9,17 @@ export {
 } from './signatureSvg.js';
 
 export {
+  createGeneratedClient,
+  GENERATED_OPENAPI_PATHS,
+  type GeneratedClient,
+  type GeneratedOpenApiPath,
+} from './generated.js';
+
+export { exampleGeneratedClient } from './sdk.example.js';
+
+export { parseLamnaDeepLink } from './deepLinks.js';
+
+export {
   createLamnaClient,
   runLocalNest,
   TRUESHAPE_ALGORITHM_ID,

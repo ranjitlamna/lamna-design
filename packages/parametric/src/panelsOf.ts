@@ -1,0 +1,636 @@
+import type { CutlistRow, Module, PanelDefinition, PanelType, ShutterFaceDesign } from '@lamna/types';
+import { DEFAULT_PANEL_KEYWORDS } from './edge.js';
+import { buildCarcassParamEnv, resolveAllPanels } from './customModuleExpr.js';
+import { resolvePanelDefinitionEdges } from './cutlist.js';
+import type { PanelRole } from './explodedView.js';
+import type { PanelShape } from './panelShape.js';
+import {
+  isShutterFaceRole,
+  resolveShutterFace,
+  shutterFaceMachiningInfo,
+  shutterFaceToShape,
+  type ShutterFaceResolved,
+} from './shutterFace.js';
+import { resolveCabinetStack, type CabinetStackStyle } from './cabinetStack.js';
+import {
+  backLayout,
+  buildLCornerBoards,
+  buildShopBoards,
+  isSink,
+  lCornerExtents,
+  panelEdgeBands,
+  shelfLayout,
+  sideCenterZMm,
+  sideDepthMm,
+  topSpanMm,
+  TOP_RAIL_DEPTH_MM,
+  type ConstructionModule,
+  type ShopBoard,
+} from './carcassConstruction.js';
+
+/**
+ * Module-local millimetres, Y-up, origin at bbox centre — same frame as
+ * `Preview3D` `ModuleMesh` (local X = width, Y = height, Z = depth).
+ */
+export interface PanelSolid {
+  id: string;
+  moduleId: string;
+  name: string;
+  type: PanelType;
+  role: PanelRole;
+  width: number;
+  length: number;
+  thick: number;
+  material: string;
+  f: string;
+  b: string;
+  l: string;
+  r: string;
+  /** Centre of the panel box. */
+  origin: [number, number, number];
+  /** Box extents in the module frame (X, Y, Z). */
+  boxSize: [number, number, number];
+  /** Outward unit axis of the panel thickness. */
+  thicknessAxis: [number, number, number];
+  /** Resolved shutter-face tiling / grooves (D1). */
+  shutterFace?: ShutterFaceResolved;
+  shape?: PanelShape;
+  info?: string;
+}
+
+type FaceKey = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom';
+
+function panelNameToFaceKey(panel: string): FaceKey | null {
+  const lower = panel.toLowerCase();
+  if (lower.includes('drawer front')) return 'front';
+  if (lower.includes('left panel')) return 'left';
+  if (lower.includes('right panel')) return 'right';
+  if (lower.includes('top panel') || lower.includes('top rail')) return 'top';
+  if (lower.includes('bottom panel')) return 'bottom';
+  if (lower.includes('back panel')) return 'back';
+  return null;
+}
+
+function materialForPanel(mod: Module, panel: string, fallback: string): string {
+  const face = panelNameToFaceKey(panel);
+  if (face && mod.faceFinish?.[face]) return mod.faceFinish[face]!;
+  return fallback || mod.material || 'White Laminate';
+}
+
+function roleFromType(type: PanelType, name: string): PanelRole {
+  switch (type) {
+    case 'left':
+      return 'side-L';
+    case 'right':
+      return 'side-R';
+    case 'top':
+      return 'top';
+    case 'bottom':
+      return 'bottom';
+    case 'back':
+      return 'back';
+    case 'shelf':
+    case 'shelf_fixed':
+    case 'shelf_adjustable':
+      return 'shelf';
+    case 'drawer_front':
+      return 'drawer-front';
+    case 'drawer_side':
+      return 'drawer-side';
+    case 'drawer_back':
+      return 'drawer-back';
+    case 'drawer_bottom':
+      return 'drawer-bottom';
+    case 'shutter':
+    case 'facia':
+      return 'shutter';
+    default:
+      return classifyName(name);
+  }
+}
+
+function classifyName(panel: string): PanelRole {
+  const lower = panel.toLowerCase();
+  if (/left/.test(lower)) return 'side-L';
+  if (/right/.test(lower)) return 'side-R';
+  if (/^top|top panel|top rail/.test(lower)) return 'top';
+  if (/bottom|bot /.test(lower)) return 'bottom';
+  if (/back/.test(lower)) return 'back';
+  if (/front|fp$/.test(lower)) return 'front';
+  if (/shelf/.test(lower)) return 'shelf';
+  if (/div/.test(lower)) return 'divider';
+  if (/drawer.*front/.test(lower)) return 'drawer-front';
+  if (/shutter|^door/.test(lower)) return 'shutter';
+  return 'other';
+}
+
+function typeFromName(name: string): PanelType {
+  const role = classifyName(name);
+  switch (role) {
+    case 'side-L':
+      return 'left';
+    case 'side-R':
+      return 'right';
+    case 'top':
+      return 'top';
+    case 'bottom':
+      return 'bottom';
+    case 'back':
+      return 'back';
+    case 'shelf':
+      return 'shelf';
+    case 'drawer-front':
+      return 'drawer_front';
+    case 'drawer-side':
+      return 'drawer_side';
+    case 'drawer-back':
+      return 'drawer_back';
+    case 'drawer-bottom':
+      return 'drawer_bottom';
+    case 'shutter':
+      return 'shutter';
+    default:
+      return 'other';
+  }
+}
+
+function boxAndAxis(
+  role: PanelRole,
+  width: number,
+  length: number,
+  thick: number
+): { boxSize: [number, number, number]; thicknessAxis: [number, number, number] } {
+  switch (role) {
+    case 'side-L':
+      return { boxSize: [thick, length, width], thicknessAxis: [-1, 0, 0] };
+    case 'side-R':
+      return { boxSize: [thick, length, width], thicknessAxis: [1, 0, 0] };
+    case 'top':
+      return { boxSize: [width, thick, length], thicknessAxis: [0, 1, 0] };
+    case 'bottom':
+      return { boxSize: [width, thick, length], thicknessAxis: [0, -1, 0] };
+    case 'back':
+    case 'drawer-back':
+      return { boxSize: [width, length, thick], thicknessAxis: [0, 0, -1] };
+    case 'front':
+    case 'shutter':
+    case 'drawer-front':
+      return { boxSize: [width, length, thick], thicknessAxis: [0, 0, 1] };
+    case 'shelf':
+    case 'drawer-bottom':
+      return { boxSize: [width, thick, length], thicknessAxis: [0, 1, 0] };
+    case 'divider':
+    case 'drawer-side':
+      return { boxSize: [thick, length, width], thicknessAxis: [1, 0, 0] };
+    default:
+      return { boxSize: [width, thick, length], thicknessAxis: [0, 1, 0] };
+  }
+}
+
+function defaultOrigin(
+  role: PanelRole,
+  bbox: { w: number; h: number; d: number },
+  thick: number,
+  slot = 0,
+  slotCount = 1
+): [number, number, number] {
+  const hx = bbox.w / 2;
+  const hy = bbox.h / 2;
+  const hz = bbox.d / 2;
+  const t2 = thick / 2;
+  const innerH = Math.max(bbox.h - 2 * thick, thick);
+  switch (role) {
+    case 'side-L':
+      return [-hx + t2, 0, 0];
+    case 'side-R':
+      return [hx - t2, 0, 0];
+    case 'top':
+      return [0, hy - t2, 0];
+    case 'bottom':
+      return [0, -hy + t2, 0];
+    case 'back':
+    case 'drawer-back':
+      return [0, 0, -hz + t2];
+    case 'front':
+    case 'shutter':
+    case 'drawer-front': {
+      const y =
+        slotCount > 1
+          ? -hy + thick + (slot + 0.5) * (innerH / slotCount)
+          : 0;
+      return [0, y, hz - t2];
+    }
+    case 'shelf':
+    case 'drawer-bottom': {
+      const y = -hy + thick + ((slot + 1) / (slotCount + 1)) * innerH;
+      return [0, y, 0];
+    }
+    case 'divider':
+    case 'drawer-side': {
+      const x = slotCount > 1 ? ((slot + 1) / (slotCount + 1) - 0.5) * (bbox.w - 2 * thick) : 0;
+      return [x, 0, 0];
+    }
+    default:
+      return [0, 0, 0];
+  }
+}
+
+interface SolidDraft {
+  id: string;
+  name: string;
+  type: PanelType;
+  role: PanelRole;
+  width: number;
+  length: number;
+  thick: number;
+  material: string;
+  f: string;
+  b: string;
+  l: string;
+  r: string;
+}
+
+function poseDrafts(mod: Module, drafts: SolidDraft[]): PanelSolid[] {
+  const bbox = { w: mod.width, h: mod.height, d: mod.depth };
+  const slots = new Map<PanelRole, SolidDraft[]>();
+  for (const d of drafts) {
+    const list = slots.get(d.role) ?? [];
+    list.push(d);
+    slots.set(d.role, list);
+  }
+  const out: PanelSolid[] = [];
+  for (const d of drafts) {
+    const group = slots.get(d.role) ?? [d];
+    const slot = group.indexOf(d);
+    const { boxSize, thicknessAxis } = boxAndAxis(d.role, d.width, d.length, d.thick);
+    out.push({
+      ...d,
+      moduleId: mod.id,
+      origin: defaultOrigin(d.role, bbox, d.thick, slot, group.length),
+      boxSize,
+      thicknessAxis,
+    });
+  }
+  return out;
+}
+
+function draftFromDefinition(
+  mod: Module,
+  p: PanelDefinition,
+  copyIndex: number,
+  keywords: Record<string, string>
+): SolidDraft {
+  const e = resolvePanelDefinitionEdges(p);
+  const name = p.name;
+  const role = roleFromType(p.type, name);
+  void keywords;
+  return {
+    id: p.copies > 1 ? `${p.id}#${copyIndex}` : p.id,
+    name,
+    type: p.type,
+    role,
+    width: Math.round(p.width),
+    length: Math.round(p.length),
+    thick: Math.round(p.thick),
+    material: materialForPanel(mod, name, p.material),
+    f: e.f,
+    b: e.b,
+    l: e.l,
+    r: e.r,
+  };
+}
+
+function asConstruction(mod: Module): ConstructionModule {
+  return {
+    type: mod.type,
+    width: mod.width,
+    height: mod.height,
+    depth: mod.depth,
+    thick: mod.thick,
+    shelves: mod.shelves,
+    drawers: mod.drawers,
+    catalogItemId: mod.catalogItemId,
+    backOffsetMm: mod.backOffsetMm,
+    backThickMm: mod.backThickMm,
+    shutterWidthMm: mod.shutterWidthMm,
+    edgeBands: mod.edgeBands,
+    skirtingSpec: mod.skirtingSpec,
+  };
+}
+
+function standardDrafts(mod: Module, keywords: Record<string, string>): SolidDraft[] {
+  const t = mod.thick;
+  const w = mod.width;
+  const h = mod.height;
+  const d = mod.depth;
+  const spec = asConstruction(mod);
+  const back = backLayout(spec);
+  const drafts: SolidDraft[] = [];
+
+  const add = (
+    id: string,
+    type: PanelType,
+    name: string,
+    width: number,
+    length: number,
+    panelThick = t
+  ) => {
+    const edge = panelEdgeBands(spec, name, keywords);
+    drafts.push({
+      id,
+      name,
+      type,
+      role: roleFromType(type, name),
+      width: Math.round(width),
+      length: Math.round(length),
+      thick: panelThick,
+      material: materialForPanel(mod, name, mod.material),
+      f: edge.f,
+      b: edge.b,
+      l: edge.l,
+      r: edge.r,
+    });
+  };
+
+  const sideD = sideDepthMm(spec);
+  const span = topSpanMm(spec);
+  add(`${mod.id}-left`, 'left', 'Left Panel', sideD, h);
+  add(`${mod.id}-right`, 'right', 'Right Panel', sideD, h);
+  if (isSink(spec)) {
+    add(`${mod.id}-rail-f`, 'top', 'Top Rail Front', span, TOP_RAIL_DEPTH_MM);
+    add(`${mod.id}-rail-b`, 'top', 'Top Rail Back', span, TOP_RAIL_DEPTH_MM);
+  } else {
+    add(`${mod.id}-top`, 'top', 'Top Panel', span, d);
+  }
+  add(`${mod.id}-bottom`, 'bottom', 'Bottom Panel', w - 2 * t, d);
+  add(`${mod.id}-back`, 'back', 'Back Panel', back.span, back.height, back.thick);
+
+  const includeShelves = mod.type === 'base' || mod.type === 'open' || mod.type === 'wall' || mod.type === 'corner';
+  const shelf = includeShelves ? shelfLayout(spec) : null;
+  if (shelf && mod.shelves > 0) {
+    for (let i = 0; i < mod.shelves; i++) {
+      add(`${mod.id}-shelf-${i + 1}`, 'shelf', `Shelf ${i + 1}`, shelf.span, shelf.depth);
+    }
+  }
+  return drafts;
+}
+
+function applySiteJoints(mod: Module, solids: PanelSolid[]): PanelSolid[] {
+  const spec = asConstruction(mod);
+  const back = backLayout(spec);
+  const shelf = shelfLayout(spec);
+  const sideZ = sideCenterZMm(spec);
+  const hz = mod.depth / 2;
+  return solids.map((s) => {
+    if (s.name === 'Back Panel') {
+      return { ...s, origin: [s.origin[0], s.origin[1], back.centerZ] };
+    }
+    if (s.role === 'shelf' && shelf) {
+      return { ...s, origin: [s.origin[0], s.origin[1], shelf.centerZ] };
+    }
+    if ((s.role === 'side-L' || s.role === 'side-R') && sideZ !== 0) {
+      return { ...s, origin: [s.origin[0], s.origin[1], sideZ] };
+    }
+    if (s.name === 'Top Rail Front') {
+      return { ...s, origin: [s.origin[0], s.origin[1], hz - TOP_RAIL_DEPTH_MM / 2] };
+    }
+    if (s.name === 'Top Rail Back') {
+      return { ...s, origin: [s.origin[0], s.origin[1], -hz + TOP_RAIL_DEPTH_MM / 2] };
+    }
+    return s;
+  });
+}
+
+function shopToSolid(mod: Module, board: ShopBoard, keywords: Record<string, string>): PanelSolid {
+  const edges = board.edges ?? panelEdgeBands(asConstruction(mod), board.name, keywords);
+  const skirtMat = board.name.includes('Skirting')
+    ? mod.skirtingSpec?.material || mod.material
+    : materialForPanel(mod, board.name, mod.material);
+  return {
+    id: `${mod.id}-${board.idSuffix}`,
+    moduleId: mod.id,
+    name: board.name,
+    type: board.type,
+    role: board.role,
+    width: board.width,
+    length: board.length,
+    thick: board.thick,
+    material: skirtMat,
+    f: edges.f,
+    b: edges.b,
+    l: edges.l,
+    r: edges.r,
+    origin: board.origin,
+    boxSize: board.boxSize,
+    thicknessAxis: board.axis,
+  };
+}
+
+export type PanelsOfOptions = {
+  style?: CabinetStackStyle;
+  category?: string | null;
+};
+
+/**
+ * Wardrobe sides run to the floor (Infurnia 8473086). The typed height
+ * includes the skirting, so the bottom, back, and shelves sit above it,
+ * and only front and back skirting panels are added.
+ */
+function withWardrobePlinth(mod: Module, solids: PanelSolid[], plinthMm: number): PanelSolid[] {
+  if (plinthMm <= 0) return solids;
+  const hy = mod.height / 2;
+  const hz = mod.depth / 2;
+  const t = mod.thick;
+  const shelves = solids.filter((s) => s.role === 'shelf');
+  const drawers = solids.filter((s) => s.role === 'drawer-front');
+  const innerBottom = -hy + plinthMm + t;
+  const innerTop = hy - t;
+  const span = Math.max(t, innerTop - innerBottom);
+  const adjusted = solids.map((s) => {
+    if (s.name === 'Bottom Panel') {
+      return { ...s, origin: [0, -hy + plinthMm + t / 2, 0] as [number, number, number] };
+    }
+    if (s.name === 'Back Panel') {
+      const length = Math.max(t, Math.round(mod.height - plinthMm - 2 * t));
+      return {
+        ...s,
+        length,
+        boxSize: [s.boxSize[0], length, s.boxSize[2]] as [number, number, number],
+        origin: [s.origin[0], plinthMm / 2, s.origin[2]] as [number, number, number],
+      };
+    }
+    if (s.role === 'shelf') {
+      const idx = Math.max(0, shelves.indexOf(s));
+      const n = Math.max(1, shelves.length);
+      const y = innerBottom + ((idx + 1) / (n + 1)) * span;
+      return { ...s, origin: [s.origin[0], y, s.origin[2]] as [number, number, number] };
+    }
+    if (s.role === 'drawer-front') {
+      const idx = Math.max(0, drawers.indexOf(s));
+      const n = Math.max(1, drawers.length);
+      const length = Math.max(80, Math.round(span / n - 4));
+      const y = innerBottom + (idx + 0.5) * (span / n);
+      return {
+        ...s,
+        length,
+        boxSize: [s.boxSize[0], length, s.boxSize[2]] as [number, number, number],
+        origin: [s.origin[0], y, s.origin[2]] as [number, number, number],
+      };
+    }
+    return s;
+  });
+  const skirtW = Math.max(t, Math.round(mod.width - 2 * t));
+  const skirtL = Math.round(plinthMm);
+  const fascia = (name: string, id: string, z: number, axis: number): PanelSolid => ({
+    id,
+    moduleId: mod.id,
+    name,
+    type: 'other',
+    role: 'other',
+    width: skirtW,
+    length: skirtL,
+    thick: t,
+    material: mod.material,
+    f: '0.8',
+    b: '0.8',
+    l: '0.8',
+    r: '0.8',
+    origin: [0, -hy + skirtL / 2, z],
+    boxSize: [skirtW, skirtL, t],
+    thicknessAxis: [0, 0, axis],
+  });
+  return [
+    ...adjusted,
+    fascia('Front Skirting', `${mod.id}-skirt-f`, hz - t / 2, 1),
+    fascia('Back Skirting', `${mod.id}-skirt-b`, -hz + t / 2, -1),
+  ];
+}
+
+/**
+ * Compile every visible panel of a module to a posed solid.
+ * Same list feeds 3D, explode, elevations, and {@link panelSolidToCutlistRow}.
+ */
+export function panelsOf(
+  mod: Module,
+  keywords: Record<string, string> = DEFAULT_PANEL_KEYWORDS,
+  options?: PanelsOfOptions
+): PanelSolid[] {
+  const draftMod = mod;
+  if (mod.type === 'custom') {
+    if (mod.customPanelsRaw?.length) {
+      const baseEnv = buildCarcassParamEnv({
+        width: draftMod.width,
+        height: draftMod.height,
+        depth: draftMod.depth,
+        thick: draftMod.thick,
+        shelves: draftMod.shelves,
+        drawers: draftMod.drawers,
+        drawerHeight: 150,
+      });
+      const env: Record<string, number> = { ...baseEnv, ...(mod.customParameterValues ?? {}) };
+      const resolved = resolveAllPanels(mod.customPanelsRaw, env);
+      const drafts: SolidDraft[] = [];
+      for (const p of resolved) {
+        const copies = p.copies || 1;
+        for (let i = 0; i < copies; i++) drafts.push(draftFromDefinition(mod, p, i, keywords));
+      }
+      return attachShutterFaces(mod, poseDrafts(draftMod, drafts), mod.customPanelsRaw ?? []);
+    }
+    if (mod.customPanels?.length) {
+      const drafts = mod.customPanels.map((row, i) => {
+        const name = row.panel;
+        const type = typeFromName(name);
+        const role = roleFromType(type, name);
+        return {
+          id: `${mod.id}-custom-${i}`,
+          name,
+          type,
+          role,
+          width: Math.round(row.width),
+          length: Math.round(row.length),
+          thick: Math.round(row.thick),
+          material: materialForPanel(mod, name, row.material),
+          f: row.f,
+          b: row.b,
+          l: row.l,
+          r: row.r,
+        };
+      });
+      return attachShutterFaces(mod, poseDrafts(mod, drafts), []);
+    }
+  }
+  if (lCornerExtents(asConstruction(mod))) {
+    const stack = resolveCabinetStack(mod, options?.style, options?.category);
+    const boards = buildLCornerBoards(asConstruction(mod), stack);
+    return attachShutterFaces(
+      mod,
+      boards.map((board) => shopToSolid(mod, board, keywords)),
+      []
+    );
+  }
+  const posed = applySiteJoints(draftMod, poseDrafts(draftMod, standardDrafts(draftMod, keywords)));
+  const stack = resolveCabinetStack(mod, options?.style, options?.category);
+  const plinth = stack.rule === 'includes-skirting' ? stack.skirtingMm : 0;
+  const carcass = withWardrobePlinth(mod, posed, plinth);
+  const shop = buildShopBoards(asConstruction(mod), stack).map((board) => shopToSolid(mod, board, keywords));
+  return attachShutterFaces(mod, [...carcass, ...shop], []);
+}
+
+function pickFaceForSolid(
+  mod: Module,
+  solid: PanelSolid,
+  defs: PanelDefinition[]
+): ShutterFaceDesign | undefined {
+  const baseId = solid.id.split('#')[0] ?? solid.id;
+  const def = defs.find((d) => d.id === baseId);
+  if (def?.shutterFace) return def.shutterFace;
+  if (isShutterFaceRole(solid.type, solid.name)) return mod.shutterFace;
+  return undefined;
+}
+
+function attachShutterFaces(
+  mod: Module,
+  solids: PanelSolid[],
+  defs: PanelDefinition[]
+): PanelSolid[] {
+  return solids.map((solid) => {
+    const face = pickFaceForSolid(mod, solid, defs);
+    if (!face?.regions.length) return solid;
+    const resolved = resolveShutterFace(face, solid.width, solid.length);
+    const shape = shutterFaceToShape(resolved);
+    const info = shutterFaceMachiningInfo(resolved);
+    if (!shape && !info) return { ...solid, shutterFace: resolved };
+    return { ...solid, shutterFace: resolved, shape, info };
+  });
+}
+
+export function panelSolidToCutlistRow(solid: PanelSolid): CutlistRow {
+  return {
+    panel: solid.name,
+    copies: 1,
+    thick: solid.thick,
+    width: solid.width,
+    length: solid.length,
+    material: solid.material,
+    f: solid.f,
+    b: solid.b,
+    l: solid.l,
+    r: solid.r,
+    info: solid.info ?? '',
+    ...(solid.shape ? { shape: solid.shape } : {}),
+  };
+}
+
+/** Explode a compiled solid along its thickness axis. `factor` 0 = rest. */
+export function explodePanelSolid(solid: PanelSolid, factor: number, spanMm: number): PanelSolid {
+  const f = Math.max(0, factor);
+  const k = spanMm * f;
+  return {
+    ...solid,
+    origin: [
+      solid.origin[0] + solid.thicknessAxis[0] * k,
+      solid.origin[1] + solid.thicknessAxis[1] * k,
+      solid.origin[2] + solid.thicknessAxis[2] * k,
+    ],
+  };
+}

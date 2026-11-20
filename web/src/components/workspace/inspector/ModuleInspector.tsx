@@ -3,13 +3,31 @@ import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspace, useWorkspaceStore, isCabinetFaceKey, type CabinetFaceKey } from '../../../stores/workspace.store';
 import { NumberField, TextField, SectionHeader } from './Field';
 import type { DoorStyle, Module, ModuleStyle, WardrobeInternal, ModuleType } from '@lamna/types';
+import {
+  classicalShakerFace,
+  resolveCabinetStack,
+  setShutterRegionFinish,
+  shutterFaceFromSplits,
+  SHUTTER_SYSTEM_SKUS,
+  DEFAULT_BACK_OFFSET_MM,
+  DEFAULT_BACK_THICK_MM,
+  isSlidingWardrobe,
+  lCornerExtents,
+  maxBackOffsetMm,
+  SHELF_FRONT_REVEAL_MM,
+  SLIDING_SHELF_FRONT_REVEAL_MM,
+} from '@lamna/parametric';
 import { TrashIcon, ArrowsPointingOutIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { PULL_CATALOG, findPullPreset } from '../../../lib/pullCatalog';
 import { useCatalog } from '../../../hooks/useCatalog';
 import { newId } from '../../../lib/ids';
 import { moduleJaaliHoles } from '../../../lib/jaaliGlyphs';
-import { resolveModuleInDesign } from '../../../lib/resolveModuleSelection';
+import { resolveModuleInDesign, modulesOnSameWallRun } from '../../../lib/resolveModuleSelection';
+import { swapRunModuleWidth } from '../../../lib/kitchenRunKit';
 import { toast } from 'sonner';
+import { snapWardrobeOffsetMm } from '../../../lib/wardrobeUvSnap';
+import { useCreateCustomModule, usePublishCustomModuleToCatalog } from '../../../hooks/useCustomModules';
+import { moduleToCustomModuleDraft } from '../../../lib/moduleCatalogSnapshot';
 
 const INSPECTOR_MODULE_TYPES: readonly ModuleType[] = ['base', 'wall', 'corner', 'open', 'custom', 'massing'];
 
@@ -31,13 +49,17 @@ const WARDROBE_KINDS: WardrobeInternal['kind'][] = [
   'clothing-rail',
   'vertical-divider',
   'horizontal-partition',
+  'shelf',
+  'drawer',
+  'divisional-shutter',
   'led-strip',
 ];
 
 export function ModuleInspector() {
   const selection = useWorkspace((s) => s.selection);
   const designState = useDesignStore((s) => s.state);
-  const selectedModuleId = useDesignStore((s) => s.selectedModuleId);
+  const selectedModuleIdStore = useDesignStore((s) => s.selectedModuleId);
+  const selectedModuleId = selection.kind === 'module' ? selection.id : selectedModuleIdStore;
   const selectedRoomId = useDesignStore((s) => s.selectedRoomId);
   const resolved = useMemo(
     () => resolveModuleInDesign(designState, selectedModuleId),
@@ -62,6 +84,8 @@ export function ModuleInspector() {
   const updateWardrobeInternal = useDesignStore((s) => s.updateWardrobeInternal);
   const removeWardrobeInternal = useDesignStore((s) => s.removeWardrobeInternal);
   const scaleModuleImportMesh = useDesignStore((s) => s.scaleModuleImportMesh);
+  const createCustomModule = useCreateCustomModule();
+  const publishCustomModule = usePublishCustomModuleToCatalog();
   const wardrobeInternals = useDesignStore(
     (s) => s.state.rooms.find((r) => r.id === roomId)?.wardrobeInternals
   );
@@ -147,11 +171,50 @@ export function ModuleInspector() {
     () => (mod ? style?.leaves?.length ?? ((mod.width ?? 0) * 0.001 > 0.8 ? 2 : 1) : 1),
     [mod, style?.leaves?.length]
   );
+  const runModules = useMemo(
+    () => (room && moduleId ? modulesOnSameWallRun(room, moduleId) : []),
+    [room, moduleId]
+  );
+  const heightStack = useMemo(() => {
+    if (!mod) return null;
+    const cat = catalogQ.data?.find((c) => c.id === mod.catalogItemId)?.category;
+    return resolveCabinetStack(mod, style, cat);
+  }, [mod, style, catalogQ.data]);
 
   if (!roomId || !moduleId || !mod) {
     return <p className="p-4 text-xs text-[color:var(--muted-foreground)]">Module not found.</p>;
   }
   const set = (patch: Partial<Module>) => updateModule(roomId, moduleId, patch);
+  const backThickNow = mod.backThickMm ?? DEFAULT_BACK_THICK_MM;
+  const lPlan = lCornerExtents(mod);
+  const frontGap = isSlidingWardrobe(mod) ? SLIDING_SHELF_FRONT_REVEAL_MM : SHELF_FRONT_REVEAL_MM;
+  const backDepthForClamp = lPlan?.leg ?? mod.depth;
+  const backSetMax = Math.max(0, maxBackOffsetMm(backDepthForClamp, backThickNow, frontGap));
+  const backSetNow = Math.min(mod.backOffsetMm ?? DEFAULT_BACK_OFFSET_MM, backSetMax);
+  const shelfNow = Math.max(0, Math.round(mod.depth - frontGap - (backSetNow + backThickNow)));
+  const catalogSlug = (mod.catalogItemId ?? '').split(':').pop() ?? '';
+  const wardrobeFamily =
+    (/wardrobe/i.test(catalogItemForModule?.category ?? '') &&
+      !/loft/i.test(catalogItemForModule?.category ?? '')) ||
+    /^(wh|ws|wwi|wcorn)-/i.test(catalogSlug);
+  const blindCorner = /blind/i.test(catalogSlug);
+
+  const applyRunWidthSwap = (newWidthMm: number) => {
+    if (!room) return;
+    const patches = swapRunModuleWidth(room, moduleId, newWidthMm);
+    if (!patches) {
+      toast.error('Could not rebalance wall run');
+      return;
+    }
+    for (const p of patches) {
+      updateModule(roomId, p.id, {
+        x: p.x,
+        y: p.y,
+        ...(p.width != null ? { width: p.width } : {}),
+      });
+    }
+    toast.success(`Run module ${newWidthMm} mm — gaps rebalanced`);
+  };
 
   return (
     <div className="p-3">
@@ -181,6 +244,26 @@ export function ModuleInspector() {
             </select>
           </label>
         </div>
+        <div className="flex items-center gap-0.5">
+        <button
+          type="button"
+          data-testid="save-as-sku"
+          disabled={createCustomModule.isPending || publishCustomModule.isPending}
+          onClick={() => {
+            const name = window.prompt('SKU name', `${mod.type} ${mod.width}×${mod.height}`);
+            if (!name?.trim()) return;
+            const draft = moduleToCustomModuleDraft(mod, name.trim());
+            void createCustomModule
+              .mutateAsync(draft)
+              .then((created) => publishCustomModule.mutateAsync(created.id))
+              .then(() => toast.success('Saved as personal SKU — Catalog → Personal'))
+              .catch((e) => toast.error(e instanceof Error ? e.message : 'Save as SKU failed'));
+          }}
+          className="rounded-md px-1.5 py-1 text-[10px] font-medium hover:bg-[color:var(--muted)]"
+          title="Save placed module as org/personal SKU"
+        >
+          Save as SKU
+        </button>
         <button
           type="button"
           onClick={() => {
@@ -193,6 +276,7 @@ export function ModuleInspector() {
         >
           <TrashIcon className="size-4" />
         </button>
+        </div>
       </header>
 
       {mod.placementWarnings && mod.placementWarnings.length > 0 ? (
@@ -220,15 +304,124 @@ export function ModuleInspector() {
       ) : null}
 
       <SectionHeader title="Dimensions" />
+      {runModules.length >= 2 ? (
+        <div className="mb-2 space-y-1">
+          <p className="text-[10px] text-[color:var(--muted-foreground)]">
+            Wall run ({runModules.length} modules) — swap width without re-macro; gaps rebalance.
+          </p>
+          <div className="flex flex-wrap gap-1">
+            {[450, 600].map((w) => (
+              <button
+                key={w}
+                type="button"
+                data-testid={`swap-run-width-${w}`}
+                onClick={() => applyRunWidthSwap(w)}
+                className={`rounded border px-2 py-0.5 text-[10px] font-medium ${
+                  mod.width === w
+                    ? 'border-[color:var(--primary)] bg-[color:var(--primary)]/10 text-[color:var(--primary)]'
+                    : 'border-[color:var(--border)] hover:bg-[color:var(--muted)]'
+                }`}
+              >
+                {w} mm
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
       <NumberField label="Width" value={mod.width} onChange={(width) => set({ width })} min={50} max={6000} step={10} />
       <NumberField label="Height" value={mod.height} onChange={(height) => set({ height })} min={50} max={6000} step={10} />
-      <NumberField label="Depth" value={mod.depth} onChange={(depth) => set({ depth })} min={50} max={2000} step={10} />
+      {heightStack?.rule === 'base-excludes-skirt-and-top' ? (
+        <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug -mt-1">
+          Carcass only. Total {heightStack.carcassMm + heightStack.skirtingMm + heightStack.countertopMm} mm
+          ({heightStack.carcassMm} + skirting {heightStack.skirtingMm} + counter {heightStack.countertopMm}),
+          then {heightStack.floorTileMm} mm floor tile.
+        </p>
+      ) : null}
+      {heightStack?.rule === 'floor-skirt' ? (
+        <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug -mt-1">
+          Carcass only. Total {heightStack.carcassMm + heightStack.skirtingMm} mm
+          ({heightStack.carcassMm} + skirting {heightStack.skirtingMm}), no countertop,
+          then {heightStack.floorTileMm} mm floor tile.
+        </p>
+      ) : null}
+      {heightStack?.rule === 'includes-skirting' ? (
+        <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug -mt-1">
+          Includes skirting {heightStack.skirtingMm} mm. Side panels run to the floor
+          ({heightStack.carcassMm} mm). Front and back skirting only.
+          Floor tile lifts the unit {heightStack.floorTileMm} mm.
+        </p>
+      ) : null}
+      {heightStack?.rule === 'on-tile' ? (
+        <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug -mt-1">
+          Panel height as entered, lifted {heightStack.floorTileMm} mm for floor tile.
+        </p>
+      ) : null}
+      {heightStack?.rule === 'as-entered' && mod.type === 'wall' ? (
+        <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug -mt-1">
+          Height is the cabinet alone. No skirting, counter, or pelmet.
+        </p>
+      ) : null}
+      <NumberField
+        label="Depth"
+        value={lPlan ? lPlan.spanY : mod.depth}
+        onChange={(depth) => set({ depth })}
+        min={50}
+        max={2000}
+        step={10}
+      />
       <NumberField label="Thickness" value={mod.thick} onChange={(thick) => set({ thick })} min={6} max={50} step={1} />
+      <NumberField
+        label="Back setback"
+        value={backSetNow}
+        onChange={(backOffsetMm) => set({ backOffsetMm })}
+        min={0}
+        max={backSetMax}
+        step={1}
+      />
+      <NumberField
+        label="Back thickness"
+        value={backThickNow}
+        onChange={(backThickMm) => set({ backThickMm })}
+        min={4}
+        max={25}
+        step={1}
+      />
+      {blindCorner ? (
+        <NumberField
+          label="Blind shutter"
+          value={mod.shutterWidthMm ?? Math.min(mod.width - 120, Math.max(300, mod.depth))}
+          onChange={(shutterWidthMm) => set({ shutterWidthMm })}
+          min={100}
+          max={Math.max(120, mod.width - 80)}
+          step={1}
+        />
+      ) : null}
+      {lPlan ? (
+        <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug -mt-1">
+          L footprint {lPlan.spanX} × {lPlan.spanY} mm. Each leg is {lPlan.leg} mm deep. The notch faces the room.
+          Back board is {backThickNow} mm, set {backSetNow} mm in from the rear of the back leg.
+        </p>
+      ) : (
+        <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug -mt-1">
+          Back board is {backThickNow} mm, set {backSetNow} mm in from the rear. The shelf stops {frontGap} mm behind the front
+          and on the inner face of that back ({shelfNow} mm in this {mod.depth} mm carcass).
+        </p>
+      )}
+      <NumberField
+        label="Order qty"
+        value={mod.orderQuantity ?? 1}
+        onChange={(orderQuantity) => set({ orderQuantity })}
+        min={1}
+        max={999}
+        step={1}
+        unit="×"
+      />
 
       <SectionHeader title="Push / Pull face" />
       <PushPullGrid mod={mod} set={set} />
       <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug -mt-1">
         Anchors the opposite face — the module grows in only one direction. Hold ⇧ for a 50&nbsp;mm step.
+        Drag the back board itself to pull its setback for the site. The rear face of the carcass still changes the cabinet depth.
         {mod.type === 'massing' ? (
           <>
             {' '}
@@ -618,6 +811,125 @@ export function ModuleInspector() {
               })}
             </div>
           ) : null}
+
+          <SectionHeader title="Shutter system" />
+          <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug -mt-1 mb-1">
+            Hinged vs sliding hardware SKU per leaf. Feeds hardware schedule + track/profile cutlist rows.
+          </p>
+          <label className="block mb-2">
+            <span className="text-[9px] text-[color:var(--muted-foreground)]">System SKU</span>
+            <select
+              data-testid="shutter-system-sku"
+              className="ws-input w-full h-7 text-[10px]"
+              value={style?.leaves?.[0]?.shutterSystemSku ?? ''}
+              onChange={(e) => {
+                const v = e.target.value.trim();
+                const cur = style?.leaves ?? [];
+                const nextLeaves = [...cur];
+                while (nextLeaves.length < 1) nextLeaves.push({ hingeSide: 'auto' });
+                nextLeaves[0] = { ...nextLeaves[0], shutterSystemSku: v || undefined };
+                setModuleStyle(roomId, {
+                  ...(style ?? { moduleId, doorStyle: 'slab' }),
+                  leaves: nextLeaves,
+                });
+              }}
+            >
+              <option value="">None</option>
+              {SHUTTER_SYSTEM_SKUS.map((s) => (
+                <option key={s.sku} value={s.sku}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </>
+      ) : null}
+
+      <SectionHeader title="Shutter face" />
+      <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug -mt-1 mb-1">
+        Tiling + grooves on shutter / door fronts. Survives width change; cutlist + PGMX carry routes.
+      </p>
+      <div className="flex flex-wrap gap-1 mb-2">
+        <button
+          type="button"
+          className="rounded border border-[color:var(--border)] px-2 py-0.5 text-[10px]"
+          onClick={() => {
+            const face = classicalShakerFace(6);
+            const nextRaw = mod.customPanelsRaw?.map((p) =>
+              p.type === 'shutter' || p.type === 'facia' ? { ...p, shutterFace: face } : p
+            );
+            set({ shutterFace: face, ...(nextRaw ? { customPanelsRaw: nextRaw } : {}) });
+            toast.success('Applied 4-panel shaker + 2 grooves');
+          }}
+        >
+          4-panel shaker
+        </button>
+        <button
+          type="button"
+          className="rounded border border-[color:var(--border)] px-2 py-0.5 text-[10px]"
+          onClick={() => {
+            const face = shutterFaceFromSplits([0.5], [], 6);
+            const nextRaw = mod.customPanelsRaw?.map((p) =>
+              p.type === 'shutter' || p.type === 'facia' ? { ...p, shutterFace: face } : p
+            );
+            set({ shutterFace: face, ...(nextRaw ? { customPanelsRaw: nextRaw } : {}) });
+          }}
+        >
+          H split
+        </button>
+        <button
+          type="button"
+          className="rounded border border-[color:var(--border)] px-2 py-0.5 text-[10px]"
+          onClick={() => {
+            const face = shutterFaceFromSplits([], [0.5], 6);
+            const nextRaw = mod.customPanelsRaw?.map((p) =>
+              p.type === 'shutter' || p.type === 'facia' ? { ...p, shutterFace: face } : p
+            );
+            set({ shutterFace: face, ...(nextRaw ? { customPanelsRaw: nextRaw } : {}) });
+          }}
+        >
+          V split
+        </button>
+        {mod.shutterFace ? (
+          <button
+            type="button"
+            className="rounded border border-[color:var(--border)] px-2 py-0.5 text-[10px] text-[color:var(--muted-foreground)]"
+            onClick={() => {
+              const nextRaw = mod.customPanelsRaw?.map((p) => {
+                const { shutterFace: _drop, ...rest } = p;
+                return rest;
+              });
+              set({ shutterFace: undefined, ...(nextRaw ? { customPanelsRaw: nextRaw } : {}) });
+            }}
+          >
+            Clear
+          </button>
+        ) : null}
+      </div>
+      {mod.shutterFace ? (
+        <>
+          <p className="text-[10px] text-[color:var(--muted-foreground)] mb-2">
+            {mod.shutterFace.regions.filter((r) => r.kind === 'panel').length} panels ·{' '}
+            {mod.shutterFace.regions.filter((r) => r.kind === 'groove').length} grooves
+          </p>
+          {mod.shutterFace.regions
+            .filter((r) => r.kind === 'panel')
+            .map((r) => (
+              <TextField
+                key={r.id}
+                label={`Finish ${r.id}`}
+                testId={`shutter-region-finish-${r.id}`}
+                value={r.finishId ?? ''}
+                placeholder={mod.material}
+                onChange={(finishId) => {
+                  const face = setShutterRegionFinish(mod.shutterFace!, r.id, finishId);
+                  const nextRaw = mod.customPanelsRaw?.map((p) =>
+                    p.type === 'shutter' || p.type === 'facia' ? { ...p, shutterFace: face } : p
+                  );
+                  set({ shutterFace: face, ...(nextRaw ? { customPanelsRaw: nextRaw } : {}) });
+                }}
+              />
+            ))}
         </>
       ) : null}
 
@@ -722,6 +1034,8 @@ export function ModuleInspector() {
         Notation like <code>pvc-2mm</code>. Set <code>none</code> to suppress on that edge.
       </p>
 
+      {wardrobeFamily || wardrobeRows.length > 0 ? (
+      <>
       <SectionHeader title="Wardrobe inserts (BOQ)" />
       <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug -mt-1 mb-1">
         Mirrors, rods, partitions, LED strips, and pull-out kit appear on the cutlist / quote. Use shutter anchor for
@@ -758,6 +1072,7 @@ export function ModuleInspector() {
                 <label className="col-span-2">
                   <span className="text-[9px] text-[color:var(--muted-foreground)]">Kind</span>
                   <select
+                    data-testid="wardrobe-kind"
                     className="ws-input w-full h-6 text-[10px]"
                     value={w.kind}
                     onChange={(e) =>
@@ -808,18 +1123,18 @@ export function ModuleInspector() {
                 <NumberField
                   label="U mm"
                   value={w.u ?? 0}
-                  onChange={(u) => updateWardrobeInternal(roomId, w.id, { u })}
+                  onChange={(u) => updateWardrobeInternal(roomId, w.id, { u: snapWardrobeOffsetMm(u) })}
                   min={0}
                   max={4000}
-                  step={10}
+                  step={32}
                 />
                 <NumberField
                   label="V mm"
                   value={w.v ?? 0}
-                  onChange={(v) => updateWardrobeInternal(roomId, w.id, { v })}
+                  onChange={(v) => updateWardrobeInternal(roomId, w.id, { v: snapWardrobeOffsetMm(v) })}
                   min={0}
                   max={4000}
-                  step={10}
+                  step={32}
                 />
                 {(w.kind === 'tinted-glass' || w.kind === 'sliding-mirror') && (
                   <label className="col-span-2">
@@ -908,8 +1223,10 @@ export function ModuleInspector() {
           ))}
         </ul>
       )}
+      {wardrobeFamily ? (
       <button
         type="button"
+        data-testid="add-wardrobe-insert"
         className="w-full rounded-md border border-[color:var(--border)] px-2 py-1 text-[10px] font-medium hover:bg-[color:var(--muted)] mb-2"
         onClick={() => {
           const row: WardrobeInternal = {
@@ -927,6 +1244,9 @@ export function ModuleInspector() {
       >
         + Add wardrobe insert
       </button>
+      ) : null}
+      </>
+      ) : null}
 
       <SectionHeader title="Linked catalog (quote)" />
       <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug -mt-1 mb-1">

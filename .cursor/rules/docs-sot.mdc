@@ -1,0 +1,26 @@
+---
+description: Capabilities / backlog / tracker are the only live planning docs (Plus pattern)
+alwaysApply: true
+---
+
+# Docs source of truth
+
+Live planning is **only** this trio (same as `lamnaplus/docs/`):
+
+| File | Role |
+|------|------|
+| [`docs/CAPABILITIES.md`](docs/CAPABILITIES.md) | What the product does **today** |
+| [`docs/BACKLOG.md`](docs/BACKLOG.md) | **Open** work (P0 → P3) |
+| [`docs/TRACKER.md`](docs/TRACKER.md) | Done work + session log |
+
+## Session
+
+1. Start: BACKLOG top P0/P1 + TRACKER last revision.
+2. End: tick BACKLOG; update CAPABILITIES if user-visible; add TRACKER revision line.
+
+## Do not
+
+- Recreate `TASKS.md`, `tasklist/`, or `comparison/*-tracker.md`.
+- Duplicate ticket lists in chat-only notes that never land in BACKLOG.
+- Treat dated `comparison/` scrapes as the backlog (they are evidence).
+- Re-open closed Wave A tickets; leftovers already have IDs (`BI-INF-A3-HW`, `A4-LIVE`, `A5-*`, `M6`).

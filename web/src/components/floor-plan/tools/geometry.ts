@@ -1,4 +1,5 @@
 import type { Wall } from '@lamna/types';
+import { closestPointOnWall, wallLength, wallPointAtDistance } from '@lamna/parametric';
 import type { WorldPoint } from './types';
 
 /**
@@ -27,28 +28,42 @@ export function projectOnSegment(p: WorldPoint, a: WorldPoint, b: WorldPoint): {
   return { point: { x, y }, t, distance: Math.hypot(p.x - x, p.y - y) };
 }
 
-/** Snap to the closest wall within `tolerance` mm. */
+/** Snap to the closest wall within `tolerance` mm (true arc for curved walls). */
 export function snapToWalls(
   p: WorldPoint,
   walls: Wall[],
   tolerance: number
-): { wall: Wall; point: WorldPoint; t: number; offsetAlong: number } | null {
-  let best: { wall: Wall; point: WorldPoint; t: number; offsetAlong: number; distance: number } | null = null;
+): { wall: Wall; point: WorldPoint; t: number; offsetAlong: number; tangent: number } | null {
+  let best: {
+    wall: Wall;
+    point: WorldPoint;
+    t: number;
+    offsetAlong: number;
+    tangent: number;
+    distance: number;
+  } | null = null;
   for (const w of walls) {
-    const proj = projectOnSegment(p, w.start, w.end);
-    if (proj.distance <= tolerance && (best === null || proj.distance < best.distance)) {
-      const lenWall = Math.hypot(w.end.x - w.start.x, w.end.y - w.start.y);
+    const hit = closestPointOnWall(w, p);
+    if (hit.distance <= tolerance && (best === null || hit.distance < best.distance)) {
+      const lenWall = wallLength(w);
       best = {
         wall: w,
-        point: proj.point,
-        t: proj.t,
-        offsetAlong: proj.t * lenWall,
-        distance: proj.distance,
+        point: { x: hit.x, y: hit.y },
+        t: lenWall > 0 ? hit.offsetAlong / lenWall : 0,
+        offsetAlong: hit.offsetAlong,
+        tangent: hit.tangent,
+        distance: hit.distance,
       };
     }
   }
   if (!best) return null;
-  return { wall: best.wall, point: best.point, t: best.t, offsetAlong: best.offsetAlong };
+  return {
+    wall: best.wall,
+    point: best.point,
+    t: best.t,
+    offsetAlong: best.offsetAlong,
+    tangent: best.tangent,
+  };
 }
 
 export function distance(a: WorldPoint, b: WorldPoint): number {
@@ -59,7 +74,7 @@ export function angleDeg(a: WorldPoint, b: WorldPoint): number {
   return (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
 }
 
-/** Unit direction and length for a wall segment. */
+/** Unit direction and length for a wall segment (chord). */
 export function wallAxis(wall: Wall): { nx: number; ny: number; len: number } | null {
   const dx = wall.end.x - wall.start.x;
   const dy = wall.end.y - wall.start.y;
@@ -69,17 +84,15 @@ export function wallAxis(wall: Wall): { nx: number; ny: number; len: number } | 
 }
 
 /** Clamp opening `position` (distance from wall start to opening start) on a wall. */
-export function clampOpeningPosition(wallLength: number, openingWidth: number, position: number): number {
-  const max = Math.max(0, wallLength - openingWidth);
+export function clampOpeningPosition(wallLengthMm: number, openingWidth: number, position: number): number {
+  const max = Math.max(0, wallLengthMm - openingWidth);
   return Math.max(0, Math.min(max, position));
 }
 
-/** Opening start position from a world point projected onto the wall. */
+/** Opening start position from a world point projected onto the wall (arc-length). */
 export function openingPositionFromWorld(wall: Wall, openingWidth: number, world: WorldPoint): number {
-  const axis = wallAxis(wall);
-  if (!axis) return 0;
-  const along = (world.x - wall.start.x) * axis.nx + (world.y - wall.start.y) * axis.ny;
-  return clampOpeningPosition(axis.len, openingWidth, along - openingWidth / 2);
+  const hit = closestPointOnWall(wall, world);
+  return clampOpeningPosition(wallLength(wall), openingWidth, hit.offsetAlong - openingWidth / 2);
 }
 
 /** Slide an opening along its host wall by a world-space delta (mm). */
@@ -90,10 +103,9 @@ export function slideOpeningPosition(
   dx: number,
   dy: number
 ): number {
-  const axis = wallAxis(wall);
-  if (!axis) return startPosition;
-  const along = dx * axis.nx + dy * axis.ny;
-  return clampOpeningPosition(axis.len, openingWidth, startPosition + along);
+  const mid = wallPointAtDistance(wall, startPosition + openingWidth / 2);
+  const hit = closestPointOnWall(wall, { x: mid.x + dx, y: mid.y + dy });
+  return clampOpeningPosition(wallLength(wall), openingWidth, hit.offsetAlong - openingWidth / 2);
 }
 
 /** World center of a wall-hosted opening (door/window). */
@@ -101,11 +113,8 @@ export function openingCenterOnWall(
   wall: Wall,
   opening: { position: number; width: number }
 ): WorldPoint | null {
-  const axis = wallAxis(wall);
-  if (!axis) return null;
-  const dist = opening.position + opening.width / 2;
-  return {
-    x: wall.start.x + axis.nx * dist,
-    y: wall.start.y + axis.ny * dist,
-  };
+  const L = wallLength(wall);
+  if (L < 1e-9) return null;
+  const pt = wallPointAtDistance(wall, opening.position + opening.width / 2);
+  return { x: pt.x, y: pt.y };
 }

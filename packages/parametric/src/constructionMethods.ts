@@ -158,6 +158,7 @@ export function applyConstructionMethod(
         qty: hw.qty * next.copies,
         partType: hw.partType,
         panel: next.panel,
+        ...(hw.category ? { category: hw.category } : {}),
       });
     }
     return next;

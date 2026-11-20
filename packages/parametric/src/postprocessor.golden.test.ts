@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import type { CutlistRow } from '@lamna/types';
-import { rowToHomagMpr, rowToBiesseCix } from './postprocessor.js';
+import { rowToHomagMpr, rowToBiesseCix, rowToKdtBan, rowToFelderTcn } from './postprocessor.js';
 import { rowToPgmx } from './cncFormats.js';
 
 const FIXTURE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../docs/cnc-validation/fixtures');
@@ -50,6 +50,24 @@ describe('postprocessor golden fixtures (machine validation)', () => {
     const fx = loadFixture('scm-side-L.json');
     const { filename, contents } = rowToPgmx(fx.row, fx.index, { project: fx.project, pgmxFull: true });
     expect(filename).toMatch(/p1-0001-side-L\.pgmx$/);
+    for (const snippet of fx.expectedSnippets) {
+      expect(contents).toContain(snippet);
+    }
+  });
+
+  it('kdt-side-L.json emits stable BAN snippets', () => {
+    const fx = loadFixture('kdt-side-L.json');
+    const { filename, contents } = rowToKdtBan(fx.row, fx.index, { project: fx.project });
+    expect(filename).toMatch(/p1-0001-side-L\.ban$/);
+    for (const snippet of fx.expectedSnippets) {
+      expect(contents).toContain(snippet);
+    }
+  });
+
+  it('tpa-side-L.json emits stable TCN snippets', () => {
+    const fx = loadFixture('tpa-side-L.json');
+    const { filename, contents } = rowToFelderTcn(fx.row, fx.index, { project: fx.project });
+    expect(filename).toMatch(/p1-0001-side-L\.tcn$/);
     for (const snippet of fx.expectedSnippets) {
       expect(contents).toContain(snippet);
     }

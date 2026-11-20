@@ -40,6 +40,27 @@ const positiveDim = z.number().positive().max(100_000); // 100m hard ceiling
 const nonNegativeDim = z.number().nonnegative().max(100_000);
 
 const bandSkuOrNone = z.union([z.string().max(64), z.literal('none')]);
+
+/**
+ * Tiling / groove / inlay sketch on a shutter face (BI-INF-D1).
+ * `poly` is 0–1 UV on the panel face (x = width, y = height).
+ * Groove regions are UV *centerlines* (2+ points); `grooveWidthMm` is physical and does not scale.
+ */
+export const ShutterFaceRegionSchema = z.object({
+  id: idString,
+  poly: z.array(Point2DSchema).min(2).max(64),
+  finishId: z.string().max(120).optional(),
+  depthMm: z.number().min(0).max(80).optional(),
+  kind: z.enum(['panel', 'groove', 'inlay']),
+});
+export type ShutterFaceRegion = z.infer<typeof ShutterFaceRegionSchema>;
+
+export const ShutterFaceDesignSchema = z.object({
+  regions: z.array(ShutterFaceRegionSchema).max(64),
+  grooveWidthMm: z.number().min(0.5).max(40).optional(),
+});
+export type ShutterFaceDesign = z.infer<typeof ShutterFaceDesignSchema>;
+
 export const PanelDefinitionSchema = z.object({
   id: idString,
   type: PanelTypeSchema,
@@ -74,6 +95,8 @@ export const PanelDefinitionSchema = z.object({
       right: bandSkuOrNone.optional(),
     })
     .optional(),
+  /** Optional shutter-face tiling / grooves for `type: 'shutter'` (D1). */
+  shutterFace: ShutterFaceDesignSchema.optional(),
 });
 export type PanelDefinition = z.infer<typeof PanelDefinitionSchema>;
 
@@ -103,14 +126,27 @@ export const CutlistRowSchema = z.object({
   l: z.string().max(64),
   r: z.string().max(64),
   info: z.string().max(500).default(''),
+  /**
+   * Module-level order multiplier (A5). Cutlist stays one row; labels / nest
+   * expand via `copies * (qty ?? 1)`. Omit = 1.
+   */
+  qty: z.number().int().min(1).max(10_000).optional(),
+  /** `profile` = running-length moulding / cornice (A7). Omit = panel. */
+  kind: z.enum(['panel', 'profile']).optional(),
+  /** CNC workpiece rotation chosen to clear machine keep-outs (A6). */
+  cncRotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]).optional(),
   grain: z.enum(['length', 'width', 'none']).optional(),
   /** Panel outline for shaped parts (default rectangular bbox). */
   shape: z
     .discriminatedUnion('kind', [
-      z.object({ kind: z.literal('rect') }),
+      z.object({
+        kind: z.literal('rect'),
+        holesMm: z.array(z.array(z.tuple([z.number(), z.number()])).min(3).max(500)).max(200).optional(),
+      }),
       z.object({
         kind: z.literal('contour'),
         outlineMm: z.array(z.tuple([z.number(), z.number()])).min(3).max(500),
+        holesMm: z.array(z.array(z.tuple([z.number(), z.number()])).min(3).max(500)).max(200).optional(),
       }),
     ])
     .optional(),
@@ -184,6 +220,15 @@ export const ModuleSchema = z.object({
   height: positiveDim,
   depth: positiveDim,
   thick: positiveDim,
+  /**
+   * Back board setback from the rear face of the carcass, mm.
+   * Default 12. Push/pull on the back board changes this, not the carcass depth.
+   */
+  backOffsetMm: z.number().min(0).max(2000).optional(),
+  /** Back board thickness, mm. Default 8. */
+  backThickMm: z.number().min(4).max(40).optional(),
+  /** Blind-corner door width, mm. The rest of the front is a fixed blind panel. */
+  shutterWidthMm: z.number().positive().max(5000).optional(),
   shelves: z.number().int().min(0).max(50),
   drawers: z.number().int().min(0).max(50),
   material: z.string().min(1).max(120),
@@ -323,6 +368,16 @@ export const ModuleSchema = z.object({
   hidden: z.boolean().optional(),
   /** Shop-readable label synced to LamnaPlus SpaceItem.name (falls back to type + dims). */
   displayName: z.string().min(1).max(120).optional(),
+  /**
+   * How many copies of this placed module the shop should cut (A5).
+   * Default 1. Cutlist emits `qty` — does not duplicate rows.
+   */
+  orderQuantity: z.number().int().min(1).max(999).optional(),
+  /**
+   * Default shutter-face design for shutter / facia / drawer-front panels
+   * when the panel definition has no `shutterFace` (D1).
+   */
+  shutterFace: ShutterFaceDesignSchema.optional(),
 });
 export type Module = z.infer<typeof ModuleSchema>;
 
@@ -355,6 +410,10 @@ export const WardrobeInternalSchema = z.object({
     'vertical-divider',
     /** Horizontal shelf/partition clipped to opening (T-W5b). */
     'horizontal-partition',
+    /** Infurnia wardrobe internals (K3). */
+    'shelf',
+    'drawer',
+    'divisional-shutter',
     /** LED strip — cosmetic 3D + BOQ + lux stub when doors open (T-W5c). */
     'led-strip',
   ]),
@@ -440,6 +499,22 @@ export const WallSchema = z.object({
   layerId: idString.optional(),
   /** Quick-hide / isolate — suppressed on plan + 3D until unhidden. */
   hidden: z.boolean().optional(),
+  /**
+   * Persisted elevation auto-dimension chains (D4). Elevation space:
+   * X along wall, Z up from slab. `at` is the witness-line offset.
+   */
+  elevationDimensions: z
+    .array(
+      z.object({
+        axis: z.enum(['x', 'z']),
+        start: z.number().finite(),
+        end: z.number().finite(),
+        at: z.number().finite(),
+        kind: z.enum(['overall', 'module', 'shelf', 'opening', 'hardware']),
+      })
+    )
+    .max(400)
+    .optional(),
 });
 export type Wall = z.infer<typeof WallSchema>;
 
@@ -535,6 +610,25 @@ export const SweepSolidSchema = z.object({
   materialId: z.string().max(128).optional(),
   layerId: z.string().max(128).optional(),
   hidden: z.boolean().optional(),
+  /**
+   * Bind path to a panel face or wall edge (A7). Path is parent-local UV
+   * (0–1 on the face / along the wall). Compiler re-evaluates on resize.
+   */
+  bindTo: z
+    .union([
+      z.object({
+        kind: z.literal('panel'),
+        moduleId: idString,
+        panelId: idString,
+        face: z.enum(['front', 'back', 'left', 'right', 'top', 'bottom']),
+      }),
+      z.object({
+        kind: z.literal('wall'),
+        wallId: idString,
+        edge: z.enum(['top', 'bottom', 'start', 'end']),
+      }),
+    ])
+    .optional(),
 });
 export type SweepSolid = z.infer<typeof SweepSolidSchema>;
 
@@ -575,6 +669,19 @@ export const WallTreatmentSchema = z.object({
   outside: WallSideTreatmentSchema.optional(),
   /** Quick-hide wall treatment overlay (e.g. tiling inspector selection). */
   hidden: z.boolean().optional(),
+  /**
+   * Optional 0–1 window on the wall face (D6). `u` runs along wall length
+   * (arc-length when the host is an arc wall); `v` runs slab → head.
+   * Absent mask = full wall.
+   */
+  shapeMask: z
+    .object({
+      u0: z.number().min(0).max(1),
+      u1: z.number().min(0).max(1),
+      v0: z.number().min(0).max(1),
+      v1: z.number().min(0).max(1),
+    })
+    .optional(),
 });
 export type WallTreatment = z.infer<typeof WallTreatmentSchema>;
 
@@ -860,6 +967,10 @@ export const LeafSchema = z.object({
   isDrawer: z.boolean().optional(),
   /** Optional per-leaf pull override (otherwise inherits from `ModuleStyle.pull`). */
   pull: PullSchema.partial().optional(),
+  /** Per-leaf shutter-face tiling / grooves (D1). */
+  shutterFace: ShutterFaceDesignSchema.optional(),
+  /** Catalogue SKU for the hinge/sliding system on this leaf (K2). */
+  shutterSystemSku: z.string().max(120).optional(),
 });
 export type Leaf = z.infer<typeof LeafSchema>;
 
@@ -1156,7 +1267,7 @@ export const SheetViewportSchema = z.object({
   title: z.string().max(120).optional(),
   /** Schedule kind for `kind === 'schedule'`. */
   scheduleKind: z
-    .enum(['door', 'window', 'light', 'module', 'finish', 'filler', 'worktop', 'hardware', 'appliance'])
+    .enum(['door', 'window', 'light', 'module', 'finish', 'filler', 'worktop', 'hardware', 'appliance', 'boq', 'unified-boq'])
     .optional(),
   /**
    * For `kind === 'elevation'`: explicit wall id to elevate. Falls back
@@ -1206,6 +1317,10 @@ export const CameraBookmarkSchema = z.object({
   layerVisibility: z.record(z.string(), z.boolean()).optional(),
   sectionPlaneId: z.string().max(64).optional(),
   thumbnail: z.string().max(200_000).optional(),
+  /** Saved render compare overlay (rev 16 P1 — AI Render scene loop). */
+  renderCompareUrl: z.string().max(500_000).optional(),
+  renderCompareModelUrl: z.string().max(500_000).optional(),
+  renderCompareOpacity: z.number().min(0).max(100).optional(),
   createdAt: z.string().optional(),
 });
 export type CameraBookmark = z.infer<typeof CameraBookmarkSchema>;
@@ -1232,15 +1347,41 @@ export const SheetSchema = z.object({
   /** When set, working-drawing export groups sheets into per-floor ZIP entries (T-W9c). */
   exportTag: z.string().max(80).optional(),
   /** LayOut-style scrapbook symbols placed in sheet edit mode (R7-P2.2). */
+  /** Design revision this sheet viewport reflects (rev 10 P2 stale detection). */
+  linkedModelRevision: z.number().int().min(0).optional(),
+  /** Shared identity for one issued sign-off pack (C1). Same on every page of the issue. */
+  issueId: z.string().max(64).optional(),
   symbols: z
     .array(
       z.object({
         id: idString,
-        kind: z.enum(['north-arrow', 'scale-bar', 'door-swing', 'section-cut']),
+        kind: z.enum([
+          'north-arrow',
+          'scale-bar',
+          'door-swing',
+          'section-cut',
+          'window-tag',
+          'furniture-block',
+          'dim-leader',
+          'grid-north',
+          'appliance-tag',
+          'light-fixture',
+          'detail-callout',
+          'room-tag',
+          'grid-bubble',
+          'revision-delta',
+          'cabinet-tag',
+          'worktop-tag',
+        ]),
         x: z.number(),
         y: z.number(),
         rotationDeg: z.number().default(0),
         scale: z.number().positive().default(1),
+        /** Dim-leader endpoint in sheet mm (rev 15 gap). */
+        endX: z.number().optional(),
+        endY: z.number().optional(),
+        /** Display length in mm when end point set. */
+        labelMm: z.number().positive().optional(),
       })
     )
     .max(40)
@@ -1431,6 +1572,8 @@ export const SpaceSchema = z.object({
     .optional(),
   /** B3 — room-level construction method override (job > room > type > org default). */
   constructionMethodId: idString.optional(),
+  /** Finish applied to the room slab (E11). */
+  floorFinishId: idString.optional(),
 });
 export type Space = z.infer<typeof SpaceSchema>;
 
@@ -1453,6 +1596,8 @@ export const FloorSchema = z.object({
   slab: SlabSchema.optional(),
   /** Optional roof attached to this floor's footprint. */
   roof: RoofSchema.optional(),
+  /** Optional plan polygon for this floor's base (E11). */
+  baseShape: z.array(Point2DSchema).min(3).max(64).optional(),
 });
 export type Floor = z.infer<typeof FloorSchema>;
 
@@ -1619,6 +1764,39 @@ export const MfgRuleSchema = z.object({
 });
 export type MfgRule = z.infer<typeof MfgRuleSchema>;
 
+/** Named output scope — room / floor / all (A5). Empty selectors = all. */
+export const WorkscopeSchema = z.object({
+  id: idString,
+  name: safeName,
+  roomIds: z.array(idString).max(50).optional(),
+  floorIds: z.array(idString).max(20).optional(),
+  all: z.boolean().optional(),
+});
+export type Workscope = z.infer<typeof WorkscopeSchema>;
+
+/** Clamp / gripper keep-out on a CNC bed (A6). */
+export const MachineKeepOutRectSchema = z.object({
+  x: z.number(),
+  y: z.number(),
+  w: z.number(),
+  h: z.number(),
+  /** Default axis unit when `xUnit` / `yUnit` omitted. */
+  unit: z.enum(['fraction', 'mm']).optional(),
+  xUnit: z.enum(['fraction', 'mm']).optional(),
+  yUnit: z.enum(['fraction', 'mm']).optional(),
+});
+export type MachineKeepOutRect = z.infer<typeof MachineKeepOutRectSchema>;
+
+export const MachineProfileSchema = z.object({
+  id: idString,
+  vendor: z.string().min(1).max(80),
+  bedX: z.number().positive().max(1e7),
+  bedY: z.number().positive().max(1e7),
+  maxY: z.number().positive().max(1e7).optional(),
+  keepOuts: z.array(MachineKeepOutRectSchema).max(32),
+});
+export type MachineProfile = z.infer<typeof MachineProfileSchema>;
+
 /**
  * A reusable design template — a snapshot of `DesignState` minus identity
  * fields, stored separately on the server. `DesignStateSchema` does not
@@ -1776,6 +1954,11 @@ export const DesignStateSchema = z.object({
   activeLayerSetId: idString.optional(),
   /** Manufacturing rules (predicate→effect) applied during cutlist gen. */
   mfgRules: z.array(MfgRuleSchema).max(200).optional(),
+  /** Named output scopes (A5). When `activeWorkscopeId` set, cutlist / quote / sheets honour it. */
+  workscopes: z.array(WorkscopeSchema).max(40).optional(),
+  activeWorkscopeId: idString.optional(),
+  /** CNC machine keep-out library stored with mfg rules (A6). */
+  machineProfiles: z.array(MachineProfileSchema).max(20).optional(),
   /** Sun / daylight settings for solar studies. */
   sun: SunSchema.optional(),
   /** Reusable dimension styles. The first entry is treated as the default. */
@@ -1851,6 +2034,11 @@ export const CatalogItemSchema = z.object({
   customModuleId: idString.optional(),
   customPanels: z.array(CutlistRowSchema).max(500).optional(),
   modelUrl: z.string().url().optional(), // Phase 5: server-backed catalog
+  /**
+   * M6 — when true, 3D may show `modelUrl` GLB instead of `panelsOf` solids.
+   * Default / omitted: catalog carcass uses `panelsOf` (shop-correct).
+   */
+  displayOnlyModel: z.boolean().optional(),
   /** Absolute `https://…` URL or root-relative `/…` path (e.g. built-in `/catalog-thumbs/*.webp`). */
   thumbnailUrl: z.string().max(2000).optional(),
   /** Coarse category for the catalog filter (kitchen, wardrobe, bath, …). */
@@ -1918,6 +2106,10 @@ export const CatalogItemSchema = z.object({
   scope: CatalogScopeSchema.optional(),
   /** BI-C4 — custom-module SKU promoted to org-wide (admin). */
   promotedToOrgCatalog: z.boolean().optional(),
+  /** K7 — personal owner; omitted/null on platform / org SKUs. */
+  ownerUserId: idString.nullish(),
+  /** X3 — optional branch; omitted/null = org-wide. */
+  businessUnitId: idString.nullish(),
 });
 export type CatalogItem = z.infer<typeof CatalogItemSchema>;
 
@@ -1977,6 +2169,17 @@ export const MaterialSchema = z.object({
   grainDirection: z.enum(['length', 'width', 'none']).optional(),
   /** PBR texture set for hi-fidelity preview. */
   pbr: PbrMapsSchema.optional(),
+  /** Stock sheets L×W mm + optional inventory qty (E1). Plus nest still takes `boards[]`. */
+  boardSizes: z
+    .array(
+      z.object({
+        length: z.number().positive().max(100_000),
+        width: z.number().positive().max(100_000),
+        qty: z.number().int().positive().max(10_000).optional(),
+      })
+    )
+    .max(20)
+    .optional(),
 });
 export type Material = z.infer<typeof MaterialSchema>;
 

@@ -101,7 +101,7 @@ def hex_to_rgba(h: str):
     return (r, g, b, 1.0)
 
 
-def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metallic: float = 0.0):
+def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metallic: float = 0.0, albedo_path=None):
     mat = bpy.data.materials.new(name=name)
     mat.use_nodes = True
     bsdf = mat.node_tree.nodes.get("Principled BSDF")
@@ -111,6 +111,14 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
             bsdf.inputs["Roughness"].default_value = roughness
         if "Metallic" in bsdf.inputs:
             bsdf.inputs["Metallic"].default_value = metallic
+        if albedo_path and os.path.isfile(albedo_path):
+            try:
+                img = bpy.data.images.load(albedo_path)
+                tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
+                tex.image = img
+                mat.node_tree.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+            except Exception:
+                pass
     return mat
 
 
@@ -126,14 +134,14 @@ def reset_scene():
     bpy.context.scene.world = bpy.data.worlds.new("World")
 
 
-def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness=0.55, metallic=0.0):
+def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness=0.55, metallic=0.0, albedo=None):
     bpy.ops.mesh.primitive_cube_add(size=1, location=location_m)
     obj = bpy.context.active_object
     obj.name = name
     obj.scale = (size_m[0] / 2, size_m[1] / 2, size_m[2] / 2)
     obj.rotation_euler = (0, 0, rotation_z)
     bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
-    obj.data.materials.append(make_pbr_material(f"{name}-mat", color, roughness, metallic))
+    obj.data.materials.append(make_pbr_material(f"{name}-mat", color, roughness, metallic, albedo_path=albedo))
     return obj
 
 
@@ -173,14 +181,16 @@ def build_scene(scene):
         md = float(m.get("depth", 580)) / 1000.0
         mh = float(m.get("height", 720)) / 1000.0
         rot = math.radians(float(m.get("rotation", 0)))
+        cy = float(m["y"]) / 1000.0 if m.get("y") is not None else mh / 2
         add_box(
             f"Mod{i}",
             (mw, md, mh),
-            (mx + mw / 2, mz + md / 2, mh / 2),
+            (mx + mw / 2, mz + md / 2, cy),
             rotation_z=rot,
             color=m.get("color") or "#a47551",
             roughness=float(m.get("roughness", 0.45)),
             metallic=float(m.get("metallic", 0.0)),
+            albedo=m.get("albedo"),
         )
 
     # Per-room point/area lights described in JSON. Each light may declare an
@@ -336,7 +346,28 @@ def configure_world(scene):
         add_sun(sun_cfg)
 
 
-def add_camera(kind, rw, rd, rh):
+def add_camera(kind, rw, rd, rh, camera=None):
+    if camera and kind != "panorama_360":
+        loc = tuple(float(x) for x in camera.get("pos", (-rw * 0.4, -rd * 0.6, rh * 0.9)))
+        target = tuple(float(x) for x in camera.get("target", (rw / 2, rd / 2, rh / 3)))
+        fov = float(camera.get("fovDeg", 45))
+        bpy.ops.object.camera_add(location=loc)
+        cam = bpy.context.active_object
+        dx, dy, dz = (
+            target[0] - loc[0],
+            target[1] - loc[1],
+            target[2] - loc[2],
+        )
+        yaw = math.atan2(dy, dx)
+        pitch = math.atan2(dz, math.hypot(dx, dy))
+        cam.rotation_euler = (math.pi / 2 - pitch, 0, yaw - math.pi / 2)
+        try:
+            cam.data.lens_unit = "FOV"
+            cam.data.angle = math.radians(max(10.0, min(120.0, fov)))
+        except Exception:
+            pass
+        bpy.context.scene.camera = cam
+        return
     if kind == "panorama_360":
         loc = (rw / 2, rd / 2, 1.6)
         bpy.ops.object.camera_add(location=loc, rotation=(math.radians(90), 0, 0))
@@ -416,6 +447,12 @@ def configure_render(kind, output_path, pano_res: str = "4k"):
         pw, ph = _pano_dims(pano_res)
         scene.render.resolution_x = pw
         scene.render.resolution_y = ph
+    elif kind == "still_hd":
+        scene.render.resolution_x = 1280
+        scene.render.resolution_y = 720
+    elif kind == "still_fhd":
+        scene.render.resolution_x = 1920
+        scene.render.resolution_y = 1080
     else:
         scene.render.resolution_x = 3840
         scene.render.resolution_y = 2160
@@ -435,7 +472,7 @@ def main():
     rw, rd, rh = build_scene(scene_data)
     configure_world(scene_data)
     add_default_lighting_if_empty(rh)
-    add_camera(args.kind, rw, rd, rh)
+    add_camera(args.kind, rw, rd, rh, scene_data.get("camera"))
     os.makedirs(os.path.dirname(args.output) or ".", exist_ok=True)
     if args.save_blend:
         bpy.ops.wm.save_as_mainfile(filepath=args.output, compress=True)

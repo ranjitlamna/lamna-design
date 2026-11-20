@@ -2,6 +2,7 @@ import { useMemo, useRef } from 'react';
 import { useThree, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { Module } from '@lamna/types';
+import { applyParametricFacePull } from '@lamna/parametric';
 import { useDesignStore } from '../../stores/design.store';
 
 const M = 0.001; // mm → metres (matches Preview3D.M)
@@ -109,7 +110,7 @@ export function MassingGizmo({ roomId, mod }: { roomId: string; mod: Module }) {
     const snapped = Math.round(deltaMm / step) * step;
     if (snapped === 0) return;
 
-    const patch = applyPushPull(drag.startMod, drag.face, snapped);
+    const patch = applyParametricFacePull(drag.startMod, drag.face, snapped);
     const tilted =
       mod.type === 'massing' &&
       ((mod.massingPitchDeg ?? 0) !== 0 || (mod.massingRollDeg ?? 0) !== 0);
@@ -173,25 +174,4 @@ function rotForNormal(n: [number, number, number]): [number, number, number] {
   if (ny !== 0) return [(-Math.PI / 2) * ny, 0, 0];
   if (nz < 0) return [0, Math.PI, 0];
   return [0, 0, 0];
-}
-
-function applyPushPull(
-  start: Pick<Module, 'x' | 'y' | 'width' | 'height' | 'depth'>,
-  face: FaceKey,
-  step: number
-): Partial<Module> {
-  switch (face) {
-    case 'right':
-      return { width: Math.max(50, start.width + step) };
-    case 'left':
-      return { width: Math.max(50, start.width + step), x: start.x - step };
-    case 'front':
-      return { depth: Math.max(50, start.depth + step) };
-    case 'back':
-      return { depth: Math.max(50, start.depth + step), y: start.y - step };
-    case 'top':
-      return { height: Math.max(50, start.height + step) };
-    case 'bottom':
-      return { height: Math.max(50, start.height + step) };
-  }
 }

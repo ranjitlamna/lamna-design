@@ -1,7 +1,7 @@
 import { formatLengthMm } from '../../../lib/lengthDisplay';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspace } from '../../../stores/workspace.store';
-import { NumberField, ColorField, SectionHeader } from './Field';
+import { NumberField, ColorField, SectionHeader, ToggleField } from './Field';
 import { TrashIcon } from '@heroicons/react/24/outline';
 
 export function WallInspector({ wallId }: { wallId: string }) {
@@ -17,6 +17,7 @@ export function WallInspector({ wallId }: { wallId: string }) {
   const updateWall = useDesignStore((s) => s.updateWall);
   const setWallPaint = useDesignStore((s) => s.setWallPaint);
   const setWallSidePaint = useDesignStore((s) => s.setWallSidePaint);
+  const setWallShapeMask = useDesignStore((s) => s.setWallShapeMask);
 
   if (!roomId || !wall) {
     return <p className="p-4 text-xs text-[color:var(--muted-foreground)]">Wall not found.</p>;
@@ -156,6 +157,70 @@ export function WallInspector({ wallId }: { wallId: string }) {
         >
           Clear outside
         </button>
+      )}
+
+      <SectionHeader title="Shape mask" />
+      <p className="text-[10px] text-[color:var(--muted-foreground)] mb-1 leading-snug">
+        0–1 window on the wall face. Along = length (u), up = slab to head (v). Empty = full wall.
+      </p>
+      <ToggleField
+        label="Custom region"
+        value={!!treatment?.shapeMask}
+        onChange={(v) =>
+          setWallShapeMask(
+            roomId,
+            wallId,
+            v ? { u0: 0.25, u1: 0.75, v0: 0, v1: 1 } : null
+          )
+        }
+      />
+      {treatment?.shapeMask && (
+        <>
+          <NumberField
+            label="Along start (u0)"
+            value={treatment.shapeMask.u0}
+            onChange={(u0) =>
+              setWallShapeMask(roomId, wallId, { ...treatment.shapeMask!, u0 })
+            }
+            min={0}
+            max={1}
+            step={0.05}
+            unit=""
+          />
+          <NumberField
+            label="Along end (u1)"
+            value={treatment.shapeMask.u1}
+            onChange={(u1) =>
+              setWallShapeMask(roomId, wallId, { ...treatment.shapeMask!, u1 })
+            }
+            min={0}
+            max={1}
+            step={0.05}
+            unit=""
+          />
+          <NumberField
+            label="Height start (v0)"
+            value={treatment.shapeMask.v0}
+            onChange={(v0) =>
+              setWallShapeMask(roomId, wallId, { ...treatment.shapeMask!, v0 })
+            }
+            min={0}
+            max={1}
+            step={0.05}
+            unit=""
+          />
+          <NumberField
+            label="Height end (v1)"
+            value={treatment.shapeMask.v1}
+            onChange={(v1) =>
+              setWallShapeMask(roomId, wallId, { ...treatment.shapeMask!, v1 })
+            }
+            min={0}
+            max={1}
+            step={0.05}
+            unit=""
+          />
+        </>
       )}
     </div>
   );

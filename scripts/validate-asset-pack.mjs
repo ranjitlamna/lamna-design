@@ -7,6 +7,13 @@ import { ASSET_PACKS } from '../packages/parametric/dist/assetPacks.js';
 
 const target = process.argv[2];
 
+/** T10.1 seed packs required for SketchUp gap-closure P0.1 */
+const REQUIRED_SEED_PACK_IDS = [
+  'pack:lamna-kitchen-glb-stub',
+  'pack:lamna-wardrobe-glb-stub',
+  'pack:lamna-jaali-motifs',
+];
+
 function validatePack(pack) {
   const errors = [];
   if (!pack.id?.startsWith('pack:')) errors.push('id must start with pack:');
@@ -38,6 +45,15 @@ for (const p of packs) {
     for (const e of errors) console.error(`  - ${e}`);
   } else {
     console.log(`OK ${p.id} (${p.items.length} items)`);
+  }
+}
+
+if (!target) {
+  for (const id of REQUIRED_SEED_PACK_IDS) {
+    if (!ASSET_PACKS.some((p) => p.id === id)) {
+      failed++;
+      console.error(`FAIL missing required seed pack ${id}`);
+    }
   }
 }
 

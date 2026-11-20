@@ -36,6 +36,7 @@ export const worktopTool: ToolHandler = {
       thickness: ct?.thicknessMm ?? 40,
       edgeProfile: ct?.edgeProfile ?? 'eased',
       material: ct?.material ?? kw?.countertop ?? 'quartz-white',
+      styles: room.moduleStyles,
     });
     if (!wt) return;
     ds.addWorktop(ctx.roomId, { ...wt, id: newId('wt') });

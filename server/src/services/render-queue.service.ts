@@ -21,15 +21,20 @@ import { prisma } from '../db.js';
 import { env } from '../config/env.js';
 import { logger } from '../logger.js';
 import { blenderEnabled, renderWithBlender } from './blender-renderer.js';
+import { blenderConvertEnabled, convertWithBlender } from './blender-convert.js';
+import type { BlenderStillKind } from './render-kinds.js';
 import { renderPreviewForJob } from './preview-renderer.js';
-import { convertWithBlender, blenderConvertEnabled } from './blender-convert.js';
+import { refundablePurchasedDebit } from './render-pricing.service.js';
+import { TooManyRequests } from '../errors.js';
+import { renderQueueWouldExceed, renderSlaFromJobs } from '../lib/renderQueueGuard.js';
+import { applyPostRenderEnhance } from './render-enhance.service.js';
 import * as notifications from './notifications.service.js';
 import { scheduleWebhookDeliveries } from './webhook-delivery.service.js';
 import { countBullMqWorkers } from './render-worker-health.service.js';
 
 export interface EnqueueParams {
   jobId: string;
-  kind: 'still_4k' | 'panorama_360';
+  kind: BlenderStillKind;
   designId: string;
   /** Phase 12 — Blender engine selector. */
   engine?: 'eevee' | 'cycles-cpu' | 'cycles-gpu';
@@ -42,6 +47,9 @@ export interface EnqueueParams {
   };
   /** 360° pano horizontal resolution tier (passed to `blender-render.py`). */
   panoResolution?: '4k' | '6k' | '8k';
+  camera?: { pos: [number, number, number]; target: [number, number, number]; fovDeg: number };
+  /** DesignVersion id frozen at enqueue (R-02). */
+  designVersionId?: string;
 }
 
 interface QueueAdapter {
@@ -62,7 +70,7 @@ export async function verifyRenderOutputOnDisk(outputUrl: string): Promise<boole
   return Boolean(stat && stat.size > 0);
 }
 
-async function markDone(jobId: string, outputUrl: string) {
+async function markDone(jobId: string, outputUrl: string, payloadPatch?: Record<string, unknown>) {
   // Honesty guard: never flip a job to "done" unless the artifact actually
   // exists on disk. A "done" render whose image 404s is worse than a failed
   // one — the designer finds out at presentation time.
@@ -71,46 +79,64 @@ async function markDone(jobId: string, outputUrl: string) {
     await markFailed(jobId, new Error(`Render output missing on disk: ${outputUrl}`));
     return;
   }
+  const prior = await prisma.renderJob.findUnique({
+    where: { id: jobId },
+    select: { payload: true },
+  });
+  const mergedPayload =
+    payloadPatch && prior?.payload && typeof prior.payload === 'object'
+      ? { ...(prior.payload as object), ...payloadPatch }
+      : payloadPatch ?? undefined;
   const job = await prisma.renderJob
-    .update({ where: { id: jobId }, data: { status: 'done', outputUrl } })
+    .update({
+      where: { id: jobId },
+      data: {
+        status: 'done',
+        outputUrl,
+        ...(mergedPayload ? { payload: mergedPayload as object } : {}),
+      },
+    })
     .catch(() => null);
   if (job) await fanoutRenderNotification(job, 'render.done', outputUrl);
 }
 
 async function markFailed(jobId: string, err: unknown) {
-  const prior = await prisma.renderJob.findUnique({
-    where: { id: jobId },
-    select: { orgId: true, creditCost: true, status: true, designId: true, kind: true },
-  });
-  if (!prior) return;
-  const errMsg = String(err).slice(0, 1000);
-  if (prior.status === 'failed') {
-    await prisma.renderJob
-      .update({ where: { id: jobId }, data: { error: errMsg } })
-      .catch(() => undefined);
-    return;
-  }
   try {
-    await prisma.$transaction(async (tx) => {
-      await tx.renderJob.update({
-        where: { id: jobId },
-        data: { status: 'failed', error: errMsg },
-      });
-      if (prior.creditCost > 0) {
-        await tx.renderCredits.upsert({
-          where: { orgId: prior.orgId },
-          create: { orgId: prior.orgId, balance: prior.creditCost },
-          update: { balance: { increment: prior.creditCost } },
-        });
-      }
+    const prior = await prisma.renderJob.findUnique({
+      where: { id: jobId },
+      select: { orgId: true, status: true, designId: true, kind: true, payload: true },
     });
+    if (!prior) return;
+    const errMsg = String(err).slice(0, 1000);
+    if (prior.status === 'failed') {
+      await prisma.renderJob.update({ where: { id: jobId }, data: { error: errMsg } }).catch(() => undefined);
+      return;
+    }
+    const refund = refundablePurchasedDebit(prior.payload);
+    try {
+      await prisma.$transaction(async (tx) => {
+        await tx.renderJob.update({
+          where: { id: jobId },
+          data: { status: 'failed', error: errMsg },
+        });
+        if (refund > 0) {
+          await tx.renderCredits.upsert({
+            where: { orgId: prior.orgId },
+            create: { orgId: prior.orgId, balance: refund },
+            update: { balance: { increment: refund } },
+          });
+        }
+      });
+    } catch (e) {
+      logger.warn({ e, jobId }, 'markFailed transaction failed');
+    }
+    await fanoutRenderNotification(
+      { id: jobId, orgId: prior.orgId, designId: prior.designId, kind: prior.kind },
+      'render.failed'
+    );
   } catch (e) {
-    logger.warn({ e, jobId }, 'markFailed transaction failed');
+    logger.warn({ e, jobId }, 'markFailed skipped');
   }
-  await fanoutRenderNotification(
-    { id: jobId, orgId: prior.orgId, designId: prior.designId, kind: prior.kind },
-    'render.failed'
-  );
 }
 
 /**
@@ -158,12 +184,23 @@ class CpuPreviewQueue implements QueueAdapter {
         const { outputUrl } = await renderPreviewForJob({
           jobId: params.jobId,
           designId: params.designId,
+          designVersionId: params.designVersionId,
+          camera: params.camera,
         });
+        const existing = await prisma.renderJob.findUnique({
+          where: { id: params.jobId },
+          select: { payload: true },
+        });
+        const prev =
+          existing?.payload && typeof existing.payload === 'object' && !Array.isArray(existing.payload)
+            ? (existing.payload as Record<string, unknown>)
+            : {};
         await prisma.renderJob
           .update({
             where: { id: params.jobId },
             data: {
               payload: {
+                ...prev,
                 previewFallback: true,
                 note: 'CPU preview render — configure BLENDER_PATH for photoreal output.',
               },
@@ -184,7 +221,23 @@ class InlineBlenderQueue implements QueueAdapter {
     setImmediate(async () => {
       try {
         await markRunning(params.jobId);
-        const { outputUrl } = await renderWithBlender(params);
+        let { outputUrl } = await renderWithBlender(params);
+        const row = await prisma.renderJob.findUnique({
+          where: { id: params.jobId },
+          select: { orgId: true, payload: true, designId: true },
+        });
+        if (row?.orgId) {
+          const applied = await applyPostRenderEnhance({
+            jobId: params.jobId,
+            designId: params.designId,
+            outputUrl,
+            payload: row.payload,
+            orgId: row.orgId,
+          });
+          outputUrl = applied.outputUrl;
+          await markDone(params.jobId, outputUrl, applied.enhanceMeta);
+          return;
+        }
         await markDone(params.jobId, outputUrl);
       } catch (err) {
         logger.error({ err, jobId: params.jobId }, 'inline blender render failed');
@@ -235,6 +288,48 @@ async function resolveQueueAdapter(): Promise<QueueAdapter> {
 
 const queue: QueueAdapter = pickAdapter();
 
+/** Fail queued/running jobs whose heartbeat is older than the Blender timeout, and refund them. */
+export async function reapStaleRenderJobs(orgId: string): Promise<number> {
+  const cutoff = new Date(Date.now() - env.BLENDER_TIMEOUT_MS);
+  const stale = await prisma.renderJob.findMany({
+    where: {
+      orgId,
+      status: { in: ['queued', 'running'] },
+      updatedAt: { lt: cutoff },
+    },
+    select: { id: true },
+    take: 50,
+  });
+  for (const job of stale) {
+    await markFailed(job.id, new Error('watchdog: render worker timed out'));
+  }
+  return stale.length;
+}
+
+export async function assertOrgRenderCapacity(orgId: string) {
+  const max = env.RENDER_MAX_INFLIGHT;
+  if (!max) return;
+  const inflight = await prisma.renderJob.count({
+    where: { orgId, status: { in: ['queued', 'running'] } },
+  });
+  if (renderQueueWouldExceed({ inflight, maxInflight: max })) {
+    throw TooManyRequests(`Render queue full (${inflight}/${max} inflight)`);
+  }
+}
+
+export async function orgRenderSla(orgId: string) {
+  const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const jobs = await prisma.renderJob.findMany({
+    where: { orgId, createdAt: { gte: since } },
+    select: { createdAt: true, updatedAt: true, status: true },
+    take: 500,
+  });
+  const inflight = await prisma.renderJob.count({
+    where: { orgId, status: { in: ['queued', 'running'] } },
+  });
+  return { ...renderSlaFromJobs(jobs), inflight, maxInflight: env.RENDER_MAX_INFLIGHT };
+}
+
 export async function enqueueRender(params: EnqueueParams) {
   const adapter = env.REDIS_URL ? await resolveQueueAdapter() : queue;
   await adapter.enqueue(params);
@@ -249,7 +344,7 @@ export async function enqueueRender(params: EnqueueParams) {
 export interface EnqueueConvertParams {
   jobId: string;
   designId?: string;
-  kind: 'import_skp' | 'import_blend' | 'import_ifc' | 'export_blend';
+  kind: 'import_skp' | 'import_blend' | 'import_ifc' | 'import_obj' | 'import_fbx' | 'export_blend';
   inputPath: string;
   outputBasename: string;
 }

@@ -15,7 +15,7 @@ vi.mock('../config/env.js', () => ({
   },
 }));
 
-import { enhanceRenderedImage, uploadsPathFromUrl } from './render-enhance.service.js';
+import { aiEnhanceReady, enhanceRenderedImage, uploadsPathFromUrl } from './render-enhance.service.js';
 
 function tinyPng(width = 8, height = 8): Buffer {
   const img = new PNG({ width, height });
@@ -39,6 +39,7 @@ describe('enhanceRenderedImage', () => {
     const { env } = await import('../config/env.js');
     (env as { RENDER_AI_ENHANCE: boolean }).RENDER_AI_ENHANCE = false;
     (env as { LAMNAPLUS_WEBHOOK_SECRET: string }).LAMNAPLUS_WEBHOOK_SECRET = '';
+    (env as { RENDER_ENHANCE_PROVIDER: string }).RENDER_ENHANCE_PROVIDER = '';
   });
 
   afterEach(async () => {
@@ -47,29 +48,30 @@ describe('enhanceRenderedImage', () => {
   });
 
   it('byte-identical passthrough when RENDER_AI_ENHANCE is off', async () => {
+    expect(aiEnhanceReady()).toBe(false);
     const r = await enhanceRenderedImage({ inputPath, jobId: 'j1', orgId: 'o1' });
     expect(r.enhanced).toBe(false);
+    expect(r.note).toBe('provider_not_configured');
     expect(r.outputPath).toBe(inputPath);
   });
 
-  it('applies local tone enhance when on but no Plus secret', async () => {
+  it('does not local-tone when the flag is on but the provider is not real', async () => {
     const { env } = await import('../config/env.js');
     (env as { RENDER_AI_ENHANCE: boolean }).RENDER_AI_ENHANCE = true;
+    (env as { LAMNAPLUS_WEBHOOK_SECRET: string }).LAMNAPLUS_WEBHOOK_SECRET = 'secret';
+    (env as { RENDER_ENHANCE_PROVIDER: string }).RENDER_ENHANCE_PROVIDER = 'sharp';
+    expect(aiEnhanceReady()).toBe(false);
     const r = await enhanceRenderedImage({ inputPath, jobId: 'j2', orgId: 'o1' });
-    expect(r.enhanced).toBe(true);
-    expect(r.note).toBe('local_tone');
-    expect(r.outputPath).toMatch(/-enhanced\.png$/i);
-    const out = PNG.sync.read(await fs.readFile(r.outputPath));
-    expect(out.width).toBe(8);
-    // Pixels must differ from source (tone curve applied).
-    const src = PNG.sync.read(await fs.readFile(inputPath));
-    expect(Buffer.compare(out.data, src.data)).not.toBe(0);
+    expect(r.enhanced).toBe(false);
+    expect(r.note).toBe('provider_not_configured');
+    expect(r.outputPath).toBe(inputPath);
   });
 
   it('skips Plus call for oversized images', async () => {
     const { env } = await import('../config/env.js');
     (env as { RENDER_AI_ENHANCE: boolean }).RENDER_AI_ENHANCE = true;
     (env as { LAMNAPLUS_WEBHOOK_SECRET: string }).LAMNAPLUS_WEBHOOK_SECRET = 'secret';
+    (env as { RENDER_ENHANCE_PROVIDER: string }).RENDER_ENHANCE_PROVIDER = 'openai-edit';
     const bigPath = path.join(tmpDir, 'big.png');
     await fs.writeFile(bigPath, Buffer.alloc(61 * 1024 * 1024));
     const r = await enhanceRenderedImage({ inputPath: bigPath, jobId: 'j3', orgId: 'o1' });
@@ -81,13 +83,13 @@ describe('enhanceRenderedImage', () => {
     const { env } = await import('../config/env.js');
     (env as { RENDER_AI_ENHANCE: boolean }).RENDER_AI_ENHANCE = true;
     (env as { LAMNAPLUS_WEBHOOK_SECRET: string }).LAMNAPLUS_WEBHOOK_SECRET = 'secret';
-    (env as { RENDER_ENHANCE_PROVIDER: string }).RENDER_ENHANCE_PROVIDER = 'sharp';
+    (env as { RENDER_ENHANCE_PROVIDER: string }).RENDER_ENHANCE_PROVIDER = 'openai-edit';
     const payload = Buffer.from('enhanced-png').toString('base64');
     vi.stubGlobal(
       'fetch',
       vi.fn(async (_url: string, init?: RequestInit) => {
         const body = JSON.parse(String(init?.body));
-        expect(body.provider).toBe('sharp');
+        expect(body.provider).toBe('openai-edit');
         expect(body.prompt).toContain('Preserve exact geometry');
         return {
           ok: true,
@@ -108,17 +110,19 @@ describe('enhanceRenderedImage', () => {
     expect(bytes.toString()).toBe('enhanced-png');
   });
 
-  it('falls back to local tone enhance when upstream errors', async () => {
+  it('keeps the original when the provider fails', async () => {
     const { env } = await import('../config/env.js');
     (env as { RENDER_AI_ENHANCE: boolean }).RENDER_AI_ENHANCE = true;
     (env as { LAMNAPLUS_WEBHOOK_SECRET: string }).LAMNAPLUS_WEBHOOK_SECRET = 'secret';
+    (env as { RENDER_ENHANCE_PROVIDER: string }).RENDER_ENHANCE_PROVIDER = 'openai-edit';
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => ({ ok: false, status: 500 }))
     );
     const r = await enhanceRenderedImage({ inputPath, jobId: 'j5', orgId: 'o1' });
-    expect(r.enhanced).toBe(true);
-    expect(r.note).toBe('local_tone_after_upstream_error');
+    expect(r.enhanced).toBe(false);
+    expect(r.note).toBe('provider_failed');
+    expect(r.outputPath).toBe(inputPath);
   });
 });
 

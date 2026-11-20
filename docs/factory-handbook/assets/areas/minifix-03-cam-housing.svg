@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720">
+  <rect width="1200" height="720" fill="#f8fafc"/>
+  <rect x="0" y="0" width="1200" height="56" fill="#131f33"/>
+  <text x="24" y="36" font-family="Arial,sans-serif" font-size="22" font-weight="700" fill="#fff">Step 2 — Insert Cam Housing (Part 3) in Horizontal Panel</text>
+  <text x="1176" y="36" text-anchor="end" font-family="Arial,sans-serif" font-size="14" fill="#ffbd59">Lamna Plus · Assembly SOP</text>
+  
+  
+  <rect x="140" y="380" width="520" height="180" fill="#d4a574" stroke="#a67c52" stroke-width="2"/>
+  <text x="400" y="470" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" fill="#131f33">Bottom / top panel</text>
+  <ellipse cx="400" cy="470" rx="40" ry="24" fill="#475569" stroke="#131f33" stroke-width="2"/>
+  <line x1="384" y1="470" x2="416" y2="470" stroke="#ffbd59" stroke-width="4"/>
+  <line x1="400" y1="454" x2="400" y2="486" stroke="#ffbd59" stroke-width="4"/>
+  
+  <circle cx="560" cy="420" r="16" fill="#ffbd59" stroke="#131f33" stroke-width="2"/>
+  <text x="560" y="425" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" font-weight="700" fill="#131f33">1</text>
+  <text x="584" y="425" font-family="Arial,sans-serif" font-size="15" font-weight="600" fill="#131f33">Press cam housing until flange contacts panel face</text>
+  
+  <circle cx="560" cy="460" r="16" fill="#ffbd59" stroke="#131f33" stroke-width="2"/>
+  <text x="560" y="465" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" font-weight="700" fill="#131f33">2</text>
+  <text x="584" y="465" font-family="Arial,sans-serif" font-size="15" font-weight="600" fill="#131f33">Cam slot must face the joint — arrow toward side panel</text>
+  
+  <circle cx="560" cy="500" r="16" fill="#ffbd59" stroke="#131f33" stroke-width="2"/>
+  <text x="560" y="505" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" font-weight="700" fill="#131f33">3</text>
+  <text x="584" y="505" font-family="Arial,sans-serif" font-size="15" font-weight="600" fill="#131f33">Do not pre-turn cam before panels are together</text>
+  
+  <rect x="720" y="140" width="280" height="400" fill="#d4a574" stroke="#a67c52" stroke-width="2"/>
+  <text x="860" y="340" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" fill="#131f33">Side panel (edge view)</text>
+  <rect x="990" y="320" width="8" height="120" fill="#a67c52"/>
+  <text x="100" y="620" font-family="Arial,sans-serif" font-size="14" fill="#131f33">Horizontal bore: 15 mm × 13 mm deep, centred on panel thickness</text>
+  
+</svg>

@@ -4,6 +4,7 @@ const TOOLS_3D_ONLY: ReadonlySet<Tool> = new Set(['massing', 'sketch-3d']);
 
 const TOOLS_PLAN_ONLY: ReadonlySet<Tool> = new Set([
   'wall',
+  'arc-wall',
   'door',
   'window',
   'tile',
@@ -15,6 +16,7 @@ const TOOLS_PLAN_ONLY: ReadonlySet<Tool> = new Set([
   'sweep',
   'section',
   'angular',
+  'dimension',
   'filler',
   'worktop',
   'comment',
@@ -25,6 +27,10 @@ const TOOLS_PLAN_ONLY: ReadonlySet<Tool> = new Set([
   'offset',
   'fillet',
   'trim',
+  'extend',
+  'draft-arc',
+  'leader',
+  'area-tag',
 ]);
 
 // `move` / `rotate` / `scale` work in BOTH plan (Konva tools) and 3D

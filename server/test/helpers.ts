@@ -42,11 +42,13 @@ export async function ensureUser(opts: {
 
 export async function resetDatabase() {
   // Order matters because of FKs.
+  await prisma.apiKey.deleteMany();
   await prisma.webhookDelivery.deleteMany();
   await prisma.webhookSubscription.deleteMany();
   await prisma.auditLog.deleteMany();
   await prisma.shareTokenRevocation.deleteMany();
   await prisma.comment.deleteMany();
+  await prisma.notification.deleteMany();
   await prisma.mesUsageRecord.deleteMany();
   await prisma.productionDesign.deleteMany();
   await prisma.workOrder.deleteMany();
@@ -57,7 +59,9 @@ export async function resetDatabase() {
   await prisma.project.deleteMany();
   await prisma.customModule.deleteMany();
   await prisma.material.deleteMany();
+  await prisma.oemPartner.deleteMany();
   await prisma.catalogItem.deleteMany();
   await prisma.user.deleteMany();
+  await prisma.businessUnit.deleteMany();
   await prisma.org.deleteMany();
 }

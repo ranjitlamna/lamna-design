@@ -10,6 +10,7 @@ import type {
   Stair,
   Wall,
 } from '@lamna/types';
+import { qaPlanNodeName } from '../../qa/planNodeName';
 
 /**
  * Plan-canvas shapes for the design-capability primitives that landed in the
@@ -50,6 +51,7 @@ export function ArcWallShape({
   if (!g.ccw && sweepDeg > 0) sweepDeg -= 360;
   return (
     <Arc
+      name={qaPlanNodeName('wall', wall.id)}
       x={g.centre.x}
       y={g.centre.y}
       innerRadius={g.radius - baseWidth / 2}

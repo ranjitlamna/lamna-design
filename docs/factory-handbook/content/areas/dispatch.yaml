@@ -1,0 +1,333 @@
+id: dispatch
+title:
+  en: Dispatch & Loading Bay
+  hi: डिस्पैच और loading bay
+  kn: dispatch loading bay
+  or: dispatch loading bay
+photos:
+  - path: assets/areas/dispatch.svg
+    caption:
+      en: Outbound staging and vehicle loading
+      hi: outbound staging vehicle loading
+      kn: outbound staging vehicle loading
+      or: outbound staging vehicle loading
+    callouts: []
+specs:
+  Doors: 2 × 4 m
+  Staging lanes: "4"
+  Forklift: 2.5 t electric
+  Scan: Handheld QR
+sections:
+  purpose:
+    en: Stage crated jobs, verify manifest, and load vehicles per route plan without damage.
+    hi: crated jobs stage, manifest verify, route plan load without damage.
+    kn: crated jobs stage manifest verify route load.
+    or: crated jobs stage manifest verify route load.
+  ppe:
+    en:
+      - Safety shoes
+      - Safety glasses
+      - Hi-vis vest mandatory
+      - Hearing protection near trucks
+    hi:
+      - सुरक्षा जूते
+      - सुरक्षा चश्मा
+      - hi-vis vest अनिवार्य
+      - trucks के पास hearing protection
+    kn:
+      - safety shoes
+      - safety glasses
+      - hi-vis vest mandatory
+      - hearing protection near trucks
+    or:
+      - safety shoes
+      - safety glasses
+      - hi-vis vest mandatory
+      - hearing protection near trucks
+  safetyZones:
+    en:
+      - Forklift travel path — pedestrians yield
+      - Truck bay edge fall hazard
+      - Overhead door pinch points
+    hi:
+      - forklift path yield
+      - truck bay edge hazard
+      - door pinch points
+    kn:
+      - forklift path
+      - truck bay edge
+      - door pinch
+    or:
+      - forklift path
+      - truck bay edge
+      - door pinch
+  startupChecklist:
+    en:
+      - Verify dispatch manifest for day
+      - Check forklift pre-op complete
+      - Confirm loading sequence by stop order
+      - Inspect straps and blankets available
+      - Gate lane markers visible
+      - Radio charged for driver coordination
+    hi:
+      - manifest day verify
+      - forklift pre-op
+      - loading sequence stop order
+      - straps blankets available
+      - lane markers visible
+      - radio charged
+    kn:
+      - manifest verify
+      - forklift pre-op
+      - loading sequence
+      - straps blankets
+      - lane markers
+      - radio charged
+    or:
+      - manifest verify
+      - forklift pre-op
+      - loading sequence
+      - straps blankets
+      - lane markers
+      - radio charged
+  shutdownChecklist:
+    en:
+      - Close overhead doors if rain risk
+      - Sweep bay of strap debris
+      - Park forklift in charge bay
+      - Lock dispatch office
+    hi:
+      - doors close rain
+      - sweep strap debris
+      - forklift charge bay
+      - lock office
+    kn:
+      - doors close rain
+      - sweep debris
+      - forklift charge
+      - lock office
+    or:
+      - doors close rain
+      - sweep debris
+      - forklift charge
+      - lock office
+  dailyInspection:
+    en:
+      - Walk staging lanes — confirm crate IDs match manifest
+      - Check no crates past dwell time limit
+      - Verify truck bay clear of obstacles
+      - Confirm fire exit routes unobstructed
+    hi:
+      - walk lanes crate IDs manifest
+      - no crates past dwell limit
+      - truck bay clear
+      - fire exits unobstructed
+    kn:
+      - walk lanes IDs manifest
+      - dwell time OK
+      - truck bay clear
+      - fire exits clear
+    or:
+      - walk lanes IDs manifest
+      - dwell time OK
+      - truck bay clear
+      - fire exits clear
+  operationSteps:
+    en:
+      - Scan crate QR into dispatch system
+      - Verify vehicle registration vs manifest
+      - Load heaviest crates low and forward
+      - Use blankets between glossy faces
+      - Strap per load plan — min 4 straps export
+      - Driver walk-around with photos
+      - Capture BOL signature and timestamp
+      - Update status to shipped in ERP
+    hi:
+      - crate QR scan dispatch
+      - vehicle reg manifest verify
+      - heavy crates low forward
+      - blankets glossy faces
+      - strap load plan 4 export
+      - driver walk-around photos
+      - BOL signature timestamp
+      - ERP status shipped
+    kn:
+      - crate QR scan
+      - vehicle reg verify
+      - heavy low forward
+      - blankets glossy
+      - strap 4 export
+      - driver photos
+      - BOL signature
+      - ERP shipped
+    or:
+      - crate QR scan
+      - vehicle reg verify
+      - heavy low forward
+      - blankets glossy
+      - strap 4 export
+      - driver photos
+      - BOL signature
+      - ERP shipped
+  commonMistakes:
+    en:
+      - Load without scan — breaks traceability
+      - Stack crates above height mark on truck
+      - Allow untrained visitor on bay during load
+      - Skip photo on damage dispute-prone jobs
+    hi:
+      - load no scan
+      - stack above height mark
+      - untrained visitor bay
+      - skip photo damage jobs
+    kn:
+      - load no scan
+      - stack above mark
+      - visitor bay
+      - skip photo
+    or:
+      - load no scan
+      - stack above mark
+      - visitor bay
+      - skip photo
+  correctPractice:
+    en:
+      - Scan every crate before load
+      - Respect max stack height stickers
+      - Escort visitors at bay edge only
+      - Photo any pre-existing truck damage
+    hi:
+      - scan every crate
+      - max stack height
+      - visitors bay edge escort
+      - photo truck damage
+    kn:
+      - scan every crate
+      - max stack height
+      - visitors escort
+      - photo truck damage
+    or:
+      - scan every crate
+      - max stack height
+      - visitors escort
+      - photo truck damage
+  qualityCheckpoints:
+    en:
+      - 100% manifest scan match
+      - Zero unstrapped crates depart
+      - Photos on file for export loads
+      - ERP shipped within 30 min of departure
+    hi:
+      - 100% scan match
+      - zero unstrapped depart
+      - photos export loads
+      - ERP shipped 30 min
+    kn:
+      - 100% scan match
+      - zero unstrapped
+      - photos export
+      - ERP 30 min
+    or:
+      - 100% scan match
+      - zero unstrapped
+      - photos export
+      - ERP 30 min
+  troubleshooting:
+    en:
+      - symptom: Crate ID not in system
+        cause: Skipped scan at packing
+        action: Return to packing; re-scan
+      - symptom: Forklift mast alarm
+        cause: Overweight pallet
+        action: Split load; re-weigh crates
+      - symptom: Strap snapped in transit test
+        cause: Underrated strap or sharp edge
+        action: Edge protectors; upgrade strap rating
+      - symptom: Wrong truck loaded
+        cause: Similar registration plate
+        action: Verify driver ID and manifest line 1
+      - symptom: Rain damage on load
+        cause: Doors left open
+        action: Close doors; use rain hood on forklift mast
+      - symptom: ERP sync failed
+        cause: Offline handheld
+        action: Sync before release; paper backup with supervisor sign
+    hi:
+      - symptom: crate ID missing
+        cause: skipped packing scan
+        action: return packing re-scan
+      - symptom: mast alarm
+        cause: overweight pallet
+        action: split load re-weigh
+      - symptom: strap snapped
+        cause: underrated/ sharp edge
+        action: edge protectors; upgrade strap
+      - symptom: wrong truck
+        cause: similar plate
+        action: verify driver ID manifest
+      - symptom: rain damage
+        cause: doors open
+        action: close doors; rain hood
+      - symptom: ERP sync failed
+        cause: offline handheld
+        action: sync before release; paper backup
+    kn:
+      - symptom: crate ID missing
+        cause: skipped scan
+        action: return packing
+      - symptom: mast alarm
+        cause: overweight
+        action: split re-weigh
+      - symptom: strap snapped
+        cause: underrated edge
+        action: edge protectors upgrade
+      - symptom: wrong truck
+        cause: similar plate
+        action: verify driver manifest
+      - symptom: rain damage
+        cause: doors open
+        action: close doors hood
+      - symptom: ERP sync failed
+        cause: offline handheld
+        action: sync before release
+    or:
+      - symptom: crate ID missing
+        cause: skipped scan
+        action: return packing
+      - symptom: mast alarm
+        cause: overweight
+        action: split re-weigh
+      - symptom: strap snapped
+        cause: underrated edge
+        action: edge protectors upgrade
+      - symptom: wrong truck
+        cause: similar plate
+        action: verify driver manifest
+      - symptom: rain damage
+        cause: doors open
+        action: close doors hood
+      - symptom: ERP sync failed
+        cause: offline handheld
+        action: sync before release
+  emergency:
+    en:
+      - Hit nearest E-stop; call supervisor
+      - Do not restart until area is safe and inspected
+      - Use fire extinguisher only if trained and fire is small
+    hi:
+      - निकटतम E-stop दबाएँ; supervisor को call करें
+      - क्षेत्र safe और inspected होने तक restart न करें
+      - प्रशिक्षित हों और आग छोटी हो तभी extinguisher use करें
+    kn:
+      - ಹತ್ತಿರದ E-stop; supervisor call
+      - ಪ್ರದೇಶ safe inspected ವರೆ restart ಬೇಡ
+      - trained ಆಗಿದ್ದರೆ small fire extinguisher use
+    or:
+      - ନିକଟତମ E-stop; supervisor call
+      - ଅଞ୍ଚଳ safe inspected ପର୍ଯ୍ୟନ୍ତ restart ନୁହେଁ
+      - trained ଏବଂ small fire extinguisher use
+  signoff:
+    en: Dispatch bay authorization confirmed.
+    hi: Dispatch authorization confirm.
+    kn: Dispatch authorization confirmed.
+    or: Dispatch authorization confirmed.

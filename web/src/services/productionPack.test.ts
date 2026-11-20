@@ -40,7 +40,7 @@ describe('productionPack', () => {
         boards: [
           {
             board: { material: 'MDF', thick: 18, width: 1220, length: 2440, kerf: 4 },
-            placed: [{ panel: 'Side-L', x: 0, y: 0, w: 560, h: 720, rotated: false }],
+            placed: [{ panelId: 'MDF|720|560|18|MDF::0', panel: 'Side-L', x: 0, y: 0, w: 560, h: 720, rotated: false }],
             utilization: 0.85,
             cuts: [{ kind: 'rip', position: 560 }],
           },
@@ -64,6 +64,16 @@ describe('productionPack', () => {
     ]);
     expect(specs).toHaveLength(2);
     expect(specs.map((s) => `${s.material}|${s.thick}`).sort()).toEqual(['MDF|18', 'Ply|25']);
+  });
+
+  it('expands catalog board sizes into boards[] (Plus has no sheets[])', () => {
+    const specs = boardSpecsFromCutlist(
+      [sampleRow],
+      { width: 1220, length: 2440, kerf: 4 },
+      [{ name: 'MDF', boardSizes: [{ length: 2440, width: 1220, qty: 3 }, { length: 2100, width: 900 }] }]
+    );
+    expect(specs).toHaveLength(2);
+    expect(specs[0]).toMatchObject({ material: 'MDF', length: 2440, width: 1220 });
   });
 
   it('throws when cutlist is empty', async () => {

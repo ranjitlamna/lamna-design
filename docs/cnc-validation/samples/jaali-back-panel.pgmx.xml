@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Golden jaali back panel — inner contour from packages/parametric jaali-cutlist.golden.test.ts -->
+<PGMX xmlns="http://www.scmgroup.com/pgmx/1.0">
+  <Panel id="BACK-1" width="600" height="720" thickness="18">
+    <InnerContour>
+      <Circle cx="150" cy="200" r="12"/>
+      <Circle cx="300" cy="200" r="12"/>
+      <Circle cx="450" cy="200" r="12"/>
+    </InnerContour>
+  </Panel>
+</PGMX>

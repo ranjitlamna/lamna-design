@@ -2,7 +2,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { env } from '../config/env.js';
 import { logger } from '../logger.js';
-import { enhancePngRegion } from '../lib/localImageOps.js';
 import {
   buildRenderMaterialPromptSuffix,
   composeEnhancePrompt,
@@ -14,33 +13,37 @@ export interface EnhanceResult {
   note?: string;
 }
 
-async function localToneEnhance(args: {
-  inputPath: string;
-  jobId: string;
-  buf: Buffer;
-  note: string;
-}): Promise<EnhanceResult> {
-  try {
-    const out = enhancePngRegion(args.buf, undefined, {
-      contrast: 0.3,
-      saturation: 0.15,
-      brightness: 0.02,
-    });
-    const outPath = args.inputPath.replace(/\.png$/i, '-enhanced.png');
-    await fs.writeFile(outPath, out);
-    return { enhanced: true, outputPath: outPath, note: args.note };
-  } catch (err) {
-    logger.warn({ err, jobId: args.jobId }, 'local tone enhance failed');
-    return { enhanced: false, outputPath: args.inputPath, note: 'local_enhance_failed' };
-  }
+export type RenderEnhancePayload = {
+  useProjectMaterials?: boolean;
+  stylePrompt?: string;
+  referenceImageDataUrl?: string;
+  sceneLabel?: string;
+  kind?: string;
+  /** `preview` saves the grab. `enhance` calls a real provider only. */
+  intent?: 'preview' | 'enhance';
+};
+
+const LOCAL_ENHANCE_PROVIDERS = new Set(['', 'sharp', 'plus-stub', 'local', 'local-tone']);
+
+/** Real img2img: flag, Plus secret, and a provider that is not a local tone pass. */
+export function aiEnhanceReady(): boolean {
+  if (!env.RENDER_AI_ENHANCE) return false;
+  if (!env.LAMNAPLUS_WEBHOOK_SECRET?.trim()) return false;
+  const provider = (env.RENDER_ENHANCE_PROVIDER ?? '').trim().toLowerCase();
+  return !LOCAL_ENHANCE_PROVIDERS.has(provider);
+}
+
+function referenceBase64FromPayload(payload: RenderEnhancePayload | undefined): string | undefined {
+  const raw = payload?.referenceImageDataUrl?.trim();
+  if (!raw) return undefined;
+  const m = raw.match(/^data:[^;]+;base64,(.+)$/);
+  return (m?.[1] ?? raw).slice(0, 500_000);
 }
 
 /**
- * Optional post-Blender enhance pass. When `RENDER_AI_ENHANCE` is off, returns
- * the source path unchanged (byte-identical passthrough). When on, the
- * generative path goes through LamnaPlus img2img if configured; otherwise a
- * deterministic local tone/contrast pass runs so "enhance on" always yields an
- * enhanced image.
+ * Real enhance only. A missing flag, secret, or a local/`sharp` provider
+ * returns the source path unchanged. Upstream failure does the same.
+ * `enhanced: true` only when Plus returns an image.
  */
 export async function enhanceRenderedImage(args: {
   inputPath: string;
@@ -48,19 +51,16 @@ export async function enhanceRenderedImage(args: {
   orgId: string;
   designId?: string;
   useProjectMaterials?: boolean;
+  stylePrompt?: string;
+  sceneLabel?: string;
+  referenceImageBase64?: string;
 }): Promise<EnhanceResult> {
-  if (!env.RENDER_AI_ENHANCE) {
-    return { enhanced: false, outputPath: args.inputPath };
+  if (!aiEnhanceReady()) {
+    return { enhanced: false, outputPath: args.inputPath, note: 'provider_not_configured' };
   }
 
   const buf = await fs.readFile(args.inputPath);
-
-  const secret = env.LAMNAPLUS_WEBHOOK_SECRET?.trim();
-  if (!secret) {
-    return localToneEnhance({ ...args, buf, note: 'local_tone' });
-  }
-  // Base64 inflates ~1.33x; Plus large-body JSON limit defaults to 100 MB.
-  // 8K panoramas can exceed that — skip rather than fail the render job.
+  const secret = env.LAMNAPLUS_WEBHOOK_SECRET!.trim();
   const MAX_ENHANCE_BYTES = 60 * 1024 * 1024;
   if (buf.byteLength > MAX_ENHANCE_BYTES) {
     logger.info({ jobId: args.jobId, bytes: buf.byteLength }, 'render enhance skipped: too large');
@@ -73,7 +73,8 @@ export async function enhanceRenderedImage(args: {
     args.designId && args.useProjectMaterials !== false
       ? await buildRenderMaterialPromptSuffix(args.designId, true)
       : '';
-  const prompt = composeEnhancePrompt(materialSuffix);
+  const prompt = composeEnhancePrompt(materialSuffix, args.stylePrompt, args.sceneLabel);
+  const provider = env.RENDER_ENHANCE_PROVIDER.trim();
 
   try {
     const res = await fetch(url, {
@@ -81,20 +82,24 @@ export async function enhanceRenderedImage(args: {
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${secret}`,
+        'X-Requested-With': 'XMLHttpRequest',
         'X-Lamna-Org-Id': args.orgId,
       },
       body: JSON.stringify({
         jobId: args.jobId,
         imageBase64: base64,
         mime: 'image/png',
-        provider: env.RENDER_ENHANCE_PROVIDER || 'sharp',
+        provider,
         prompt,
+        ...(args.referenceImageBase64
+          ? { referenceImageBase64: args.referenceImageBase64, referenceMime: 'image/jpeg' }
+          : {}),
       }),
       signal: AbortSignal.timeout(120_000),
     });
     if (!res.ok) {
       logger.warn({ status: res.status, jobId: args.jobId }, 'render enhance upstream failed');
-      return localToneEnhance({ ...args, buf, note: 'local_tone_after_upstream_error' });
+      return { enhanced: false, outputPath: args.inputPath, note: 'provider_failed' };
     }
     const json = (await res.json()) as { enhanced?: boolean; imageBase64?: string; note?: string };
     if (json.enhanced && json.imageBase64) {
@@ -102,11 +107,70 @@ export async function enhanceRenderedImage(args: {
       await fs.writeFile(outPath, Buffer.from(json.imageBase64, 'base64'));
       return { enhanced: true, outputPath: outPath, note: json.note };
     }
-    return { enhanced: false, outputPath: args.inputPath, note: json.note ?? 'passthrough' };
+    return { enhanced: false, outputPath: args.inputPath, note: json.note ?? 'provider_failed' };
   } catch (err) {
     logger.warn({ err, jobId: args.jobId }, 'render enhance threw');
-    return localToneEnhance({ ...args, buf, note: 'local_tone_after_network_error' });
+    return { enhanced: false, outputPath: args.inputPath, note: 'provider_failed' };
   }
+}
+
+/** Post-render enhance. Preview never enhances. A requested enhance that did not return an image throws. */
+export async function applyPostRenderEnhance(args: {
+  jobId: string;
+  designId: string;
+  outputUrl: string;
+  payload: unknown;
+  orgId: string;
+}): Promise<{ outputUrl: string; enhanceMeta?: Record<string, unknown> }> {
+  const payloadObj =
+    args.payload && typeof args.payload === 'object' ? (args.payload as RenderEnhancePayload) : undefined;
+
+  if (payloadObj?.intent === 'preview') return { outputUrl: args.outputUrl };
+  if (payloadObj?.intent === 'enhance') {
+    if (!aiEnhanceReady()) throw new Error('AI enhance is not configured');
+  } else if (!aiEnhanceReady()) {
+    return { outputUrl: args.outputUrl };
+  }
+
+  const fsPath = uploadsPathFromUrl(args.outputUrl);
+  if (!fsPath) {
+    if (payloadObj?.intent === 'enhance') throw new Error('AI enhance provider did not return an image');
+    return { outputUrl: args.outputUrl };
+  }
+
+  const enh = await enhanceRenderedImage({
+    inputPath: fsPath,
+    jobId: args.jobId,
+    orgId: args.orgId,
+    designId: args.designId,
+    useProjectMaterials: payloadObj?.useProjectMaterials ?? true,
+    stylePrompt: payloadObj?.stylePrompt,
+    sceneLabel: payloadObj?.sceneLabel,
+    referenceImageBase64: referenceBase64FromPayload(payloadObj),
+  });
+
+  if (payloadObj?.intent === 'enhance' && !enh.enhanced) {
+    throw new Error(
+      enh.note === 'too_large' ? 'Image too large to enhance' : 'AI enhance provider did not return an image',
+    );
+  }
+
+  let nextUrl = args.outputUrl;
+  if (enh.enhanced && enh.outputPath !== fsPath) {
+    const rel = path.relative(path.resolve(env.UPLOAD_DIR), enh.outputPath);
+    nextUrl = `/uploads/${rel.replace(/\\/g, '/')}`;
+  }
+
+  return {
+    outputUrl: nextUrl,
+    enhanceMeta: {
+      aiEnhance: {
+        enhanced: enh.enhanced,
+        note: enh.note,
+        originalOutputUrl: args.outputUrl,
+      },
+    },
+  };
 }
 
 /** Resolve absolute filesystem path from a public `/uploads/...` URL. */

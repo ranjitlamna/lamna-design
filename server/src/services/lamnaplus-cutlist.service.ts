@@ -1,5 +1,9 @@
 import { env } from '../config/env.js';
 import { logger } from '../logger.js';
+import { parseLpCutlistIds, planCutlistReplace } from './cutlist-replace-plan.js';
+import { extractHardwarePickList, type HardwarePickInput } from './hardware-boq-plan.js';
+import { ensureLpPanelMachining } from './lp-panel-mapper.service.js';
+import { pickLpArray } from './lamnaplus-list.util.js';
 
 /**
  * Thin server-to-server REST client for LamnaPlus's Cutlist module.
@@ -90,7 +94,7 @@ export async function listProjects(token: string): Promise<LpProject[]> {
   // is `/projects?limit=…`. We deliberately request a generous page size — the
   // user only ever picks one project for a design, so this stays cheap.
   const raw = await request<unknown>(token, 'GET', '/projects?limit=200');
-  const list = pickArray(raw);
+  const list = pickLpArray(raw);
   return list
     .filter((p): p is { id: number; name?: string } => !!p && typeof (p as { id?: unknown }).id === 'number')
     .map((p) => ({ id: p.id, name: String(p.name ?? `Project #${p.id}`) }));
@@ -104,7 +108,7 @@ export interface LpSpace {
 
 export async function listSpacesForProject(token: string, projectId: number): Promise<LpSpace[]> {
   const raw = await request<unknown>(token, 'GET', `/space_mapping/project/${projectId}`);
-  const list = pickArray(raw);
+  const list = pickLpArray(raw);
   return list
     .filter((s): s is Record<string, unknown> => !!s && typeof (s as { id?: unknown }).id === 'number')
     .map((s) => ({
@@ -145,7 +149,7 @@ export async function listMaterialsForProject(
       throw err;
     }
   }
-  const list = pickArray(raw);
+  const list = pickLpArray(raw);
   return list
     .filter((m): m is Record<string, unknown> => !!m && typeof (m as { id?: unknown }).id === 'number')
     .map((m) => ({
@@ -187,6 +191,14 @@ export interface LpEdgeBandingSide {
   uom?: 'mm';
 }
 
+export interface LpStructuredMachining {
+  panel: string;
+  width: number;
+  length: number;
+  thickness: number;
+  ops: Array<Record<string, unknown>>;
+}
+
 export interface LpPanelInput {
   panel_type: string;
   num_copies: number;
@@ -202,6 +214,10 @@ export interface LpPanelInput {
   right_edge_banding?: LpEdgeBandingSide;
   bottom_edge_banding?: LpEdgeBandingSide;
   left_edge_banding?: LpEdgeBandingSide;
+  machining?: LpStructuredMachining;
+  machining_status?: string;
+  importGroupId?: string;
+  importIntent?: Record<string, unknown>;
 }
 
 export interface LpCreateCutlistRequest {
@@ -210,12 +226,15 @@ export interface LpCreateCutlistRequest {
   space_id: number;
   module_id?: number;
   panels: LpPanelInput[];
+  hardwarePickList?: HardwarePickInput[];
 }
 
 export interface LpCutlistRow {
   id: number;
   panel_type?: string | null;
   num_of_copies?: number | null;
+  importIntent?: unknown;
+  importGroupId?: string | null;
 }
 
 export async function createCutlist(
@@ -223,7 +242,7 @@ export async function createCutlist(
   body: LpCreateCutlistRequest
 ): Promise<LpCutlistRow[]> {
   const raw = await request<unknown>(token, 'POST', '/cutlists', body);
-  return pickArray(raw)
+  return pickLpArray(raw)
     .filter((r): r is { id: number } => !!r && typeof (r as { id?: unknown }).id === 'number')
     .map((r) => r as LpCutlistRow);
 }
@@ -297,12 +316,46 @@ export interface LpCreateSpaceItemRequest {
   stock_module_id?: number;
 }
 
+/** Plus POST /space-item wants `space_items[]`, not a flat name/description. */
+export function toPlusSpaceItemCreateBody(body: LpCreateSpaceItemRequest): {
+  space_id: number;
+  space_items: Array<{ name: string; description: string }>;
+} {
+  return {
+    space_id: body.space_id,
+    space_items: [{ name: body.name, description: body.description ?? '' }],
+  };
+}
+
+/** Plus returns a created-row array; prefer the named item, else the last row. */
+export function pickCreatedSpaceItem(raw: unknown, name: string): Record<string, unknown> | null {
+  if (Array.isArray(raw)) {
+    const objs = raw.filter(
+      (x): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x)
+    );
+    const byName = [...objs].reverse().find((x) => String(x.name) === name);
+    return byName ?? objs.at(-1) ?? null;
+  }
+  return unwrapObject(raw);
+}
+
+/** GET /space-item/space/:id is oldest-first — last name match is the row just created. */
+export function pickNewestNamedSpaceItem(raw: unknown, name: string): Record<string, unknown> | null {
+  if (!Array.isArray(raw)) return null;
+  const matches = raw.filter(
+    (x): x is Record<string, unknown> =>
+      !!x && typeof x === 'object' && !Array.isArray(x) && String(x.name) === name
+  );
+  return matches.at(-1) ?? null;
+}
+
 export async function createSpaceItem(
   token: string,
   body: LpCreateSpaceItemRequest
 ): Promise<LpSpaceItem> {
-  const raw = await request<unknown>(token, 'POST', '/space-item', body);
-  const obj = unwrapObject(raw);
+  const raw = await request<unknown>(token, 'POST', '/space-item', toPlusSpaceItemCreateBody(body));
+  // Do not GET-by-name: identical cabinet labels (four wall 600s) collapse onto one Plus id.
+  const obj = pickCreatedSpaceItem(raw, body.name);
   if (!obj || typeof obj.id !== 'number') {
     throw new LamnaPlusError(502, 'LamnaPlus did not return a space-item id', raw);
   }
@@ -335,23 +388,127 @@ export async function deleteSpaceItem(token: string, itemId: number): Promise<vo
  */
 export async function listCutlistRowsForSpaceItem(
   token: string,
+  projectId: number,
   spaceId: number,
   spaceItemId: number
-): Promise<{ id: number }[]> {
-  // LamnaPlus's listing for cutlists lives at `/cutlists?space_id=X&module_id=Y`.
+): Promise<LpCutlistRow[]> {
   const raw = await request<unknown>(
     token,
     'GET',
-    `/cutlists?space_id=${spaceId}&module_id=${spaceItemId}`
+    `/cutlists?project_id=${projectId}&space_id=${spaceId}&module_id=${spaceItemId}`
   );
-  return pickArray(raw)
-    .filter((r): r is { id: number } => !!r && typeof (r as { id?: unknown }).id === 'number')
-    .map((r) => ({ id: Number(r.id) }));
+  return pickLpArray(raw)
+    .filter((r): r is Record<string, unknown> => !!r && typeof (r as { id?: unknown }).id === 'number')
+    .map((r) => ({
+      id: Number(r.id),
+      panel_type: typeof r.panel_type === 'string' ? r.panel_type : null,
+      importIntent: r.importIntent ?? r.import_intent ?? null,
+      importGroupId: typeof r.importGroupId === 'string' ? r.importGroupId : null,
+    }));
 }
 
 export async function deleteCutlistRow(token: string, rowId: number): Promise<void> {
   await request(token, 'DELETE', `/cutlists/${rowId}`);
 }
+
+export async function listCutlistRowsForSpace(
+  token: string,
+  projectId: number,
+  spaceId: number
+): Promise<LpCutlistRow[]> {
+  const raw = await request<unknown>(
+    token,
+    'GET',
+    `/cutlists?project_id=${projectId}&space_id=${spaceId}`
+  );
+  return pickLpArray(raw)
+    .filter((r): r is Record<string, unknown> => !!r && typeof (r as { id?: unknown }).id === 'number')
+    .map((r) => ({
+      id: Number(r.id),
+      panel_type: typeof r.panel_type === 'string' ? r.panel_type : null,
+      importIntent: r.importIntent ?? r.import_intent ?? null,
+      importGroupId: typeof r.importGroupId === 'string' ? r.importGroupId : null,
+    }));
+}
+
+export async function syncDesignHardwareBoq(
+  token: string,
+  args: {
+    projectId: number;
+    hardwarePickList?: HardwarePickInput[];
+    panels?: LpPanelInput[];
+  }
+): Promise<{ wrote?: number; unmatched?: unknown[] }> {
+  return request(token, 'POST', '/cutlists/design-hardware-boq', {
+    project_id: args.projectId,
+    hardwarePickList: extractHardwarePickList({
+      hardwarePickList: args.hardwarePickList,
+      panels: args.panels,
+    }),
+    panels: args.panels,
+  });
+}
+
+/**
+ * Replace Design-origin rows. Plus-overridden and extra manual rows stay.
+ */
+export async function replaceCutlistPreservingOverrides(
+  token: string,
+  args: {
+    projectId: number;
+    spaceId: number;
+    moduleId?: number | null;
+    panels: LpPanelInput[];
+    priorIds: number[];
+    hardwarePickList?: HardwarePickInput[];
+  }
+): Promise<number[]> {
+  const existing = args.moduleId
+    ? await listCutlistRowsForSpaceItem(token, args.projectId, args.spaceId, args.moduleId)
+    : await listCutlistRowsForSpace(token, args.projectId, args.spaceId);
+  const panels = args.panels.map(ensureLpPanelMachining);
+  const plan = planCutlistReplace({
+    priorIds: args.priorIds,
+    existing,
+    panels,
+  });
+  for (const id of plan.idsToDelete) {
+    try {
+      await deleteCutlistRow(token, id);
+    } catch (err) {
+      logger.warn({ err, id }, 'lp replace: failed to delete prior design cutlist row, continuing');
+    }
+  }
+  const hardwarePickList = extractHardwarePickList({
+    hardwarePickList: args.hardwarePickList,
+    panels,
+  });
+  let createdIds: number[] = [];
+  if (plan.panelsToCreate.length) {
+    const created = await createCutlist(token, {
+      project_id: args.projectId,
+      entity_type: 'project',
+      space_id: args.spaceId,
+      ...(args.moduleId ? { module_id: args.moduleId } : {}),
+      panels: plan.panelsToCreate,
+      ...(hardwarePickList.length ? { hardwarePickList } : {}),
+    });
+    createdIds = created.map((r) => r.id);
+  } else if (hardwarePickList.length || panels.some((p) => p.importIntent?.source === 'lamna-design')) {
+    try {
+      await syncDesignHardwareBoq(token, {
+        projectId: args.projectId,
+        hardwarePickList,
+        panels,
+      });
+    } catch (err) {
+      logger.warn({ err, projectId: args.projectId }, 'lp replace: hardware BOQ sync failed, continuing');
+    }
+  }
+  return [...createdIds, ...plan.nextTrackedIds];
+}
+
+export { parseLpCutlistIds };
 
 // --- Materials (read + create) --------------------------------------------
 
@@ -420,6 +577,7 @@ export interface LpLabelBatchPanelInput {
   space?: string;
   module?: string;
   info?: string;
+  boardId?: string;
 }
 
 export interface LpMintedLabel {
@@ -433,6 +591,19 @@ export interface LpMintedLabel {
  * per physical panel, persists the `LabelRecord` (so factory scans resolve),
  * and returns unified v1 QR payloads for the Design label PDF renderer.
  */
+export async function listDesignLabels(
+  token: string,
+  designId: string,
+  clientRevision: number
+): Promise<LpMintedLabel[]> {
+  const raw = await request<{ panels?: LpMintedLabel[] }>(
+    token,
+    'GET',
+    `/cutlists/labels?designId=${encodeURIComponent(designId)}&clientRevision=${clientRevision}`
+  );
+  return Array.isArray(raw?.panels) ? raw.panels : [];
+}
+
 export async function mintDesignLabelBatch(
   token: string,
   args: {
@@ -444,6 +615,14 @@ export async function mintDesignLabelBatch(
     panels: LpLabelBatchPanelInput[];
   }
 ): Promise<LpMintedLabel[]> {
+  if (args.designId && args.clientRevision != null && args.panels.length > 0) {
+    try {
+      const existing = await listDesignLabels(token, args.designId, args.clientRevision);
+      if (existing.length === args.panels.length) return existing;
+    } catch (err) {
+      if (!(err instanceof LamnaPlusError) || err.status !== 404) throw err;
+    }
+  }
   const raw = await request<{ panels?: LpMintedLabel[] }>(token, 'POST', '/cutlists/labels/design-batch', {
     type: 'project',
     projectId: args.lamnaPlusProjectId,
@@ -481,7 +660,7 @@ export async function listBoqSectionsForProject(
   projectId: number
 ): Promise<LpBoqSection[]> {
   const raw = await request<unknown>(token, 'GET', `/boq-sections/project/${projectId}`);
-  const sections = pickArray(raw);
+  const sections = pickLpArray(raw);
   return sections
     .filter((s): s is Record<string, unknown> => !!s && typeof s === 'object')
     .map((s) => ({
@@ -490,7 +669,7 @@ export async function listBoqSectionsForProject(
       key: String(s.key ?? s.name ?? 'section'),
       totalValue: Number(s.totalValue ?? 0),
       isCustom: s.isCustom === true,
-      items: pickArray(s.items)
+      items: pickLpArray(s.items)
         .filter((it): it is Record<string, unknown> => !!it && typeof it === 'object')
         .map((it) => ({
           id: Number(it.id),
@@ -527,7 +706,7 @@ export async function listEdgeBandingMasters(
       throw err;
     }
   }
-  return pickArray(raw)
+  return pickLpArray(raw)
     .filter((m): m is Record<string, unknown> => !!m && typeof (m as { id?: unknown }).id === 'number')
     .map((m) => ({
       id: Number(m.id),
@@ -566,7 +745,7 @@ export async function listHardwareForProject(
       throw err;
     }
   }
-  return pickArray(raw)
+  return pickLpArray(raw)
     .filter((h): h is Record<string, unknown> => !!h && typeof (h as { id?: unknown }).id === 'number')
     .map((h) => ({
       id: Number(h.id),
@@ -637,8 +816,12 @@ export interface LpNestPlacedRect {
   panel: string;
   x: number;
   y: number;
-  width: number;
-  length: number;
+  /** UI / persisted size. Absent on raw `@lamna/cutlist-engine` boards. */
+  width?: number;
+  length?: number;
+  /** Engine size: `w` along board length, `h` along board width. */
+  w?: number;
+  h?: number;
   rotated?: boolean;
 }
 
@@ -661,12 +844,75 @@ export interface LpNestResult {
   unplaced: unknown[];
 }
 
+export interface LpOffcutNestBoard {
+  material: string;
+  thick: number;
+  width: number;
+  length: number;
+  kerf?: number;
+  isOffcut: true;
+  offcutId?: string;
+  barcode?: string;
+}
+
+/** Map Plus offcut inventory (`materialName`/`widthMm`) onto nest `offcutBoards[]`. */
+export function offcutsToNestBoards(raw: unknown): LpOffcutNestBoard[] {
+  const out: LpOffcutNestBoard[] = [];
+  for (const item of pickLpArray(raw)) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    const material =
+      typeof r.materialName === 'string'
+        ? r.materialName
+        : typeof r.material === 'string'
+          ? r.material
+          : '';
+    const thick = Number(r.thickness ?? r.thick);
+    const width = Number(r.widthMm ?? r.width);
+    const length = Number(r.lengthMm ?? r.length);
+    if (!material.trim()) continue;
+    if (![thick, width, length].every((n) => Number.isFinite(n) && n > 0)) continue;
+    const id = r.id != null ? String(r.id) : undefined;
+    const barcode = typeof r.barcode === 'string' ? r.barcode : undefined;
+    out.push({
+      material: material.trim(),
+      thick,
+      width,
+      length,
+      isOffcut: true,
+      ...(id ? { offcutId: id } : {}),
+      ...(barcode ? { barcode } : {}),
+    });
+  }
+  return out;
+}
+
+export async function listNestOffcuts(
+  token: string,
+  query?: { material?: string; thickness?: number }
+): Promise<LpOffcutNestBoard[]> {
+  const qs = new URLSearchParams();
+  if (query?.material) qs.set('material', query.material);
+  if (query?.thickness != null && Number.isFinite(query.thickness)) {
+    qs.set('thickness', String(query.thickness));
+  }
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  const raw = await request<unknown>(token, 'GET', `/cutlists/offcuts/nest${suffix}`);
+  return offcutsToNestBoards(raw);
+}
+
+/** Best-effort remnant register so the next WO nest can reuse leftover boards. */
+export async function registerLayoutRunOffcuts(token: string, runId: number): Promise<void> {
+  await request<unknown>(token, 'POST', `/cutlists/layout-runs/${runId}/offcuts/register`, {});
+}
+
 export async function runOptimizerNest(
   token: string,
   args: {
     rows: import('@lamna/types').CutlistRow[];
     boards: Array<{ material: string; thick: number; width: number; length: number; kerf?: number }>;
     machine?: 'beam-saw' | 'panel-saw' | 'cnc-router';
+    offcutBoards?: LpOffcutNestBoard[];
   }
 ): Promise<LpNestResult> {
   const machine = args.machine ?? 'beam-saw';
@@ -674,8 +920,21 @@ export async function runOptimizerNest(
     rows: args.rows,
     boards: args.boards,
     machine,
+    ...(args.offcutBoards?.length ? { offcutBoards: args.offcutBoards } : {}),
   });
   return raw;
+}
+
+export async function listProjectLayoutRuns(
+  token: string,
+  projectId: number
+): Promise<Array<{ id: number; source: string | null }>> {
+  const raw = await request<unknown>(token, 'GET', `/cutlists/layout-runs?projectId=${projectId}`);
+  const root = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+  const list = Array.isArray(raw) ? raw : Array.isArray(root?.data) ? root.data : [];
+  return list
+    .filter((r): r is Record<string, unknown> => !!r && typeof r === 'object' && typeof (r as { id?: unknown }).id === 'number')
+    .map((r) => ({ id: Number(r.id), source: typeof r.source === 'string' ? r.source : null }));
 }
 
 export async function createProjectLayoutRun(
@@ -726,14 +985,4 @@ function unwrapObject(raw: unknown): Record<string, unknown> | null {
     if (r.item && typeof r.item === 'object') return r.item as Record<string, unknown>;
   }
   return null;
-}
-
-function pickArray(raw: unknown): unknown[] {
-  if (Array.isArray(raw)) return raw;
-  if (raw && typeof raw === 'object') {
-    const r = raw as { data?: unknown; items?: unknown };
-    if (Array.isArray(r.data)) return r.data;
-    if (Array.isArray(r.items)) return r.items;
-  }
-  return [];
 }

@@ -14,6 +14,7 @@ import {
   parseArtifacts,
   TRANSITIONS,
   useMarkPanelCut,
+  useMarkPanelStage,
   useTransitionWorkOrder,
   useWorkOrder,
   useWorkOrderCoverage,
@@ -46,6 +47,13 @@ async function resolveQrToWorkOrderId(qrRaw: string): Promise<{ id: string | nul
  * The route is intentionally low-chrome: large hit targets, monospaced ids,
  * single-column layout — designed to be usable on a tablet bolted to a CNC.
  */
+function markKindFor(state: WorkOrderState): 'panel.cut' | 'panel.drill' | 'panel.qc' | 'panel.pack' {
+  if (state === 'drilling') return 'panel.drill';
+  if (state === 'qc' || state === 'assembly') return 'panel.qc';
+  if (state === 'dispatch') return 'panel.pack';
+  return 'panel.cut';
+}
+
 export default function StationRoute() {
   const params = useParams<{ id?: string }>();
   if (!params.id) return <ScannerLanding />;
@@ -58,6 +66,7 @@ function StationView({ id }: { id: string }) {
   const commentsQ = useComments(woQ.data?.designId ?? null);
   const transition = useTransitionWorkOrder(id);
   const markCut = useMarkPanelCut(id);
+  const markStage = useMarkPanelStage(id);
   const navigate = useNavigate();
   const [showDrift, setShowDrift] = useState(false);
 
@@ -66,6 +75,10 @@ function StationView({ id }: { id: string }) {
   const next = wo ? TRANSITIONS[wo.state] : [];
   const driftActive = !!coverageQ.data?.drift;
   const cutKeys = new Set(coverageQ.data?.cutPanelKeys ?? []);
+  const drillKeys = new Set(coverageQ.data?.drillPanelKeys ?? []);
+  const qcKeys = new Set(coverageQ.data?.qcPanelKeys ?? []);
+  const packedKeys = new Set(coverageQ.data?.packedPanelKeys ?? []);
+  const missingCut = new Set(coverageQ.data?.missingCutKeys ?? []);
   const designCommentByPanel = useMemo(() => {
     const map = new Map<string, number>();
     for (const c of commentsQ.data ?? []) {
@@ -76,12 +89,22 @@ function StationView({ id }: { id: string }) {
     return map;
   }, [commentsQ.data]);
 
-  const onMarkCut = async (panelKey: string, panel: string) => {
+  const onMarkStage = async (
+    panelKey: string,
+    panel: string,
+    kind: 'panel.cut' | 'panel.drill' | 'panel.qc' | 'panel.pack'
+  ) => {
     try {
-      const r = await markCut.mutateAsync(panelKey);
-      toast.success(r.alreadyCut ? `${panel} already marked cut` : `Marked ${panel} cut`);
+      if (kind === 'panel.cut') {
+        const r = await markCut.mutateAsync(panelKey);
+        toast.success(r.alreadyCut ? `${panel} already marked cut` : `Marked ${panel} cut`);
+        return;
+      }
+      const r = await markStage.mutateAsync({ panelKey, kind });
+      const label = kind.replace('panel.', '');
+      toast.success(r.already ? `${panel} already ${label}` : `Marked ${panel} ${label}`);
     } catch {
-      toast.error('Could not mark panel cut');
+      toast.error('Could not mark panel');
     }
   };
 
@@ -91,8 +114,15 @@ function StationView({ id }: { id: string }) {
       toast.success(`Moved to ${state}`);
     } catch (err) {
        
-      const code = (err as any)?.response?.data?.error?.code;
-      toast.error(code === 'INVALID_TRANSITION' ? 'Transition not allowed' : 'Update failed');
+      const code = (err as { response?: { data?: { error?: { code?: string; message?: string } } } })?.response?.data
+        ?.error;
+      toast.error(
+        code?.code === 'MISSING_PANELS'
+          ? code.message ?? 'Missing panels — cannot ship'
+          : code?.code === 'INVALID_TRANSITION'
+            ? 'Transition not allowed'
+            : 'Update failed'
+      );
     }
   };
 
@@ -278,19 +308,36 @@ function StationView({ id }: { id: string }) {
           )}
         </Section>
 
-        {coverageQ.data && coverageQ.data.enriched.length > 0 && (
+            {coverageQ.data && coverageQ.data.enriched.length > 0 && (
           <Section
             title={`Panels (${coverageQ.data.cutCount ?? 0}/${coverageQ.data.rowCount} cut)`}
           >
             <ul className="divide-y divide-slate-200 rounded-md border border-slate-200 overflow-hidden bg-white max-h-80 overflow-y-auto">
               {coverageQ.data.enriched.map((r) => {
                 const key = r.panelId ?? `${r.panel}|${r.length}|${r.width}|${r.thick}|${r.material}`;
-                const done = cutKeys.has(key);
+                const kind = markKindFor(wo.state);
+                const done =
+                  kind === 'panel.cut'
+                    ? cutKeys.has(key)
+                    : kind === 'panel.drill'
+                      ? drillKeys.has(key)
+                      : kind === 'panel.qc'
+                        ? qcKeys.has(key)
+                        : packedKeys.has(key);
+                const neverCut = missingCut.has(key);
                 return (
-                  <li key={key} className="flex items-center gap-3 px-3 py-2">
+                  <li
+                    key={key}
+                    className={`flex items-center gap-3 px-3 py-2 ${neverCut && wo.state === 'dispatch' ? 'bg-rose-50' : ''}`}
+                  >
                     <div className="flex-1 min-w-0">
                       <div className="text-sm font-medium truncate flex items-center gap-2">
                         {r.panel}
+                        {neverCut && (wo.state === 'dispatch' || wo.state === 'qc') ? (
+                          <span className="shrink-0 rounded-full bg-rose-100 text-rose-800 px-2 py-0.5 text-[10px] font-semibold">
+                            Missing cut
+                          </span>
+                        ) : null}
                         {(designCommentByPanel.get(r.panel) ?? 0) > 0 ? (
                           <span
                             className="shrink-0 rounded-full bg-violet-100 text-violet-800 px-2 py-0.5 text-[10px] font-semibold"
@@ -307,22 +354,56 @@ function StationView({ id }: { id: string }) {
                     </div>
                     {done ? (
                       <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
-                        <CheckCircleIcon className="size-4" /> Cut
+                        <CheckCircleIcon className="size-4" /> {kind.replace('panel.', '')}
                       </span>
                     ) : (
                       <button
                         type="button"
-                        disabled={markCut.isPending || wo.state === 'shipped'}
-                        onClick={() => onMarkCut(key, r.panel)}
+                        disabled={markCut.isPending || markStage.isPending || wo.state === 'shipped'}
+                        onClick={() => void onMarkStage(key, r.panel, kind)}
                         className="rounded-md bg-slate-900 text-white px-3 py-2 text-xs font-semibold disabled:opacity-50"
                       >
-                        Mark cut
+                        Mark {kind.replace('panel.', '')}
                       </button>
                     )}
                   </li>
                 );
               })}
             </ul>
+          </Section>
+        )}
+
+        {coverageQ.data?.pack && coverageQ.data.pack.exploded.length > 0 && (
+          <Section title="Exploded assembly">
+            <StationExplodeSvg boxes={coverageQ.data.pack.exploded} missing={missingCut} />
+          </Section>
+        )}
+
+        {coverageQ.data?.pack && coverageQ.data.pack.cartons.length > 0 && (
+          <Section title={`Packing list · ${coverageQ.data.pack.metrics.panelCount} panels · ${coverageQ.data.pack.metrics.volumeM3} m³`}>
+            <ul className="divide-y divide-slate-200 rounded-md border border-slate-200 overflow-hidden bg-white">
+              {coverageQ.data.pack.cartons.map((c) => (
+                <li key={c.index} className="px-3 py-2 text-sm">
+                  <div className="font-semibold">Carton {c.index}</div>
+                  <div className="text-[11px] text-slate-500 font-mono">
+                    {c.panelCount} pcs · {c.volumeM3} m³ · {c.panelKeys.length} keys
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </Section>
+        )}
+
+        {coverageQ.data?.timeline && coverageQ.data.timeline.length > 0 && (
+          <Section title="Station timeline">
+            <ol className="space-y-1 text-sm">
+              {coverageQ.data.timeline.map((ev, i) => (
+                <li key={`${ev.at}-${i}`} className="font-mono text-[11px] text-slate-600">
+                  {new Date(ev.at).toLocaleString()} · {ev.from ?? '?'} → {ev.to ?? '?'}
+                  {ev.trigger !== 'operator' ? ` · ${ev.trigger}` : ''}
+                </li>
+              ))}
+            </ol>
           </Section>
         )}
 
@@ -492,7 +573,7 @@ function ScannerLanding() {
         <div className="border-t border-slate-700 pt-4 space-y-2">
           <p className="text-xs uppercase tracking-wider text-slate-400">Station job queue</p>
           <div className="grid grid-cols-2 gap-2">
-            {(['beam-saw', 'panel-saw', 'cnc', 'edgeband'] as const).map((kind) => (
+            {(['beam-saw', 'panel-saw', 'cnc', 'edgeband', 'drilling', 'qc', 'packing'] as const).map((kind) => (
               <button
                 key={kind}
                 type="button"
@@ -543,6 +624,43 @@ function Section({ title, children }: { title: string; children: React.ReactNode
       </h2>
       {children}
     </section>
+  );
+}
+
+function StationExplodeSvg({
+  boxes,
+  missing,
+}: {
+  boxes: Array<{ panel: string; key: string; x: number; y: number; width: number; height: number }>;
+  missing: Set<string>;
+}) {
+  const xs = boxes.flatMap((b) => [b.x, b.x + b.width]);
+  const ys = boxes.flatMap((b) => [b.y, b.y + b.height]);
+  const minX = Math.min(...xs);
+  const minY = Math.min(...ys);
+  const maxX = Math.max(...xs);
+  const maxY = Math.max(...ys);
+  const pad = 40;
+  const vb = `${minX - pad} ${minY - pad} ${Math.max(1, maxX - minX + pad * 2)} ${Math.max(1, maxY - minY + pad * 2)}`;
+  return (
+    <svg viewBox={vb} className="w-full h-56 rounded-md border border-slate-200 bg-white" data-testid="station-exploded">
+      {boxes.map((b) => (
+        <g key={b.key}>
+          <rect
+            x={b.x}
+            y={b.y}
+            width={Math.max(8, b.width * 0.08)}
+            height={Math.max(8, b.height * 0.08)}
+            fill={missing.has(b.key) ? '#fecaca' : '#e0e7ff'}
+            stroke={missing.has(b.key) ? '#e11d48' : '#4338ca'}
+            strokeWidth={2}
+          />
+          <text x={b.x + 4} y={b.y - 4} fontSize={18} fill="#334155">
+            {b.panel}
+          </text>
+        </g>
+      ))}
+    </svg>
   );
 }
 

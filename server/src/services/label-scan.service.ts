@@ -1,8 +1,10 @@
 import { prisma } from '../db.js';
 import { logger } from '../logger.js';
 import { evaluateRulesForDesign } from './mfg-workorder-eval.service.js';
-import { listCutPanelKeys, markPanelCut, panelRowKey } from './panel-cut.service.js';
+import { listPanelKeysByKind, markPanelStage, panelRowKey } from './panel-cut.service.js';
 import { recordMesUsage } from './mes-usage.service.js';
+import { resolvePanelKeyFromScan, resolveWorkOrderLookup } from './label-scan-resolve.js';
+import { nextStateAfterAllScanned, scanTypeToMesKind } from '@lamna/parametric';
 import type { DesignState } from '@lamna/types';
 
 export interface LabelScanEventData {
@@ -10,9 +12,14 @@ export interface LabelScanEventData {
   factoryJobId?: string;
   workOrderId?: string;
   designId?: string;
+  lamnaPlusProjectId?: string;
   panelIdentifier?: string;
   panelKey?: string;
   panelUuid?: string;
+  panelName?: string;
+  dimension?: string;
+  material?: string;
+  scanType?: string;
 }
 
 export interface LabelScanResult {
@@ -45,17 +52,6 @@ async function scanAlreadyProcessed(orgId: string, scanId: string): Promise<bool
   return !!row;
 }
 
-function resolvePanelKeyFromIdentifier(
-  identifier: string,
-  enriched: ReturnType<typeof evaluateRulesForDesign>['enriched']
-): string | null {
-  const direct = enriched.find((r) => panelRowKey(r) === identifier);
-  if (direct) return panelRowKey(direct);
-  const byPanelName = enriched.find((r) => r.panel === identifier);
-  if (byPanelName) return panelRowKey(byPanelName);
-  return null;
-}
-
 /** Plus `label.scan` webhook → MES panel cut + optional WO transition (B2.3). */
 export async function handleLabelScanEvent(
   orgId: string,
@@ -74,22 +70,30 @@ export async function handleLabelScanEvent(
     });
   }
 
-  let wo =
-    data.workOrderId != null
-      ? await prisma.workOrder.findFirst({ where: { id: data.workOrderId, orgId } })
-      : null;
-
-  if (!wo && data.factoryJobId) {
+  const lookup = resolveWorkOrderLookup(data);
+  let wo = null;
+  if ('workOrderId' in lookup && lookup.workOrderId) {
+    wo = await prisma.workOrder.findFirst({ where: { id: lookup.workOrderId, orgId } });
+  } else if ('factoryJobId' in lookup && lookup.factoryJobId) {
     wo = await prisma.workOrder.findFirst({
-      where: { orgId, factoryJobId: data.factoryJobId },
+      where: { orgId, factoryJobId: lookup.factoryJobId },
     });
-  }
-
-  if (!wo && data.designId) {
+  } else if ('designId' in lookup && lookup.designId) {
     wo = await prisma.workOrder.findFirst({
-      where: { orgId, designId: data.designId },
+      where: { orgId, designId: lookup.designId },
       orderBy: { updatedAt: 'desc' },
     });
+  } else if ('lamnaPlusProjectId' in lookup && lookup.lamnaPlusProjectId) {
+    const designs = await prisma.design.findMany({
+      where: { orgId, lamnaPlusProjectId: lookup.lamnaPlusProjectId },
+      select: { id: true },
+    });
+    if (designs.length) {
+      wo = await prisma.workOrder.findFirst({
+        where: { orgId, designId: { in: designs.map((d) => d.id) } },
+        orderBy: { updatedAt: 'desc' },
+      });
+    }
   }
 
   if (!wo) {
@@ -104,10 +108,18 @@ export async function handleLabelScanEvent(
   }
 
   const evalResult = evaluateRulesForDesign(pinnedState);
-  let panelKey = data.panelKey?.trim() ?? '';
-  if (!panelKey && data.panelIdentifier) {
-    panelKey = resolvePanelKeyFromIdentifier(data.panelIdentifier, evalResult.enriched) ?? '';
-  }
+  const panelKey =
+    resolvePanelKeyFromScan(
+      {
+        panelKey: data.panelKey,
+        panelIdentifier: data.panelIdentifier,
+        panelUuid: data.panelUuid,
+        panelName: data.panelName,
+        dimension: data.dimension,
+        material: data.material,
+      },
+      evalResult.enriched
+    ) ?? '';
   if (!panelKey) {
     logger.warn({ workOrderId: wo.id, data }, 'label.scan: panel key unresolved');
     return { handled: false, workOrderId: wo.id, reason: 'panel_not_found' };
@@ -119,28 +131,35 @@ export async function handleLabelScanEvent(
     return { handled: false, workOrderId: wo.id, panelKey, reason: 'panel_not_on_cutlist' };
   }
 
-  const cutResult = await markPanelCut({
+  const mesKind = scanTypeToMesKind(data.scanType);
+  if (!mesKind) {
+    return { handled: true, workOrderId: wo.id, reason: 'onsite_scan' };
+  }
+
+  const cutResult = await markPanelStage({
     orgId,
     workOrderId: wo.id,
     panelKey,
+    kind: mesKind,
     panel: row.panel,
     quantity: row.copies,
   });
 
   let woAdvanced = false;
   const totalPanels = evalResult.enriched.length;
-  const cutKeys = await listCutPanelKeys(orgId, wo.id);
-  if (totalPanels > 0 && cutKeys.length >= totalPanels && wo.state === 'cutting') {
+  const scannedKeys = await listPanelKeysByKind(orgId, wo.id, mesKind);
+  const next = nextStateAfterAllScanned(wo.state, mesKind);
+  if (next && totalPanels > 0 && scannedKeys.length >= totalPanels) {
     await prisma.workOrder.update({
       where: { id: wo.id },
-      data: { state: 'edging' },
+      data: { state: next },
     });
     woAdvanced = true;
     await recordMesUsage({
       orgId,
       kind: 'wo.transition',
       subjectId: wo.id,
-      meta: { from: 'cutting', to: 'edging', trigger: 'label.scan.all_cut' },
+      meta: { from: wo.state, to: next, trigger: `label.scan.all_${mesKind}` },
     });
   }
 
@@ -148,7 +167,7 @@ export async function handleLabelScanEvent(
     handled: true,
     workOrderId: wo.id,
     panelKey,
-    alreadyCut: cutResult.alreadyCut,
+    alreadyCut: cutResult.already,
     woAdvanced,
   };
 }

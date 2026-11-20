@@ -1,7 +1,8 @@
 import { Dialog } from '../ui/Dialog';
-import { CommandLineIcon } from '@heroicons/react/24/outline';
+import { ArrowDownTrayIcon, CommandLineIcon } from '@heroicons/react/24/outline';
 import { useWorkspace, useWorkspaceStore, type KeymapProfile } from '../../stores/workspace.store';
 import { shortcutsForProfile } from '../../lib/keymaps';
+import { downloadShortcutGuide } from '../../lib/shortcutGuide';
 
 const SCOPE_LABEL: Record<string, string> = {
   tool: 'Tools',
@@ -33,6 +34,17 @@ export function ShortcutsDialog() {
       eyebrow="Workspace"
       icon={<CommandLineIcon className="size-5" />}
       size="lg"
+      footer={
+        <button
+          type="button"
+          data-testid="download-shortcuts"
+          onClick={downloadShortcutGuide}
+          className="inline-flex items-center gap-1.5 rounded-md bg-[color:var(--primary)] px-3 py-1.5 text-xs font-medium text-white"
+        >
+          <ArrowDownTrayIcon className="size-3.5" />
+          Download PDF
+        </button>
+      }
     >
       <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
         <span className="text-[color:var(--muted-foreground)]">Keymap profile</span>

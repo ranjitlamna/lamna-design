@@ -68,7 +68,7 @@ describe('jaali server production path', () => {
     expect(backRow.shape?.holesMm?.length).toBe(12);
 
     const result = nestPanels([backRow as CutlistRow], [
-      { material: 'White Laminate', thick: 18, width: 1220, length: 2440, kerf: 4 },
+      { material: 'White Laminate', thick: backRow.thick, width: 1220, length: 2440, kerf: 4 },
     ]);
     expect(result.unplaced).toHaveLength(0);
     expect(result.boards[0]?.placed).toHaveLength(1);

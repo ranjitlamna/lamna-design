@@ -1,7 +1,7 @@
 /**
  * R7 P1/P2 lag closure smokes — run placement, drawing set PDF, asset packs, factory bell.
  */
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './support/base-test';
 import { computeRunPlacement } from '@lamna/parametric';
 import { WALKTHROUGH_DESIGN_ID } from './fixtures/walkthrough-design';
 import {

@@ -8,7 +8,7 @@ import type { Constraint } from '@lamna/types';
 /**
  * Structure panel — surfaces three design primitives that previously had no UI
  * affordance: stairs (kind/run/rise), section planes (vertical cuts) and the
- * constraint solver (parallel/perpendicular/equal/lockDim across walls).
+ * constraint solver (parallel/perpendicular/equal/lockDim plus coincident, lockX, lockY, collinear).
  *
  * The panel is intentionally compact: each primitive has a single Add row and
  * a list with delete + key fields. Heavier editors (drag handles, parametric
@@ -69,13 +69,14 @@ export function StructurePanel() {
   };
 
   const onAddConstraint = () => {
-    if (constraintKind === 'lockDim') {
+    const singleWall = constraintKind === 'lockDim' || constraintKind === 'lockX' || constraintKind === 'lockY';
+    if (singleWall) {
       if (!refA) return;
       addConstraint(room.id, {
         id: newId('cons'),
-        kind: 'lockDim',
+        kind: constraintKind,
         refs: [refA],
-        value: lockMm,
+        ...(constraintKind === 'lockDim' ? { value: lockMm } : {}),
       });
     } else {
       if (!refA || !refB || refA === refB) return;
@@ -290,6 +291,10 @@ export function StructurePanel() {
               <option value="perpendicular">perpendicular</option>
               <option value="equal">equal-len</option>
               <option value="lockDim">lockDim</option>
+              <option value="coincident">coincident</option>
+              <option value="lockX">lockX</option>
+              <option value="lockY">lockY</option>
+              <option value="collinear">collinear</option>
             </select>
             <select
               value={refA}
@@ -311,6 +316,8 @@ export function StructurePanel() {
                 className="ws-input h-6 text-[11px] tabular-nums"
                 placeholder="mm"
               />
+            ) : constraintKind === 'lockX' || constraintKind === 'lockY' ? (
+              <span className="text-[10px] text-[color:var(--muted-foreground)]">one wall</span>
             ) : (
               <select
                 value={refB}
@@ -328,6 +335,7 @@ export function StructurePanel() {
             <button
               type="button"
               onClick={onAddConstraint}
+              aria-label="Add constraint"
               className="rounded-md border border-[color:var(--border)] px-1.5 py-0.5 text-[10px] hover:bg-[color:var(--muted)]"
             >
               <PlusIcon className="size-3" />
@@ -349,7 +357,11 @@ export function StructurePanel() {
                     {c.kind}
                   </span>
                   <span className="text-[11px] truncate flex-1">
-                    {c.kind === 'lockDim' ? `${c.refs[0]?.slice(0, 6)} = ${c.value}mm` : `${c.refs[0]?.slice(0, 6)} ↔ ${c.refs[1]?.slice(0, 6)}`}
+                    {c.kind === 'lockDim'
+                      ? `${c.refs[0]?.slice(0, 6)} = ${c.value}mm`
+                      : c.kind === 'lockX' || c.kind === 'lockY'
+                        ? `${c.refs[0]?.slice(0, 6)} ${c.kind}`
+                        : `${c.refs[0]?.slice(0, 6)} ↔ ${c.refs[1]?.slice(0, 6)}`}
                   </span>
                   <button
                     type="button"

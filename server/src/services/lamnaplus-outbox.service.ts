@@ -5,8 +5,8 @@
  *
  * Design choices:
  *  - SQLite-backed (`LamnaPlusOutbox` table) for durability across restarts.
- *  - Single in-process worker (interval timer). Multi-instance deployments
- *    should add a row-level lease column; we don't need that yet.
+ *  - Poll claims a row with `updateMany` where status is still `pending`, so two
+ *    replicas cannot both execute it.
  *  - Exponential backoff: 2^attempts * BASE_DELAY_MS, capped at 5 min.
  *  - Permanent failure after MAX_ATTEMPTS — operator must intervene via the
  *    LamnaPlusPanel "Retry failed" button (which resets `attempts` to 0).
@@ -15,7 +15,9 @@
  * happy path keeps round-trip latency low. Only failures hit the queue.
  */
 
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { prisma } from '../db.js';
+import { env } from '../config/env.js';
 import { logger } from '../logger.js';
 import {
   LamnaPlusError,
@@ -25,9 +27,8 @@ import {
   createSpaceItem,
   updateSpaceItem,
   deleteSpaceItem,
-  createCutlist,
-  listCutlistRowsForSpaceItem,
-  deleteCutlistRow,
+  replaceCutlistPreservingOverrides,
+  parseLpCutlistIds,
   createMaterial,
   type LpPanelInput,
 } from './lamnaplus-cutlist.service.js';
@@ -52,14 +53,39 @@ export interface OutboxEnqueueInput {
   designId?: string;
   kind: OutboxKind;
   payload: Record<string, unknown>;
-  /** Token to use when retrying. Stored encrypted-at-rest *would* be nicer but
-   * for the local-dev install we keep it in plain text inside `payload._token`.
-   * In the prod tier we fall back to the user's *current* token at retry time. */
+  /** Token used when retrying. Persisted only as `_tokenEnc` (AES-256-GCM). */
   token: string;
 }
 
+function tokenKey(): Buffer {
+  return createHash('sha256').update(env.JWT_SECRET).digest();
+}
+
+/** AES-256-GCM seal so a table dump does not contain the bearer token. */
+export function sealOutboxToken(token: string): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', tokenKey(), iv);
+  const enc = Buffer.concat([cipher.update(token, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return Buffer.concat([iv, tag, enc]).toString('base64');
+}
+
+export function openOutboxToken(sealed: string): string {
+  const buf = Buffer.from(sealed, 'base64');
+  const iv = buf.subarray(0, 12);
+  const tag = buf.subarray(12, 28);
+  const enc = buf.subarray(28);
+  const decipher = createDecipheriv('aes-256-gcm', tokenKey(), iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
+}
+
+function payloadWithToken(payload: Record<string, unknown>, token: string): Record<string, unknown> {
+  return { ...payload, _tokenEnc: sealOutboxToken(token) };
+}
+
 export async function enqueue(input: OutboxEnqueueInput): Promise<{ id: string }> {
-  const payload = { ...input.payload, _token: input.token };
+  const payload = payloadWithToken(input.payload, input.token);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const row = await (prisma as any).lamnaPlusOutbox.create({
     data: {
@@ -86,8 +112,8 @@ interface OutboxRow {
 }
 
 async function executeOne(row: OutboxRow): Promise<{ resultIds?: string }> {
-  const payload = JSON.parse(row.payload) as Record<string, unknown> & { _token?: string };
-  const token = String(payload._token ?? '');
+  const payload = JSON.parse(row.payload) as Record<string, unknown> & { _token?: string; _tokenEnc?: string };
+  const token = payload._tokenEnc ? openOutboxToken(String(payload._tokenEnc)) : String(payload._token ?? '');
   if (!token) throw new Error('Outbox row missing token');
 
   switch (row.kind) {
@@ -172,8 +198,6 @@ async function executeOne(row: OutboxRow): Promise<{ resultIds?: string }> {
       const panels = (payload.panels ?? []) as LpPanelInput[];
       const contentHash = String(payload.contentHash ?? '');
 
-      const existing = await listCutlistRowsForSpaceItem(token, lpSpaceId, lpSpaceItemId);
-      // Only remove rows previously pushed by Design — manual Plus rows on the same space-item stay.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const priorLink = await (prisma as any).lamnaPlusCutlistLink.findUnique({
         where: {
@@ -184,37 +208,14 @@ async function executeOne(row: OutboxRow): Promise<{ resultIds?: string }> {
         },
         select: { lpCutlistIds: true },
       });
-      let idsToDelete: number[] = [];
-      if (priorLink?.lpCutlistIds) {
-        try {
-          const parsed = JSON.parse(String(priorLink.lpCutlistIds)) as unknown;
-          if (Array.isArray(parsed)) {
-            idsToDelete = parsed.filter((id): id is number => typeof id === 'number' && id > 0);
-          }
-        } catch {
-          idsToDelete = [];
-        }
-      }
-      const deleteSet = new Set(idsToDelete);
-      for (const ex of existing) {
-        if (!deleteSet.has(ex.id)) continue;
-        try {
-          await deleteCutlistRow(token, ex.id);
-        } catch (err) {
-          logger.warn({ err, id: ex.id }, 'lp outbox: failed to delete prior design cutlist row, continuing');
-        }
-      }
-      let createdIds: number[] = [];
-      if (panels.length) {
-        const created = await createCutlist(token, {
-          project_id: lpProjectId,
-          entity_type: 'project',
-          space_id: lpSpaceId,
-          module_id: lpSpaceItemId,
-          panels,
-        });
-        createdIds = created.map((r) => r.id);
-      }
+      const priorIds = parseLpCutlistIds(priorLink?.lpCutlistIds);
+      const createdIds = await replaceCutlistPreservingOverrides(token, {
+        projectId: lpProjectId,
+        spaceId: lpSpaceId,
+        moduleId: lpSpaceItemId,
+        panels,
+        priorIds,
+      });
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await (prisma as any).lamnaPlusCutlistLink.upsert({
         where: {
@@ -247,7 +248,7 @@ async function executeOne(row: OutboxRow): Promise<{ resultIds?: string }> {
       return { resultIds: JSON.stringify(createdIds) };
     }
     case 'material.create': {
-      const { parseDesignMaterialName, formatDesignMaterialName } = await import(
+      const { parseDesignMaterialName, formatDesignMaterialName, toPlusWoodType } = await import(
         './lp-material-sync.service.js'
       );
       const thicknessFallback = payload.thickness ? Number(payload.thickness) : 18;
@@ -266,7 +267,7 @@ async function executeOne(row: OutboxRow): Promise<{ resultIds?: string }> {
       const r = await createMaterial(token, {
         project_id: Number(payload.lpProjectId),
         laminate_name: parsed.laminateName,
-        wood_type: parsed.woodType,
+        wood_type: toPlusWoodType(parsed.woodType),
         laminate_thickness: parsed.thicknessMm,
         edge_banding_master_id: payload.edgeBandingMasterId
           ? Number(payload.edgeBandingMasterId)
@@ -296,11 +297,13 @@ async function runOnce(): Promise<void> {
   });
 
   for (const row of due) {
+    // Conditional claim: only one replica wins when several poll the same row.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await (prisma as any).lamnaPlusOutbox.update({
-      where: { id: row.id },
+    const claimed = await (prisma as any).lamnaPlusOutbox.updateMany({
+      where: { id: row.id, status: 'pending' },
       data: { status: 'inflight' },
     });
+    if (claimed.count !== 1) continue;
     try {
       const out = await executeOne(row);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -362,7 +365,7 @@ export async function dispatchOrEnqueue(input: OutboxEnqueueInput): Promise<{
     orgId: input.orgId,
     designId: input.designId ?? null,
     kind: input.kind,
-    payload: JSON.stringify({ ...input.payload, _token: input.token }),
+    payload: JSON.stringify(payloadWithToken(input.payload, input.token)),
     attempts: 0,
     status: 'inflight',
   };

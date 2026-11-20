@@ -20,17 +20,16 @@ if (!process.env.BLENDER_PATH?.trim() && detected) {
 }
 
 if (!process.env.BLENDER_PATH?.trim()) {
-  console.error('[render:worker] BLENDER_PATH not set and Blender was not found.');
-  for (const line of blenderInstallHints()) console.error(`  · ${line}`);
-  console.error('  See docs/render-worker.md');
-  process.exit(1);
+  console.warn('[render:worker] BLENDER_PATH not set and Blender was not found — skipping worker.');
+  for (const line of blenderInstallHints()) console.warn(`  · ${line}`);
+  console.warn('  API will use CPU preview or inline Blender when configured. See docs/render-worker.md');
+  process.exit(0);
 }
 
 if (!process.env.REDIS_URL?.trim()) {
-  console.error('[render:worker] REDIS_URL is required for the BullMQ worker.');
-  console.error('  Add to server/.env: REDIS_URL=redis://127.0.0.1:6379');
-  console.error('  Without Redis the API uses inline Blender (BLENDER_PATH only) or CPU preview.');
-  process.exit(1);
+  console.warn('[render:worker] REDIS_URL unset — skipping BullMQ worker (inline Blender/CPU preview on API).');
+  console.warn('  Add to server/.env: REDIS_URL=redis://127.0.0.1:6379');
+  process.exit(0);
 }
 
 const redisDisplay = process.env.REDIS_URL.replace(/\/\/([^@/]+@)?/, '//');

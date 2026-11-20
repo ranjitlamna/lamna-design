@@ -4,7 +4,7 @@ import { z } from 'zod';
 /**
  * Hierarchical roles. `production` sits between `member` and `designer` —
  * it can read every design + work order in the org and progress work-order
- * states (cutting → edging → assembly → shipped) but cannot author designs
+ * states (cutting → edging → drilling → assembly → qc → dispatch → shipped) but cannot author designs
  * or publish new work orders.
  */
 export const RoleSchema = z.enum(['member', 'production', 'designer', 'admin', 'owner']);

@@ -2,8 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { getRenderQueueMode } from './render-worker-health.service.js';
 
 describe('getRenderQueueMode', () => {
-  it('returns cpu-preview when neither Redis nor Blender env is set', () => {
-    expect(getRenderQueueMode()).toBe('cpu-preview');
+  it('returns cpu-preview when neither Redis nor Blender is set', () => {
+    expect(getRenderQueueMode({ redisUrl: null, blender: false })).toBe('cpu-preview');
+  });
+
+  it('returns bullmq when Redis is set, even if this machine has a different .env', () => {
+    expect(getRenderQueueMode({ redisUrl: 'redis://127.0.0.1:6379', blender: false })).toBe('bullmq');
   });
 });
 

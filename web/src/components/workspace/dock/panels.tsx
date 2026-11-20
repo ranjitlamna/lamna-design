@@ -44,6 +44,7 @@ import { SalesChannelsPanel } from '../panels/SalesChannelsPanel';
 import { LamnaPlusPanel } from '../panels/LamnaPlusPanel';
 import { HardwarePanel } from '../panels/HardwarePanel';
 import { KitchenWardrobePrefsPanel } from '../panels/KitchenWardrobePrefsPanel';
+import { WardrobeInternalsPanel } from '../panels/WardrobeInternalsPanel';
 import { DesignTemplatesPanel } from '../panels/DesignTemplatesPanel';
 import { BakeViewPanel } from '../panels/BakeViewPanel';
 import { DesignToursPanel } from '../panels/DesignToursPanel';
@@ -340,6 +341,14 @@ export function registerWorkspacePanels() {
     icon: AdjustmentsHorizontalIcon,
     Component: KitchenWardrobePrefsPanel,
     description: 'Global defaults applied when dropping kitchen / wardrobe modules',
+  });
+
+  panelRegistry.register({
+    id: 'wardrobe-internals',
+    title: 'Wardrobe internals',
+    icon: RectangleStackIcon,
+    Component: WardrobeInternalsPanel,
+    description: 'Shelves, drawers, divisional shutters — 32 mm shutter-plane snap',
   });
 
   panelRegistry.register({

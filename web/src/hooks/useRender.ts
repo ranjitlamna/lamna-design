@@ -6,25 +6,37 @@ export type RenderEngineId = 'eevee' | 'cycles-cpu' | 'cycles-gpu';
 export type RenderCreditsPricing = {
   still: Record<RenderEngineId, number>;
   pano: Record<'4k' | '6k' | '8k', Record<RenderEngineId, number>>;
+  aiViewport: number;
+  stillHd?: number;
+  stillFhd?: number;
 };
 
 export type RenderCreditsResponse = {
   balance: number;
   pricing: RenderCreditsPricing;
   freeCreditsPerMonth?: number;
+  freeCreditsPerUser?: number;
+  freeRemaining?: number;
+  purchasedBalance?: number;
   renderCreditsSpentThisMonth?: number;
   freeTierAttributedThisMonth?: number;
   paidCreditsAttributedThisMonth?: number;
+  /** Real img2img provider is configured. Preview stays available either way. */
+  aiEnhanceReady?: boolean;
 };
 
 export interface RenderJobPayload {
-  kind?: 'still_4k' | 'panorama_360';
+  kind?: 'still_hd' | 'still_fhd' | 'still_4k' | 'panorama_360' | 'ai_viewport';
   engine?: 'eevee' | 'cycles-cpu' | 'cycles-gpu';
   lighting?: RenderLightingInput;
   panoResolution?: '4k' | '6k' | '8k';
   useProjectMaterials?: boolean;
+  stylePrompt?: string;
+  referenceImageDataUrl?: string;
+  camera?: { pos: [number, number, number]; target: [number, number, number]; fovDeg: number };
   previewFallback?: boolean;
   note?: string;
+  intent?: 'preview' | 'enhance';
   aiEnhance?: {
     enhanced?: boolean;
     note?: string;
@@ -48,7 +60,7 @@ export interface RenderJobPayload {
 export interface RenderJob {
   id: string;
   designId: string;
-  kind: 'still_4k' | 'panorama_360';
+  kind: 'still_hd' | 'still_fhd' | 'still_4k' | 'panorama_360' | 'ai_viewport';
   /** Aligned with Prisma RenderJob.status: queued|running|done|failed. */
   status: 'queued' | 'running' | 'done' | 'failed';
   creditCost: number;
@@ -122,13 +134,37 @@ export function useEnqueueRender() {
   return useMutation({
     mutationFn: async (input: {
       designId: string;
-      kind: 'still_4k' | 'panorama_360';
+      kind: 'still_hd' | 'still_fhd' | 'still_4k' | 'panorama_360';
       engine?: 'eevee' | 'cycles-cpu' | 'cycles-gpu';
       lighting?: RenderLightingInput;
       panoResolution?: '4k' | '6k' | '8k';
       useProjectMaterials?: boolean;
+      stylePrompt?: string;
+      referenceImageDataUrl?: string;
+      camera?: { pos: [number, number, number]; target: [number, number, number]; fovDeg: number };
     }) => {
       const res = await designApi.post<RenderJob>('/render', input);
+      return res.data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['render-jobs'] });
+      qc.invalidateQueries({ queryKey: ['render-credits'] });
+    },
+  });
+}
+
+export function useEnqueueAiViewportRender() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: {
+      designId: string;
+      viewportImageDataUrl: string;
+      useProjectMaterials?: boolean;
+      stylePrompt?: string;
+      referenceImageDataUrl?: string;
+      intent?: 'preview' | 'enhance';
+    }) => {
+      const res = await designApi.post<RenderJob>('/render/ai-viewport', input);
       return res.data;
     },
     onSuccess: () => {

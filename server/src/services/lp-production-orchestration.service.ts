@@ -4,7 +4,16 @@
  */
 import type { CutlistRow } from '@lamna/types';
 import type { BoardSpec } from '@lamna/parametric';
-import { createProjectLayoutRun, runOptimizerNest, type LpNestBoardLayout } from './lamnaplus-cutlist.service.js';
+import { expandCutlistQtyForFactory } from '@lamna/parametric';
+import {
+  createProjectLayoutRun,
+  listProjectLayoutRuns,
+  listNestOffcuts,
+  registerLayoutRunOffcuts,
+  runOptimizerNest,
+  type LpNestBoardLayout,
+  type LpOffcutNestBoard,
+} from './lamnaplus-cutlist.service.js';
 import { logger } from '../logger.js';
 
 const DEFAULT_SHEET = { width: 1220, length: 2440, kerf: 4 };
@@ -18,6 +27,15 @@ function boardSpecsForRows(rows: CutlistRow[]): BoardSpec[] {
     }
   }
   return [...keys.values()];
+}
+
+function placedCutSize(p: LpNestBoardLayout['placed'][number]): { width: number; length: number } {
+  // Optimizer JSON is engine space (`w` along length, `h` along width).
+  // Older payloads already use `width` / `length`.
+  return {
+    width: p.width ?? p.h ?? 0,
+    length: p.length ?? p.w ?? 0,
+  };
 }
 
 function layoutBoardPayload(board: LpNestBoardLayout, sortOrder: number, materialKey: string) {
@@ -43,22 +61,25 @@ function layoutBoardPayload(board: LpNestBoardLayout, sortOrder: number, materia
       materialKey,
       ...(Array.isArray(board.cuts) && board.cuts.length ? { guillotineCuts: board.cuts } : {}),
     },
-    placements: board.placed.map((p, idx) => ({
-      partNumber: idx + 1,
-      component: p.panel,
-      description: p.panel,
-      copies: 1,
-      isRotated: !!p.rotated,
-      rotation: p.rotated ? 90 : 0,
-      finalCutWidth: p.width,
-      finalCutLength: p.length,
-      roughCutWidth: p.width,
-      roughCutLength: p.length,
-      posX: p.x,
-      posY: p.y,
-      banding: '0-0-0-0',
-      info: '',
-    })),
+    placements: board.placed.map((p, idx) => {
+      const size = placedCutSize(p);
+      return {
+        partNumber: idx + 1,
+        component: p.panel,
+        description: p.panel,
+        copies: 1,
+        isRotated: !!p.rotated,
+        rotation: p.rotated ? 90 : 0,
+        finalCutWidth: size.width,
+        finalCutLength: size.length,
+        roughCutWidth: size.width,
+        roughCutLength: size.length,
+        posX: p.x,
+        posY: p.y,
+        banding: '0-0-0-0',
+        info: '',
+      };
+    }),
   };
 }
 
@@ -67,6 +88,7 @@ export interface OrchestrateLayoutResult {
   algorithm: string;
   boardCount: number;
   machine: 'beam-saw' | 'panel-saw';
+  efficiencyPercentage?: number;
 }
 
 /**
@@ -81,12 +103,32 @@ export async function orchestrateProjectLayoutRun(
 ): Promise<OrchestrateLayoutResult | null> {
   if (rows.length === 0) return null;
 
+  try {
+    const existing = await listProjectLayoutRuns(token, projectId);
+    const reused = existing.find((r) => r.source === 'lamna-design-release');
+    if (reused) {
+      return { layoutRunId: reused.id, algorithm: 'reused', boardCount: 0, machine };
+    }
+  } catch (err) {
+    if (!(err instanceof Error) || !('status' in err) || (err as { status?: number }).status !== 404) {
+      logger.warn({ err, projectId }, 'layout run lookup failed; creating a new run');
+    }
+  }
+
+  const factoryRows = expandCutlistQtyForFactory(rows);
   const boardsByMaterial = new Map<string, CutlistRow[]>();
-  for (const r of rows) {
+  for (const r of factoryRows) {
     const key = `${r.material}|${r.thick}`;
     const list = boardsByMaterial.get(key) ?? [];
     list.push(r);
     boardsByMaterial.set(key, list);
+  }
+
+  let offcuts: LpOffcutNestBoard[] = [];
+  try {
+    offcuts = await listNestOffcuts(token);
+  } catch (err) {
+    logger.warn({ err, projectId }, 'nest offcut library unavailable (stock boards only)');
   }
 
   const layoutBoards: ReturnType<typeof layoutBoardPayload>[] = [];
@@ -95,7 +137,16 @@ export async function orchestrateProjectLayoutRun(
 
   for (const [materialKey, groupRows] of boardsByMaterial) {
     const boards = boardSpecsForRows(groupRows);
-    const nest = await runOptimizerNest(token, { rows: groupRows, boards, machine });
+    const sample = groupRows[0];
+    const offcutBoards = sample
+      ? offcuts.filter((o) => o.material === sample.material && o.thick === sample.thick)
+      : [];
+    const nest = await runOptimizerNest(token, {
+      rows: groupRows,
+      boards,
+      machine,
+      ...(offcutBoards.length ? { offcutBoards } : {}),
+    });
     algorithm = nest.algorithm ?? algorithm;
     for (const b of nest.boards) {
       layoutBoards.push(layoutBoardPayload(b, sortOrder++, materialKey));
@@ -104,7 +155,7 @@ export async function orchestrateProjectLayoutRun(
 
   if (layoutBoards.length === 0) return null;
 
-  const totalParts = rows.reduce((s, r) => s + r.copies, 0);
+  const totalParts = factoryRows.reduce((s, r) => s + r.copies, 0);
   const avgEff =
     layoutBoards.reduce((s, b) => s + (b.efficiencyPercentage ?? 0), 0) / layoutBoards.length;
 
@@ -125,6 +176,12 @@ export async function orchestrateProjectLayoutRun(
     boards: layoutBoards,
   });
 
+  try {
+    await registerLayoutRunOffcuts(token, saved.id);
+  } catch (err) {
+    logger.warn({ err, projectId, layoutRunId: saved.id }, 'layout-run offcut register skipped');
+  }
+
   logger.info(
     { projectId, layoutRunId: saved.id, algorithm, boardCount: layoutBoards.length, machine },
     'production layout run orchestrated'
@@ -135,6 +192,7 @@ export async function orchestrateProjectLayoutRun(
     algorithm,
     boardCount: layoutBoards.length,
     machine,
+    efficiencyPercentage: avgEff,
   };
 }
 

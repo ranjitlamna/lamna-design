@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Module, SweepSolid, WardrobeInternal } from '@lamna/types';
-import { aggregateRows, generateCutlist, moduleToCutlist, sweepSolidToCutlistRow, wardrobeInternalsToCutlist } from './engine.js';
+import type { DesignState, Module, Space, SweepSolid, WardrobeInternal } from '@lamna/types';
+import { aggregateRows, generateCutlist, generateCutlistFromState, moduleToCutlist, shutterSystemsToCutlist, sweepSolidToCutlistRow, wardrobeInternalsToCutlist } from './engine.js';
 
 const baseModule: Module = {
   id: 'm1',
@@ -27,7 +27,21 @@ describe('moduleToCutlist', () => {
       'Back Panel',
       'Shelf 1',
       'Drawer Front 1',
+      'Drawer 1 Left Side',
+      'Drawer 1 Right Side',
+      'Drawer 1 Box Front',
+      'Drawer 1 Back',
+      'Drawer 1 Bottom',
       'Drawer Front 2',
+      'Drawer 2 Left Side',
+      'Drawer 2 Right Side',
+      'Drawer 2 Box Front',
+      'Drawer 2 Back',
+      'Drawer 2 Bottom',
+      'Front Skirting',
+      'Left Skirting',
+      'Right Skirting',
+      'Back Skirting',
     ]);
   });
 
@@ -202,5 +216,73 @@ describe('wardrobeInternalsToCutlist', () => {
     expect(row?.shape?.kind).toBe('contour');
     const rows = generateCutlist([], undefined, [sweep]);
     expect(rows.some((r) => r.material === 'Walnut Veneer')).toBe(true);
+  });
+});
+
+describe('wardrobe internals K3 kinds', () => {
+  it('emits shelf / drawer / divisional-shutter rows', () => {
+    const kinds = ['shelf', 'drawer', 'divisional-shutter'] as const;
+    for (const kind of kinds) {
+      const wi: WardrobeInternal = {
+        id: `wi-${kind}`,
+        moduleId: 'm1',
+        kind,
+        anchor: 'shutter',
+        u: 0,
+        v: 0,
+        width: 500,
+        height: kind === 'shelf' ? 18 : 180,
+      };
+      const rows = wardrobeInternalsToCutlist([wi], [baseModule]);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.info).toContain(`wardrobe-internal:wi-${kind}`);
+    }
+  });
+});
+
+describe('shutterSystemsToCutlist', () => {
+  it('emits sliding track row from leaf SKU', () => {
+    const rooms: Space[] = [
+      {
+        id: 'r1',
+        name: 'Kitchen',
+        walls: [],
+        modules: [baseModule],
+        moduleStyles: [
+          {
+            moduleId: 'm1',
+            doorStyle: 'slab',
+            leaves: [{ hingeSide: 'left', shutterSystemSku: 'SYS-SLIDING' }],
+          },
+        ],
+      },
+    ];
+    const rows = shutterSystemsToCutlist(rooms);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.panel).toMatch(/Sliding/);
+    expect(rows[0]?.material).toBe('SYS-SLIDING');
+  });
+
+  it('generateCutlistFromState merges shutter rows', () => {
+    const state: DesignState = {
+      designName: 'k2',
+      rooms: [
+        {
+          id: 'r1',
+          name: 'Kitchen',
+          walls: [],
+          modules: [baseModule],
+          moduleStyles: [
+            {
+              moduleId: 'm1',
+              doorStyle: 'slab',
+              leaves: [{ hingeSide: 'auto', shutterSystemSku: 'SYS-HINGED' }],
+            },
+          ],
+        },
+      ],
+    };
+    const rows = generateCutlistFromState(state);
+    expect(rows.some((r) => r.info?.includes('shutter-system'))).toBe(true);
   });
 });

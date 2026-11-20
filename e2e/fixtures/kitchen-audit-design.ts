@@ -123,11 +123,11 @@ export const KITCHEN_AUDIT_STATE: DesignState = {
           material: 'mdf-18',
         },
       ],
-      moduleStyles: {
-        'base-1': { doorStyle: 'shaker', finishId: 'lam-hpl-white' },
-        'base-2': { doorStyle: 'shaker', finishId: 'lam-hpl-grey' },
-        'wall-1': { doorStyle: 'flat', finishId: 'lam-hpl-white' },
-      },
+      moduleStyles: [
+        { moduleId: 'base-1', doorStyle: 'shaker' },
+        { moduleId: 'base-2', doorStyle: 'shaker' },
+        { moduleId: 'wall-1', doorStyle: 'slab' },
+      ],
     },
   ],
 };

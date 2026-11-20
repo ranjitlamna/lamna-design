@@ -28,8 +28,10 @@ function ModuleRow({
   const isSelected =
     selection.kind === 'module' && selection.id === moduleId && selection.parentId === roomId;
 
+  const selectModule = useDesignStore((s) => s.selectModule);
   const onSelect = () => {
     selectRoom(roomId);
+    selectModule(moduleId);
     select({ kind: 'module', id: moduleId, parentId: roomId });
     const room = useDesignStore.getState().state.rooms.find((r) => r.id === roomId);
     const mod = room?.modules.find((m) => m.id === moduleId);
@@ -46,6 +48,7 @@ function ModuleRow({
     <div style={{ paddingLeft: 8 + depth * 12 }}>
       <button
         type="button"
+        data-testid={`outliner-module-${moduleId}`}
         className="flex w-full items-center gap-1 truncate rounded px-1 py-0.5 text-left hover:bg-[color:var(--muted)]"
         onClick={onSelect}
         onDoubleClick={(e) => {

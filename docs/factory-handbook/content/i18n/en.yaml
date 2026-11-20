@@ -1,0 +1,54 @@
+cover:
+  title: Factory Operations Handbook
+  subtitle: Machine SOPs, safety, quality & onboarding — Lamna Plus production floor
+  language: English
+  revision: Revision
+  disclaimer: Controlled document. Follow site-specific lockout/tagout and supervisor instructions. Report hazards immediately.
+  brand: Lamna Plus
+toc:
+  title: Contents
+  processFlow: Factory Process Flow
+  onboarding: 30 / 60 / 90 Day Onboarding
+  career: Career Progression Matrix
+  hardwareGuide: Hardware & Fittings Guide
+  nesting: Nesting & Panel Labeling
+  safetyForm: Safety Incident Report
+  attendance: Attendance & Conduct Policy
+labels:
+  specs: Technical Specifications
+  ppe: Required PPE
+  safetyZones: Safety Zones & Exclusions
+  startup: Startup Checklist
+  shutdown: Shutdown Checklist
+  dailyInspection: Daily Pre-Shift Inspection
+  operation: Standard Operating Procedure
+  commonMistakes: Common Mistakes
+  quality: Quality Checkpoints
+  troubleshooting: Troubleshooting Guide
+  signoff: Operator Sign-Off
+  symptom: Symptom
+  cause: Probable Cause
+  action: Corrective Action
+  do: Do
+  dont: Don't
+  level: Level
+  role: Role
+  skills: Core Skills
+  promotion: Promotion Criteria
+  operator: Operator Name
+  date: Date
+  supervisor: Supervisor
+  shift: Shift
+  emergency: Emergency Actions
+  documentControl: Document Control
+onboarding:
+  day30: First 30 Days
+  day60: Days 31–60
+  day90: Days 61–90
+laminate:
+  subtitle: Quick-reference laminate — post at machine
+  footer: Report defects, near-misses, and maintenance needs to shift supervisor before next run.
+forms:
+  checklist: Inspection Checklist
+factoryDosDonts:
+  title: Factory-Wide Do's & Don'ts

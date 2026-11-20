@@ -34,6 +34,7 @@ export function getOpenApiDocument(): Record<string, unknown> {
           { name: 'channel', in: 'query', schema: { type: 'string' } },
           { name: 'region', in: 'query', schema: { type: 'string' } },
           { name: 'admin', in: 'query', schema: { type: 'string', enum: ['all'] } },
+          { name: 'businessUnitId', in: 'query', schema: { type: 'string' } },
         ],
         responses: { '200': { description: 'Catalog list' } },
       },
@@ -47,6 +48,27 @@ export function getOpenApiDocument(): Record<string, unknown> {
     },
     '/admin/catalog-items': {
       get: { summary: 'Admin catalog matrix export', responses: { '200': { description: 'OK' } } },
+    },
+    '/admin/api-keys': {
+      get: { summary: 'List org integrator API keys (prefix only)', responses: { '200': { description: 'OK' } } },
+      post: { summary: 'Create API key — plaintext shown once', responses: { '201': { description: 'Created' } } },
+    },
+    '/admin/api-keys/{id}/revoke': {
+      post: { summary: 'Revoke an API key', responses: { '200': { description: 'OK' } } },
+    },
+    '/admin/business-units': {
+      get: { summary: 'List org business units (X3)', responses: { '200': { description: 'OK' } } },
+      post: { summary: 'Create business unit', responses: { '201': { description: 'Created' } } },
+    },
+    '/admin/oem-partners': {
+      get: { summary: 'List OEM partner registry', responses: { '200': { description: 'OK' } } },
+      post: { summary: 'Create OEM partner', responses: { '201': { description: 'Created' } } },
+    },
+    '/admin/render-sla': {
+      get: { summary: 'Render/bake wait stats + inflight cap (7d)', responses: { '200': { description: 'OK' } } },
+    },
+    '/mfg-rules/sandbox': {
+      post: { summary: 'Run MfgRule.script in the 50ms vm sandbox', responses: { '200': { description: 'OK' } } },
     },
     '/admin/webhooks': {
       get: { summary: 'List webhook subscriptions', responses: { '200': { description: 'OK' } } },
@@ -84,9 +106,15 @@ export function getOpenApiDocument(): Record<string, unknown> {
     components: {
       securitySchemes: {
         bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
+        apiKeyAuth: {
+          type: 'http',
+          scheme: 'bearer',
+          bearerFormat: 'lmk',
+          description: 'Integrator API key (`Authorization: Bearer lmk_…`). Minted in Admin → API keys.',
+        },
       },
     },
-    security: [{ bearerAuth: [] }],
+    security: [{ bearerAuth: [] }, { apiKeyAuth: [] }],
     paths: { ...manualPaths },
   };
 

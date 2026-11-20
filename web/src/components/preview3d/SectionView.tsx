@@ -7,6 +7,7 @@ import { useDesignStore } from '../../stores/design.store';
 import { roomPolygon } from '../../lib/geometry';
 import { RoomScene } from './Preview3D';
 import type { SectionPlane, Wall } from '@lamna/types';
+import { QaSceneProbe } from '../../qa/QaSceneProbe';
 
 const M = 0.001;
 
@@ -137,6 +138,7 @@ export function SectionView({ label }: { label?: string }) {
                 <CutHatchLayer plane={active} g={sectionG} walls={room.walls} />
               )}
             </Suspense>
+            {import.meta.env.VITE_QA_INSPECTOR === '1' ? <QaSceneProbe canvasId="section" /> : null}
           </Canvas>
 
           {/* Cut-symbol inset (mini plan showing the active cut line) */}

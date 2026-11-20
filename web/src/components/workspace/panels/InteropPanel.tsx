@@ -11,6 +11,7 @@ import {
   dxfToSpace,
   type DxfLayerConvention,
 } from '@lamna/dwg';
+import { POSTPROCESSORS, resolveWorkscopeRooms } from '@lamna/parametric';
 import { designApi } from '../../../lib/api';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
@@ -34,15 +35,17 @@ export function InteropPanel() {
   const state = useDesignStore((s) => s.state);
   const addRoom = useDesignStore((s) => s.addRoom);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const ifcInputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<{ kind: 'ok' | 'err'; msg: string } | null>(null);
   const [dwgFallbackBanner, setDwgFallbackBanner] = useState<string | null>(null);
   const [layerConvention, setLayerConvention] = useState<DxfLayerConvention>('lamna');
 
+  const scoped = { ...state, rooms: resolveWorkscopeRooms(state) };
   const exportLocal = () => {
     setBusy('export');
     try {
-      const text = emitDxf(state, { displayLengthUnit, layerConvention });
+      const text = emitDxf(scoped, { displayLengthUnit, layerConvention });
       const blob = new Blob([text], { type: 'application/dxf' });
       const url = URL.createObjectURL(blob);
       const safe = (state.designName || 'design').replace(/[^a-z0-9-_]+/gi, '_').slice(0, 80);
@@ -212,7 +215,33 @@ export function InteropPanel() {
     <div className="p-3 space-y-3 text-xs">
       <div className="flex items-center gap-1.5 font-semibold">
         <ArrowsRightLeftIcon className="size-3.5" />
-        DXF Interop
+        CAD Interop (DXF / DWG)
+      </div>
+      <div
+        className="rounded-md border border-[color:var(--border)] bg-[color:var(--muted)]/30 p-2 space-y-1.5"
+        data-testid="interop-dwg-unified"
+      >
+        <p className="text-[10px] font-semibold uppercase tracking-wide text-[color:var(--muted-foreground)]">
+          Import CAD file
+        </p>
+        <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug">
+          <span className="font-medium">Geometry</span> merges walls/modules into the model (DWG server · DXF local).
+          <span className="font-medium"> Underlay</span> is tracing-only — open the DXF tracing panel after import.
+        </p>
+        <ol className="list-decimal pl-4 text-[10px] text-[color:var(--muted-foreground)] space-y-0.5" data-testid="interop-dwg-workflow">
+          <li>Save design — DWG import runs on server</li>
+          <li>Import DWG geometry or download DXF/DWG export</li>
+          <li>Review status line — fix layer/units if counts look wrong</li>
+          <li>Re-export drawing pack or server DWG for round-trip check</li>
+        </ol>
+        {status ? (
+          <p
+            className={`text-[10px] ${status.kind === 'ok' ? 'text-emerald-700' : 'text-rose-700'}`}
+            data-testid="interop-status-line"
+          >
+            {status.msg}
+          </p>
+        ) : null}
       </div>
       <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug">
         Round-trip walls, doors, windows, dimensions and cabinet footprints
@@ -220,7 +249,10 @@ export function InteropPanel() {
         never overwrite existing geometry.
       </p>
       {dwgFallbackBanner && (
-        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[10px] text-amber-900">
+        <div
+          className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[10px] text-amber-900"
+          data-testid="dwg-roundtrip-fallback-banner"
+        >
           {dwgFallbackBanner}
         </div>
       )}
@@ -229,6 +261,9 @@ export function InteropPanel() {
         <div className="text-[10px] uppercase tracking-wide text-[color:var(--muted-foreground)]">
           Export
         </div>
+        <p className="text-[10px] text-[color:var(--muted-foreground)]" data-testid="interop-cnc-formats">
+          CNC: {Object.values(POSTPROCESSORS).map((p) => p.fileExt).join(' · ')}
+        </p>
         <label className="flex items-center gap-2 text-[10px] text-[color:var(--muted-foreground)]">
           <span className="shrink-0">DXF layers</span>
           <select
@@ -255,7 +290,7 @@ export function InteropPanel() {
           onClick={() => {
             setBusy('export-pack');
             try {
-              const text = emitDrawingPack(state, { displayLengthUnit, layerConvention });
+              const text = emitDrawingPack(scoped, { displayLengthUnit, layerConvention });
               const blob = new Blob([text], { type: 'application/dxf' });
               const url = URL.createObjectURL(blob);
               const safe = (state.designName || 'design').replace(/[^a-z0-9-_]+/gi, '_').slice(0, 80);
@@ -375,6 +410,64 @@ export function InteropPanel() {
           <ArrowDownTrayIcon className="size-3.5" />
           Download .ifc (IFC4)
         </button>
+        <input
+          ref={ifcInputRef}
+          type="file"
+          accept=".ifc,.IFC"
+          className="hidden"
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (!file || !designId) return;
+            setBusy('ifc-import');
+            try {
+              const fd = new FormData();
+              fd.append('file', file);
+              const dry = await designApi.post(`/designs/${designId}/ifc-import?dryRun=1`, fd);
+              const summary = (dry.data as { summary?: { walls: number; modules: number } }).summary;
+              const ok = window.confirm(
+                `Import preview: ${summary?.walls ?? 0} walls, ${summary?.modules ?? 0} modules. Merge into active room?`
+              );
+              if (!ok) {
+                setStatus({ kind: 'ok', msg: 'IFC import cancelled after preview.' });
+                return;
+              }
+              const fd2 = new FormData();
+              fd2.append('file', file);
+              const revision = useDesignStore.getState().revision;
+              const res = await designApi.post<{
+                design: { state: typeof state; currentRevision: number };
+                summary: { walls: number; modules: number };
+              }>(`/designs/${designId}/ifc-import`, fd2, {
+                headers: {
+                  'Content-Type': 'multipart/form-data',
+                  'If-Match': `W/"${revision}"`,
+                },
+              });
+              const s = res.data.summary;
+              useDesignStore.getState().hydrateFromServer(res.data.design.state, res.data.design.currentRevision);
+              setStatus({
+                kind: 'ok',
+                msg: `IFC4 imported ${s.walls} walls, ${s.modules} modules into active room.`,
+              });
+            } catch (err) {
+              setStatus({ kind: 'err', msg: err instanceof Error ? err.message : 'IFC import failed' });
+            } finally {
+              setBusy(null);
+            }
+          }}
+        />
+        <button
+          type="button"
+          disabled={!designId || busy !== null}
+          onClick={() => ifcInputRef.current?.click()}
+          className="w-full inline-flex items-center justify-center gap-1.5 rounded-md border border-[color:var(--border)] px-2 py-1.5 hover:bg-[color:var(--muted)] disabled:opacity-50"
+          title={designId ? 'IFC4 import into first room (dry-run preview first)' : 'Save the design first'}
+          data-testid="interop-ifc-import"
+        >
+          <ArrowUpTrayIcon className="size-3.5" />
+          Import .ifc (IFC4)
+        </button>
         <button
           type="button"
           disabled={!designId || busy !== null}
@@ -412,7 +505,7 @@ export function InteropPanel() {
         </div>
         <input
           type="file"
-          accept=".skp,.blend,.glb,.gltf"
+          accept=".skp,.blend,.glb,.gltf,.obj,.fbx"
           onChange={async (e) => {
             const f = e.target.files?.[0];
             if (!f) return;

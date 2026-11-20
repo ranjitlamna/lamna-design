@@ -1,13 +1,43 @@
 import { useMemo } from 'react';
 import { Group, Line, Rect, Shape } from 'react-konva';
 import type Konva from 'konva';
-import type { FloorTiling, Wall, WallTreatment } from '@lamna/types';
+import type { FloorTiling, Point2D, Wall, WallTreatment } from '@lamna/types';
+import { wallOverlayLocalRect } from '../../lib/wallTreatmentMask';
 
 /**
  * Phase-5 visual layer: paints `wallTreatments`, `floorTilings` and the
  * `falseCeiling` indicator on the 2D plan. Pure presentation — no input
  * handling — so it lives in its own `Layer listening={false}` in `FloorPlan`.
  */
+
+export function FalseCeilingShape({
+  polygon,
+  color,
+  cove,
+}: {
+  polygon: Point2D[];
+  color?: string;
+  cove?: boolean;
+}) {
+  const points = useMemo(() => {
+    const arr: number[] = [];
+    for (const p of polygon) arr.push(p.x, p.y);
+    return arr;
+  }, [polygon]);
+  if (polygon.length < 3) return null;
+  const stroke = cove ? '#f59e0b' : color ?? '#38bdf8';
+  return (
+    <Line
+      points={points}
+      closed
+      listening={false}
+      fill={withAlpha(color ?? '#38bdf8', 0.12)}
+      stroke={stroke}
+      strokeWidth={cove ? 18 : 12}
+      dash={cove ? [40, 24] : [28, 18]}
+    />
+  );
+}
 
 export function FloorTilingShape({ tiling }: { tiling: FloorTiling }) {
   const points = useMemo(() => {
@@ -116,21 +146,25 @@ export function WallTreatmentShape({
   const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
   const overlay = treatment.tilePattern?.color ?? treatment.paintColor ?? '#f59e0b';
   const stripeH = Math.max(40, wall.thickness * 0.45);
+  const rect = wallOverlayLocalRect(len, stripeH, treatment.shapeMask);
+  if (rect.width < 1 || rect.height < 1) return null;
   return (
     <Group x={cx} y={cy} rotation={angle} listening={false}>
       <Rect
-        x={-len / 2}
-        y={-stripeH / 2}
-        width={len}
-        height={stripeH}
+        x={rect.x}
+        y={rect.y}
+        width={rect.width}
+        height={rect.height}
         fill={withAlpha(overlay, treatment.tilePattern ? 0.55 : 0.85)}
       />
       {treatment.tilePattern && (
         // Thin vertical ticks every tileWidth to hint at tile spacing in plan
         <TilePatternTicks
-          length={len}
+          length={rect.width}
           tileWidth={treatment.tilePattern.tileWidth}
-          stripeH={stripeH}
+          y0={rect.y}
+          y1={rect.y + rect.height}
+          originX={rect.x}
         />
       )}
     </Group>
@@ -140,14 +174,18 @@ export function WallTreatmentShape({
 function TilePatternTicks({
   length,
   tileWidth,
-  stripeH,
+  y0,
+  y1,
+  originX = 0,
 }: {
   length: number;
   tileWidth: number;
-  stripeH: number;
+  y0: number;
+  y1: number;
+  originX?: number;
 }) {
   const ticks: number[] = [];
-  for (let off = -length / 2 + tileWidth; off < length / 2; off += tileWidth) {
+  for (let off = originX + tileWidth; off < originX + length; off += tileWidth) {
     ticks.push(off);
   }
   return (
@@ -155,7 +193,7 @@ function TilePatternTicks({
       {ticks.map((x, i) => (
         <Line
           key={i}
-          points={[x, -stripeH / 2, x, stripeH / 2]}
+          points={[x, y0, x, y1]}
           stroke="#0f172a"
           strokeWidth={4}
           opacity={0.5}

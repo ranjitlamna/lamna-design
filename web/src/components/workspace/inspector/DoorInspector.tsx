@@ -37,10 +37,10 @@ export function DoorInspector({ doorId }: { doorId: string }) {
       </header>
 
       <SectionHeader title="Geometry" />
-      <NumberField label="Position" value={door.position} onChange={(position) => updateDoor(roomId, doorId, { position })} min={0} step={50} />
-      <NumberField label="Width" value={door.width} onChange={(width) => updateDoor(roomId, doorId, { width })} min={400} max={3000} step={50} />
-      <NumberField label="Height" value={door.height} onChange={(height) => updateDoor(roomId, doorId, { height })} min={1500} max={3000} step={50} />
-      <NumberField label="Thickness" value={door.thickness ?? 40} onChange={(thickness) => updateDoor(roomId, doorId, { thickness })} min={20} max={80} step={5} />
+      <NumberField label="Position" value={door.position} onChange={(position) => updateDoor(roomId, doorId, { position })} min={0} step={50} precision={0} />
+      <NumberField label="Width" value={door.width} onChange={(width) => updateDoor(roomId, doorId, { width })} min={400} max={3000} step={50} precision={0} />
+      <NumberField label="Height" value={door.height} onChange={(height) => updateDoor(roomId, doorId, { height })} min={1500} max={3000} step={50} precision={0} />
+      <NumberField label="Thickness" value={door.thickness ?? 40} onChange={(thickness) => updateDoor(roomId, doorId, { thickness })} min={20} max={80} step={5} precision={0} />
 
       <SectionHeader title="Swing" />
       <Field label="Direction">

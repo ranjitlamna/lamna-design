@@ -32,6 +32,7 @@ import {
   ViewfinderCircleIcon,
   SquaresPlusIcon,
   SparklesIcon,
+  ArrowTrendingUpIcon,
 } from '@heroicons/react/24/outline';
 import {
   useWorkspaceStore,
@@ -89,6 +90,7 @@ export function CommandPalette() {
   const tools: { id: Tool; label: string; Icon: React.ComponentType<{ className?: string }>; shortcut: string }[] = [
     { id: 'select', label: 'Select', Icon: CursorArrowRaysIcon, shortcut: 'V' },
     { id: 'wall', label: 'Wall', Icon: RectangleGroupIcon, shortcut: 'W' },
+    { id: 'arc-wall', label: 'Arc wall', Icon: ArrowTrendingUpIcon, shortcut: '' },
     { id: 'door', label: 'Door', Icon: RectangleStackIcon, shortcut: 'D' },
     { id: 'window', label: 'Window', Icon: WindowIcon, shortcut: 'N' },
     { id: 'tile', label: 'Tile', Icon: Squares2X2Icon, shortcut: 'T' },
@@ -103,6 +105,10 @@ export function CommandPalette() {
     { id: 'offset', label: 'Offset', Icon: ArrowsRightLeftIcon, shortcut: 'J' },
     { id: 'fillet', label: 'Fillet', Icon: ArrowsRightLeftIcon, shortcut: 'R' },
     { id: 'trim', label: 'Trim', Icon: ArrowsRightLeftIcon, shortcut: 'X' },
+    { id: 'extend', label: 'Extend', Icon: ArrowsRightLeftIcon, shortcut: '' },
+    { id: 'draft-arc', label: 'CAD Arc', Icon: PencilSquareIcon, shortcut: 'A' },
+    { id: 'leader', label: 'Leader note', Icon: PencilSquareIcon, shortcut: '' },
+    { id: 'area-tag', label: 'Area tag', Icon: Squares2X2Icon, shortcut: '' },
     { id: 'column', label: 'Column', Icon: CubeIcon, shortcut: 'C' },
     { id: 'beam', label: 'Beam', Icon: CubeIcon, shortcut: 'Q' },
     { id: 'sweep', label: 'Sweep / Follow-me', Icon: CubeIcon, shortcut: '' },
@@ -146,6 +152,7 @@ export function CommandPalette() {
     { id: 'layers', label: 'Layers panel', Icon: ArchiveBoxIcon },
     { id: 'mfg-rules', label: 'Manufacturing rules panel', Icon: Cog6ToothIcon },
     { id: 'kw-prefs', label: 'K&W defaults panel', Icon: Cog6ToothIcon },
+    { id: 'wardrobe-internals', label: 'Wardrobe internals panel', Icon: ArchiveBoxIcon },
     { id: 'project-hub', label: 'Project hub panel', Icon: HomeIcon },
     { id: 'world-site', label: 'World / site panel', Icon: HomeIcon },
     { id: 'buildings', label: 'Buildings panel', Icon: HomeIcon },

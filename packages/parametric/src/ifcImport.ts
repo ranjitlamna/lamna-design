@@ -20,6 +20,8 @@
  * The parser is intentionally regex-based — IFC files are huge but our
  * subset is line-oriented (`#42=IFCWALL(...);`) so a streaming line scan
  * gets us 90 % of the way without pulling in `web-ifc` (~6 MB WASM).
+ * TASK-IFC-RT (full IFC4 WASM round-trip) stays open until that package is
+ * vendored; do not claim web-ifc parity.
  */
 import type { Door, Module, Wall, WindowOpening } from '@lamna/types';
 

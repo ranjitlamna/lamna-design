@@ -155,7 +155,7 @@ function defaultRest(
  */
 export function explodeModule(
   module: Pick<Module, 'width' | 'depth' | 'height'>,
-  rows: CutlistRow[],
+  rows: Array<Pick<CutlistRow, 'panel' | 'length' | 'width' | 'thick'>>,
   opts: ExplodeOptions = {}
 ): ExplodedPanel[] {
   const factor = Math.max(0, opts.factor ?? 0.6);
@@ -186,7 +186,7 @@ export function explodeModule(
  * the volume occupied by all cut panels (m³). Callers add carton padding
  * separately.
  */
-export function packagingMetrics(rows: CutlistRow[]): {
+export function packagingMetrics(rows: Array<Pick<CutlistRow, 'length' | 'width' | 'thick' | 'copies'>>): {
   panelCount: number;
   volumeM3: number;
   totalAreaSqm: number;

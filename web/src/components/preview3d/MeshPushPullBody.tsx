@@ -91,6 +91,7 @@ export function MeshPushPullBody({
         receiveShadow={receiveShadow}
         onClick={onClick}
         onPointerDown={onPointerDown}
+        userData={{ lamnaModuleId: mod.id, lamnaRoomId: roomId }}
       />
       {previewGeometry && (
         <mesh geometry={previewGeometry} position={position} rotation={rotation} renderOrder={998}>

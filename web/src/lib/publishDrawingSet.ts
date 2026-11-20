@@ -1,9 +1,21 @@
 import { toast } from 'sonner';
+import { PDFDocument } from 'pdf-lib';
 import type { Space } from '@lamna/types';
-import { buildWorkingDrawingSheets, collectAllUniqueRooms } from '@lamna/parametric';
+import {
+  applyMfgRules,
+  buildWorkingDrawingSheets,
+  collectAllUniqueRooms,
+  filterStateByWorkscope,
+  generateCutlistFromState,
+  resolveActiveWorkscope,
+} from '@lamna/parametric';
 import type { Sheet } from '@lamna/types';
 import { useDesignStore } from '../stores/design.store';
-import { exportSheetsToPdf } from './pdfExport';
+import { buildSheetsPdfDocument, buildUnifiedBoqSchedulePdf, buildHardwareSchedulePdf, buildModuleSchedulePdf, exportSheetsToPdf } from './pdfExport';
+import { stampSheetsLinkedRevision } from './sheetViewportCache';
+import { buildMaterialRequirementPdf } from '../services/materialRequirementSheet';
+import { formatUserFacingError } from './apiErrors';
+import { newId } from './ids';
 
 async function resolveImageToDataUrl(url: string | undefined | null): Promise<string | undefined> {
   if (!url?.trim()) return undefined;
@@ -35,44 +47,153 @@ export interface PublishDrawingSetOptions {
   logoUrl?: string | null;
 }
 
+export function cloneSheetsForDesignStore(built: Sheet[]): Sheet[] {
+  return built.map((sh) => ({
+    ...sh,
+    id: newId('sheet'),
+    viewports: sh.viewports.map((v) => ({ ...v, id: newId('vp') })),
+  }));
+}
+
 /** Build auto sheet set + download merged PDF (R7-P2.1). */
-export async function publishDrawingSetPdf(opts: PublishDrawingSetOptions = {}): Promise<number> {
-  const st = useDesignStore.getState().state;
+export async function publishDrawingSetPdf(
+  opts: PublishDrawingSetOptions = {}
+): Promise<{ count: number; sheets: Sheet[] }> {
+  const live = useDesignStore.getState().state;
+  const st = filterStateByWorkscope(live, resolveActiveWorkscope(live));
   const allRooms = collectAllUniqueRooms(st);
   const logoDataUrl = opts.logoUrl ? await resolveImageToDataUrl(opts.logoUrl) : undefined;
-  const built: Sheet[] = buildWorkingDrawingSheets(st, {
-    designName: opts.designName ?? (st.designName || 'Project'),
-    paper: opts.paper ?? 'A3',
-    orientation: opts.orientation ?? 'landscape',
-    planScale: opts.planScale ?? 50,
-    currentRevision: opts.currentRevision ?? useDesignStore.getState().revision,
-    clientName: opts.clientName,
-    drawnBy: opts.drawnBy,
-    projectCode: opts.projectCode,
-  }).map((sh) => ({
-    ...sh,
-    titleBlock: {
-      projectName: sh.titleBlock?.projectName ?? st.designName ?? 'Project',
-      ...sh.titleBlock,
-      ...(logoDataUrl ? { orgLogoUrl: logoDataUrl } : {}),
-    },
-  }));
+  const revision = opts.currentRevision ?? useDesignStore.getState().revision;
+  const built: Sheet[] = stampSheetsLinkedRevision(
+    buildWorkingDrawingSheets(st, {
+      designName: opts.designName ?? (st.designName || 'Project'),
+      paper: opts.paper ?? 'A3',
+      orientation: opts.orientation ?? 'landscape',
+      planScale: opts.planScale ?? 50,
+      currentRevision: revision,
+      clientName: opts.clientName,
+      drawnBy: opts.drawnBy,
+      projectCode: opts.projectCode,
+    }).map((sh) => ({
+      ...sh,
+      titleBlock: {
+        projectName: sh.titleBlock?.projectName ?? st.designName ?? 'Project',
+        ...sh.titleBlock,
+        ...(logoDataUrl ? { orgLogoUrl: logoDataUrl } : {}),
+      },
+    })),
+    revision
+  );
 
   if (built.length === 0) {
     throw new Error('Nothing to export — add rooms with walls first.');
   }
 
   exportSheetsToPdf(built, allRooms, 'drawing-set');
-  return built.length;
+  return { count: built.length, sheets: built };
 }
 
 export async function publishDrawingSetWithToast(opts: PublishDrawingSetOptions = {}) {
   try {
-    const count = await publishDrawingSetPdf(opts);
+    const { count, sheets } = await publishDrawingSetPdf(opts);
+    useDesignStore.getState().replaceAllSheets(cloneSheetsForDesignStore(sheets));
     toast.success(`Drawing set published (${count} sheets)`);
     return count;
   } catch (e) {
-    toast.error(e instanceof Error ? e.message : 'Drawing set export failed');
+    toast.error(formatUserFacingError(e, 'Drawing set export failed'));
+    throw e;
+  }
+}
+
+function downloadPdfBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+/** Merged shop PDF: working drawing sheets + material requirement sheet (R7-P2). */
+export async function publishShopPackagePdf(opts: PublishDrawingSetOptions = {}): Promise<number> {
+  const live = useDesignStore.getState().state;
+  const st = filterStateByWorkscope(live, resolveActiveWorkscope(live));
+  const allRooms = collectAllUniqueRooms(st);
+  const logoDataUrl = opts.logoUrl ? await resolveImageToDataUrl(opts.logoUrl) : undefined;
+  const revision = opts.currentRevision ?? useDesignStore.getState().revision;
+  const built: Sheet[] = stampSheetsLinkedRevision(
+    buildWorkingDrawingSheets(st, {
+      designName: opts.designName ?? (st.designName || 'Project'),
+      paper: opts.paper ?? 'A3',
+      orientation: opts.orientation ?? 'landscape',
+      planScale: opts.planScale ?? 50,
+      currentRevision: revision,
+      clientName: opts.clientName,
+      drawnBy: opts.drawnBy,
+      projectCode: opts.projectCode,
+    }).map((sh) => ({
+      ...sh,
+      titleBlock: {
+        projectName: sh.titleBlock?.projectName ?? st.designName ?? 'Project',
+        ...sh.titleBlock,
+        ...(logoDataUrl ? { orgLogoUrl: logoDataUrl } : {}),
+      },
+    })),
+    revision
+  );
+
+  if (built.length === 0) {
+    throw new Error('Nothing to export — add rooms with walls first.');
+  }
+
+  const rows = applyMfgRules(generateCutlistFromState(live), st.mfgRules ?? []);
+
+  const sheetsDoc = buildSheetsPdfDocument(built, allRooms);
+  if (!sheetsDoc) throw new Error('Drawing set PDF could not be built.');
+
+  const merged = await PDFDocument.create();
+  const drawingPdf = await PDFDocument.load(sheetsDoc.output('arraybuffer'));
+  const drawingPages = await merged.copyPages(drawingPdf, drawingPdf.getPageIndices());
+  for (const p of drawingPages) merged.addPage(p);
+
+  const mrsBlob = await buildMaterialRequirementPdf(rows, {
+    designName: opts.designName ?? st.designName ?? 'Project',
+    clientRevision: opts.currentRevision ?? useDesignStore.getState().revision,
+  });
+  const mrsPdf = await PDFDocument.load(await mrsBlob.arrayBuffer());
+  const mrsPages = await merged.copyPages(mrsPdf, mrsPdf.getPageIndices());
+  for (const p of mrsPages) merged.addPage(p);
+
+  const scheduleBlob = buildModuleSchedulePdf(allRooms, `${opts.designName ?? st.designName ?? 'Project'} — module schedule`);
+  const schedulePdf = await PDFDocument.load(await scheduleBlob.arrayBuffer());
+  const schedulePages = await merged.copyPages(schedulePdf, schedulePdf.getPageIndices());
+  for (const p of schedulePages) merged.addPage(p);
+
+  const hwBlob = buildHardwareSchedulePdf(allRooms, `${opts.designName ?? st.designName ?? 'Project'} — hardware schedule`);
+  const hwPdf = await PDFDocument.load(await hwBlob.arrayBuffer());
+  const hwPages = await merged.copyPages(hwPdf, hwPdf.getPageIndices());
+  for (const p of hwPages) merged.addPage(p);
+
+  const boqBlob = buildUnifiedBoqSchedulePdf(allRooms, `${opts.designName ?? st.designName ?? 'Project'} — unified BOQ`);
+  const boqPdf = await PDFDocument.load(await boqBlob.arrayBuffer());
+  const boqPages = await merged.copyPages(boqPdf, boqPdf.getPageIndices());
+  for (const p of boqPages) merged.addPage(p);
+
+  const bytes = await merged.save();
+  const safe = (opts.designName ?? 'shop-package').replace(/[^\w-]+/g, '_');
+  downloadPdfBlob(new Blob([Uint8Array.from(bytes)], { type: 'application/pdf' }), `${safe}-shop-package.pdf`);
+  return built.length + mrsPdf.getPageCount() + schedulePdf.getPageCount() + hwPdf.getPageCount() + boqPdf.getPageCount();
+}
+
+export async function publishShopPackageWithToast(opts: PublishDrawingSetOptions = {}) {
+  try {
+    const pages = await publishShopPackagePdf(opts);
+    toast.success(`Shop package PDF downloaded (${pages} pages)`);
+    return pages;
+  } catch (e) {
+    toast.error(formatUserFacingError(e, 'Shop package export failed'));
     throw e;
   }
 }

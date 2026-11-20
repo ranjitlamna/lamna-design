@@ -1,4 +1,5 @@
 import { useDesignStore } from '../../../stores/design.store';
+import { useWorkspaceStore } from '../../../stores/workspace.store';
 import {
   applyCameraBookmark,
   saveSceneOrToast,
@@ -10,6 +11,8 @@ export function ScenesPanel() {
   const bookmarks = useDesignStore((s) => s.state.cameraBookmarks) ?? [];
   const removeBookmark = useDesignStore((s) => s.removeCameraBookmark);
   const moveBookmark = useDesignStore((s) => s.moveCameraBookmark);
+  const setRenderSlideshowOpen = useWorkspaceStore((s) => s.setRenderSlideshowOpen);
+  const renderSceneCount = bookmarks.filter((b) => b.renderCompareUrl).length;
 
   return (
     <div className="p-2 space-y-2 text-[11px]">
@@ -20,6 +23,16 @@ export function ScenesPanel() {
       >
         + Add scene from current view
       </button>
+      {renderSceneCount > 0 ? (
+        <button
+          type="button"
+          onClick={() => setRenderSlideshowOpen(true)}
+          className="w-full rounded border border-violet-300 bg-violet-50 px-2 py-1 text-violet-900 hover:bg-violet-100"
+          data-testid="scenes-slideshow-open"
+        >
+          ▶ Present {renderSceneCount} render scene{renderSceneCount === 1 ? '' : 's'}
+        </button>
+      ) : null}
       {bookmarks.length === 0 ? (
         <p className="text-[color:var(--muted-foreground)]">No scenes yet.</p>
       ) : (
@@ -33,8 +46,9 @@ export function ScenesPanel() {
                 type="button"
                 className="flex-1 truncate text-left hover:underline"
                 onClick={() => applyCameraBookmark(b)}
-                title="Restore camera, layers, and view mode"
+                title="Restore camera, layers, view mode, and render overlay"
               >
+                {b.renderCompareUrl ? '🎨 ' : ''}
                 {b.name}
               </button>
               <button

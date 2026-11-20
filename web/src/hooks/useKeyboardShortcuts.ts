@@ -22,6 +22,7 @@ import { commitMoveDistanceMm } from '../components/floor-plan/tools/MoveTool';
 import { applyRotateDegrees } from '../components/floor-plan/tools/RotateTool';
 import { setMoveToolAxis } from '../components/floor-plan/tools/MoveTool';
 import { commitWallLengthMm } from '../components/floor-plan/tools/WallTool';
+import { commitArcWallRadiusMm } from '../components/floor-plan/tools/ArcWallTool';
 import { commitSplineVcbPoint } from '../components/floor-plan/tools/DraftTools';
 import { runCsgBooleanFromSelection } from '../lib/csgSelection';
 
@@ -105,6 +106,7 @@ function togglePanelById(ws: ReturnType<typeof useWorkspaceStore.getState>, id: 
 /** Tools that consume the VCB measurements box. */
 export const VCB_TOOLS: ReadonlySet<Tool> = new Set([
   'wall',
+  'arc-wall',
   'move',
   'rotate',
   'measure',
@@ -126,6 +128,10 @@ export function applyVcbEnter(ws = useWorkspaceStore.getState()) {
   const roomId = useDesignStore.getState().selectedRoomId;
   if (tool === 'wall' && roomId) {
     if (commitWallLengthMm(roomId, n)) ws.setVcbDraft('');
+    return;
+  }
+  if (tool === 'arc-wall' && roomId) {
+    if (commitArcWallRadiusMm(roomId, n)) ws.setVcbDraft('');
     return;
   }
   if (tool === 'move' && roomId) {

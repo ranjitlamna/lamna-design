@@ -1,0 +1,340 @@
+{
+  "config": {
+    "configFile": "D:\\App Development\\InterioFlow\\lamna-design\\playwright.config.ts",
+    "rootDir": "D:/App Development/InterioFlow/lamna-design",
+    "forbidOnly": false,
+    "fullyParallel": true,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": {},
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "D:/App Development/InterioFlow/lamna-design/test-results",
+        "repeatEach": 3,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "chromium",
+        "name": "chromium",
+        "testDir": "D:/App Development/InterioFlow/lamna-design",
+        "testIgnore": [],
+        "testMatch": [
+          "e2e/**/*.spec.ts",
+          "tests/e2e/**/*.spec.ts",
+          "tests/visual/**/*.spec.ts",
+          "tests/perf/**/*.spec.ts"
+        ],
+        "timeout": 60000
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "json"
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "missing",
+    "updateSourceMethod": "patch",
+    "version": "1.59.1",
+    "workers": 1,
+    "webServer": {
+      "command": "cross-env VITE_QA_INSPECTOR=1 npm -w web run dev -- --port 5175",
+      "url": "http://localhost:5175",
+      "reuseExistingServer": false,
+      "timeout": 120000,
+      "env": {
+        "VITE_QA_INSPECTOR": "1"
+      }
+    }
+  },
+  "suites": [
+    {
+      "title": "tests\\e2e\\risks\\r06-selection-material-isolation.spec.ts",
+      "file": "tests/e2e/risks/r06-selection-material-isolation.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [],
+      "suites": [
+        {
+          "title": "R-06 selection material isolation — carcass (importMesh) modules",
+          "file": "tests/e2e/risks/r06-selection-material-isolation.spec.ts",
+          "line": 113,
+          "column": 6,
+          "specs": [
+            {
+              "title": "clearing the selection leaves no stale emissive on carcasses",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 60000,
+                  "annotations": [
+                    {
+                      "type": "evidence",
+                      "description": "{\"picked\":{\"kind\":\"module-door-leaf\",\"id\":\"0\",\"parentId\":\"iso\"},\"litSelected\":[\"iso-a\",\"iso-b\",\"iso-c\"],\"litAfterClear\":[\"iso-a\",\"iso-b\",\"iso-c\"]}"
+                    },
+                    {
+                      "type": "fail",
+                      "location": {
+                        "file": "D:\\App Development\\InterioFlow\\lamna-design\\tests\\e2e\\risks\\r06-selection-material-isolation.spec.ts",
+                        "line": 150,
+                        "column": 10
+                      }
+                    }
+                  ],
+                  "expectedStatus": "failed",
+                  "projectId": "chromium",
+                  "projectName": "chromium",
+                  "results": [
+                    {
+                      "workerIndex": 0,
+                      "parallelIndex": 0,
+                      "status": "failed",
+                      "duration": 20492,
+                      "error": {
+                        "message": "Error: no stale emissive\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 1\u001b[39m\n\u001b[31m+ Received  + 5\u001b[39m\n\n\u001b[32m- Array []\u001b[39m\n\u001b[31m+ Array [\u001b[39m\n\u001b[31m+   \"iso-a\",\u001b[39m\n\u001b[31m+   \"iso-b\",\u001b[39m\n\u001b[31m+   \"iso-c\",\u001b[39m\n\u001b[31m+ ]\u001b[39m\n\nCall Log:\n- Timeout 5000ms exceeded while waiting on the predicate",
+                        "stack": "Error: no stale emissive\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 1\u001b[39m\n\u001b[31m+ Received  + 5\u001b[39m\n\n\u001b[32m- Array []\u001b[39m\n\u001b[31m+ Array [\u001b[39m\n\u001b[31m+   \"iso-a\",\u001b[39m\n\u001b[31m+   \"iso-b\",\u001b[39m\n\u001b[31m+   \"iso-c\",\u001b[39m\n\u001b[31m+ ]\u001b[39m\n\nCall Log:\n- Timeout 5000ms exceeded while waiting on the predicate\n    at D:\\App Development\\InterioFlow\\lamna-design\\tests\\e2e\\risks\\r06-selection-material-isolation.spec.ts:151:5",
+                        "location": {
+                          "file": "D:\\App Development\\InterioFlow\\lamna-design\\tests\\e2e\\risks\\r06-selection-material-isolation.spec.ts",
+                          "column": 5,
+                          "line": 151
+                        },
+                        "snippet": "  149 |     // Known bug R-06: the cached material keeps emissive after the pick clears because mat() returns the mutated instance unchanged.\n  150 |     test.fail();\n> 151 |     await expect\n      |     ^\n  152 |       .poll(async () => litModuleIds(await mainObjects(page)), { timeout: 5_000, message: 'no stale emissive' })\n  153 |       .toEqual([]);\n  154 |   });"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "D:\\App Development\\InterioFlow\\lamna-design\\tests\\e2e\\risks\\r06-selection-material-isolation.spec.ts",
+                            "column": 5,
+                            "line": 151
+                          },
+                          "message": "Error: no stale emissive\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 1\u001b[39m\n\u001b[31m+ Received  + 5\u001b[39m\n\n\u001b[32m- Array []\u001b[39m\n\u001b[31m+ Array [\u001b[39m\n\u001b[31m+   \"iso-a\",\u001b[39m\n\u001b[31m+   \"iso-b\",\u001b[39m\n\u001b[31m+   \"iso-c\",\u001b[39m\n\u001b[31m+ ]\u001b[39m\n\nCall Log:\n- Timeout 5000ms exceeded while waiting on the predicate\n\n  149 |     // Known bug R-06: the cached material keeps emissive after the pick clears because mat() returns the mutated instance unchanged.\n  150 |     test.fail();\n> 151 |     await expect\n      |     ^\n  152 |       .poll(async () => litModuleIds(await mainObjects(page)), { timeout: 5_000, message: 'no stale emissive' })\n  153 |       .toEqual([]);\n  154 |   });\n    at D:\\App Development\\InterioFlow\\lamna-design\\tests\\e2e\\risks\\r06-selection-material-isolation.spec.ts:151:5"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-11-10T14:38:05.389Z",
+                      "annotations": [
+                        {
+                          "type": "evidence",
+                          "description": "{\"picked\":{\"kind\":\"module-door-leaf\",\"id\":\"0\",\"parentId\":\"iso\"},\"litSelected\":[\"iso-a\",\"iso-b\",\"iso-c\"],\"litAfterClear\":[\"iso-a\",\"iso-b\",\"iso-c\"]}"
+                        },
+                        {
+                          "type": "fail",
+                          "location": {
+                            "file": "D:\\App Development\\InterioFlow\\lamna-design\\tests\\e2e\\risks\\r06-selection-material-isolation.spec.ts",
+                            "line": 150,
+                            "column": 10
+                          }
+                        }
+                      ],
+                      "attachments": [
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "D:\\App Development\\InterioFlow\\lamna-design\\test-results\\tests-e2e-risks-r06-select-c3294-stale-emissive-on-carcasses-chromium\\error-context.md"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "D:\\App Development\\InterioFlow\\lamna-design\\tests\\e2e\\risks\\r06-selection-material-isolation.spec.ts",
+                        "column": 5,
+                        "line": 151
+                      }
+                    }
+                  ],
+                  "status": "expected"
+                },
+                {
+                  "timeout": 60000,
+                  "annotations": [
+                    {
+                      "type": "evidence",
+                      "description": "{\"picked\":{\"kind\":\"module-door-leaf\",\"id\":\"0\",\"parentId\":\"iso\"},\"litSelected\":[\"iso-a\",\"iso-b\",\"iso-c\"],\"litAfterClear\":[\"iso-a\",\"iso-b\",\"iso-c\"]}"
+                    },
+                    {
+                      "type": "fail",
+                      "location": {
+                        "file": "D:\\App Development\\InterioFlow\\lamna-design\\tests\\e2e\\risks\\r06-selection-material-isolation.spec.ts",
+                        "line": 150,
+                        "column": 10
+                      }
+                    }
+                  ],
+                  "expectedStatus": "failed",
+                  "projectId": "chromium",
+                  "projectName": "chromium",
+                  "results": [
+                    {
+                      "workerIndex": 1,
+                      "parallelIndex": 0,
+                      "status": "failed",
+                      "duration": 26459,
+                      "error": {
+                        "message": "Error: no stale emissive\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 1\u001b[39m\n\u001b[31m+ Received  + 5\u001b[39m\n\n\u001b[32m- Array []\u001b[39m\n\u001b[31m+ Array [\u001b[39m\n\u001b[31m+   \"iso-a\",\u001b[39m\n\u001b[31m+   \"iso-b\",\u001b[39m\n\u001b[31m+   \"iso-c\",\u001b[39m\n\u001b[31m+ ]\u001b[39m\n\nCall Log:\n- Timeout 5000ms exceeded while waiting on the predicate",
+                        "stack": "Error: no stale emissive\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 1\u001b[39m\n\u001b[31m+ Received  + 5\u001b[39m\n\n\u001b[32m- Array []\u001b[39m\n\u001b[31m+ Array [\u001b[39m\n\u001b[31m+   \"iso-a\",\u001b[39m\n\u001b[31m+   \"iso-b\",\u001b[39m\n\u001b[31m+   \"iso-c\",\u001b[39m\n\u001b[31m+ ]\u001b[39m\n\nCall Log:\n- Timeout 5000ms exceeded while waiting on the predicate\n    at D:\\App Development\\InterioFlow\\lamna-design\\tests\\e2e\\risks\\r06-selection-material-isolation.spec.ts:151:5",
+                        "location": {
+                          "file": "D:\\App Development\\InterioFlow\\lamna-design\\tests\\e2e\\risks\\r06-selection-material-isolation.spec.ts",
+                          "column": 5,
+                          "line": 151
+                        },
+                        "snippet": "  149 |     // Known bug R-06: the cached material keeps emissive after the pick clears because mat() returns the mutated instance unchanged.\n  150 |     test.fail();\n> 151 |     await expect\n      |     ^\n  152 |       .poll(async () => litModuleIds(await mainObjects(page)), { timeout: 5_000, message: 'no stale emissive' })\n  153 |       .toEqual([]);\n  154 |   });"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "D:\\App Development\\InterioFlow\\lamna-design\\tests\\e2e\\risks\\r06-selection-material-isolation.spec.ts",
+                            "column": 5,
+                            "line": 151
+                          },
+                          "message": "Error: no stale emissive\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 1\u001b[39m\n\u001b[31m+ Received  + 5\u001b[39m\n\n\u001b[32m- Array []\u001b[39m\n\u001b[31m+ Array [\u001b[39m\n\u001b[31m+   \"iso-a\",\u001b[39m\n\u001b[31m+   \"iso-b\",\u001b[39m\n\u001b[31m+   \"iso-c\",\u001b[39m\n\u001b[31m+ ]\u001b[39m\n\nCall Log:\n- Timeout 5000ms exceeded while waiting on the predicate\n\n  149 |     // Known bug R-06: the cached material keeps emissive after the pick clears because mat() returns the mutated instance unchanged.\n  150 |     test.fail();\n> 151 |     await expect\n      |     ^\n  152 |       .poll(async () => litModuleIds(await mainObjects(page)), { timeout: 5_000, message: 'no stale emissive' })\n  153 |       .toEqual([]);\n  154 |   });\n    at D:\\App Development\\InterioFlow\\lamna-design\\tests\\e2e\\risks\\r06-selection-material-isolation.spec.ts:151:5"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-11-10T14:38:30.856Z",
+                      "annotations": [
+                        {
+                          "type": "evidence",
+                          "description": "{\"picked\":{\"kind\":\"module-door-leaf\",\"id\":\"0\",\"parentId\":\"iso\"},\"litSelected\":[\"iso-a\",\"iso-b\",\"iso-c\"],\"litAfterClear\":[\"iso-a\",\"iso-b\",\"iso-c\"]}"
+                        },
+                        {
+                          "type": "fail",
+                          "location": {
+                            "file": "D:\\App Development\\InterioFlow\\lamna-design\\tests\\e2e\\risks\\r06-selection-material-isolation.spec.ts",
+                            "line": 150,
+                            "column": 10
+                          }
+                        }
+                      ],
+                      "attachments": [
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "D:\\App Development\\InterioFlow\\lamna-design\\test-results\\tests-e2e-risks-r06-select-c3294-stale-emissive-on-carcasses-chromium-repeat1\\error-context.md"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "D:\\App Development\\InterioFlow\\lamna-design\\tests\\e2e\\risks\\r06-selection-material-isolation.spec.ts",
+                        "column": 5,
+                        "line": 151
+                      }
+                    }
+                  ],
+                  "status": "expected"
+                },
+                {
+                  "timeout": 60000,
+                  "annotations": [
+                    {
+                      "type": "evidence",
+                      "description": "{\"picked\":{\"kind\":\"module-door-leaf\",\"id\":\"0\",\"parentId\":\"iso\"},\"litSelected\":[\"iso-a\",\"iso-b\",\"iso-c\"],\"litAfterClear\":[\"iso-a\",\"iso-b\",\"iso-c\"]}"
+                    },
+                    {
+                      "type": "fail",
+                      "location": {
+                        "file": "D:\\App Development\\InterioFlow\\lamna-design\\tests\\e2e\\risks\\r06-selection-material-isolation.spec.ts",
+                        "line": 150,
+                        "column": 10
+                      }
+                    }
+                  ],
+                  "expectedStatus": "failed",
+                  "projectId": "chromium",
+                  "projectName": "chromium",
+                  "results": [
+                    {
+                      "workerIndex": 2,
+                      "parallelIndex": 0,
+                      "status": "failed",
+                      "duration": 22333,
+                      "error": {
+                        "message": "Error: no stale emissive\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 1\u001b[39m\n\u001b[31m+ Received  + 5\u001b[39m\n\n\u001b[32m- Array []\u001b[39m\n\u001b[31m+ Array [\u001b[39m\n\u001b[31m+   \"iso-a\",\u001b[39m\n\u001b[31m+   \"iso-b\",\u001b[39m\n\u001b[31m+   \"iso-c\",\u001b[39m\n\u001b[31m+ ]\u001b[39m\n\nCall Log:\n- Timeout 5000ms exceeded while waiting on the predicate",
+                        "stack": "Error: no stale emissive\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 1\u001b[39m\n\u001b[31m+ Received  + 5\u001b[39m\n\n\u001b[32m- Array []\u001b[39m\n\u001b[31m+ Array [\u001b[39m\n\u001b[31m+   \"iso-a\",\u001b[39m\n\u001b[31m+   \"iso-b\",\u001b[39m\n\u001b[31m+   \"iso-c\",\u001b[39m\n\u001b[31m+ ]\u001b[39m\n\nCall Log:\n- Timeout 5000ms exceeded while waiting on the predicate\n    at D:\\App Development\\InterioFlow\\lamna-design\\tests\\e2e\\risks\\r06-selection-material-isolation.spec.ts:151:5",
+                        "location": {
+                          "file": "D:\\App Development\\InterioFlow\\lamna-design\\tests\\e2e\\risks\\r06-selection-material-isolation.spec.ts",
+                          "column": 5,
+                          "line": 151
+                        },
+                        "snippet": "  149 |     // Known bug R-06: the cached material keeps emissive after the pick clears because mat() returns the mutated instance unchanged.\n  150 |     test.fail();\n> 151 |     await expect\n      |     ^\n  152 |       .poll(async () => litModuleIds(await mainObjects(page)), { timeout: 5_000, message: 'no stale emissive' })\n  153 |       .toEqual([]);\n  154 |   });"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "D:\\App Development\\InterioFlow\\lamna-design\\tests\\e2e\\risks\\r06-selection-material-isolation.spec.ts",
+                            "column": 5,
+                            "line": 151
+                          },
+                          "message": "Error: no stale emissive\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoEqual\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // deep equality\u001b[22m\n\n\u001b[32m- Expected  - 1\u001b[39m\n\u001b[31m+ Received  + 5\u001b[39m\n\n\u001b[32m- Array []\u001b[39m\n\u001b[31m+ Array [\u001b[39m\n\u001b[31m+   \"iso-a\",\u001b[39m\n\u001b[31m+   \"iso-b\",\u001b[39m\n\u001b[31m+   \"iso-c\",\u001b[39m\n\u001b[31m+ ]\u001b[39m\n\nCall Log:\n- Timeout 5000ms exceeded while waiting on the predicate\n\n  149 |     // Known bug R-06: the cached material keeps emissive after the pick clears because mat() returns the mutated instance unchanged.\n  150 |     test.fail();\n> 151 |     await expect\n      |     ^\n  152 |       .poll(async () => litModuleIds(await mainObjects(page)), { timeout: 5_000, message: 'no stale emissive' })\n  153 |       .toEqual([]);\n  154 |   });\n    at D:\\App Development\\InterioFlow\\lamna-design\\tests\\e2e\\risks\\r06-selection-material-isolation.spec.ts:151:5"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-11-10T14:39:08.322Z",
+                      "annotations": [
+                        {
+                          "type": "evidence",
+                          "description": "{\"picked\":{\"kind\":\"module-door-leaf\",\"id\":\"0\",\"parentId\":\"iso\"},\"litSelected\":[\"iso-a\",\"iso-b\",\"iso-c\"],\"litAfterClear\":[\"iso-a\",\"iso-b\",\"iso-c\"]}"
+                        },
+                        {
+                          "type": "fail",
+                          "location": {
+                            "file": "D:\\App Development\\InterioFlow\\lamna-design\\tests\\e2e\\risks\\r06-selection-material-isolation.spec.ts",
+                            "line": 150,
+                            "column": 10
+                          }
+                        }
+                      ],
+                      "attachments": [
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "D:\\App Development\\InterioFlow\\lamna-design\\test-results\\tests-e2e-risks-r06-select-c3294-stale-emissive-on-carcasses-chromium-repeat2\\error-context.md"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "D:\\App Development\\InterioFlow\\lamna-design\\tests\\e2e\\risks\\r06-selection-material-isolation.spec.ts",
+                        "column": 5,
+                        "line": 151
+                      }
+                    }
+                  ],
+                  "status": "expected"
+                }
+              ],
+              "id": "f7e5db208864c004ca70-43cc3614f88247adca39",
+              "file": "tests/e2e/risks/r06-selection-material-isolation.spec.ts",
+              "line": 138,
+              "column": 7
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-11-10T14:37:58.892Z",
+    "duration": 95616.854,
+    "expected": 3,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  }
+}

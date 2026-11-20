@@ -1,7 +1,7 @@
 /**
  * Blender headless renderer.
  *
- * Resolves the latest DesignVersion for a render job, projects it down to a
+ * Resolves the DesignVersion frozen on the render job, projects it down to a
  * tiny scene-graph JSON understood by `scripts/blender-render.py`, then spawns
  * `blender --background --python …` to produce a PNG (or 4K equirectangular
  * for `panorama_360`). The output is written under `UPLOAD_DIR/renders/` and
@@ -15,12 +15,17 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { blenderSunFromDesignState } from '@lamna/parametric';
+import { blenderSunFromDesignState, looseRecordToModule, moduleToBlenderBoxes } from '@lamna/parametric';
 import { prisma } from '../db.js';
 import { env } from '../config/env.js';
+import { requireDesignVersionId } from './pinned-design-version.js';
 import { logger } from '../logger.js';
+import type { BlenderStillKind } from './render-kinds.js';
+import { findMaterialAlbedoUrl, fsPathFromUploadUrl } from '../lib/materialAlbedo.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+export type RenderEngine = 'eevee' | 'cycles-cpu' | 'cycles-gpu';
 
 interface BlenderModule {
   x: number;
@@ -30,6 +35,12 @@ interface BlenderModule {
   depth: number;
   rotation?: number;
   color?: string;
+  /** Design `Module.material` name — used to stamp org albedo maps. */
+  materialName?: string;
+  /** Absolute filesystem path to a JPEG/PNG albedo (K5). */
+  albedo?: string;
+  /** Vertical centre in mm. Omit → sit on floor (`height/2`). */
+  y?: number;
 }
 
 interface BlenderWall {
@@ -117,9 +128,13 @@ interface BlenderLighting {
 export interface BlenderScene {
   rooms: BlenderRoom[];
   lighting?: BlenderLighting;
+  camera?: { pos: [number, number, number]; target: [number, number, number]; fovDeg: number };
 }
 
-export function projectStateToScene(stateJson: string): BlenderScene {
+export function projectStateToScene(
+  stateJson: string,
+  camera?: BlenderScene['camera']
+): BlenderScene {
   let parsed: unknown;
   try {
     parsed = JSON.parse(stateJson);
@@ -153,16 +168,31 @@ export function projectStateToScene(stateJson: string): BlenderScene {
           };
         })
       : [];
+    const moduleStyles = Array.isArray(r.moduleStyles)
+      ? (r.moduleStyles as Array<{ moduleId?: string; toeKick?: { enabled?: boolean; height?: number; depth?: number } }>)
+      : [];
     const modules = Array.isArray(r.modules)
-      ? (r.modules as Array<Record<string, unknown>>).map((m) => ({
-          x: Number(m.x ?? 0),
-          z: Number(m.y ?? m.z ?? 0),
-          width: Number(m.width ?? 600),
-          height: Number(m.height ?? 720),
-          depth: Number(m.depth ?? 580),
-          rotation: Number(m.rotation ?? 0),
-          color: typeof m.color === 'string' ? m.color : undefined,
-        }))
+      ? (r.modules as Array<Record<string, unknown>>).flatMap((m) => {
+          const planY = Number(m.y ?? m.z ?? 0);
+          const mod = looseRecordToModule({ ...m, y: planY });
+          const style = moduleStyles.find((s) => s.moduleId === mod.id);
+          const compiled = moduleToBlenderBoxes(mod, style);
+          const color = typeof m.color === 'string' ? m.color : undefined;
+          return compiled.map((b) => {
+            const out: BlenderModule = {
+              x: b.x,
+              z: b.z,
+              width: b.width,
+              height: b.height,
+              depth: b.depth,
+              rotation: b.rotation ?? Number(m.orientation ?? m.rotation ?? 0),
+              materialName: b.materialName ?? (typeof m.material === 'string' ? m.material : undefined),
+            };
+            if (color) out.color = color;
+            if (typeof b.y === 'number') out.y = b.y;
+            return out;
+          });
+        })
       : [];
     const lights = Array.isArray(r.lights)
       ? (r.lights as Array<Record<string, unknown>>).map((l) => {
@@ -241,7 +271,34 @@ export function projectStateToScene(stateJson: string): BlenderScene {
           ...(designSun ? { sun: designSun } : {}),
         }
       : undefined;
-  return { rooms, lighting };
+  const parsedCam = (parsed as { camera?: BlenderScene['camera'] }).camera;
+  return { rooms, lighting, ...(camera ?? parsedCam ? { camera: camera ?? parsedCam } : {}) };
+}
+
+/** Stamp org Material albedo files onto blender modules that share a material name (K5). */
+export async function stampOrgAlbedoOnScene(scene: BlenderScene, orgId: string): Promise<void> {
+  const names = new Set<string>();
+  for (const r of scene.rooms) {
+    for (const m of r.modules) {
+      if (m.materialName) names.add(m.materialName);
+    }
+  }
+  if (names.size === 0) return;
+  const mats = await prisma.material.findMany({
+    where: { orgId, name: { in: [...names] } },
+    select: { id: true, name: true },
+  });
+  const byName = new Map(mats.map((row) => [row.name, row]));
+  for (const r of scene.rooms) {
+    for (const m of r.modules) {
+      const row = m.materialName ? byName.get(m.materialName) : undefined;
+      if (!row) continue;
+      const url = await findMaterialAlbedoUrl(orgId, row.id);
+      if (!url) continue;
+      const fsPath = fsPathFromUploadUrl(url);
+      if (fsPath) m.albedo = fsPath;
+    }
+  }
 }
 
 function defaultProbes(width: number, depth: number, height: number): BlenderReflectionProbe[] {
@@ -267,13 +324,37 @@ function defaultProbes(width: number, depth: number, height: number): BlenderRef
   return probes;
 }
 
-async function loadLatestState(designId: string): Promise<string | null> {
+async function loadPinnedDesignState(designId: string, designVersionId: string): Promise<string | null> {
+  const v = await prisma.designVersion.findFirst({
+    where: { id: designVersionId, designId },
+    select: { state: true },
+  });
+  return v?.state ?? null;
+}
+
+/** .blend download is the design as it is now, not a queued render. */
+async function loadLatestDesignState(designId: string): Promise<string | null> {
   const v = await prisma.designVersion.findFirst({
     where: { designId },
     orderBy: { createdAt: 'desc' },
     select: { state: true },
   });
   return v?.state ?? null;
+}
+
+async function sceneFromState(designId: string, state: string | null): Promise<BlenderScene | null> {
+  if (!state) return null;
+  const scene = projectStateToScene(state);
+  const designRow = await prisma.design.findUnique({
+    where: { id: designId },
+    select: { orgId: true },
+  });
+  if (designRow?.orgId) await stampOrgAlbedoOnScene(scene, designRow.orgId);
+  return scene;
+}
+
+async function sceneForDesign(designId: string, designVersionId: string): Promise<BlenderScene | null> {
+  return sceneFromState(designId, await loadPinnedDesignState(designId, designVersionId));
 }
 
 function runBlender(
@@ -306,25 +387,26 @@ function runBlender(
   });
 }
 
-export type RenderEngine = 'eevee' | 'cycles-cpu' | 'cycles-gpu';
-
 /** Equirectangular horizontal tier for `panorama_360` (2:1 aspect in Blender). */
 export type PanoResolutionTier = '4k' | '6k' | '8k';
 
 export async function renderWithBlender(params: {
   jobId: string;
   designId: string;
-  kind: 'still_4k' | 'panorama_360';
+  kind: BlenderStillKind;
   lighting?: BlenderLighting;
   /** Phase 12 — picks the Blender render engine. Defaults to `eevee` for
    *  stills (panoramas always use Cycles regardless). `cycles-gpu` enables
    *  CUDA/OPTIX/HIP/METAL device discovery inside the Python script. */
   engine?: RenderEngine;
   panoResolution?: PanoResolutionTier;
+  camera?: BlenderScene['camera'];
+  designVersionId?: string;
 }): Promise<{ outputUrl: string }> {
-  const state = await loadLatestState(params.designId);
-  if (!state) throw new Error(`No DesignVersion for design ${params.designId}`);
-  const scene = projectStateToScene(state);
+  const designVersionId = requireDesignVersionId(params.designVersionId, `Render job ${params.jobId}`);
+  const scene = await sceneForDesign(params.designId, designVersionId);
+  if (!scene) throw new Error(`No DesignVersion for design ${params.designId}`);
+  if (params.camera) scene.camera = params.camera;
   // Caller-supplied lighting wins; otherwise inherit whatever the design has;
   // otherwise pick "noon" with the configured default HDRI.
   scene.lighting = {
@@ -407,9 +489,8 @@ export async function exportDesignBlend(params: {
   if (!env.BLENDER_PATH) {
     throw new Error('BLENDER_PATH not configured — .blend export unavailable');
   }
-  const state = await loadLatestState(params.designId);
-  if (!state) throw new Error(`No DesignVersion for design ${params.designId}`);
-  const scene = projectStateToScene(state);
+  const scene = await sceneFromState(params.designId, await loadLatestDesignState(params.designId));
+  if (!scene) throw new Error(`No DesignVersion for design ${params.designId}`);
   scene.lighting = {
     timeOfDay: 'noon',
     hdri: env.DEFAULT_HDRI || undefined,

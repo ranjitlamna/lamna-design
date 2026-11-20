@@ -481,6 +481,45 @@
         }
       }
     },
+    "/designs/{id}/factory-blocker": {
+      "post": {
+        "summary": "designs: POST /designs/:id/factory-blocker",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/share-links": {
+      "post": {
+        "summary": "designs: POST /designs/:id/share-links",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/revoke-share": {
+      "post": {
+        "summary": "designs: POST /designs/:id/revoke-share",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/designs/{id}/quote": {
       "get": {
         "summary": "quotes: GET /designs/:id/quote",
@@ -846,7 +885,31 @@
         }
       }
     },
+    "/materials/{id}/albedo": {
+      "post": {
+        "summary": "materials: POST /materials/:id/albedo",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/materials/{id}": {
+      "patch": {
+        "summary": "materials: PATCH /materials/:id",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
       "delete": {
         "summary": "materials: DELETE /materials/:id",
         "responses": {
@@ -1131,6 +1194,19 @@
         }
       }
     },
+    "/work-orders/{id}/panels/mark-stage": {
+      "post": {
+        "summary": "work-orders: POST /work-orders/:id/panels/mark-stage",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/work-orders/{id}/cnc-bundle": {
       "post": {
         "summary": "work-orders: POST /work-orders/:id/cnc-bundle",
@@ -1223,6 +1299,19 @@
     "/render/credits": {
       "get": {
         "summary": "render: GET /render/credits",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/render/ai-viewport": {
+      "post": {
+        "summary": "render: POST /render/ai-viewport",
         "responses": {
           "200": {
             "description": "OK"
@@ -1806,6 +1895,43 @@
         }
       }
     },
+    "/admin/api-keys": {
+      "get": {
+        "summary": "admin: GET /admin/api-keys",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "post": {
+        "summary": "admin: POST /admin/api-keys",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/api-keys/{id}/revoke": {
+      "post": {
+        "summary": "admin: POST /admin/api-keys/:id/revoke",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/admin/audit": {
       "get": {
         "summary": "admin: GET /admin/audit",
@@ -2021,6 +2147,19 @@
         }
       }
     },
+    "/admin/project-hub/wip": {
+      "get": {
+        "summary": "admin: GET /admin/project-hub/wip",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/admin/vendor-packs": {
       "get": {
         "summary": "admin: GET /admin/vendor-packs",
@@ -2124,6 +2263,93 @@
     "/admin/vendor-registry/pull": {
       "post": {
         "summary": "admin: POST /admin/vendor-registry/pull",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/business-units": {
+      "get": {
+        "summary": "admin: GET /admin/business-units",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "post": {
+        "summary": "admin: POST /admin/business-units",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/oem-partners": {
+      "get": {
+        "summary": "admin: GET /admin/oem-partners",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "post": {
+        "summary": "admin: POST /admin/oem-partners",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/render-sla": {
+      "get": {
+        "summary": "admin: GET /admin/render-sla",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/share/designs/{id}/share-links": {
+      "post": {
+        "summary": "share: POST /share/designs/:id/share-links",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/share/designs/{id}/revoke": {
+      "post": {
+        "summary": "share: POST /share/designs/:id/revoke",
         "responses": {
           "200": {
             "description": "OK"
@@ -2436,6 +2662,30 @@
         }
       }
     },
+    "/designs/{id}/workflow-lock": {
+      "post": {
+        "summary": "design-locks: POST /designs/:id/workflow-lock",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "delete": {
+        "summary": "design-locks: DELETE /designs/:id/workflow-lock",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/design-templates": {
       "get": {
         "summary": "design-templates: GET /design-templates",
@@ -2617,6 +2867,19 @@
     "/imports/{jobId}": {
       "get": {
         "summary": "imports: GET /imports/:jobId",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/mfg-rules/sandbox": {
+      "post": {
+        "summary": "mfg-rules: POST /mfg-rules/sandbox",
         "responses": {
           "200": {
             "description": "OK"

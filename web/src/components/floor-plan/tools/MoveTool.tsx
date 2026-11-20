@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { Circle, Line, Text } from 'react-konva';
 import { temporalStore, useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore, type Selection } from '../../../stores/workspace.store';
+import { solveCassowary } from '@lamna/parametric';
 import { placeModule, placementWarningsField } from '../../../lib/modulePlacement';
+import { snapHudFromResult } from '../../../lib/planSnaps';
 import type { ToolHandler, WorldPoint } from './types';
 import { distance, slideOpeningPosition, wallAxis } from './geometry';
 
@@ -226,6 +228,9 @@ function applyDeltaAtomic(roomId: string, dx: number, dy: number) {
         changed = true;
       }
     }
+    if (changed && room.constraints?.length && moving.some((sel) => sel.kind === 'wall')) {
+      room.walls = solveCassowary(room.walls, room.constraints).walls;
+    }
     if (changed) s.revision += 1;
   });
 }
@@ -302,18 +307,20 @@ export const moveTool: ToolHandler = {
   },
   onPointerMove: (world, ctx) => {
     if (phase !== 'place' || !origin) return;
-    const snapped = ctx.snapDetail(world, { from: origin }).point;
+    const snapDetail = ctx.snapDetail(world, { from: origin });
+    const snapped = snapDetail.point;
     cursor = snapped;
     let dx = snapped.x - origin.x;
     let dy = snapped.y - origin.y;
     if (axisLock === 'x') dy = 0;
     if (axisLock === 'y') dx = 0;
     ({ dx, dy } = constrainMoveDelta(dx, dy));
+    const hud = snapHudFromResult(snapDetail);
     ctx.setHud({
       length: distance(origin, { x: origin.x + dx, y: origin.y + dy }),
       angle: null,
-      snap: ctx.snapDetail(world, { from: origin }).kind,
-      snapBadge: null,
+      snap: hud.snap,
+      snapBadge: hud.snapBadge,
     });
     applyDelta(ctx.roomId, dx, dy);
     emit();

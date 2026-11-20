@@ -64,7 +64,8 @@ export function walkthroughDesignPayload() {
   return {
     id: WALKTHROUGH_DESIGN_ID,
     name: 'Walkthrough Smoke',
-    state: WALKTHROUGH_DESIGN_STATE,
+    // Clone so one spec can attach a tracing image without poisoning later tests.
+    state: structuredClone(WALKTHROUGH_DESIGN_STATE),
     currentRevision: 1,
     orgId: 'org-e2e',
     createdAt: new Date().toISOString(),

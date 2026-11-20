@@ -2,7 +2,7 @@ import { useMemo, useRef } from 'react';
 import { useThree, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { Module } from '@lamna/types';
-import { clampSnapKwMm, KW_SNAP_MM, MODULE_DIM_MAX_MM, MODULE_DIM_MIN_MM } from '@lamna/parametric';
+import { clampSnapKwMm, KW_SNAP_MM, MODULE_DIM_MAX_MM, MODULE_DIM_MIN_MM, moduleStatedHeightCenterYMm } from '@lamna/parametric';
 import { toast } from 'sonner';
 import { useDesignStore } from '../../stores/design.store';
 import { useWorkspaceStore } from '../../stores/workspace.store';
@@ -75,6 +75,9 @@ export function ParametricDimGizmo({ roomId, mod }: { roomId: string; mod: Modul
     () => (mod.catalogItemId ? catalog.data?.find((c) => c.id === mod.catalogItemId) : undefined),
     [catalog.data, mod.catalogItemId]
   );
+  const style = useDesignStore((s) =>
+    s.state.rooms.find((r) => r.id === roomId)?.moduleStyles?.find((ms) => ms.moduleId === mod.id)
+  );
 
   const paramBounds = useMemo(() => {
     const map = new Map<string, { min: number; max: number }>();
@@ -87,8 +90,7 @@ export function ParametricDimGizmo({ roomId, mod }: { roomId: string; mod: Modul
   const w = mod.width * M;
   const h = mod.height * M;
   const d = mod.depth * M;
-  const isWall = mod.type === 'wall';
-  const baseY = isWall ? 1.4 + h / 2 : h / 2;
+  const baseY = moduleStatedHeightCenterYMm(mod, style, catalogItem?.category) * M;
   const groupPos: [number, number, number] = [mod.x * M + w / 2, baseY, mod.y * M + d / 2];
   const yawRad = ((mod.orientation ?? 0) * Math.PI) / 180;
   const worldQuat = useMemo(() => new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yawRad, 0)), [yawRad]);

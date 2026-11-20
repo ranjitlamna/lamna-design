@@ -12,6 +12,8 @@ import * as audit from './audit.service.js';
 import { logOpsEvent } from './observability.service.js';
 import { scheduleWebhookDeliveries } from './webhook-delivery.service.js';
 import * as notifications from './notifications.service.js';
+import { parsePlusProjectId } from '../lib/lp-project-id.js';
+import { assertDesignContentWritable } from './workflow-lock.js';
 
 const DEFAULT_STATE: DesignState = { designName: 'Untitled', rooms: [] };
 
@@ -150,14 +152,19 @@ export async function create(
     // (idempotent upsert) so foreign-key integrity holds without forcing the
     // user to "create" anything in this app. (Org + User are upserted by
     // authMiddleware via ensureTenant.)
+    const lpProjectId = parsePlusProjectId(input.projectId);
     if (input.projectId) {
       await tx.project.upsert({
         where: { id: input.projectId },
-        update: { name: input.projectName ?? undefined },
+        update: {
+          name: input.projectName ?? undefined,
+          ...(lpProjectId != null ? { lamnaPlusProjectId: String(lpProjectId) } : {}),
+        },
         create: {
           id: input.projectId,
           orgId,
           name: input.projectName ?? `Project ${input.projectId}`,
+          ...(lpProjectId != null ? { lamnaPlusProjectId: String(lpProjectId) } : {}),
         },
       });
     }
@@ -167,6 +174,7 @@ export async function create(
         orgId,
         projectId: input.projectId,
         name: input.name,
+        ...(lpProjectId != null ? { lamnaPlusProjectId: String(lpProjectId) } : {}),
       },
     });
     const version = await tx.designVersion.create({
@@ -218,17 +226,8 @@ export async function update(
     });
     if (!existing) throw NotFound('Design not found');
 
-    // Edit-lock enforcement (Phase 12 — 2026-05-07). When a non-null
-    // lockedByUserId belongs to a different writer, refuse the update so
-    // the canvas-side lock UI surfaces the right "X is editing" toast.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const lockedBy = (existing as any).lockedByUserId as string | null | undefined;
-    if (lockedBy && lockedBy !== actorId) {
-      throw Object.assign(new Error(`Design is locked by user ${lockedBy}`), {
-        statusCode: 423,
-        code: 'DESIGN_LOCKED',
-      });
-    }
+    assertDesignContentWritable(existing);
+    // Advisory edit lock (lockedByUserId) stays non-blocking. REST 412 still guards stale revisions.
 
     const currentRev = existing.currentVersion?.revision ?? 0;
     if (input.expectedRevision !== undefined && input.expectedRevision !== currentRev) {
@@ -309,14 +308,7 @@ export async function patchWorld(
     });
     if (!existing) throw NotFound('Design not found');
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const lockedBy = (existing as any).lockedByUserId as string | null | undefined;
-    if (lockedBy && lockedBy !== actorId) {
-      throw Object.assign(new Error(`Design is locked by user ${lockedBy}`), {
-        statusCode: 423,
-        code: 'DESIGN_LOCKED',
-      });
-    }
+    assertDesignContentWritable(existing);
 
     const currentRev = existing.currentVersion?.revision ?? 0;
     if (expectedRevision !== undefined && expectedRevision !== currentRev) {
@@ -457,6 +449,7 @@ export async function restoreVersion(
       include: { currentVersion: true },
     });
     if (!design) throw NotFound('Design not found');
+    assertDesignContentWritable(design);
     const target = await tx.designVersion.findFirst({
       where: { id: versionId, designId: id },
     });
@@ -549,6 +542,15 @@ export async function patchPipelineStage(
 }
 
 export async function listWipForUser(orgId: string, actorId: string, days: number) {
+  return listWip(orgId, days, { actorId });
+}
+
+/** Org-wide designer WIP for admin Project Hub (P6). */
+export async function listWipForOrg(orgId: string, days: number) {
+  return listWip(orgId, days, {});
+}
+
+async function listWip(orgId: string, days: number, opts: { actorId?: string }) {
   const safeDays = Math.min(Math.max(days, 1), 30);
   const since = new Date();
   since.setHours(0, 0, 0, 0);
@@ -558,7 +560,7 @@ export async function listWipForUser(orgId: string, actorId: string, days: numbe
     by: ['subjectId'],
     where: {
       orgId,
-      actorId,
+      ...(opts.actorId ? { actorId: opts.actorId } : {}),
       subjectType: 'Design',
       action: { in: ['design.update', 'design.world.patch'] },
       createdAt: { gte: since },
@@ -578,29 +580,48 @@ export async function listWipForUser(orgId: string, actorId: string, days: numbe
   const logs = await prisma.auditLog.findMany({
     where: {
       orgId,
-      actorId,
+      ...(opts.actorId ? { actorId: opts.actorId } : {}),
       subjectType: 'Design',
       subjectId: { in: ids },
       action: { in: ['design.update', 'design.world.patch'] },
       createdAt: { gte: since },
     },
-    select: { subjectId: true, createdAt: true },
+    select: { subjectId: true, createdAt: true, actorId: true },
   });
 
   const heatmaps = new Map<string, number[]>();
   for (const id of ids) heatmaps.set(id, new Array(safeDays).fill(0));
 
+  const lastActor = new Map<string, { actorId: string; at: number }>();
   const windowStart = since.getTime();
   for (const log of logs) {
     const arr = heatmaps.get(log.subjectId);
-    if (!arr) continue;
-    const idx = Math.floor((log.createdAt.getTime() - windowStart) / 86_400_000);
-    if (idx >= 0 && idx < safeDays) arr[idx] = (arr[idx] ?? 0) + 1;
+    if (arr) {
+      const idx = Math.floor((log.createdAt.getTime() - windowStart) / 86_400_000);
+      if (idx >= 0 && idx < safeDays) arr[idx] = (arr[idx] ?? 0) + 1;
+    }
+    const t = log.createdAt.getTime();
+    const prev = lastActor.get(log.subjectId);
+    if (!prev || t >= prev.at) lastActor.set(log.subjectId, { actorId: log.actorId, at: t });
   }
+
+  const actorIds = [...new Set([...lastActor.values()].map((a) => a.actorId))];
+  const users =
+    actorIds.length > 0
+      ? await prisma.user.findMany({
+          where: { id: { in: actorIds }, orgId },
+          select: { id: true, fullName: true, email: true },
+        })
+      : [];
+  const actorLabel = (id: string) => {
+    const u = users.find((x) => x.id === id);
+    return u?.fullName?.trim() || u?.email || id;
+  };
 
   const items = grouped
     .map((g) => {
       const row = designRows.find((d) => d.id === g.subjectId);
+      const last = lastActor.get(g.subjectId);
       return {
         designId: g.subjectId,
         name: row?.name ?? g.subjectId,
@@ -608,6 +629,11 @@ export async function listWipForUser(orgId: string, actorId: string, days: numbe
         editCount: g._count._all,
         lastEditedAt: (g._max.createdAt ?? new Date(0)).toISOString(),
         activityHeatmap: heatmaps.get(g.subjectId) ?? new Array(safeDays).fill(0),
+        ...(last
+          ? { actorId: last.actorId, actorName: actorLabel(last.actorId) }
+          : opts.actorId
+            ? { actorId: opts.actorId }
+            : {}),
       };
     })
     .sort((a, b) => b.lastEditedAt.localeCompare(a.lastEditedAt));

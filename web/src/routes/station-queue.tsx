@@ -6,13 +6,31 @@ import {
   useStationQueue,
   type StationKind,
 } from '../hooks/useNesting';
+import { useComments } from '../hooks/useComments';
 
 const STATION_LABELS: Record<StationKind, string> = {
   'beam-saw': 'Beam saw',
   'panel-saw': 'Panel saw',
   cnc: 'CNC',
   edgeband: 'Edgebander',
+  drilling: 'Drilling',
+  qc: 'QC',
+  packing: 'Packing',
 };
+
+function StationQueueCommentChip({ designId }: { designId: string }) {
+  const commentsQ = useComments(designId);
+  const factoryCount = (commentsQ.data ?? []).filter((c) => c.anchorCutlistPanel?.trim()).length;
+  if (factoryCount === 0) return null;
+  return (
+    <span
+      className="inline-flex rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-semibold text-violet-800"
+      data-testid="station-queue-design-comment-chip"
+    >
+      Design notes ×{factoryCount}
+    </span>
+  );
+}
 
 export default function StationQueueRoute() {
   const { kind } = useParams<{ kind: StationKind }>();
@@ -74,8 +92,9 @@ export default function StationQueueRoute() {
           >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="font-mono text-sm font-semibold">
+                <p className="font-mono text-sm font-semibold flex items-center gap-2 flex-wrap">
                   {item.workOrder.design.name || item.workOrder.id}
+                  <StationQueueCommentChip designId={item.workOrder.design.id} />
                 </p>
                 <p className="text-xs text-slate-500 mt-1">
                   WO {item.workOrder.id.slice(0, 10)}… · {item.payload.factoryJobId ?? '—'}

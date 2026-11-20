@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720">
+  <rect width="1200" height="720" fill="#f8fafc"/>
+  <rect x="0" y="0" width="1200" height="56" fill="#131f33"/>
+  <text x="24" y="36" font-family="Arial,sans-serif" font-size="22" font-weight="700" fill="#fff">3-Part Minifix — Component Identification</text>
+  <text x="1176" y="36" text-anchor="end" font-family="Arial,sans-serif" font-size="14" fill="#ffbd59">Lamna Plus · Assembly SOP</text>
+  
+  
+  <rect x="80" y="120" width="280" height="420" fill="#d4a574" stroke="#a67c52" stroke-width="2"/>
+  <text x="220" y="330" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" fill="#131f33">Side panel (vertical)</text>
+  
+  <rect x="420" y="380" width="520" height="160" fill="#d4a574" stroke="#a67c52" stroke-width="2"/>
+  <text x="680" y="460" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" fill="#131f33">Bottom panel (horizontal)</text>
+  <!-- Part 1 anchor -->
+  <rect x="155" y="280" width="48" height="48" rx="4" fill="#94a3b8" stroke="#131f33" stroke-width="2"/>
+  <text x="179" y="308" text-anchor="middle" font-family="Arial,sans-serif" font-size="11" fill="#fff">Anchor</text>
+  
+  <circle cx="80" cy="260" r="16" fill="#ffbd59" stroke="#131f33" stroke-width="2"/>
+  <text x="80" y="265" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" font-weight="700" fill="#131f33">1</text>
+  <text x="104" y="265" font-family="Arial,sans-serif" font-size="15" font-weight="600" fill="#131f33">Anchor housing — pressed/flushed into edge of vertical panel</text>
+  <!-- Part 2 bolt -->
+  <line x1="179" y1="304" x2="520" y2="430" stroke="#94a3b8" stroke-width="8" stroke-linecap="round"/>
+  <circle cx="520" cy="430" r="14" fill="#94a3b8" stroke="#131f33" stroke-width="2"/>
+  
+  <circle cx="520" cy="390" r="16" fill="#ffbd59" stroke="#131f33" stroke-width="2"/>
+  <text x="520" y="395" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" font-weight="700" fill="#131f33">2</text>
+  <text x="544" y="395" font-family="Arial,sans-serif" font-size="15" font-weight="600" fill="#131f33">Connector bolt — passes through cam into anchor</text>
+  <!-- Part 3 cam -->
+  <ellipse cx="620" cy="430" rx="36" ry="22" fill="#475569" stroke="#131f33" stroke-width="2"/>
+  <path d="M 604 430 L 636 430 M 620 414 L 620 446" stroke="#ffbd59" stroke-width="3"/>
+  
+  <circle cx="680" cy="400" r="16" fill="#ffbd59" stroke="#131f33" stroke-width="2"/>
+  <text x="680" y="405" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" font-weight="700" fill="#131f33">3</text>
+  <text x="704" y="405" font-family="Arial,sans-serif" font-size="15" font-weight="600" fill="#131f33">Cam housing — sits in horizontal bore; rotated 180° to lock</text>
+  <rect x="80" y="580" width="1040" height="100" rx="8" fill="#fff" stroke="#cbd5e1"/>
+  <text x="100" y="615" font-family="Arial,sans-serif" font-size="14" fill="#131f33">Typical Ebco/Hettich-style 15mm minifix set · Bore depth: anchor 12.5 mm · cam housing 13 mm · use 4 mm Allen key</text>
+  <text x="100" y="645" font-family="Arial,sans-serif" font-size="13" fill="#64748b">One joint = 1 anchor + 1 bolt + 1 cam per corner connection (bottom-to-side, top-to-side)</text>
+  
+</svg>

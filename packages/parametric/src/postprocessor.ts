@@ -156,6 +156,7 @@ export interface PanelLabel {
   material: string;
   edges: { f: string; b: string; l: string; r: string };
   qrPayload: string;
+  boardId?: string;
 }
 
 /**
@@ -336,10 +337,80 @@ export function rowToFelderNc(
 }
 
 /**
+ * KDT / Nanxing `.ban` panel program (E12). ASCII key=value header plus
+ * optional drill rows from the machining DSL. Plus-side P7 stays for factory
+ * 1-click `.NC` parity.
+ */
+export function rowToKdtBan(
+  row: CutlistRow,
+  index: number,
+  opts: PostprocessorOptions = {}
+): { filename: string; contents: string } {
+  const project = (opts.project ?? 'lamna').replace(/[^a-z0-9_-]/gi, '_');
+  const safePanel = row.panel.replace(/[^a-z0-9_-]/gi, '_');
+  const filename = `${project}-${index.toString().padStart(4, '0')}-${safePanel}.ban`;
+  const ops = parseMachiningOps(row.info);
+  const lines = [
+    '[BAN]',
+    `NAME=${safePanel}`,
+    `PROJECT=${project}`,
+    `AUTHOR=${(opts.author ?? 'lamna').slice(0, 40)}`,
+    `MAT=${row.material}`,
+    `L=${row.length.toFixed(2)}`,
+    `W=${row.width.toFixed(2)}`,
+    `T=${row.thick.toFixed(2)}`,
+    `COPIES=${row.copies}`,
+    `EDGE_F=${row.f}`,
+    `EDGE_B=${row.b}`,
+    `EDGE_L=${row.l}`,
+    `EDGE_R=${row.r}`,
+  ];
+  for (const b of ops.bores) {
+    lines.push(`DRILL FACE=${b.face} X=${b.x.toFixed(2)} Y=${b.y.toFixed(2)} D=${b.diameter.toFixed(2)} Z=${b.depth.toFixed(2)}`);
+  }
+  lines.push('[END]');
+  return { filename, contents: lines.join('\r\n') };
+}
+
+/**
+ * Felder / TPA `.tcn` XML (E12). Same stock + drill payload as `.cix` but
+ * TPA Cabinet Vision / bSolid import `.tcn` as the native program envelope.
+ */
+export function rowToFelderTcn(
+  row: CutlistRow,
+  index: number,
+  opts: PostprocessorOptions = {}
+): { filename: string; contents: string } {
+  const project = (opts.project ?? 'lamna').replace(/[^a-z0-9_-]/gi, '_');
+  const safePanel = row.panel.replace(/[^a-z0-9_-]/gi, '_');
+  const filename = `${project}-${index.toString().padStart(4, '0')}-${safePanel}.tcn`;
+  const ops = parseMachiningOps(row.info);
+  const drills = ops.bores
+    .map(
+      (b) =>
+        `    <Drill face="${b.face}" x="${b.x.toFixed(2)}" y="${b.y.toFixed(2)}" d="${b.diameter.toFixed(2)}" z="${b.depth.toFixed(2)}" />`
+    )
+    .join('\r\n');
+  const contents = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<TPA version="1.0">',
+    `  <Program name="${safePanel}" project="${project}" author="${(opts.author ?? 'lamna').slice(0, 40)}" />`,
+    `  <Panel L="${row.length.toFixed(2)}" H="${row.width.toFixed(2)}" S="${row.thick.toFixed(2)}" copies="${row.copies}" material="${row.material.replace(/"/g, '')}" />`,
+    '  <Edges>',
+    `    <F>${row.f}</F><B>${row.b}</B><L>${row.l}</L><R>${row.r}</R>`,
+    '  </Edges>',
+    drills ? `  <Drills>\r\n${drills}\r\n  </Drills>` : '  <Drills />',
+    '</TPA>',
+    '',
+  ].join('\r\n');
+  return { filename, contents };
+}
+
+/**
  * Vendor identifier for the postprocessor registry. Adding a new format = add
  * a new entry to {@link POSTPROCESSORS}.
  */
-export type CncVendor = 'biesse' | 'homag' | 'scm' | 'felder' | 'gcode' | 'pgmx';
+export type CncVendor = 'biesse' | 'homag' | 'scm' | 'felder' | 'gcode' | 'pgmx' | 'kdt' | 'tpa';
 
 export interface PostprocessorDescriptor {
   id: CncVendor;
@@ -403,6 +474,20 @@ export const POSTPROCESSORS: Record<CncVendor, PostprocessorDescriptor> = {
         contents: rowToGcode(row, opts),
       };
     },
+  },
+  kdt: {
+    id: 'kdt',
+    label: 'KDT / Nanxing (.ban)',
+    fileExt: '.ban',
+    perCopy: false,
+    generate: rowToKdtBan,
+  },
+  tpa: {
+    id: 'tpa',
+    label: 'Felder TPA (.tcn)',
+    fileExt: '.tcn',
+    perCopy: false,
+    generate: rowToFelderTcn,
   },
 };
 

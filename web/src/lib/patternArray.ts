@@ -81,35 +81,37 @@ export function arrayDuplicateSelection(opts: ArrayOpts): number {
     if (solid.kind === 'module') {
       const src = room.modules.find((m) => m.id === solid.id);
       if (!src) return 0;
+      const copies: Module[] = [];
       for (let j = 0; j < countY; j++) {
         for (let i = 0; i < countX; i++) {
           if (i === 0 && j === 0) continue; // original
-          const copy: Module = {
+          copies.push({
             ...structuredClone(src),
             id: newId('module'),
             x: src.x + i * opts.dxMm,
             y: src.y + j * opts.dyMm,
-          };
-          ds.addModule(solid.roomId, copy);
-          created++;
+          });
         }
       }
+      if (copies.length) ds.applyAiModules(copies.map((module) => ({ roomId: solid.roomId, module })));
+      created = copies.length;
     } else {
       const src = room.sweepSolids?.find((s) => s.id === solid.id);
       if (!src) return 0;
+      const copies: SweepSolid[] = [];
       for (let j = 0; j < countY; j++) {
         for (let i = 0; i < countX; i++) {
           if (i === 0 && j === 0) continue;
-          const copy: SweepSolid = {
+          copies.push({
             ...structuredClone(src),
             id: newId('sweep'),
             offsetX: (src.offsetX ?? 0) + i * opts.dxMm,
             offsetY: (src.offsetY ?? 0) + j * opts.dyMm,
-          };
-          ds.addSweepSolid(solid.roomId, copy);
-          created++;
+          });
         }
       }
+      if (copies.length) ds.addSweepSolids(solid.roomId, copies);
+      created = copies.length;
     }
     if (created) toast.success(`Array created ${created} ${created === 1 ? 'copy' : 'copies'}.`);
     return created;
@@ -127,19 +129,20 @@ export function arrayDuplicateSelection(opts: ArrayOpts): number {
     const selfCy = src.y + src.depth / 2;
     const cx = opts.centerXMm ?? selfCx;
     const cy = opts.centerYMm ?? selfCy;
+    const copies: Module[] = [];
     for (let i = 1; i < count; i++) {
       const rad = step * i;
       const [ncx, ncy] = rotatePoint(selfCx, selfCy, cx, cy, rad);
-      const copy: Module = {
+      copies.push({
         ...structuredClone(src),
         id: newId('module'),
         x: ncx - src.width / 2,
         y: ncy - src.depth / 2,
         orientation: ((src.orientation ?? 0) + (rad * 180) / Math.PI) % 360,
-      };
-      ds.addModule(solid.roomId, copy);
-      created++;
+      });
     }
+    if (copies.length) ds.applyAiModules(copies.map((module) => ({ roomId: solid.roomId, module })));
+    created = copies.length;
   } else {
     const src = room.sweepSolids?.find((s) => s.id === solid.id);
     if (!src) return 0;
@@ -148,19 +151,20 @@ export function arrayDuplicateSelection(opts: ArrayOpts): number {
     const ay = src.offsetY ?? 0;
     const cx = opts.centerXMm ?? ax;
     const cy = opts.centerYMm ?? ay;
+    const copies: SweepSolid[] = [];
     for (let i = 1; i < count; i++) {
       const rad = step * i;
       const [nx, ny] = rotatePoint(ax, ay, cx, cy, rad);
-      const copy: SweepSolid = {
+      copies.push({
         ...structuredClone(src),
         id: newId('sweep'),
         offsetX: nx,
         offsetY: ny,
         rotationDeg: ((src.rotationDeg ?? 0) + (rad * 180) / Math.PI) % 360,
-      };
-      ds.addSweepSolid(solid.roomId, copy);
-      created++;
+      });
     }
+    if (copies.length) ds.addSweepSolids(solid.roomId, copies);
+    created = copies.length;
   }
   if (created) toast.success(`Radial array created ${created} ${created === 1 ? 'copy' : 'copies'}.`);
   return created;

@@ -15,14 +15,18 @@ const router = Router();
 
 const IdParam = z.object({ id: z.string().min(1).max(128) });
 
+const ProjectListQuery = PaginationSchema.extend({
+  businessUnitId: z.string().min(1).max(128).optional(),
+});
+
 router.get(
   '/',
-  validateQuery(PaginationSchema),
+  validateQuery(ProjectListQuery),
   asyncHandler(async (req, res) => {
     const user = req.user;
     if (!user) throw Unauthorized();
-    const q = PaginationSchema.parse(req.query);
-    const result = await projects.listForOrg(user.orgId, q.cursor, q.limit);
+    const q = ProjectListQuery.parse(req.query);
+    const result = await projects.listForOrg(user.orgId, q.cursor, q.limit, q.businessUnitId);
     res.json(result);
   })
 );

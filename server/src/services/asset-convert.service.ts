@@ -5,24 +5,23 @@ import { env } from '../config/env.js';
 import { logger } from '../logger.js';
 import { blenderConvertEnabled, convertWithBlender } from './blender-convert.js';
 
-export type CatalogModelSourceExt = '.skp' | '.blend';
+export type CatalogModelSourceExt = '.skp' | '.blend' | '.obj' | '.fbx';
 
 /**
- * T-W11b — Convert `.skp` / `.blend` uploads to `.glb` via headless Blender
- * (`blender-convert.py`). When `BLENDER_PATH` is unset, throws so the route
- * can return a clean 422. On failure, the original bytes are retained under
- * `UPLOAD_DIR/import-staging/failed-*` for manual conversion.
+ * Convert `.skp` / `.blend` / `.obj` / `.fbx` uploads to `.glb` via Blender.
  */
 export async function convertSketchupOrBlendToGlb(
   buffer: Buffer,
   originalName: string
 ): Promise<{ modelUrl: string }> {
   const ext = path.extname(originalName).toLowerCase() as string;
-  if (ext !== '.skp' && ext !== '.blend') {
-    throw new Error('convertSketchupOrBlendToGlb: expected .skp or .blend');
+  if (ext !== '.skp' && ext !== '.blend' && ext !== '.obj' && ext !== '.fbx') {
+    throw new Error('convertSketchupOrBlendToGlb: expected .skp, .blend, .obj, or .fbx');
   }
   if (!blenderConvertEnabled()) {
-    throw new Error('BLENDER_PATH is not configured — cannot convert .skp/.blend server-side. Upload .glb or install Blender.');
+    throw new Error(
+      'BLENDER_PATH is not configured — cannot convert .skp/.blend/.obj/.fbx server-side. Upload .glb or install Blender.'
+    );
   }
 
   const id = randomUUID();
@@ -35,7 +34,14 @@ export async function convertSketchupOrBlendToGlb(
 
   try {
     const { outputUrl } = await convertWithBlender({
-      mode: ext === '.blend' ? 'import_blend' : 'import_skp',
+      mode:
+        ext === '.blend'
+          ? 'import_blend'
+          : ext === '.obj'
+            ? 'import_obj'
+            : ext === '.fbx'
+              ? 'import_fbx'
+              : 'import_skp',
       inputPath: inPath,
       outputBasename: `${id}.glb`,
     });

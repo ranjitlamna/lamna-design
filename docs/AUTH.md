@@ -1,6 +1,6 @@
 # Authentication & Tenancy
 
-Lamna Design delegates identity and tenancy to **LamnaPlus**. This service does not mint, rotate, or store credentials. It only **verifies** access tokens issued by LamnaPlus.
+Lamna Design delegates identity and tenancy to **LamnaPlus**. It does **not** mint Plus JWTs or store Plus passwords. It verifies Plus access tokens **and** org integrator keys minted in Admin (`lmk_…`, hashed in Prisma `ApiKey`).
 
 ## JWT contract
 
@@ -42,6 +42,10 @@ sequenceDiagram
 ```
 
 If the API returns `401`, the Axios interceptor calls `refreshAccessToken()` once and retries the failed request. If the refresh also fails, the user is redirected to `/login`.
+
+## Integrator API keys (`lmk_…`)
+
+Admin (`/admin/api-keys`) mints a secret once. Prefix is stored in the clear; the secret is SHA-256 hashed. Send `Authorization: Bearer lmk_…`. Scopes `*` / `read` / `write` map to HTTP method class (`requireApiKeyScope`), not resource ACLs. Revoke invalidates immediately. Rate limit: `RATE_LIMIT_API_KEY_MAX` (default 60/min). Plus JWT path is unchanged.
 
 ## Multi-tenant isolation
 

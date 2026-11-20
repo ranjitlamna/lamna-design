@@ -15,6 +15,10 @@ const AdminProjectHub = lazy(() => import('./routes/admin-project-hub'));
 const AdminCatalogPage = lazy(() => import('./routes/admin-catalog-page'));
 const AdminTemplatesPage = lazy(() => import('./routes/admin-templates-page'));
 const AdminWebhooksPage = lazy(() => import('./routes/admin-webhooks-page'));
+const AdminApiKeysPage = lazy(() => import('./routes/admin-api-keys-page'));
+const AdminBusinessUnitsPage = lazy(() => import('./routes/admin-business-units-page'));
+const AdminOemPartnersPage = lazy(() => import('./routes/admin-oem-partners-page'));
+const AdminRenderSlaPage = lazy(() => import('./routes/admin-render-sla-page'));
 const AdminMesUsagePage = lazy(() => import('./routes/admin-mes-usage-page'));
 const VerifyLabelRoute = lazy(() => import('./routes/verify-label'));
 const AdminIesPage = lazy(() => import('./routes/admin-ies-page'));
@@ -81,6 +85,10 @@ export const router = createBrowserRouter([
       { path: 'branding', element: withSuspense(<AdminBrandingPage />) },
       { path: 'templates', element: withSuspense(<AdminTemplatesPage />) },
       { path: 'webhooks', element: withSuspense(<AdminWebhooksPage />) },
+      { path: 'api-keys', element: withSuspense(<AdminApiKeysPage />) },
+      { path: 'business-units', element: withSuspense(<AdminBusinessUnitsPage />) },
+      { path: 'oem-partners', element: withSuspense(<AdminOemPartnersPage />) },
+      { path: 'render-sla', element: withSuspense(<AdminRenderSlaPage />) },
       { path: 'mes-usage', element: withSuspense(<AdminMesUsagePage />) },
       { path: 'ies', element: withSuspense(<AdminIesPage />) },
     ],

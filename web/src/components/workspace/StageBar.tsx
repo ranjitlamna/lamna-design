@@ -9,6 +9,8 @@ import {
 } from '@heroicons/react/24/outline';
 import { useSearchParams } from 'react-router-dom';
 import { useWorkspace, useWorkspaceStore, type WorkspaceStage } from '../../stores/workspace.store';
+import { SalesFunnelStrip } from './SalesFunnelStrip';
+import { SalesModeToggle, useSalesModeOn } from './SalesModeToggle';
 import { useCutlistRuleHealth } from '../../hooks/useCutlistRuleHealth';
 
 /**
@@ -40,6 +42,7 @@ const STAGES: Stage[] = [
 export function StageBar() {
   const active = useWorkspace((s) => s.activeStage);
   const setStage = useWorkspaceStore((s) => s.setActiveStage);
+  const salesOn = useSalesModeOn();
   const [, setSearchParams] = useSearchParams();
   const cutlistHealth = useCutlistRuleHealth();
 
@@ -67,6 +70,7 @@ export function StageBar() {
   };
 
   return (
+    <div className="flex flex-wrap items-center gap-1">
     <div
       className="flex items-center gap-0.5 rounded-lg border border-[color:var(--border)] bg-[color:var(--card)] p-0.5"
       role="tablist"
@@ -106,6 +110,9 @@ export function StageBar() {
           </button>
         );
       })}
+      <SalesModeToggle className="ml-1" />
+    </div>
+      {salesOn ? <SalesFunnelStrip /> : null}
     </div>
   );
 }

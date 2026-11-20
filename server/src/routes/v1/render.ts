@@ -3,8 +3,8 @@ import { z } from 'zod';
 import { asyncHandler } from '../../middleware/error-handler.js';
 import { validateBody, validateParams } from '../../middleware/validate.js';
 import { prisma } from '../../db.js';
-import { BadRequest, Conflict, NotFound, Unauthorized } from '../../errors.js';
-import { enqueueRender } from '../../services/render-queue.service.js';
+import { BadRequest, Conflict, NotFound, Unauthorized, UnprocessableEntity } from '../../errors.js';
+import { enqueueRender, assertOrgRenderCapacity, reapStaleRenderJobs } from '../../services/render-queue.service.js';
 import { getRenderWorkerHealth } from '../../services/render-worker-health.service.js';
 import * as audit from '../../services/audit.service.js';
 import { logOpsEvent } from '../../services/observability.service.js';
@@ -13,9 +13,17 @@ import {
   computeRenderCreditCost,
   renderCreditsPricingMatrix,
   type RenderEngine,
+  utcMonthStart,
+  remainingFreeCredits,
+  splitRenderCharge,
+  freeCreditsPerUser,
 } from '../../services/render-pricing.service.js';
 import { refineRenderedImage, publicUrlFromAbsolute } from '../../services/render-refine.service.js';
-import { uploadsPathFromUrl } from '../../services/render-enhance.service.js';
+import { aiEnhanceReady, uploadsPathFromUrl } from '../../services/render-enhance.service.js';
+import {
+  computeAiViewportCreditCost,
+  processAiViewportRender,
+} from '../../services/ai-viewport-render.service.js';
 
 const router = Router();
 const IdParam = z.object({ id: z.string().min(1).max(128) });
@@ -39,23 +47,78 @@ const LightingSchema = z
 
 const CreateSchema = z.object({
   designId: z.string().min(1).max(128),
-  kind: z.enum(['still_4k', 'panorama_360']),
+  kind: z.enum(['still_hd', 'still_fhd', 'still_4k', 'panorama_360']),
   engine: z.enum(['eevee', 'cycles-cpu', 'cycles-gpu']).optional(),
   lighting: LightingSchema,
   /** 360° equirectangular width tier; larger panos cost more credits. */
   panoResolution: z.enum(['4k', '6k', '8k']).optional(),
   /** T11.3 — inject cutlist/material slugs into AI enhance prompt (default on). */
   useProjectMaterials: z.boolean().optional(),
+  /** Optional style direction for AI enhance (SketchUp-style prompt). */
+  stylePrompt: z.string().max(500).optional(),
+  /** Reference mood-board image as data URL (JPEG/PNG, max ~400 KB). */
+  referenceImageDataUrl: z.string().max(500_000).optional(),
+  /** Viewport pose from Preview3D (metres, Blender Z-up after client convert). */
+  camera: z
+    .object({
+      pos: z.tuple([z.number(), z.number(), z.number()]),
+      target: z.tuple([z.number(), z.number(), z.number()]),
+      fovDeg: z.number().min(10).max(120),
+    })
+    .optional(),
 });
 
 /** Persisted on `RenderJob.payload` for retry. */
 const RenderPayloadSchema = z.object({
-  kind: z.enum(['still_4k', 'panorama_360']),
+  kind: z.enum(['still_hd', 'still_fhd', 'still_4k', 'panorama_360']),
   engine: z.enum(['eevee', 'cycles-cpu', 'cycles-gpu']).default('eevee'),
   lighting: LightingSchema.optional(),
   panoResolution: z.enum(['4k', '6k', '8k']).optional(),
   useProjectMaterials: z.boolean().optional(),
+  stylePrompt: z.string().max(500).optional(),
+  referenceImageDataUrl: z.string().max(500_000).optional(),
+  camera: z
+    .object({
+      pos: z.tuple([z.number(), z.number(), z.number()]),
+      target: z.tuple([z.number(), z.number(), z.number()]),
+      fovDeg: z.number().min(10).max(120),
+    })
+    .optional(),
+  /** DesignVersion frozen at enqueue so a later save cannot change the render. */
+  designVersionId: z.string().min(1).max(128).optional(),
+  /** Purchased-pool portion of `creditCost`. Refunds return only this amount. */
+  purchasedDebit: z.number().int().min(0).optional(),
 });
+
+const RENDER_KINDS_FOR_FREE = ['still_hd', 'still_fhd', 'still_4k', 'panorama_360', 'ai_viewport'] as const;
+
+async function latestDesignVersionId(designId: string): Promise<string | undefined> {
+  const version = await prisma.designVersion.findFirst({
+    where: { designId },
+    orderBy: { createdAt: 'desc' },
+    select: { id: true },
+  });
+  return version?.id;
+}
+
+async function purchasedDebitOrThrow(orgId: string, userId: string, cost: number): Promise<number> {
+  const credits =
+    (await prisma.renderCredits.findUnique({ where: { orgId } })) ??
+    (await prisma.renderCredits.create({ data: { orgId } }));
+  const usedAgg = await prisma.renderJob.aggregate({
+    where: {
+      orgId,
+      createdByUserId: userId,
+      createdAt: { gte: utcMonthStart() },
+      status: { not: 'failed' },
+      kind: { in: [...RENDER_KINDS_FOR_FREE] },
+    },
+    _sum: { creditCost: true },
+  });
+  const { fromPurchased } = splitRenderCharge(cost, usedAgg._sum.creditCost ?? 0);
+  if (credits.balance < fromPurchased) throw Conflict('Insufficient render credits');
+  return fromPurchased;
+}
 
 router.get(
   '/',
@@ -92,32 +155,130 @@ router.get(
     const credits =
       (await prisma.renderCredits.findUnique({ where: { orgId: user.orgId } })) ??
       (await prisma.renderCredits.create({ data: { orgId: user.orgId } }));
-    const firstOfMonth = new Date();
-    firstOfMonth.setUTCDate(1);
-    firstOfMonth.setUTCHours(0, 0, 0, 0);
+    const firstOfMonth = utcMonthStart();
     const usedAgg = await prisma.renderJob.aggregate({
       where: {
         orgId: user.orgId,
+        createdByUserId: user.id,
         createdAt: { gte: firstOfMonth },
-        kind: { in: ['still_4k', 'panorama_360'] },
+        status: { not: 'failed' },
+        kind: { in: ['still_hd', 'still_fhd', 'still_4k', 'panorama_360', 'ai_viewport'] },
       },
       _sum: { creditCost: true },
     });
     const renderCreditsSpentThisMonth = usedAgg._sum.creditCost ?? 0;
-    const freeAllow = env.RENDER_FREE_CREDITS_PER_MONTH;
+    const freeAllow = freeCreditsPerUser();
+    const freeRemaining = remainingFreeCredits(renderCreditsSpentThisMonth, freeAllow);
     const freeAttributed = Math.min(freeAllow, renderCreditsSpentThisMonth);
     const aboveFree = Math.max(0, renderCreditsSpentThisMonth - freeAllow);
     res.json({
-      balance: credits.balance,
+      balance: credits.balance + freeRemaining,
+      purchasedBalance: credits.balance,
       pricing: renderCreditsPricingMatrix(),
-      freeCreditsPerMonth: freeAllow,
-      /** Sum of `creditCost` for still + pano jobs this calendar month (UTC). */
+      freeCreditsPerMonth: env.RENDER_FREE_CREDITS_PER_MONTH,
+      freeCreditsPerUser: freeAllow,
+      /** Sum of `creditCost` for this user's still + pano jobs this calendar month (UTC). */
       renderCreditsSpentThisMonth,
-      /** Min(plan free pool, month spend) — for marketing "free tier" display. */
+      /** Min(user free pool, month spend) — for marketing "free tier" display. */
       freeTierAttributedThisMonth: freeAttributed,
+      freeRemaining,
       /** Part of the monthly spend that exceeds the free plan allowance (for copy). */
       paidCreditsAttributedThisMonth: aboveFree,
+      /** True only when enhance flag, Plus secret, and a non-sharp provider are all set. */
+      aiEnhanceReady: aiEnhanceReady(),
     });
+  })
+);
+
+const AiViewportSchema = z.object({
+  designId: z.string().min(1).max(128),
+  viewportImageDataUrl: z.string().max(4_000_000),
+  useProjectMaterials: z.boolean().optional(),
+  stylePrompt: z.string().max(500).optional(),
+  referenceImageDataUrl: z.string().max(500_000).optional(),
+  sceneLabel: z.string().max(120).optional(),
+  /** Omitted requests are previews: free, no enhance. */
+  intent: z.enum(['preview', 'enhance']).optional(),
+});
+
+/** Viewport grab. `intent=enhance` charges only when a real provider is configured. */
+router.post(
+  '/ai-viewport',
+  validateBody(AiViewportSchema),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const body = AiViewportSchema.parse(req.body);
+    const design = await prisma.design.findFirst({
+      where: { id: body.designId, orgId: user.orgId },
+      select: { id: true },
+    });
+    if (!design) throw NotFound('Design not found');
+
+    const intent = body.intent === 'enhance' ? 'enhance' : 'preview';
+    if (intent === 'enhance' && !aiEnhanceReady()) {
+      throw UnprocessableEntity(
+        'AI enhance needs RENDER_AI_ENHANCE, LAMNAPLUS_WEBHOOK_SECRET, and a provider other than sharp',
+      );
+    }
+    const cost = intent === 'enhance' ? computeAiViewportCreditCost() : 0;
+    const fromPurchased = await purchasedDebitOrThrow(user.orgId, user.id, cost);
+
+    const payload = {
+      kind: 'ai_viewport' as const,
+      intent,
+      useProjectMaterials: body.useProjectMaterials ?? true,
+      stylePrompt: body.stylePrompt,
+      referenceImageDataUrl: body.referenceImageDataUrl,
+      sceneLabel: body.sceneLabel,
+      purchasedDebit: fromPurchased,
+    };
+
+    const job = await prisma.$transaction(async (tx) => {
+      if (fromPurchased > 0) {
+        await tx.renderCredits.update({
+          where: { orgId: user.orgId },
+          data: { balance: { decrement: fromPurchased } },
+        });
+      }
+      return tx.renderJob.create({
+        data: {
+          orgId: user.orgId,
+          designId: design.id,
+          kind: 'ai_viewport',
+          status: 'queued',
+          creditCost: cost,
+          payload: payload as object,
+          createdByUserId: user.id,
+        },
+      });
+    });
+
+    setImmediate(() => {
+      void processAiViewportRender({
+        jobId: job.id,
+        designId: design.id,
+        orgId: user.orgId,
+        viewportImageDataUrl: body.viewportImageDataUrl,
+        payload,
+      });
+    });
+
+    await audit.record({
+      orgId: user.orgId,
+      actorId: user.id,
+      action: 'render.ai_viewport',
+      subjectType: 'RenderJob',
+      subjectId: job.id,
+      meta: { cost, intent },
+    });
+    logOpsEvent('render', 'ai_viewport', {
+      orgId: user.orgId,
+      designId: design.id,
+      jobId: job.id,
+      cost,
+    });
+    res.status(202).json(job);
   })
 );
 
@@ -142,10 +303,9 @@ router.post(
       engine,
       ...(panoResolution ? { panoResolution } : {}),
     });
-    const credits =
-      (await prisma.renderCredits.findUnique({ where: { orgId: user.orgId } })) ??
-      (await prisma.renderCredits.create({ data: { orgId: user.orgId } }));
-    if (credits.balance < cost) throw Conflict('Insufficient render credits');
+    const fromPurchased = await purchasedDebitOrThrow(user.orgId, user.id, cost);
+    await reapStaleRenderJobs(user.orgId);
+    await assertOrgRenderCapacity(user.orgId);
 
     const payload = RenderPayloadSchema.parse({
       kind: body.kind,
@@ -153,13 +313,20 @@ router.post(
       lighting: body.lighting,
       panoResolution,
       useProjectMaterials: body.useProjectMaterials ?? true,
+      stylePrompt: body.stylePrompt,
+      referenceImageDataUrl: body.referenceImageDataUrl,
+      camera: body.camera,
+      designVersionId: await latestDesignVersionId(design.id),
+      purchasedDebit: fromPurchased,
     });
 
     const job = await prisma.$transaction(async (tx) => {
-      await tx.renderCredits.update({
-        where: { orgId: user.orgId },
-        data: { balance: { decrement: cost } },
-      });
+      if (fromPurchased > 0) {
+        await tx.renderCredits.update({
+          where: { orgId: user.orgId },
+          data: { balance: { decrement: fromPurchased } },
+        });
+      }
       return tx.renderJob.create({
         data: {
           orgId: user.orgId,
@@ -168,6 +335,7 @@ router.post(
           status: 'queued',
           creditCost: cost,
           payload: payload as object,
+          createdByUserId: user.id,
         },
       });
     });
@@ -176,9 +344,11 @@ router.post(
       jobId: job.id,
       kind: body.kind,
       designId: design.id,
+      designVersionId: payload.designVersionId,
       engine,
       lighting: body.lighting,
       panoResolution,
+      camera: body.camera,
     });
     await audit.record({
       orgId: user.orgId,
@@ -234,6 +404,9 @@ router.post(
       throw BadRequest('This job has no stored render settings; enqueue a new render instead.');
     }
     const p = parsed.data;
+    if (!p.designVersionId) {
+      throw BadRequest('This job has no frozen design revision; enqueue a new render instead.');
+    }
     const engine: RenderEngine = p.engine ?? 'eevee';
     const panoResolution =
       p.kind === 'panorama_360' ? (p.panoResolution ?? '4k') : undefined;
@@ -242,22 +415,25 @@ router.post(
       engine,
       ...(panoResolution ? { panoResolution } : {}),
     });
-    const credits =
-      (await prisma.renderCredits.findUnique({ where: { orgId: user.orgId } })) ??
-      (await prisma.renderCredits.create({ data: { orgId: user.orgId } }));
-    if (credits.balance < cost) throw Conflict('Insufficient render credits');
+    const fromPurchased = await purchasedDebitOrThrow(user.orgId, user.id, cost);
+    await reapStaleRenderJobs(user.orgId);
+    await assertOrgRenderCapacity(user.orgId);
 
     const payload = RenderPayloadSchema.parse({
       ...p,
       engine,
       panoResolution,
+      purchasedDebit: fromPurchased,
+      designVersionId: p.designVersionId,
     });
 
     const job = await prisma.$transaction(async (tx) => {
-      await tx.renderCredits.update({
-        where: { orgId: user.orgId },
-        data: { balance: { decrement: cost } },
-      });
+      if (fromPurchased > 0) {
+        await tx.renderCredits.update({
+          where: { orgId: user.orgId },
+          data: { balance: { decrement: fromPurchased } },
+        });
+      }
       return tx.renderJob.create({
         data: {
           orgId: user.orgId,
@@ -266,6 +442,7 @@ router.post(
           status: 'queued',
           creditCost: cost,
           payload: payload as object,
+          createdByUserId: user.id,
         },
       });
     });
@@ -274,9 +451,11 @@ router.post(
       jobId: job.id,
       kind: p.kind,
       designId: old.designId,
+      designVersionId: payload.designVersionId,
       engine,
       lighting: p.lighting,
       panoResolution,
+      camera: p.camera,
     });
     await audit.record({
       orgId: user.orgId,
@@ -317,7 +496,7 @@ router.post(
     if (job.status !== 'done' || !job.outputUrl) {
       throw BadRequest('Refine requires a completed render with output');
     }
-    if (job.kind !== 'still_4k') {
+    if (job.kind !== 'still_hd' && job.kind !== 'still_fhd' && job.kind !== 'still_4k') {
       throw BadRequest('Region refine is supported for still renders only');
     }
     const fsPath = uploadsPathFromUrl(job.outputUrl);

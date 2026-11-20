@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import type { CutlistRow } from '@lamna/types';
-import { LabelsPlusRequiredError, generateLabelsPdf } from './labels';
+import type { CutlistRow, DesignState } from '@lamna/types';
+import { LabelsPlusRequiredError, generateLabelsPdf, labelsCutlistFromState } from './labels';
 
 vi.mock('pdf-lib', () => ({
   PDFDocument: {
@@ -74,5 +74,75 @@ describe('labels Plus-only', () => {
     const blob = await generateLabelsPdf([row], { designId: 'design-1', project: 'p1' });
     expect(blob.type).toBe('application/pdf');
     expect(designApi.post).toHaveBeenCalledWith('/lamnaplus/labels/design-batch', expect.any(Object));
+  });
+
+  it('forwards nest boardId on mint so QR v1 can carry bid', async () => {
+    designApi.post.mockResolvedValue({
+      data: {
+        panels: [{ panelUuid: 'uuid-1', qrPayload: '{"v":1}', panelIdentifier: 'P-1' }],
+      },
+    });
+    await generateLabelsPdf([row], {
+      designId: 'design-1',
+      project: 'p1',
+      panelBoardIds: ['A2'],
+    });
+    const body = designApi.post.mock.calls[0]![1] as { panels: Array<{ boardId?: string }> };
+    expect(body.panels[0]!.boardId).toBe('A2');
+  });
+});
+
+describe('labelsCutlistFromState (E6)', () => {
+  it('honours activeWorkscopeId so kitchen scope hides bedroom panels', () => {
+    const state: DesignState = {
+      designName: 'scope-labels',
+      rooms: [
+        {
+          id: 'kitchen',
+          name: 'Kitchen',
+          walls: [],
+          modules: [
+            {
+              id: 'm1',
+              type: 'base',
+              x: 0,
+              y: 0,
+              width: 600,
+              height: 720,
+              depth: 580,
+              thick: 18,
+              shelves: 0,
+              drawers: 0,
+              material: 'Ply',
+            },
+          ],
+        },
+        {
+          id: 'bedroom',
+          name: 'Bedroom',
+          walls: [],
+          modules: [
+            {
+              id: 'm2',
+              type: 'base',
+              x: 0,
+              y: 0,
+              width: 800,
+              height: 720,
+              depth: 580,
+              thick: 18,
+              shelves: 0,
+              drawers: 0,
+              material: 'MDF',
+            },
+          ],
+        },
+      ],
+      workscopes: [{ id: 'ws-k', name: 'Kitchen', roomIds: ['kitchen'] }],
+      activeWorkscopeId: 'ws-k',
+    };
+    const rows = labelsCutlistFromState(state);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((r) => r.material !== 'MDF')).toBe(true);
   });
 });

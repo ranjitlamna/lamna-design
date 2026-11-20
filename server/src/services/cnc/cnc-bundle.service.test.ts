@@ -23,7 +23,8 @@ describe('buildSawLayoutAppendix', () => {
 
   it('appends guillotine cut list header and cut lines', () => {
     const text = buildSawLayoutAppendix([row]);
-    expect(text).toContain('--- LAMNA-SAW-LAYOUT (beam-saw guillotine-strip@1) ---');
+    expect(text).toContain('--- LAMNA-SAW-LAYOUT (beam-saw maxrects-guillotine@1) ---');
+    expect(text).toContain('Algorithm: maxrects-guillotine@1');
     expect(text).toMatch(/cut 1/);
   });
 });

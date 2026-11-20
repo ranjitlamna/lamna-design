@@ -1,6 +1,6 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { designApi } from '../lib/api';
-import type { Material } from '@lamna/types';
+import type { Material, PbrMaps } from '@lamna/types';
 import { useLpDesignLinks, useLpMaterials, type LpMaterial } from './useLamnaPlus';
 
 const FALLBACK: Material[] = [
@@ -47,6 +47,8 @@ export interface DesignMaterial {
   edgeBandingMasterId?: number | null;
   pricePerSqm?: number;
   source: 'lamnaplus' | 'local';
+  pbr?: PbrMaps;
+  boardSizes?: Material['boardSizes'];
 }
 
 export function useDesignMaterials(designId: string | null): {
@@ -97,5 +99,38 @@ function localToDesignMaterial(m: Material): DesignMaterial {
     name: m.name,
     pricePerSqm: m.pricePerSqm,
     source: 'local',
+    pbr: m.pbr,
+    boardSizes: m.boardSizes,
   };
+}
+
+export function useUploadMaterialAlbedo() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { materialId: string; file: File }) => {
+      const fd = new FormData();
+      fd.append('file', input.file);
+      const res = await designApi.post<Material>(`/materials/${input.materialId}/albedo`, fd);
+      return res.data;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['materials'] });
+    },
+  });
+}
+
+export function usePatchMaterial() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { id: string; boardSizes?: Material['boardSizes']; name?: string }) => {
+      const res = await designApi.patch<Material>(`/materials/${input.id}`, {
+        boardSizes: input.boardSizes,
+        name: input.name,
+      });
+      return res.data;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['materials'] });
+    },
+  });
 }

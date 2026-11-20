@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { designApi } from '../lib/api';
+import type { ApiKeyPublic, DesignWipItem } from '@lamna/types';
 
 export interface AdminOverview {
   orgId: string;
@@ -151,6 +152,20 @@ export function useAdminProjectHub() {
       return res.data.items;
     },
     staleTime: 30_000,
+  });
+}
+
+export function useAdminProjectHubWip(days = 14) {
+  return useQuery({
+    queryKey: ['admin-project-hub-wip', days],
+    queryFn: async () => {
+      const res = await designApi.get<{ items: DesignWipItem[] }>('/admin/project-hub/wip', {
+        params: { days },
+      });
+      return res.data.items;
+    },
+    staleTime: 8_000,
+    refetchInterval: 8_000,
   });
 }
 
@@ -445,5 +460,121 @@ export function useDeleteAdminSalesChannel() {
       void qc.invalidateQueries({ queryKey: ['admin-sales-channels'] });
       void qc.invalidateQueries({ queryKey: ['org-sales-channels'] });
     },
+  });
+}
+
+export function useAdminApiKeys() {
+  return useQuery({
+    queryKey: ['admin-api-keys'],
+    queryFn: async () => {
+      const res = await designApi.get<{ items: ApiKeyPublic[] }>('/admin/api-keys');
+      return res.data.items;
+    },
+    staleTime: 15_000,
+  });
+}
+
+export function useCreateAdminApiKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { name: string; scopes?: Array<'*' | 'read' | 'write'> }) => {
+      const res = await designApi.post<ApiKeyPublic>('/admin/api-keys', input);
+      return res.data;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin-api-keys'] }),
+  });
+}
+
+export function useRevokeAdminApiKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const res = await designApi.post<ApiKeyPublic>(`/admin/api-keys/${id}/revoke`);
+      return res.data;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin-api-keys'] }),
+  });
+}
+
+export interface AdminBusinessUnit {
+  id: string;
+  orgId: string;
+  name: string;
+  slug: string;
+}
+
+export function useAdminBusinessUnits() {
+  return useQuery({
+    queryKey: ['admin-business-units'],
+    queryFn: async () => {
+      const res = await designApi.get<{ items: AdminBusinessUnit[] }>('/admin/business-units');
+      return res.data.items;
+    },
+    staleTime: 15_000,
+  });
+}
+
+export function useCreateAdminBusinessUnit() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { name: string; slug?: string }) => {
+      const res = await designApi.post<AdminBusinessUnit>('/admin/business-units', input);
+      return res.data;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin-business-units'] }),
+  });
+}
+
+export interface AdminOemPartner {
+  id: string;
+  name: string;
+  machineSerial: string | null;
+  status: string;
+  notes: string | null;
+}
+
+export function useAdminOemPartners() {
+  return useQuery({
+    queryKey: ['admin-oem-partners'],
+    queryFn: async () => {
+      const res = await designApi.get<{ items: AdminOemPartner[] }>('/admin/oem-partners');
+      return res.data.items;
+    },
+    staleTime: 15_000,
+  });
+}
+
+export function useCreateAdminOemPartner() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: {
+      name: string;
+      machineSerial?: string;
+      notes?: string;
+      businessUnitId?: string;
+    }) => {
+      const res = await designApi.post<AdminOemPartner>('/admin/oem-partners', input);
+      return res.data;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin-oem-partners'] }),
+  });
+}
+
+export interface AdminRenderSla {
+  sample: number;
+  avgWaitMs: number;
+  failed: number;
+  inflight: number;
+  maxInflight: number;
+}
+
+export function useAdminRenderSla() {
+  return useQuery({
+    queryKey: ['admin-render-sla'],
+    queryFn: async () => {
+      const res = await designApi.get<AdminRenderSla>('/admin/render-sla');
+      return res.data;
+    },
+    staleTime: 15_000,
   });
 }

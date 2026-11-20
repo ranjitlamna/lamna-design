@@ -1,0 +1,98 @@
+intro:
+  en: >-
+    Five-level operator ladder aligned to Lamna Plus competency assessments. Promotion requires skills sign-off,
+    attendance, and safety record.
+  hi: >-
+    लमना प्लस competency assessments से संरेखित पांच-स्तरीय ऑपरेटर सीढ़ी। पदोन्नति के लिए कौशल sign-off, attendance और
+    safety record आवश्यक।
+  kn: >-
+    ಲಮ್ನಾ ಪ್ಲಸ್ competency assessments ಗೆ ಸಂಯೋಜಿತ ಐದು-ಮಟ್ಟದ ಆಪರೇಟರ್ ಲ್ಯಾಡರ್. ಪದೋನ್ನತಿಗೆ ಕೌಶಲ್ಯ sign-off, ಹಾಜರಾತಿ ಮತ್ತು
+    ಸುರಕ್ಷತಾ ದಾಖಲೆ ಅಗತ್ಯ.
+  or: >-
+    ଲାମନା ପ୍ଲସ୍ competency assessments ସହ ସଂଯୁକ୍ତ ପାଞ୍ଚ-ସ୍ତରୀୟ ଅପରେଟର୍ ସିଢ଼ି। ପଦୋନ୍ନତି ପାଇଁ ଦକ୍ଷତା sign-off, ଉପସ୍ଥିତି
+    ଏବଂ ସୁରକ୍ଷା ରେକର୍ଡ ଆବଶ୍ୟକ।
+levels:
+  en:
+    - level: L1
+      role: Trainee Operator
+      skills: Basic PPE, shadowing, handbook sign-off
+      promotion: 90-day onboarding complete; safety quiz pass
+    - level: L2
+      role: Machine Operator
+      skills: Independent run on 1 primary machine; LOTO; daily inspection
+      promotion: 6 months L2; zero recordables; quality audit pass
+    - level: L3
+      role: Senior Operator
+      skills: 2+ machines; mentor L1; troubleshooting; nesting basics
+      promotion: 12 months L3; lead 5S audit; improvement suggestion adopted
+    - level: L4
+      role: Line Lead
+      skills: Shift bay coordination; scheduling; incident first response
+      promotion: Supervisor nomination; leadership assessment
+    - level: L5
+      role: Production Supervisor
+      skills: KPI ownership; hiring; PM planning; customer escalation
+      promotion: Management review; factory manager approval
+  hi:
+    - level: L1
+      role: प्रशिक्षु ऑपरेटर
+      skills: मूल PPE, shadowing, handbook sign-off
+      promotion: 90-दिन onboarding पूर्ण; safety quiz pass
+    - level: L2
+      role: मशीन ऑपरेटर
+      skills: 1 प्राथमिक मशीन स्वतंत्र run; LOTO; दैनिक निरीक्षण
+      promotion: 6 महीने L2; zero recordables; quality audit pass
+    - level: L3
+      role: वरिष्ठ ऑपरेटर
+      skills: 2+ मशीनें; L1 mentorship; troubleshooting; nesting basics
+      promotion: 12 महीने L3; 5S audit lead; सुधार सुझाव अपनाया
+    - level: L4
+      role: लाइन लीड
+      skills: शिफ्ट bay समन्वय; scheduling; incident first response
+      promotion: सुपरवाइज़र nomination; leadership assessment
+    - level: L5
+      role: उत्पादन सुपरवाइज़र
+      skills: KPI ownership; hiring; PM planning; customer escalation
+      promotion: Management review; factory manager approval
+  kn:
+    - level: L1
+      role: ತರಬೇತಿ ಆಪರೇಟರ್
+      skills: ಮೂಲ PPE, shadowing, handbook sign-off
+      promotion: 90-ದಿನ onboarding ಪೂರ್ಣ; safety quiz pass
+    - level: L2
+      role: ಯಂತ್ರ ಆಪರೇಟರ್
+      skills: 1 ಪ್ರಾಥಮಿಕ ಯಂತ್ರ ಸ್ವತಂತ್ರ run; LOTO; ದೈನಂದಿನ ಪರಿಶೀಲನೆ
+      promotion: 6 ತಿಂಗಳು L2; zero recordables; quality audit pass
+    - level: L3
+      role: ಹಿರಿಯ ಆಪರೇಟರ್
+      skills: 2+ ಯಂತ್ರಗಳು; L1 mentorship; troubleshooting; nesting basics
+      promotion: 12 ತಿಂಗಳು L3; 5S audit lead; ಸುಧಾರಣೆ ಸಲಹೆ ಅಳವಡಿಕೆ
+    - level: L4
+      role: ಲೈನ್ ಲೀಡ್
+      skills: ಶಿಫ್ಟ್ bay ಸಮನ್ವಯ; scheduling; incident first response
+      promotion: ಮೇಲ್ವಿಚಾರಕ nomination; leadership assessment
+    - level: L5
+      role: ಉತ್ಪಾದನಾ ಮೇಲ್ವಿಚಾರಕ
+      skills: KPI ownership; hiring; PM planning; customer escalation
+      promotion: Management review; factory manager approval
+  or:
+    - level: L1
+      role: ପ୍ରଶିକ୍ଷା ଅପରେଟର୍
+      skills: ମୂଳ PPE, shadowing, handbook sign-off
+      promotion: 90-ଦିନ onboarding ସମ୍ପୂର୍ଣ୍ଣ; safety quiz pass
+    - level: L2
+      role: ମେସିନ୍ ଅପରେଟର୍
+      skills: 1 ପ୍ରାଥମିକ ମେସିନ୍ ସ୍ୱତନ୍ତ୍ର run; LOTO; ଦୈନିକ ନିରୀକ୍ଷଣ
+      promotion: 6 ମାସ L2; zero recordables; quality audit pass
+    - level: L3
+      role: ଜ୍ୟେଷ୍ଠ ଅପରେଟର୍
+      skills: 2+ ମେସିନ୍; L1 mentorship; troubleshooting; nesting basics
+      promotion: 12 ମାସ L3; 5S audit lead; ସୁଧାର ପରାମର୍ଶ ଗ୍ରହଣ
+    - level: L4
+      role: ଲାଇନ୍ ଲିଡ୍
+      skills: ଶିଫ୍ଟ bay ସମନ୍ୱୟ; scheduling; incident first response
+      promotion: ସୁପରଭାଇଜର nomination; leadership assessment
+    - level: L5
+      role: ଉତ୍ପାଦନ ସୁପରଭାଇଜର
+      skills: KPI ownership; hiring; PM planning; customer escalation
+      promotion: Management review; factory manager approval

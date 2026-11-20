@@ -1,4 +1,5 @@
 import type { Module, Point2D, Worktop } from '@lamna/types';
+import { worktopTopZForModules, type CabinetStackStyle } from './cabinetStack.js';
 
 /**
  * Build a single worktop polygon spanning a row of base modules. We treat
@@ -17,14 +18,15 @@ export function buildWorktopFromModules(
     thickness?: number;
     edgeProfile?: Worktop['edgeProfile'];
     material?: string;
-    /** Mounting top of the worktop, mm above slab. Defaults to module height. */
+    /** Top surface above the slab, mm. Defaults to the Infurnia base stack. */
     topZ?: number;
+    styles?: CabinetStackStyle[];
   } = {}
 ): Omit<Worktop, 'id'> | null {
   if (modules.length === 0) return null;
   const overhang = opts.overhang ?? 20;
+  const thickness = opts.thickness ?? 40;
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  let topZ = opts.topZ ?? 0;
   for (const m of modules) {
     if (!m) continue;
     const corners = rotatedCorners(m);
@@ -34,8 +36,10 @@ export function buildWorktopFromModules(
       if (c.x > maxX) maxX = c.x;
       if (c.y > maxY) maxY = c.y;
     }
-    if (!opts.topZ) topZ = Math.max(topZ, m.height);
   }
+  const topZ =
+    opts.topZ ??
+    worktopTopZForModules(modules.filter(Boolean), { thicknessMm: thickness, styles: opts.styles });
   if (!Number.isFinite(minX)) return null;
   // Pad bounding box outward by overhang on every side. (For an L run the
   // user can call this once per straight leg.)
@@ -48,7 +52,7 @@ export function buildWorktopFromModules(
   return {
     polygon,
     topZ,
-    thickness: opts.thickness ?? 40,
+    thickness,
     overhang,
     edgeProfile: opts.edgeProfile ?? 'eased',
     material: opts.material ?? 'quartz-white',

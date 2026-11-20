@@ -2,7 +2,8 @@ import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { logger } from './logger.js';
 import { prisma } from './db.js';
-import { attachPresence } from './realtime/presence.js';
+import { attachPresence, flushAllYjsSnapshots } from './realtime/presence.js';
+import { getRenderWorkerHealth } from './services/render-worker-health.service.js';
 import { startOutboxWorker, stopOutboxWorker } from './services/lamnaplus-outbox.service.js';
 import {
   startWebhookDeliveryWorker,
@@ -14,6 +15,16 @@ const app = createApp();
 
 const server = app.listen(env.PORT, () => {
   logger.info(`Lamna Design API listening on http://localhost:${env.PORT}`);
+  if (!env.isTest) {
+    void getRenderWorkerHealth().then((h) => {
+      logger.info(
+        { mode: h.mode, photorealReady: h.photorealReady, blenderPath: h.blenderPath },
+        h.photorealReady
+          ? 'Photoreal render path ready (rev 15 P0.3)'
+          : 'CPU preview render — install Blender or run npm run dev:lite'
+      );
+    });
+  }
 });
 attachPresence(server);
 startOutboxWorker();
@@ -32,6 +43,10 @@ if (!env.isTest && registryConfigured) {
 
 const shutdown = async (signal: string) => {
   logger.info({ signal }, 'shutdown signal received');
+  await Promise.race([
+    flushAllYjsSnapshots(),
+    new Promise((resolve) => setTimeout(resolve, 8_000)),
+  ]).catch((err) => logger.error({ err }, 'collab snapshot flush failed'));
   stopOutboxWorker();
   stopWebhookDeliveryWorker();
   server.close(async (err) => {

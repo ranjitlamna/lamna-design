@@ -18,6 +18,14 @@ import { useDesignStore } from '../../stores/design.store';
 import { buildTourShareUrl, useCreateShareToken, type ShareToken } from '../../hooks/useShare';
 import type { DesignTour } from '@lamna/types';
 import { SaveViewButton } from './SaveViewButton';
+import { runClientRenderFlow } from '../../lib/clientRenderFlow';
+import { enqueueClientRender } from '../../lib/clientRenderOneClick';
+import { useWorkspaceStore } from '../../stores/workspace.store';
+import { useMobileLayout } from '../../hooks/useMobileLayout';
+import { RenderModelCompare } from './RenderModelCompare';
+import { captureViewportSnapshotDataUrl } from '../../lib/previewViewportSnapshot';
+import { getPreviewCameraPoseOrNull } from '../../lib/previewCameraBookmark';
+import { viewportPoseToBlenderCamera } from '../../lib/viewportBlenderCamera';
 
 interface Props {
   designId: string;
@@ -40,6 +48,7 @@ type RenderPreset = {
 };
 
 const RENDER_PRESETS: RenderPreset[] = [
+  { id: 'client-presentation', label: 'Client Presentation', timeOfDay: 'noon', exposure: 0.2, engine: 'eevee' },
   { id: 'interior-day', label: 'Interior Day', timeOfDay: 'noon', exposure: 0, engine: 'eevee' },
   { id: 'kitchen-showcase', label: 'Kitchen Showcase', timeOfDay: 'dawn', exposure: 0.4, engine: 'cycles-gpu' },
   { id: 'evening-mood', label: 'Evening Mood', timeOfDay: 'dusk', exposure: -0.2, engine: 'eevee' },
@@ -56,6 +65,7 @@ const STATUS_TONE: Record<string, string> = {
 const EMPTY_TOURS: DesignTour[] = [];
 
 export function RenderPanel({ designId }: Props) {
+  const isMobile = useMobileLayout();
   const credits = useRenderCredits();
   const workerHealth = useRenderWorkerHealth();
   const jobs = useRenderJobs(designId);
@@ -66,6 +76,14 @@ export function RenderPanel({ designId }: Props) {
   const bakeAll = useEnqueueBakeAll(designId);
   const tours = useDesignStore((s) => s.state.tours) ?? EMPTY_TOURS;
   const createTourShare = useCreateShareToken();
+  const requestZoomExtents = useWorkspaceStore((s) => s.requestZoomExtents);
+  const setViewMode = useWorkspaceStore((s) => s.setViewMode);
+  const setRenderSlideshowOpen = useWorkspaceStore((s) => s.setRenderSlideshowOpen);
+  const renderSceneCount = useDesignStore(
+    (s) => (s.state.cameraBookmarks ?? []).filter((b) => b.renderCompareUrl).length
+  );
+  const [clientRenderBusy, setClientRenderBusy] = useState(false);
+  const [aiRenderBusy, setAiRenderBusy] = useState(false);
   const [tourQr, setTourQr] = useState<{ tourId: string; token: ShareToken; svg: string } | null>(null);
 
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>('noon');
@@ -74,21 +92,40 @@ export function RenderPanel({ designId }: Props) {
   const [panoRes, setPanoRes] = useState<'4k' | '6k' | '8k'>('4k');
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const [useProjectMaterials, setUseProjectMaterials] = useState(true);
+  const [stylePrompt, setStylePrompt] = useState('');
+  const [referenceImageDataUrl, setReferenceImageDataUrl] = useState<string | null>(null);
 
   const stillCost = credits.data?.pricing?.still[engine] ?? 0;
+  const stillHdCost = credits.data?.pricing?.stillHd ?? 0;
+  const stillFhdCost = credits.data?.pricing?.stillFhd ?? 0;
   const panoCost = credits.data?.pricing?.pano[panoRes][engine] ?? 0;
+  const aiViewportCost = credits.data?.pricing?.aiViewport ?? 0;
+  const balance = credits.data?.balance ?? 0;
   const fmtCr = (n: number) => (n <= 0 ? 'free' : `${n} cr`);
+  const canAffordStill = balance >= stillCost;
+  const canAffordHd = balance >= stillHdCost;
+  const canAffordFhd = balance >= stillFhdCost;
+  const canAffordPano = balance >= panoCost;
+  const canAffordAiViewport = balance >= aiViewportCost;
 
-  const buildPayload = (kind: 'still_4k' | 'panorama_360') => ({
+  const buildPayload = (kind: 'still_hd' | 'still_fhd' | 'still_4k' | 'panorama_360') => ({
     designId,
     kind,
     engine,
     lighting: { timeOfDay, exposure },
     useProjectMaterials,
+    ...(stylePrompt.trim() ? { stylePrompt: stylePrompt.trim() } : {}),
+    ...(referenceImageDataUrl ? { referenceImageDataUrl } : {}),
     ...(kind === 'panorama_360' ? { panoResolution: panoRes } : {}),
+    ...(kind !== 'panorama_360'
+      ? (() => {
+          const pose = getPreviewCameraPoseOrNull();
+          return pose ? { camera: viewportPoseToBlenderCamera(pose) } : {};
+        })()
+      : {}),
   });
 
-  const onEnqueue = (kind: 'still_4k' | 'panorama_360') =>
+  const onEnqueue = (kind: 'still_hd' | 'still_fhd' | 'still_4k' | 'panorama_360') =>
     enqueue.mutate(buildPayload(kind), {
       onSuccess: () => toast.success('Render queued'),
        
@@ -97,6 +134,40 @@ export function RenderPanel({ designId }: Props) {
         else toast.error('Failed to enqueue render');
       },
     });
+
+  const onViewport = (intent: 'preview' | 'enhance') => {
+    setAiRenderBusy(true);
+    void runClientRenderFlow({
+      designId,
+      requestZoomExtents,
+      setViewMode,
+      stylePrompt,
+      referenceImageDataUrl,
+      useProjectMaterials,
+      intent,
+    })
+      .then(async ({ job, statusLine }) => {
+        await jobs.refetch();
+        await credits.refetch();
+        toast.success(statusLine || `Preview started (${job.id.slice(0, 8)}…)`);
+      })
+      .catch((err) => toast.error(err instanceof Error ? err.message : 'Preview failed'))
+      .finally(() => setAiRenderBusy(false));
+  };
+
+  const onHdStill = () => {
+    setClientRenderBusy(true);
+    setViewMode('3d');
+    requestZoomExtents();
+    void enqueueClientRender({ designId, requestZoomExtents, setViewMode })
+      .then(async (job) => {
+        await jobs.refetch();
+        await credits.refetch();
+        toast.success(`HD still queued — job ${job.id.slice(-8)}`);
+      })
+      .catch((err) => toast.error(err instanceof Error ? err.message : 'Render failed'))
+      .finally(() => setClientRenderBusy(false));
+  };
 
   const applyPreset = (preset: RenderPreset) => {
     setActivePresetId(preset.id);
@@ -114,6 +185,8 @@ export function RenderPanel({ designId }: Props) {
         engine: preset.engine,
         lighting: { timeOfDay: preset.timeOfDay, exposure: preset.exposure },
         useProjectMaterials,
+        ...(stylePrompt.trim() ? { stylePrompt: stylePrompt.trim() } : {}),
+        ...(referenceImageDataUrl ? { referenceImageDataUrl } : {}),
       },
       {
         onSuccess: () => toast.success(`${preset.label} render queued`),
@@ -139,11 +212,29 @@ export function RenderPanel({ designId }: Props) {
       },
     });
 
-  const freeM = credits.data?.freeCreditsPerMonth ?? 100;
+  const freeM = credits.data?.freeCreditsPerUser ?? credits.data?.freeCreditsPerMonth ?? 200;
   const spentM = credits.data?.renderCreditsSpentThisMonth ?? 0;
   const freeAtt = credits.data?.freeTierAttributedThisMonth ?? Math.min(freeM, spentM);
   const paidAtt = credits.data?.paidCreditsAttributedThisMonth ?? Math.max(0, spentM - freeM);
+  const freeRemaining = credits.data?.freeRemaining ?? Math.max(0, freeM - spentM);
   const pricing = credits.data?.pricing;
+
+  const onReferenceFile = (file: File | null) => {
+    if (!file) {
+      setReferenceImageDataUrl(null);
+      return;
+    }
+    if (file.size > 400_000) {
+      toast.error('Reference image must be under 400 KB');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const data = typeof reader.result === 'string' ? reader.result : null;
+      setReferenceImageDataUrl(data);
+    };
+    reader.readAsDataURL(file);
+  };
 
   const onBakeAllRooms = () => {
     bakeAll.mutate(undefined, {
@@ -172,8 +263,16 @@ export function RenderPanel({ designId }: Props) {
   const recentJobs = jobs.data ?? [];
   const recentFailures = recentJobs.slice(0, 5).filter((j) => j.status === 'failed').length;
   const health = workerHealth.data;
+  const photorealDefault = Boolean(health?.photorealReady);
+  const enhanceReady = Boolean(credits.data?.aiEnhanceReady);
   const showWorkerBanner =
     workerHealth.isSuccess && health && !health.photorealReady;
+  const showCpuPreviewDefault =
+    workerHealth.isSuccess && health?.mode === 'cpu-preview' && !health.photorealReady;
+  const showPhotorealOnboarding =
+    workerHealth.isSuccess &&
+    health &&
+    (health.photorealReady || health.mode === 'cpu-preview' || health.mode === 'inline-blender');
   const showInlineFallbackBanner =
     workerHealth.isSuccess &&
     health?.photorealReady &&
@@ -182,15 +281,161 @@ export function RenderPanel({ designId }: Props) {
   const showFailureBanner = recentFailures >= 3;
 
   return (
-    <section className="bg-white rounded-lg border border-slate-200 p-4">
+    <section
+      className={`bg-white rounded-lg border border-slate-200 ${isMobile ? 'p-3 pb-20' : 'p-4'}`}
+      data-testid={isMobile ? 'render-panel-mobile' : 'render-panel'}
+    >
+      <div
+        className={`mb-3 rounded-md border p-3 text-[11px] ${
+          photorealDefault
+            ? 'border-emerald-300 bg-emerald-50 text-emerald-950'
+            : 'border-slate-300 bg-slate-50 text-slate-900'
+        }`}
+        data-testid="render-client-presentation-cta"
+      >
+        {photorealDefault ? (
+          <>
+            <p className="font-semibold text-emerald-900">Photoreal still — HD / FHD / 4K</p>
+            <span className="sr-only" data-testid="render-eevee-still-cta">
+              HD still
+            </span>
+            <p className="mt-0.5">
+              Blender is available, so HD is the default quality path. FHD and 4K use the credit ladder. 360° stays a
+              separate job.
+            </p>
+            <div className={`mt-2 flex flex-wrap gap-2 ${isMobile ? 'flex-col' : ''}`}>
+              <button
+                type="button"
+                disabled={clientRenderBusy || enqueue.isPending || !canAffordHd}
+                onClick={onHdStill}
+                className={`inline-flex rounded-md bg-emerald-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 ${isMobile ? 'w-full justify-center py-2.5 text-xs' : ''}`}
+                data-testid="render-hd-still-btn"
+              >
+                {clientRenderBusy ? 'Queueing…' : `HD still (${fmtCr(stillHdCost)})`}
+              </button>
+              <button
+                type="button"
+                disabled={enqueue.isPending || !canAffordFhd}
+                onClick={() => onEnqueue('still_fhd')}
+                className="inline-flex rounded-md border border-emerald-600 bg-white px-3 py-1.5 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
+              >
+                FHD ({fmtCr(stillFhdCost)})
+              </button>
+              <button
+                type="button"
+                disabled={enqueue.isPending || !canAffordStill}
+                onClick={() => onEnqueue('still_4k')}
+                className="inline-flex rounded-md border border-emerald-600 bg-white px-3 py-1.5 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
+              >
+                4K ({fmtCr(stillCost)})
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="font-semibold text-slate-800">Preview — viewport grab</p>
+            <span className="sr-only" data-testid="render-ai-viewport-cta">
+              Preview
+            </span>
+            <p className="mt-0.5">
+              Saves the live 3D view. This is not an AI render. Photoreal HD / FHD / 4K needs{' '}
+              <code className="font-mono">BLENDER_PATH</code>.
+            </p>
+            <div className={`mt-2 flex flex-wrap gap-2 ${isMobile ? 'flex-col' : ''}`}>
+              <button
+                type="button"
+                disabled={aiRenderBusy}
+                onClick={() => onViewport('preview')}
+                className={`inline-flex rounded-md bg-slate-800 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-900 disabled:opacity-50 ${isMobile ? 'w-full justify-center py-2.5 text-xs' : ''}`}
+                data-testid="render-ai-viewport-btn"
+              >
+                {aiRenderBusy ? 'Capturing…' : 'Preview (free)'}
+              </button>
+            </div>
+          </>
+        )}
+        {renderSceneCount > 0 ? (
+          <button
+            type="button"
+            onClick={() => setRenderSlideshowOpen(true)}
+            className={`mt-2 inline-flex rounded-md border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-medium text-slate-800 hover:bg-slate-50 ${isMobile ? 'w-full justify-center py-2' : ''}`}
+            data-testid="render-scene-slideshow-open"
+          >
+            Present {renderSceneCount} render scene{renderSceneCount === 1 ? '' : 's'}
+          </button>
+        ) : null}
+      </div>
+      <div
+        className="mb-3 rounded-md border border-violet-200 bg-white p-3 text-[11px] text-violet-950"
+        data-testid={photorealDefault ? 'render-preview-enhance-row' : 'render-eevee-still-cta'}
+      >
+        <p className="font-semibold text-violet-900">Preview and AI enhance</p>
+        <p className="mt-0.5">
+          {enhanceReady
+            ? 'AI enhance charges only when the provider returns an image. The original stays next to the result.'
+            : 'AI enhance is off until RENDER_AI_ENHANCE, LAMNAPLUS_WEBHOOK_SECRET, and a provider other than sharp are set. No local tone fallback.'}
+        </p>
+        <div className={`mt-2 flex flex-wrap gap-2 ${isMobile ? 'flex-col' : ''}`}>
+          {photorealDefault ? (
+            <button
+              type="button"
+              disabled={aiRenderBusy}
+              onClick={() => onViewport('preview')}
+              className="inline-flex rounded-md border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+              data-testid="render-ai-viewport-btn"
+            >
+              {aiRenderBusy ? 'Capturing…' : 'Preview (free)'}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            disabled={aiRenderBusy || !enhanceReady || !canAffordAiViewport}
+            onClick={() => onViewport('enhance')}
+            title={
+              enhanceReady
+                ? undefined
+                : 'Needs RENDER_AI_ENHANCE, LAMNAPLUS_WEBHOOK_SECRET, and a provider other than sharp'
+            }
+            className="inline-flex rounded-md bg-violet-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-violet-800 disabled:opacity-50"
+            data-testid="render-ai-enhance-btn"
+          >
+            {enhanceReady ? `AI enhance (${fmtCr(aiViewportCost)})` : 'AI enhance unavailable'}
+          </button>
+        </div>
+      </div>
+      {showPhotorealOnboarding ? (
+        <div
+          className="mb-3 rounded-md border border-emerald-300 bg-emerald-50 p-3 text-[11px] text-emerald-950 leading-snug"
+          data-testid="render-photoreal-ready-onboarding"
+        >
+          <p className="font-semibold text-emerald-900">
+            {health!.mode === 'cpu-preview' ? 'Sales renders ready (default path)' : 'Photoreal renders ready'}
+          </p>
+          <p className="mt-0.5">
+            {health!.mode === 'cpu-preview'
+              ? 'Preview above is a viewport grab, not AI. Install Blender for HD / FHD / 4K stills.'
+              : 'HD is the default still. FHD and 4K are on the credit ladder. 360° is separate.'}
+          </p>
+        </div>
+      ) : null}
       {showWorkerBanner ? (
         <div
-          className="mb-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-[11px] text-amber-950 leading-snug"
-          data-testid="render-worker-offline-banner"
+          className={`mb-3 rounded-md border p-3 text-[11px] leading-snug ${
+            showCpuPreviewDefault
+              ? 'border-slate-300 bg-slate-50 text-slate-900'
+              : 'border-amber-300 bg-amber-50 text-amber-950'
+          }`}
+          data-testid={showCpuPreviewDefault ? 'render-cpu-preview-default' : 'render-worker-offline-banner'}
         >
-          <p className="font-semibold text-amber-900">Photoreal render unavailable</p>
-          <p className="mt-0.5">{health!.message}</p>
-          {health!.setupSteps?.length ? (
+          <p className={`font-semibold ${showCpuPreviewDefault ? 'text-slate-800' : 'text-amber-900'}`}>
+            {showCpuPreviewDefault ? 'Photoreal stills need Blender' : 'Photoreal render unavailable'}
+          </p>
+          <p className="mt-0.5">
+            {showCpuPreviewDefault
+              ? 'The button above saves a Preview of the 3D view. It is not an AI render. Set BLENDER_PATH for HD / FHD / 4K.'
+              : health!.message}
+          </p>
+          {!showCpuPreviewDefault && health!.setupSteps?.length ? (
             <ol className="mt-2 list-decimal pl-4 space-y-0.5">
               {health!.setupSteps.map((step) => (
                 <li key={step}>{step}</li>
@@ -211,17 +456,18 @@ export function RenderPanel({ designId }: Props) {
         </div>
       ) : null}
       {showInlineFallbackBanner ? (
-        <div
-          className="mb-3 rounded-md border border-blue-200 bg-blue-50 p-3 text-[11px] text-blue-950 leading-snug"
-          data-testid="render-inline-fallback-banner"
-        >
-          <p className="font-semibold text-blue-900">Inline photoreal fallback active</p>
-          <p className="mt-0.5">{health!.message}</p>
-          <p className="mt-1 text-[10px] text-blue-800">
-            Queue a preset or still below — EEVEE/Cycles runs in the API process until a background worker is
-            online.
-          </p>
-        </div>
+        <details className="mb-3 rounded-md border border-blue-200 bg-blue-50 text-[11px] text-blue-950 leading-snug">
+          <summary className="cursor-pointer p-3 font-semibold text-blue-900 list-none">
+            Optional background worker (advanced)
+          </summary>
+          <div className="px-3 pb-3" data-testid="render-inline-fallback-banner">
+            <p className="mt-0.5">{health!.message}</p>
+            <p className="mt-1 text-[10px] text-blue-800">
+              Photoreal still runs inline in the API until{' '}
+              <code className="font-mono">npm run render:worker</code> is started.
+            </p>
+          </div>
+        </details>
       ) : null}
       {showFailureBanner && !showWorkerBanner ? (
         <div className="mb-3 rounded-md border border-red-200 bg-red-50 p-3 text-[11px] text-red-900">
@@ -281,7 +527,10 @@ export function RenderPanel({ designId }: Props) {
           </div>
         )}
       </div>
-      <div className="rounded-md border border-blue-200 bg-gradient-to-b from-blue-50 to-white p-3 mb-3 text-[11px] text-slate-800 leading-snug">
+      <div
+        className="rounded-md border border-blue-200 bg-gradient-to-b from-blue-50 to-white p-3 mb-3 text-[11px] text-slate-800 leading-snug"
+        data-testid="render-managed-tier"
+      >
         <p className="font-medium text-slate-900">Render credits (this month, UTC)</p>
         <p>
           <span className="text-emerald-800">
@@ -290,11 +539,26 @@ export function RenderPanel({ designId }: Props) {
           {paidAtt > 0 ? (
             <span> + {paidAtt} from paid top-ups</span>
           ) : null}
-          {` · ${spentM} credits used on still/pano so far (plan: ${freeM} / month). `}
-          Wallet: <span className="font-mono font-medium">{credits.data?.balance ?? '—'}</span>.
+          {` · ${spentM} credits used on still/pano/AI so far (plan: ${freeM} / month). `}
+          Wallet: <span className="font-mono font-medium">{balance}</span>
+          {freeRemaining > 0 ? (
+            <span className="text-emerald-700"> · {freeRemaining} free remaining</span>
+          ) : null}
         </p>
+        <div
+          className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200"
+          data-testid="render-credits-meter"
+          title={`${spentM} / ${freeM} monthly free credits used`}
+        >
+          <div
+            className="h-full bg-emerald-600 transition-all"
+            style={{ width: `${Math.min(100, (spentM / Math.max(1, freeM)) * 100)}%` }}
+          />
+        </div>
         <div className="mt-1 flex flex-wrap items-center gap-2">
-          <span className="text-slate-500">Next still (EEVEE) costs {fmtCr(pricing?.still?.eevee ?? 0)}.</span>
+          <span className="text-slate-500">
+            AI viewport {fmtCr(pricing?.aiViewport ?? 0)} · EEVEE still {fmtCr(pricing?.still?.eevee ?? 0)}.
+          </span>
           <Link
             to="/admin/billing"
             className="inline-flex rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-800 hover:bg-slate-50"
@@ -330,18 +594,61 @@ export function RenderPanel({ designId }: Props) {
         </div>
       )}
 
-      <div className="flex items-center justify-between mb-3">
-        <h2 className="font-medium">Photoreal renders</h2>
-        <span className="text-xs text-slate-500">
-          Balance:{' '}
-          <span className="font-mono">{credits.data?.balance ?? '—'}</span>
-        </span>
-      </div>
+      <details className="mb-3 group" open={!isMobile}>
+        <summary className="cursor-pointer list-none flex items-center justify-between mb-3">
+          <h2 className="font-medium">Photoreal renders (Blender)</h2>
+          {isMobile ? (
+            <span className="text-[10px] text-slate-500 group-open:hidden">Expand advanced</span>
+          ) : null}
+        </summary>
+
       <p className="text-[11px] text-slate-500 mb-2">
         Cost preview — still: <span className="font-medium text-slate-700">{fmtCr(stillCost)}</span>
         {' · '}
         {panoRes.toUpperCase()} pano: <span className="font-medium text-slate-700">{fmtCr(panoCost)}</span>
       </p>
+
+      <div className="mb-3 rounded-md border border-violet-200 bg-violet-50/60 p-3 space-y-2" data-testid="render-style-reference">
+        <p className="text-[11px] font-medium text-violet-950">Style reference (AI enhance)</p>
+        <input
+          type="text"
+          value={stylePrompt}
+          onChange={(e) => setStylePrompt(e.target.value)}
+          placeholder="e.g. warm Scandinavian kitchen, soft daylight…"
+          className="w-full text-[11px] border border-violet-200 rounded px-2 py-1 bg-white"
+          data-testid="render-style-prompt"
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="inline-flex cursor-pointer rounded border border-violet-300 bg-white px-2 py-1 text-[10px] hover:bg-violet-100/50">
+            {referenceImageDataUrl ? 'Change reference' : 'Upload reference image'}
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="sr-only"
+              onChange={(e) => onReferenceFile(e.target.files?.[0] ?? null)}
+              data-testid="render-reference-upload"
+            />
+          </label>
+          {referenceImageDataUrl ? (
+            <>
+              <img
+                src={referenceImageDataUrl}
+                alt="Style reference"
+                className="h-10 w-14 object-cover rounded border border-violet-200"
+              />
+              <button
+                type="button"
+                className="text-[10px] text-violet-700 underline"
+                onClick={() => setReferenceImageDataUrl(null)}
+              >
+                Clear
+              </button>
+            </>
+          ) : (
+            <span className="text-[10px] text-violet-800/80">Optional mood board · max 400 KB</span>
+          )}
+        </div>
+      </div>
 
       <div className="mb-3">
         <p className="text-[11px] text-slate-500 mb-1">Presets — one click queues a 4K still</p>
@@ -352,7 +659,7 @@ export function RenderPanel({ designId }: Props) {
               type="button"
               data-testid={`render-preset-${preset.id}`}
               onClick={() => queuePresetStill(preset)}
-              disabled={enqueue.isPending}
+              disabled={enqueue.isPending || !canAffordStill}
               className={`rounded border px-2 py-1 text-[11px] ${
                 activePresetId === preset.id
                   ? 'border-blue-600 bg-blue-600 text-white'
@@ -471,22 +778,43 @@ export function RenderPanel({ designId }: Props) {
         </div>
       </div>
 
-      <div className="flex gap-2 mb-4">
+      <div className="flex flex-wrap gap-2 mb-4">
+        <button
+          type="button"
+          data-testid="render-still-hd"
+          onClick={() => onEnqueue('still_hd')}
+          disabled={enqueue.isPending || !canAffordHd}
+          className="flex-1 min-w-[6rem] text-sm px-3 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:bg-slate-300"
+        >
+          HD still <span className="text-xs opacity-80">({fmtCr(stillHdCost)})</span>
+        </button>
+        <button
+          type="button"
+          data-testid="render-still-fhd"
+          onClick={() => onEnqueue('still_fhd')}
+          disabled={enqueue.isPending || !canAffordFhd}
+          className="flex-1 min-w-[6rem] text-sm px-3 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:bg-slate-300"
+        >
+          FHD still <span className="text-xs opacity-80">({fmtCr(stillFhdCost)})</span>
+        </button>
         <button
           onClick={() => onEnqueue('still_4k')}
-          disabled={enqueue.isPending}
+          disabled={enqueue.isPending || !canAffordStill}
           className="flex-1 text-sm px-3 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:bg-slate-300"
+          title={!canAffordStill ? `Need ${stillCost} credits (${balance} available)` : undefined}
         >
           4K still <span className="text-xs opacity-80">({fmtCr(stillCost)})</span>
         </button>
         <button
           onClick={() => onEnqueue('panorama_360')}
-          disabled={enqueue.isPending}
+          disabled={enqueue.isPending || !canAffordPano}
           className="flex-1 text-sm px-3 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:bg-slate-300"
+          title={!canAffordPano ? `Need ${panoCost} credits (${balance} available)` : undefined}
         >
           360° panorama <span className="text-xs opacity-80">({fmtCr(panoCost)})</span>
         </button>
       </div>
+      </details>
 
       <h3 className="text-xs uppercase text-slate-500 mb-1">Recent jobs</h3>
       {jobs.isLoading ? (
@@ -502,7 +830,12 @@ export function RenderPanel({ designId }: Props) {
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-slate-500 truncate" title={j.id}>
-                  {j.kind} · {new Date(j.createdAt).toLocaleString()}
+                  {j.kind === 'ai_viewport'
+                    ? j.payload?.intent === 'enhance'
+                      ? 'AI enhance'
+                      : 'Preview'
+                    : j.kind}{' '}
+                  · {new Date(j.createdAt).toLocaleString()}
                 </span>
                 <div className="flex items-center gap-1 shrink-0">
                   <span
@@ -517,14 +850,24 @@ export function RenderPanel({ designId }: Props) {
                     </span>
                   ) : null}
                   {j.outputUrl && (
-                    <a
-                      href={j.outputUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-blue-600 hover:underline"
-                    >
-                      {j.payload?.aiEnhance?.enhanced ? 'Enhanced' : 'Open'}
-                    </a>
+                    <>
+                      <a
+                        href={j.outputUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-blue-600 hover:underline"
+                      >
+                        {j.payload?.aiEnhance?.enhanced ? 'Enhanced' : 'Open'}
+                      </a>
+                      <a
+                        href={j.outputUrl}
+                        download={`render-${j.id.slice(-8)}.png`}
+                        className="text-slate-600 hover:underline"
+                        data-testid="render-download"
+                      >
+                        Download
+                      </a>
+                    </>
                   )}
                   {j.payload?.aiEnhance?.originalOutputUrl && j.payload.aiEnhance.enhanced && (
                     <a
@@ -536,7 +879,7 @@ export function RenderPanel({ designId }: Props) {
                       Raw
                     </a>
                   )}
-                  {j.status === 'failed' && (
+                  {j.status === 'failed' && j.kind !== 'ai_viewport' && (
                     <button
                       type="button"
                       disabled={retryJob.isPending || !j.payload}
@@ -571,7 +914,9 @@ export function RenderPanel({ designId }: Props) {
                 </div>
               ) : null}
               {j.status === 'done' && j.kind === 'still_4k' && j.outputUrl ? (
-                <RenderRefineBlock
+                <>
+                  <RenderModelCompare renderUrl={j.outputUrl} compact />
+                  <RenderRefineBlock
                   job={j}
                   onRefine={(maskBase64, prompt) =>
                     refineJob.mutate(
@@ -594,6 +939,7 @@ export function RenderPanel({ designId }: Props) {
                   }
                   busy={refineJob.isPending || acceptRefine.isPending}
                 />
+                </>
               ) : null}
               {j.status === 'failed' && j.error ? (
                 <p className="text-[10px] text-red-700 leading-snug line-clamp-3" title={j.error}>
@@ -604,6 +950,29 @@ export function RenderPanel({ designId }: Props) {
           ))}
         </ul>
       )}
+      {isMobile ? (
+        <div
+          className="fixed bottom-0 left-0 right-0 z-40 border-t border-violet-200 bg-white/95 p-3 backdrop-blur sm:hidden"
+          data-testid="render-panel-mobile-sticky"
+        >
+          <button
+            type="button"
+            disabled={photorealDefault ? clientRenderBusy || enqueue.isPending || !canAffordHd : aiRenderBusy}
+            onClick={photorealDefault ? onHdStill : () => onViewport('preview')}
+            className={`w-full rounded-lg py-3 text-sm font-semibold text-white disabled:opacity-50 ${
+              photorealDefault ? 'bg-emerald-700' : 'bg-slate-800'
+            }`}
+          >
+            {photorealDefault
+              ? clientRenderBusy
+                ? 'Queueing…'
+                : `HD still (${fmtCr(stillHdCost)})`
+              : aiRenderBusy
+                ? 'Capturing viewport…'
+                : 'Preview (free)'}
+          </button>
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -626,10 +995,12 @@ function RenderRefineBlock({
   const [prompt, setPrompt] = useState('');
   const [painting, setPainting] = useState(false);
   const [hasStrokes, setHasStrokes] = useState(false);
+  const [modelUrl, setModelUrl] = useState<string | null>(null);
+  const [modelOpacity, setModelOpacity] = useState(40);
   const pending = job.payload?.aiRefine?.pending;
 
   useEffect(() => {
-    // New job/output: reset overlay.
+    setModelUrl(captureViewportSnapshotDataUrl());
     const canvas = overlayRef.current;
     const ctx = canvas?.getContext('2d');
     if (canvas && ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -696,6 +1067,16 @@ function RenderRefineBlock({
             draggable={false}
           />
         ) : null}
+        {modelUrl ? (
+          <img
+            src={modelUrl}
+            alt="Model underlay"
+            className="absolute inset-0 w-full h-full object-cover select-none pointer-events-none"
+            style={{ opacity: modelOpacity / 100 }}
+            draggable={false}
+            data-testid="render-refine-model-underlay"
+          />
+        ) : null}
         <canvas
           ref={overlayRef}
           width={320}
@@ -707,6 +1088,19 @@ function RenderRefineBlock({
           onMouseMove={paint}
         />
       </div>
+      <label className="block text-[10px] text-slate-500">
+        Model underlay: <span className="font-mono">{modelOpacity}%</span>
+        <input
+          type="range"
+          min={0}
+          max={100}
+          step={5}
+          value={modelOpacity}
+          onChange={(e) => setModelOpacity(Number(e.target.value))}
+          className="block w-full mt-0.5"
+          data-testid="render-refine-model-opacity"
+        />
+      </label>
       <input
         type="text"
         value={prompt}

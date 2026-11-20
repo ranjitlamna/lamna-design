@@ -38,6 +38,15 @@ pnpm-debug.log
 /test-results
 /playwright-report
 /.playwright-browsers
+/qa/reports/playwright
+/qa/reports/coverage
+/qa/reports/junit-e2e.xml
+/qa/reports/junit-*.xml
+/qa/reports/run-summary.json
+/qa/reports/perf
+/qa/reports/exploratory/*
+!/qa/reports/exploratory/README.md
+!/qa/reports/exploratory/*.md
 __screenshots__/
 .tmp-shots/
 
@@ -70,3 +79,6 @@ web/public/catalog-thumbs/*.webp
 
 # graphify knowledge graph output
 graphify-out/
+
+# Factory handbook generated PDFs (rebuild with npm run build:factory-handbook)
+docs/factory-handbook/dist/

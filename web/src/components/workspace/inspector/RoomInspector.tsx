@@ -1,22 +1,31 @@
 import { toast } from 'sonner';
 import type { Module } from '@lamna/types';
-import { autoDimensionRoom, DEFAULT_STYLEPACKS, getStylepack, stylepackModulePatch } from '@lamna/parametric';
+import { autoDimensionRoom, DEFAULT_STYLEPACKS, getStylepack, roomSheetDims, stylepackModulePatch } from '@lamna/parametric';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
-import { TextField, SectionHeader, ToggleField } from './Field';
+import { TextField, SectionHeader, ToggleField, ColorField, NumberField } from './Field';
 import { TrashIcon, HomeIcon, ArrowsPointingOutIcon } from '@heroicons/react/24/outline';
 import { newId } from '../../../lib/ids';
 import { buildDecorRowAlongLongestWall } from '../../../lib/decorAutoplace';
+import { mergeFalseCeiling, syncCoveLights } from '../../../lib/falseCeilingOps';
+import { ROOM_CATEGORIES } from '../../../lib/hierarchyOps';
 
 export function RoomInspector() {
   const roomId = useDesignStore((s) => s.selectedRoomId);
   const room = useDesignStore((s) => s.state.rooms.find((r) => r.id === s.selectedRoomId));
   const renameRoom = useDesignStore((s) => s.renameRoom);
   const removeRoom = useDesignStore((s) => s.removeRoom);
+  const setRoomCategory = useDesignStore((s) => s.setRoomCategory);
+  const setRoomFloorFinish = useDesignStore((s) => s.setRoomFloorFinish);
+  const setRoomIbl = useDesignStore((s) => s.setRoomIbl);
+  const setWallPaint = useDesignStore((s) => s.setWallPaint);
   const setFalseCeiling = useDesignStore((s) => s.setFalseCeiling);
+  const setLights = useDesignStore((s) => s.setLights);
   const replaceRoomLinearDimensions = useDesignStore((s) => s.replaceRoomLinearDimensions);
   const addModule = useDesignStore((s) => s.addModule);
   const select = useWorkspaceStore((s) => s.select);
+  const floors = useDesignStore((s) => s.state.floors);
+  const activeFloorId = useDesignStore((s) => s.state.activeFloorId);
 
   const handleAutoDimension = () => {
     if (!room || !roomId) return;
@@ -41,6 +50,8 @@ export function RoomInspector() {
   const moduleCount = room.modules.length;
   const doorCount = room.doors?.length ?? 0;
   const windowCount = room.windows?.length ?? 0;
+  const floor = floors?.find((f) => f.id === activeFloorId) ?? floors?.[0];
+  const sheet = roomSheetDims(room, floor);
 
   return (
     <div className="p-3">
@@ -67,7 +78,58 @@ export function RoomInspector() {
         </button>
       </header>
 
-      <TextField label="Name" value={room.name} onChange={(name) => renameRoom(roomId, name)} />
+      <TextField
+        label="Name"
+        testId="room-name"
+        value={room.name}
+        onChange={(name) => renameRoom(roomId, name)}
+      />
+
+      <SectionHeader title="Settings" />
+      <p className="font-mono text-[10px] tabular-nums text-[color:var(--muted-foreground)]" data-testid="room-sheet-dims">
+        {Math.round(sheet.widthMm)} × {Math.round(sheet.depthMm)} × {Math.round(sheet.heightMm)} mm
+      </p>
+      <TextField
+        label="Floor finish id"
+        testId="room-floor-finish"
+        value={room.floorFinishId ?? ''}
+        onChange={(id) => setRoomFloorFinish(roomId, id.trim() || undefined)}
+        placeholder="mat-…"
+      />
+      <label className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-0.5">
+        <span className="text-[11px] text-[color:var(--muted-foreground)]">Category</span>
+        <select
+          data-testid="room-category"
+          value={room.category ?? ''}
+          onChange={(e) =>
+            setRoomCategory(roomId, (e.target.value || undefined) as (typeof ROOM_CATEGORIES)[number] | undefined)
+          }
+          className="ws-input h-7 text-[11px] w-[112px]"
+        >
+          <option value="">(none)</option>
+          {ROOM_CATEGORIES.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+      </label>
+      <NumberField
+        label="IBL intensity"
+        value={room.ibl?.intensity ?? 1}
+        onChange={(intensity) => setRoomIbl(roomId, { ...(room.ibl ?? {}), intensity })}
+        min={0}
+        max={3}
+        step={0.1}
+        unit=""
+      />
+      <ColorField
+        label="Wall paint (all)"
+        value={room.wallTreatments?.find((t) => t.paintColor)?.paintColor ?? '#e2e8f0'}
+        onChange={(c) => {
+          for (const w of room.walls) setWallPaint(roomId, w.id, c);
+        }}
+      />
 
       <SectionHeader title="Contents" />
       <div className="grid grid-cols-2 gap-2 my-2">
@@ -150,14 +212,27 @@ export function RoomInspector() {
       <SectionHeader title="False ceiling" />
       <ToggleField
         label="Enabled"
+        testId="false-ceiling-enabled"
         value={!!fc?.enabled}
-        onChange={(v) =>
-          setFalseCeiling(
-            roomId,
-            v ? { enabled: true, dropMm: fc?.dropMm ?? 200, color: fc?.color, lights: fc?.lights } : null
-          )
-        }
+        onChange={(v) => {
+          if (!v) {
+            setFalseCeiling(roomId, null);
+            setLights(roomId, syncCoveLights(room.lights, []));
+            return;
+          }
+          setFalseCeiling(roomId, mergeFalseCeiling(fc, { enabled: true }));
+        }}
       />
+      {!!fc?.enabled && (
+        <button
+          type="button"
+          data-testid="false-ceiling-edit"
+          onClick={() => select({ kind: 'falseCeiling', id: roomId, parentId: roomId })}
+          className="my-1 inline-flex w-full items-center justify-center gap-1 rounded-md border border-[color:var(--border)] bg-[color:var(--card)] px-2 py-1.5 text-[11px] font-medium hover:bg-[color:var(--muted)]"
+        >
+          Edit polygon &amp; cove
+        </button>
+      )}
     </div>
   );
 }

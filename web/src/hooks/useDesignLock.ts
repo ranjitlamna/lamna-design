@@ -1,11 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { designApi } from '../lib/api';
+import { useDesignStore } from '../stores/design.store';
+
+export type WorkflowLockReason = 'review' | 'print';
 
 export interface DesignLock {
   designId: string;
   lockedByUserId: string | null;
   lockedAt: string | null;
   isMine: boolean;
+  /** Hard freeze. Null when the file is open for edits. */
+  workflowLock: WorkflowLockReason | null;
+  workflowLockedByUserId: string | null;
+  workflowLockedAt: string | null;
+  workflowLockIsMine: boolean;
 }
 
 export function useDesignLock(designId: string | null | undefined) {
@@ -66,11 +74,45 @@ export function useReleaseDesignLock() {
       return designId;
     },
     onSuccess: (designId) =>
-      qc.setQueryData(['design-lock', designId], {
+      qc.setQueryData<DesignLock>(['design-lock', designId], (prev) => ({
         designId,
         lockedByUserId: null,
         lockedAt: null,
         isMine: false,
-      } as DesignLock),
+        workflowLock: prev?.workflowLock ?? null,
+        workflowLockedByUserId: prev?.workflowLockedByUserId ?? null,
+        workflowLockedAt: prev?.workflowLockedAt ?? null,
+        workflowLockIsMine: prev?.workflowLockIsMine ?? false,
+      })),
+  });
+}
+
+export function useSetWorkflowLock() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { designId: string; reason: WorkflowLockReason }) => {
+      const res = await designApi.post<DesignLock>(`/designs/${input.designId}/workflow-lock`, {
+        reason: input.reason,
+      });
+      return res.data;
+    },
+    onSuccess: (data) => {
+      qc.setQueryData(['design-lock', data.designId], data);
+      useDesignStore.getState().setWorkflowLocked(true);
+    },
+  });
+}
+
+export function useClearWorkflowLock() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (designId: string) => {
+      const res = await designApi.delete<DesignLock>(`/designs/${designId}/workflow-lock`);
+      return res.data;
+    },
+    onSuccess: (data) => {
+      qc.setQueryData(['design-lock', data.designId], data);
+      useDesignStore.getState().setWorkflowLocked(false);
+    },
   });
 }

@@ -1,0 +1,604 @@
+[
+  {
+    "key": "@babel/plugin-transform-modules-systemjs:https://github.com/advisories/GHSA-fv7c-fp4j-7gwp",
+    "package": "@babel/plugin-transform-modules-systemjs",
+    "severity": "high",
+    "title": "@babel/plugin-transform-modules-systemjs generates arbitrary code when compiling malicious input",
+    "url": "https://github.com/advisories/GHSA-fv7c-fp4j-7gwp"
+  },
+  {
+    "key": "@xmldom/xmldom:https://github.com/advisories/GHSA-27p8-2357-5qqv",
+    "package": "@xmldom/xmldom",
+    "severity": "high",
+    "title": "xmldom: DocType `name` Injection Bypasses requireWellFormed",
+    "url": "https://github.com/advisories/GHSA-27p8-2357-5qqv"
+  },
+  {
+    "key": "@xmldom/xmldom:https://github.com/advisories/GHSA-2v35-w6hq-6mfw",
+    "package": "@xmldom/xmldom",
+    "severity": "high",
+    "title": "xmldom: Uncontrolled recursion in XML serialization leads to DoS",
+    "url": "https://github.com/advisories/GHSA-2v35-w6hq-6mfw"
+  },
+  {
+    "key": "@xmldom/xmldom:https://github.com/advisories/GHSA-4w3w-2rp5-g8jm",
+    "package": "@xmldom/xmldom",
+    "severity": "high",
+    "title": "xmldom: Attribute name injection via setAttribute() bypasses requireWellFormed",
+    "url": "https://github.com/advisories/GHSA-4w3w-2rp5-g8jm"
+  },
+  {
+    "key": "@xmldom/xmldom:https://github.com/advisories/GHSA-8344-3jmq-59r6",
+    "package": "@xmldom/xmldom",
+    "severity": "high",
+    "title": "xmldom: Quadratic-time attribute deduplication",
+    "url": "https://github.com/advisories/GHSA-8344-3jmq-59r6"
+  },
+  {
+    "key": "@xmldom/xmldom:https://github.com/advisories/GHSA-93r5-fhx6-vmg9",
+    "package": "@xmldom/xmldom",
+    "severity": "high",
+    "title": "xmldom: Quadratic-time parsing via the malformed-input recovery path — `parseElementStartPart` re-scan and `normalize()` adjacent-text merge",
+    "url": "https://github.com/advisories/GHSA-93r5-fhx6-vmg9"
+  },
+  {
+    "key": "@xmldom/xmldom:https://github.com/advisories/GHSA-965w-775f-mr7g",
+    "package": "@xmldom/xmldom",
+    "severity": "high",
+    "title": "xmldom: Quadratic-memory consumption",
+    "url": "https://github.com/advisories/GHSA-965w-775f-mr7g"
+  },
+  {
+    "key": "@xmldom/xmldom:https://github.com/advisories/GHSA-c7q8-3ch8-vqpv",
+    "package": "@xmldom/xmldom",
+    "severity": "high",
+    "title": "xmldom: Processing Instruction Target Injection Bypasses requireWellFormed",
+    "url": "https://github.com/advisories/GHSA-c7q8-3ch8-vqpv"
+  },
+  {
+    "key": "@xmldom/xmldom:https://github.com/advisories/GHSA-f6ww-3ggp-fr8h",
+    "package": "@xmldom/xmldom",
+    "severity": "high",
+    "title": "xmldom has XML injection through unvalidated DocumentType serialization",
+    "url": "https://github.com/advisories/GHSA-f6ww-3ggp-fr8h"
+  },
+  {
+    "key": "@xmldom/xmldom:https://github.com/advisories/GHSA-j759-j44w-7fr8",
+    "package": "@xmldom/xmldom",
+    "severity": "high",
+    "title": "xmldom has XML node injection through unvalidated comment serialization",
+    "url": "https://github.com/advisories/GHSA-j759-j44w-7fr8"
+  },
+  {
+    "key": "@xmldom/xmldom:https://github.com/advisories/GHSA-w2rr-34g9-rvrj",
+    "package": "@xmldom/xmldom",
+    "severity": "high",
+    "title": "xmldom: Element name injection via createElement() bypasses requireWellFormed",
+    "url": "https://github.com/advisories/GHSA-w2rr-34g9-rvrj"
+  },
+  {
+    "key": "@xmldom/xmldom:https://github.com/advisories/GHSA-wh4c-j3r5-mjhp",
+    "package": "@xmldom/xmldom",
+    "severity": "high",
+    "title": "xmldom: XML injection via unsafe CDATA serialization allows attacker-controlled markup insertion",
+    "url": "https://github.com/advisories/GHSA-wh4c-j3r5-mjhp"
+  },
+  {
+    "key": "@xmldom/xmldom:https://github.com/advisories/GHSA-x4fp-j954-r2f4",
+    "package": "@xmldom/xmldom",
+    "severity": "high",
+    "title": "xmldom: End-tag Whitespace-Trim Regex ReDoS — quadratic backtracking in the 0.8.x end-tag parser",
+    "url": "https://github.com/advisories/GHSA-x4fp-j954-r2f4"
+  },
+  {
+    "key": "@xmldom/xmldom:https://github.com/advisories/GHSA-x6wf-f3px-wcqx",
+    "package": "@xmldom/xmldom",
+    "severity": "high",
+    "title": "xmldom has XML node injection through unvalidated processing instruction serialization",
+    "url": "https://github.com/advisories/GHSA-x6wf-f3px-wcqx"
+  },
+  {
+    "key": "axios:https://github.com/advisories/GHSA-35jp-ww65-95wh",
+    "package": "axios",
+    "severity": "high",
+    "title": "axios Vulnerable to Full Man-in-the-Middle via Prototype Pollution Gadget in `config.proxy`",
+    "url": "https://github.com/advisories/GHSA-35jp-ww65-95wh"
+  },
+  {
+    "key": "axios:https://github.com/advisories/GHSA-3g43-6gmg-66jw",
+    "package": "axios",
+    "severity": "high",
+    "title": "axios Vulnerable to Credential Theft and Response Hijacking via Prototype Pollution Gadget in Config Merge",
+    "url": "https://github.com/advisories/GHSA-3g43-6gmg-66jw"
+  },
+  {
+    "key": "axios:https://github.com/advisories/GHSA-3pq3-5fj3-cg6v",
+    "package": "axios",
+    "severity": "high",
+    "title": "Axios: HTTP/2 adapter bypasses configured DNS lookup and proxy controls",
+    "url": "https://github.com/advisories/GHSA-3pq3-5fj3-cg6v"
+  },
+  {
+    "key": "axios:https://github.com/advisories/GHSA-542g-h47m-68v8",
+    "package": "axios",
+    "severity": "high",
+    "title": "Axios: Denial of Service via Unhandled 'error' Event in HTTP/2 ClientHttp2Session Initialization",
+    "url": "https://github.com/advisories/GHSA-542g-h47m-68v8"
+  },
+  {
+    "key": "axios:https://github.com/advisories/GHSA-777c-7fjr-54vf",
+    "package": "axios",
+    "severity": "high",
+    "title": "Allocation of Resources Without Limits or Throttling in Axios",
+    "url": "https://github.com/advisories/GHSA-777c-7fjr-54vf"
+  },
+  {
+    "key": "axios:https://github.com/advisories/GHSA-hfxv-24rg-xrqf",
+    "package": "axios",
+    "severity": "high",
+    "title": "Axios: Regular Expression Denial of Service (ReDoS) via Cookie Name Injection",
+    "url": "https://github.com/advisories/GHSA-hfxv-24rg-xrqf"
+  },
+  {
+    "key": "axios:https://github.com/advisories/GHSA-j5f8-grm9-p9fc",
+    "package": "axios",
+    "severity": "high",
+    "title": "Axios: Proxy-Authorization header leaks to redirect target when proxy is re-evaluated to direct connection",
+    "url": "https://github.com/advisories/GHSA-j5f8-grm9-p9fc"
+  },
+  {
+    "key": "axios:https://github.com/advisories/GHSA-mghh-pgcx-3jjj",
+    "package": "axios",
+    "severity": "high",
+    "title": "Axios: ReDoS (O(N²)) in shouldBypassProxy host normalization, reachable via untrusted redirect Location",
+    "url": "https://github.com/advisories/GHSA-mghh-pgcx-3jjj"
+  },
+  {
+    "key": "axios:https://github.com/advisories/GHSA-p92q-9vqr-4j8v",
+    "package": "axios",
+    "severity": "high",
+    "title": "Axios: Proxy-Authorization Credential Leak to Origin Server Across HTTP-to-HTTPS Redirect in Axios Node.js HTTP Adapter",
+    "url": "https://github.com/advisories/GHSA-p92q-9vqr-4j8v"
+  },
+  {
+    "key": "axios:https://github.com/advisories/GHSA-pjwm-pj3p-43mv",
+    "package": "axios",
+    "severity": "high",
+    "title": "axios's shouldBypassProxy does not recognize IPv4-mapped IPv6 addresses, allowing NO_PROXY bypass (incomplete fix for CVE-2025-62718)",
+    "url": "https://github.com/advisories/GHSA-pjwm-pj3p-43mv"
+  },
+  {
+    "key": "axios:https://github.com/advisories/GHSA-q8qp-cvcw-x6jj",
+    "package": "axios",
+    "severity": "high",
+    "title": "Axios has prototype pollution read-side gadgets in HTTP adapter that allow credential injection and request hijacking",
+    "url": "https://github.com/advisories/GHSA-q8qp-cvcw-x6jj"
+  },
+  {
+    "key": "axios:https://github.com/advisories/GHSA-x97p-jq2g-jp4f",
+    "package": "axios",
+    "severity": "high",
+    "title": "Axios: Prototype Pollution Gadget in axios toFormData Options",
+    "url": "https://github.com/advisories/GHSA-x97p-jq2g-jp4f"
+  },
+  {
+    "key": "body-parser:https://github.com/advisories/GHSA-27r3-jxmh-p828",
+    "package": "body-parser",
+    "severity": "high",
+    "title": "body-parser vulnerable to Denial of Service via trailing bytes after a compressed request body",
+    "url": "https://github.com/advisories/GHSA-27r3-jxmh-p828"
+  },
+  {
+    "key": "brace-expansion:https://github.com/advisories/GHSA-3jxr-9vmj-r5cp",
+    "package": "brace-expansion",
+    "severity": "high",
+    "title": "brace-expansion: DoS via exponential-time expansion of consecutive non-expanding {} groups",
+    "url": "https://github.com/advisories/GHSA-3jxr-9vmj-r5cp"
+  },
+  {
+    "key": "brace-expansion:https://github.com/advisories/GHSA-6j4f-fj2g-mc7p",
+    "package": "brace-expansion",
+    "severity": "high",
+    "title": "brace-expansion: DoS via uncontrolled recursion in parseCommaParts causing stack exhaustion",
+    "url": "https://github.com/advisories/GHSA-6j4f-fj2g-mc7p"
+  },
+  {
+    "key": "brace-expansion:https://github.com/advisories/GHSA-mh99-v99m-4gvg",
+    "package": "brace-expansion",
+    "severity": "high",
+    "title": "brace-expansion: DoS via unbounded expansion length causing an out-of-memory process crash",
+    "url": "https://github.com/advisories/GHSA-mh99-v99m-4gvg"
+  },
+  {
+    "key": "brace-expansion:https://github.com/advisories/GHSA-qhr7-859c-m2p7",
+    "package": "brace-expansion",
+    "severity": "high",
+    "title": "brace-expansion: DoS via uncontrolled recursion on nested brace groups causing stack exhaustion",
+    "url": "https://github.com/advisories/GHSA-qhr7-859c-m2p7"
+  },
+  {
+    "key": "brace-expansion:https://github.com/advisories/GHSA-rgw5-rvv9-x895",
+    "package": "brace-expansion",
+    "severity": "high",
+    "title": "brace-expansion: DoS via unbounded intermediate arrays, bypassing the CVE-2026-14257 mitigation",
+    "url": "https://github.com/advisories/GHSA-rgw5-rvv9-x895"
+  },
+  {
+    "key": "browserslist:https://github.com/advisories/GHSA-73wf-gq98-2v4g",
+    "package": "browserslist",
+    "severity": "high",
+    "title": "Browserslist: Uncaught crash / prototype write via untrusted browserslist-stats.json custom stats (normalizeStats)",
+    "url": "https://github.com/advisories/GHSA-73wf-gq98-2v4g"
+  },
+  {
+    "key": "browserslist:https://github.com/advisories/GHSA-c83g-rgw3-j3cx",
+    "package": "browserslist",
+    "severity": "high",
+    "title": "Browserslist: Unbounded memory growth (no cache eviction) via distinct query results, leading to eventual OOM",
+    "url": "https://github.com/advisories/GHSA-c83g-rgw3-j3cx"
+  },
+  {
+    "key": "compression:https://github.com/advisories/GHSA-vc2v-76pw-4v95",
+    "package": "compression",
+    "severity": "high",
+    "title": "compression vulnerable to Denial of Service via memory leak on premature response close",
+    "url": "https://github.com/advisories/GHSA-vc2v-76pw-4v95"
+  },
+  {
+    "key": "deepmerge-ts:https://github.com/advisories/GHSA-ggr8-5vv4-36mx",
+    "package": "deepmerge-ts",
+    "severity": "high",
+    "title": "DeepmergeTS has stack exhaustion when merging recursive object graphs",
+    "url": "https://github.com/advisories/GHSA-ggr8-5vv4-36mx"
+  },
+  {
+    "key": "dompurify:https://github.com/advisories/GHSA-mrv2-3pqr-j5jr",
+    "package": "dompurify",
+    "severity": "high",
+    "title": "DOMPurify IN_PLACE: hook that removes a parent or sibling leaves the detached subtree's event handlers armed (incomplete fix for GHSA-p98j-92pf-mc4p)",
+    "url": "https://github.com/advisories/GHSA-mrv2-3pqr-j5jr"
+  },
+  {
+    "key": "follow-redirects:https://github.com/advisories/GHSA-8r9p-f939-6h3c",
+    "package": "follow-redirects",
+    "severity": "high",
+    "title": "follow-redirects sensitiveHeaders regex escaping can expose credential headers",
+    "url": "https://github.com/advisories/GHSA-8r9p-f939-6h3c"
+  },
+  {
+    "key": "follow-redirects:https://github.com/advisories/GHSA-mrwp-f3q8-3g9p",
+    "package": "follow-redirects",
+    "severity": "high",
+    "title": "follow-redirects: Cross-realm sensitiveHeaders arrays are discarded and custom credentials can follow redirects",
+    "url": "https://github.com/advisories/GHSA-mrwp-f3q8-3g9p"
+  },
+  {
+    "key": "follow-redirects:https://github.com/advisories/GHSA-q3jh-wrc6-jgq8",
+    "package": "follow-redirects",
+    "severity": "high",
+    "title": "follow-redirects array-form headers bypass cross-origin credential stripping",
+    "url": "https://github.com/advisories/GHSA-q3jh-wrc6-jgq8"
+  },
+  {
+    "key": "form-data:https://github.com/advisories/GHSA-hmw2-7cc7-3qxx",
+    "package": "form-data",
+    "severity": "high",
+    "title": "form-data: CRLF injection in form-data via unescaped multipart field names and filenames",
+    "url": "https://github.com/advisories/GHSA-hmw2-7cc7-3qxx"
+  },
+  {
+    "key": "image-size:https://github.com/advisories/GHSA-5p2g-fcmc-qvqq",
+    "package": "image-size",
+    "severity": "high",
+    "title": "image-size: JXL and HEIF parsers allow denial of service through infinite loops",
+    "url": "https://github.com/advisories/GHSA-5p2g-fcmc-qvqq"
+  },
+  {
+    "key": "image-size:https://github.com/advisories/GHSA-w3rx-r6r6-pgpr",
+    "package": "image-size",
+    "severity": "high",
+    "title": "image-size: ICNS parser allows denial of service through an infinite loop",
+    "url": "https://github.com/advisories/GHSA-w3rx-r6r6-pgpr"
+  },
+  {
+    "key": "js-yaml:https://github.com/advisories/GHSA-2883-xcg3-v3hh",
+    "package": "js-yaml",
+    "severity": "high",
+    "title": "js-yaml: maxTotalMergeKeys does not limit CPU use for empty merge sources",
+    "url": "https://github.com/advisories/GHSA-2883-xcg3-v3hh"
+  },
+  {
+    "key": "js-yaml:https://github.com/advisories/GHSA-52cp-r559-cp3m",
+    "package": "js-yaml",
+    "severity": "high",
+    "title": "js-yaml: YAML merge-key chains can force quadratic CPU consumption",
+    "url": "https://github.com/advisories/GHSA-52cp-r559-cp3m"
+  },
+  {
+    "key": "js-yaml:https://github.com/advisories/GHSA-5p4m-2wfm-xmqj",
+    "package": "js-yaml",
+    "severity": "high",
+    "title": "JS-YAML: Quadratic CPU consumption in !!omap resolution (3.x and 4.x) — CVE-2026-59870 fix not backported",
+    "url": "https://github.com/advisories/GHSA-5p4m-2wfm-xmqj"
+  },
+  {
+    "key": "nanoid:https://github.com/advisories/GHSA-28wg-ghj8-5hjv",
+    "package": "nanoid",
+    "severity": "high",
+    "title": "nanoid: non-secure generators can loop indefinitely with negative size",
+    "url": "https://github.com/advisories/GHSA-28wg-ghj8-5hjv"
+  },
+  {
+    "key": "nanoid:https://github.com/advisories/GHSA-2v37-7h3g-55p8",
+    "package": "nanoid",
+    "severity": "high",
+    "title": "nanoid: custom generators can loop indefinitely when size is zero",
+    "url": "https://github.com/advisories/GHSA-2v37-7h3g-55p8"
+  },
+  {
+    "key": "nanoid:https://github.com/advisories/GHSA-xwg4-73v4-xw9w",
+    "package": "nanoid",
+    "severity": "high",
+    "title": "nanoid: Integer Overflow or Wraparound",
+    "url": "https://github.com/advisories/GHSA-xwg4-73v4-xw9w"
+  },
+  {
+    "key": "node-forge:https://github.com/advisories/GHSA-5x38-2vff-x55p",
+    "package": "node-forge",
+    "severity": "high",
+    "title": "Forge: X.509 basicConstraints bypass in verifyCertificateChain() via deprecated extension OIDs 2.5.29.10 and 2.5.29.13",
+    "url": "https://github.com/advisories/GHSA-5x38-2vff-x55p"
+  },
+  {
+    "key": "node-forge:https://github.com/advisories/GHSA-7wch-p9px-956x",
+    "package": "node-forge",
+    "severity": "high",
+    "title": "Forge: Regular expression denial of service in PEM decoding (pem.decode)",
+    "url": "https://github.com/advisories/GHSA-7wch-p9px-956x"
+  },
+  {
+    "key": "node-forge:https://github.com/advisories/GHSA-86w9-cpqp-85rv",
+    "package": "node-forge",
+    "severity": "high",
+    "title": "node-forge RSA PKCS#1 v1.5 signature verification accepts extra nested DigestAlgorithm elements",
+    "url": "https://github.com/advisories/GHSA-86w9-cpqp-85rv"
+  },
+  {
+    "key": "node-forge:https://github.com/advisories/GHSA-8hrf-8g6f-7xwp",
+    "package": "node-forge",
+    "severity": "high",
+    "title": "Forge: Denial of service in TLS record processing via a record interleaved with a fragmented handshake message",
+    "url": "https://github.com/advisories/GHSA-8hrf-8g6f-7xwp"
+  },
+  {
+    "key": "node-forge:https://github.com/advisories/GHSA-hqq3-7jhf-c5jx",
+    "package": "node-forge",
+    "severity": "high",
+    "title": "Forge: Denial of service in TLS record processing via call stack exhaustion",
+    "url": "https://github.com/advisories/GHSA-hqq3-7jhf-c5jx"
+  },
+  {
+    "key": "node-forge:https://github.com/advisories/GHSA-jc66-7q78-782g",
+    "package": "node-forge",
+    "severity": "high",
+    "title": "Forge: PKCS#12 MAC forgery and constant-key PBE via zero iteration count",
+    "url": "https://github.com/advisories/GHSA-jc66-7q78-782g"
+  },
+  {
+    "key": "nodemailer:https://github.com/advisories/GHSA-2x7j-588g-ccc2",
+    "package": "nodemailer",
+    "severity": "high",
+    "title": "Nodemailer: Quadratic (O(n²)) time complexity in addressparser allows remote denial of service via a crafted address list",
+    "url": "https://github.com/advisories/GHSA-2x7j-588g-ccc2"
+  },
+  {
+    "key": "nodemailer:https://github.com/advisories/GHSA-p6gq-j5cr-w38f",
+    "package": "nodemailer",
+    "severity": "high",
+    "title": "Nodemailer: Message-level raw option bypasses disableFileAccess/disableUrlAccess, enabling arbitrary file read and full-response SSRF in the delivered message",
+    "url": "https://github.com/advisories/GHSA-p6gq-j5cr-w38f"
+  },
+  {
+    "key": "nodemailer:https://github.com/advisories/GHSA-r7g4-qg5f-qqm2",
+    "package": "nodemailer",
+    "severity": "high",
+    "title": "Nodemailer: Improper TLS Certificate Validation in OAuth2 Token Fetch Enables Credential Interception",
+    "url": "https://github.com/advisories/GHSA-r7g4-qg5f-qqm2"
+  },
+  {
+    "key": "nodemailer:https://github.com/advisories/GHSA-rcmh-qjqh-p98v",
+    "package": "nodemailer",
+    "severity": "high",
+    "title": "Nodemailer’s addressparser is vulnerable to DoS caused by recursive calls",
+    "url": "https://github.com/advisories/GHSA-rcmh-qjqh-p98v"
+  },
+  {
+    "key": "nodemailer:https://github.com/advisories/GHSA-v53p-9fqp-m79j",
+    "package": "nodemailer",
+    "severity": "high",
+    "title": "Nodemailer: Quadratic backtracking in the addressparser free-text fallback allows remote denial of service",
+    "url": "https://github.com/advisories/GHSA-v53p-9fqp-m79j"
+  },
+  {
+    "key": "postcss:https://github.com/advisories/GHSA-6g55-p6wh-862q",
+    "package": "postcss",
+    "severity": "high",
+    "title": "PostCSS: Arbitrary file read and information disclosure via attacker-controlled sourceMappingURL in CSS comments",
+    "url": "https://github.com/advisories/GHSA-6g55-p6wh-862q"
+  },
+  {
+    "key": "postcss:https://github.com/advisories/GHSA-r28c-9q8g-f849",
+    "package": "postcss",
+    "severity": "high",
+    "title": "PostCSS: Path Traversal in Previous Source Map Auto-Loading (sourceMappingURL) leads to Arbitrary .map File Disclosure",
+    "url": "https://github.com/advisories/GHSA-r28c-9q8g-f849"
+  },
+  {
+    "key": "proxy-addr:https://github.com/advisories/GHSA-jqcg-44mw-7w3h",
+    "package": "proxy-addr",
+    "severity": "critical",
+    "title": "proxy-addr vulnerable to IP spoofing via IPv4-mapped IPv6 trust subnet",
+    "url": "https://github.com/advisories/GHSA-jqcg-44mw-7w3h"
+  },
+  {
+    "key": "react-router:https://github.com/advisories/GHSA-49rj-9fvp-4h2h",
+    "package": "react-router",
+    "severity": "high",
+    "title": "React Router's vendored turbo-stream v2 allows arbitrary constructor invocation via TYPE_ERROR deserialization leading to Unauth RCE",
+    "url": "https://github.com/advisories/GHSA-49rj-9fvp-4h2h"
+  },
+  {
+    "key": "react-router:https://github.com/advisories/GHSA-8x6r-g9mw-2r78",
+    "package": "react-router",
+    "severity": "high",
+    "title": "React Router vulnerable to DoS via unbounded path expansion in __manifest endpoint",
+    "url": "https://github.com/advisories/GHSA-8x6r-g9mw-2r78"
+  },
+  {
+    "key": "react-router:https://github.com/advisories/GHSA-chx6-hx7r-mcp5",
+    "package": "react-router",
+    "severity": "high",
+    "title": "React Router: Unauthenticated Denial of Service via Inefficient Route Matching",
+    "url": "https://github.com/advisories/GHSA-chx6-hx7r-mcp5"
+  },
+  {
+    "key": "react-router:https://github.com/advisories/GHSA-qwww-vcr4-c8h2",
+    "package": "react-router",
+    "severity": "high",
+    "title": "React Router: RSC Mode CSRF Bypass Allows Action Execution Before 400 Response",
+    "url": "https://github.com/advisories/GHSA-qwww-vcr4-c8h2"
+  },
+  {
+    "key": "shell-quote:https://github.com/advisories/GHSA-395f-4hp3-45gv",
+    "package": "shell-quote",
+    "severity": "high",
+    "title": "shell-quote: Quadratic-complexity Denial of Service in `parse()` (CWE-407)",
+    "url": "https://github.com/advisories/GHSA-395f-4hp3-45gv"
+  },
+  {
+    "key": "shell-quote:https://github.com/advisories/GHSA-w7jw-789q-3m8p",
+    "package": "shell-quote",
+    "severity": "critical",
+    "title": "shell-quote quote() does not escape newlines in object .op values",
+    "url": "https://github.com/advisories/GHSA-w7jw-789q-3m8p"
+  },
+  {
+    "key": "source-map-js:https://github.com/advisories/GHSA-68fv-2mgg-jv7q",
+    "package": "source-map-js",
+    "severity": "high",
+    "title": "source-map-js allows event-loop denial of service through indexed source-map section offsets",
+    "url": "https://github.com/advisories/GHSA-68fv-2mgg-jv7q"
+  },
+  {
+    "key": "tar:https://github.com/advisories/GHSA-23hp-3jrh-7fpw",
+    "package": "tar",
+    "severity": "critical",
+    "title": "node-tar: Decompression/parse DoS via unlimited input",
+    "url": "https://github.com/advisories/GHSA-23hp-3jrh-7fpw"
+  },
+  {
+    "key": "tar:https://github.com/advisories/GHSA-34x7-hfp2-rc4v",
+    "package": "tar",
+    "severity": "high",
+    "title": "node-tar Vulnerable to Arbitrary File Creation/Overwrite via Hardlink Path Traversal",
+    "url": "https://github.com/advisories/GHSA-34x7-hfp2-rc4v"
+  },
+  {
+    "key": "tar:https://github.com/advisories/GHSA-83g3-92jg-28cx",
+    "package": "tar",
+    "severity": "high",
+    "title": "Arbitrary File Read/Write via Hardlink Target Escape Through Symlink Chain in node-tar Extraction",
+    "url": "https://github.com/advisories/GHSA-83g3-92jg-28cx"
+  },
+  {
+    "key": "tar:https://github.com/advisories/GHSA-8qq5-rm4j-mr97",
+    "package": "tar",
+    "severity": "high",
+    "title": "node-tar is Vulnerable to Arbitrary File Overwrite and Symlink Poisoning via Insufficient Path Sanitization",
+    "url": "https://github.com/advisories/GHSA-8qq5-rm4j-mr97"
+  },
+  {
+    "key": "tar:https://github.com/advisories/GHSA-8x88-c5mf-7j5w",
+    "package": "tar",
+    "severity": "high",
+    "title": "node-tar: Negative tar entry size causes infinite loop in archive replace",
+    "url": "https://github.com/advisories/GHSA-8x88-c5mf-7j5w"
+  },
+  {
+    "key": "tar:https://github.com/advisories/GHSA-9ppj-qmqm-q256",
+    "package": "tar",
+    "severity": "high",
+    "title": "node-tar Symlink Path Traversal via Drive-Relative Linkpath",
+    "url": "https://github.com/advisories/GHSA-9ppj-qmqm-q256"
+  },
+  {
+    "key": "tar:https://github.com/advisories/GHSA-qffp-2rhf-9h96",
+    "package": "tar",
+    "severity": "high",
+    "title": "tar has Hardlink Path Traversal via Drive-Relative Linkpath",
+    "url": "https://github.com/advisories/GHSA-qffp-2rhf-9h96"
+  },
+  {
+    "key": "tar:https://github.com/advisories/GHSA-r292-9mhp-454m",
+    "package": "tar",
+    "severity": "high",
+    "title": "node-tar: Uncontrolled recursion in mapHas/filesFilter allows uncatchable stack-overflow DoS via crafted long-path tar with member selection",
+    "url": "https://github.com/advisories/GHSA-r292-9mhp-454m"
+  },
+  {
+    "key": "tar:https://github.com/advisories/GHSA-r6q2-hw4h-h46w",
+    "package": "tar",
+    "severity": "high",
+    "title": "Race Condition in node-tar Path Reservations via Unicode Ligature Collisions on macOS APFS",
+    "url": "https://github.com/advisories/GHSA-r6q2-hw4h-h46w"
+  },
+  {
+    "key": "undici:https://github.com/advisories/GHSA-2m5v-pch6-74hx",
+    "package": "undici",
+    "severity": "high",
+    "title": "undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent",
+    "url": "https://github.com/advisories/GHSA-2m5v-pch6-74hx"
+  },
+  {
+    "key": "undici:https://github.com/advisories/GHSA-qrxm-fqhp-jwvm",
+    "package": "undici",
+    "severity": "high",
+    "title": "undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation",
+    "url": "https://github.com/advisories/GHSA-qrxm-fqhp-jwvm"
+  },
+  {
+    "key": "undici:https://github.com/advisories/GHSA-rfgv-xxqx-mfg5",
+    "package": "undici",
+    "severity": "high",
+    "title": "undici vulnerable to Denial of Service via unrequested WebSocket subprotocol",
+    "url": "https://github.com/advisories/GHSA-rfgv-xxqx-mfg5"
+  },
+  {
+    "key": "undici:https://github.com/advisories/GHSA-vxpw-j846-p89q",
+    "package": "undici",
+    "severity": "high",
+    "title": "undici WebSocket client vulnerable to denial of service via fragment count bypass",
+    "url": "https://github.com/advisories/GHSA-vxpw-j846-p89q"
+  },
+  {
+    "key": "undici:https://github.com/advisories/GHSA-xjj6-f33q-929c",
+    "package": "undici",
+    "severity": "high",
+    "title": "undici vulnerable to Denial of Service via unhandled error on excessive content-encodings",
+    "url": "https://github.com/advisories/GHSA-xjj6-f33q-929c"
+  },
+  {
+    "key": "ws:https://github.com/advisories/GHSA-96hv-2xvq-fx4p",
+    "package": "ws",
+    "severity": "high",
+    "title": "ws: Memory exhaustion DoS from tiny fragments and data chunks",
+    "url": "https://github.com/advisories/GHSA-96hv-2xvq-fx4p"
+  },
+  {
+    "key": "zod:https://github.com/advisories/GHSA-mrhx-c7xc-m3w5",
+    "package": "zod",
+    "severity": "high",
+    "title": "Zod can exhaust memory while validating oversized constrained collections",
+    "url": "https://github.com/advisories/GHSA-mrhx-c7xc-m3w5"
+  }
+]

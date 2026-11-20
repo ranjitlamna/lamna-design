@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720">
+  <rect width="1200" height="720" fill="#f8fafc"/>
+  <rect x="0" y="0" width="1200" height="56" fill="#131f33"/>
+  <text x="24" y="36" font-family="Arial,sans-serif" font-size="22" font-weight="700" fill="#fff">Minifix Carcass Sequence — Typical Base Cabinet</text>
+  <text x="1176" y="36" text-anchor="end" font-family="Arial,sans-serif" font-size="14" fill="#ffbd59">Lamna Plus · Assembly SOP</text>
+  
+  <rect x="60" y="100" width="240" height="200" rx="8" fill="#fff" stroke="#cbd5e1"/>
+  <text x="180" y="130" text-anchor="middle" font-family="Arial,sans-serif" font-size="13" font-weight="700" fill="#131f33">A. Bottom + Left side</text>
+  <text x="180" y="160" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#64748b">2 joints · 2× minifix set</text>
+  <rect x="80" y="180" width="80" height="60" fill="#d4a574" stroke="#a67c52"/>
+  <rect x="160" y="180" width="20" height="100" fill="#d4a574" stroke="#a67c52"/>
+
+  <rect x="340" y="100" width="240" height="200" rx="8" fill="#fff" stroke="#cbd5e1"/>
+  <text x="460" y="130" text-anchor="middle" font-family="Arial,sans-serif" font-size="13" font-weight="700" fill="#131f33">B. Add Right side</text>
+  <text x="460" y="160" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#64748b">2 more joints · square check</text>
+  <rect x="360" y="180" width="80" height="60" fill="#d4a574" stroke="#a67c52"/>
+  <rect x="440" y="180" width="20" height="100" fill="#d4a574" stroke="#a67c52"/>
+  <rect x="520" y="180" width="20" height="100" fill="#d4a574" stroke="#a67c52"/>
+
+  <rect x="620" y="100" width="240" height="200" rx="8" fill="#fff" stroke="#cbd5e1"/>
+  <text x="740" y="130" text-anchor="middle" font-family="Arial,sans-serif" font-size="13" font-weight="700" fill="#131f33">C. Add Top / stretchers</text>
+  <text x="740" y="160" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#64748b">Remaining minifix + back groove</text>
+
+  <rect x="900" y="100" width="240" height="200" rx="8" fill="#fff" stroke="#cbd5e1"/>
+  <text x="1020" y="130" text-anchor="middle" font-family="Arial,sans-serif" font-size="13" font-weight="700" fill="#131f33">D. Back panel</text>
+  <text x="1020" y="160" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#64748b">Pin nail · final square</text>
+
+  <text x="60" y="360" font-family="Arial,sans-serif" font-size="15" font-weight="700" fill="#131f33">Joint count guide (standard base unit)</text>
+  <text x="60" y="390" font-family="Arial,sans-serif" font-size="13" fill="#475569">• 4 corners bottom-to-sides: 4 minifix sets</text>
+  <text x="60" y="415" font-family="Arial,sans-serif" font-size="13" fill="#475569">• 4 corners top-to-sides: 4 minifix sets (or 2 if stretcher rail used)</text>
+  <text x="60" y="440" font-family="Arial,sans-serif" font-size="13" fill="#475569">• Add 1 minifix every 300 mm on long runs (wall units)</text>
+  <text x="60" y="480" font-family="Arial,sans-serif" font-size="13" fill="#64748b">Bore locations come from multi-boring station program — match panel QR to drawing</text>
+  
+</svg>

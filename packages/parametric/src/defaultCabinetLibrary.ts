@@ -33,6 +33,7 @@ import { catalogVolumeExpansion } from './catalogVolumeExpansion.js';
  *  - `bedroom-storage`   bedside, dresser, blanket box
  *  - `bath-storage`      vanity, mirror cabinet, tall linen
  *  - `entry-storage`     shoe rack, console
+ *  - `partition`         floor-to-ceiling and half-height partition panels
  *
  * Material defaults
  * -----------------
@@ -57,7 +58,8 @@ export type DefaultCabinetCategory =
   | 'dining-storage'
   | 'bedroom-storage'
   | 'bath-storage'
-  | 'entry-storage';
+  | 'entry-storage'
+  | 'partition';
 
 export interface DefaultCabinetItem {
   /** Stable id used by the seed (`kitchen-base-600x720x580-2d`). */
@@ -119,7 +121,7 @@ function item(
 }
 
 // ---------------------------------------------------------------------------
-// KITCHEN — base cabinets (height 720, depth 580, kickplate handled by floor)
+// KITCHEN — base cabinets (height 720 is carcass only; skirting + counter sit outside it)
 // ---------------------------------------------------------------------------
 
 function kitchenBase(): DefaultCabinetItem[] {
@@ -181,6 +183,15 @@ function kitchenBase(): DefaultCabinetItem[] {
     'Cargo pullout 600 mm (5 baskets)', LAM, '6b', ['Kessebohmer']));
   out.push(item('kpull-bottle', 'kitchen-base', 'Special pullout', 'base', 150, 720, 580, 0, 0,
     'Bottle pullout 150 mm', LAM, undefined, ['narrow']));
+
+  // Infurnia default base is 720 × 560 (9662030). Stock matrix above stays 580.
+  out.push(item('kbase-1d', 'kitchen-base', 'Single-door base', 'base', 600, 720, 560, 1, 0,
+    'Base 600 × 720 × 560 mm', LAM, 'inf', ['hinge:soft-close']));
+  // Tambour / rolling shutter. Height is carcass only, same as a base unit.
+  for (const w of [450, 600, 800, 900, 1000]) {
+    out.push(item('kroll', 'kitchen-base', 'Rolling shutter', 'base', w, 720, 560, 2, 0,
+      `Rolling shutter ${w} × 720 × 560 mm`, LAM, 'tambour', ['rolling-shutter', 'tambour']));
+  }
 
   return out;
 }
@@ -259,21 +270,21 @@ function kitchenWall(): DefaultCabinetItem[] {
 
 function kitchenCorner(): DefaultCabinetItem[] {
   return [
-    item('kcorn-base-L', 'kitchen-corner', 'L-shape base', 'corner', 900, 720, 580, 1, 0,
+    item('kcorn-base-L', 'kitchen-corner', 'L-shape base', 'corner', 900, 720, 900, 1, 0,
       'L-shape corner base 900 × 900 mm', LAM, 'L'),
-    item('kcorn-base-L', 'kitchen-corner', 'L-shape base', 'corner', 1000, 720, 580, 1, 0,
+    item('kcorn-base-L', 'kitchen-corner', 'L-shape base', 'corner', 1000, 720, 1000, 1, 0,
       'L-shape corner base 1000 × 1000 mm', LAM, 'L'),
     item('kcorn-base-blind', 'kitchen-corner', 'Blind corner', 'corner', 900, 720, 580, 1, 0,
       'Blind corner base 900 mm (with filler 100)', LAM, 'blind'),
-    item('kcorn-base-magic', 'kitchen-corner', 'Magic corner', 'corner', 900, 720, 580, 0, 0,
-      'Magic corner pullout 900 mm', PLY, 'magic', ['Kessebohmer:LeMans']),
+    item('kcorn-base-magic', 'kitchen-corner', 'Magic corner', 'corner', 900, 720, 900, 0, 0,
+      'Magic corner pullout 900 × 900 mm', PLY, 'magic', ['Kessebohmer:LeMans']),
     item('kcorn-base-lazy', 'kitchen-corner', 'Lazy susan', 'corner', 900, 720, 580, 2, 0,
       'Lazy susan 3/4 carousel 900 mm', LAM, 'lazy'),
     item('kcorn-base-diag', 'kitchen-corner', 'Diagonal base', 'corner', 900, 720, 580, 2, 0,
       'Diagonal corner base 900 mm', LAM, 'diag'),
-    item('kcorn-wall-L', 'kitchen-corner', 'L-shape wall', 'corner', 600, 720, 320, 2, 0,
+    item('kcorn-wall-L', 'kitchen-corner', 'L-shape wall', 'corner', 600, 720, 600, 2, 0,
       'L-shape corner wall 600 × 600 mm', LAM, 'L'),
-    item('kcorn-wall-L', 'kitchen-corner', 'L-shape wall', 'corner', 700, 720, 320, 2, 0,
+    item('kcorn-wall-L', 'kitchen-corner', 'L-shape wall', 'corner', 700, 720, 700, 2, 0,
       'L-shape corner wall 700 × 700 mm', LAM, 'L'),
     item('kcorn-wall-diag', 'kitchen-corner', 'Diagonal wall', 'corner', 600, 720, 320, 2, 0,
       'Diagonal corner wall 600 × 600 mm', LAM, 'diag'),
@@ -321,6 +332,9 @@ function kitchenTall(): DefaultCabinetItem[] {
   // Tall corner.
   out.push(item('ktall-corner', 'kitchen-tall', 'Tall corner', 'corner', 900, 2100, 580, 4, 0,
     'Tall corner pantry 900 × 2100 mm', LAM));
+  // Infurnia default tall unit is 2040 × 560 (9662030). Height is carcass only.
+  out.push(item('ktall-larder', 'kitchen-tall', 'Larder cabinet', 'base', 600, 2040, 560, 5, 0,
+    'Larder 600 × 2040 × 560 mm', LAM, 'inf'));
 
   return out;
 }
@@ -407,17 +421,20 @@ function wardrobes(): DefaultCabinetItem[] {
   out.push(item('wh-6d', 'wardrobe-hinged', '6-door walk-along', 'base', 3600, 2400, 600, 8, 6,
     'Wardrobe 3600 × 2400 mm · 6-door', LAM, '6d'));
 
-  // -- Sliding wardrobes (depth 650 mm — accommodates track + hangers) ------
+  // -- Sliding wardrobes (depth 600 mm; shelf sits 100 mm back from the front) --
   for (const w of [1800, 2000, 2100]) {
-    out.push(item('ws-2t', 'wardrobe-sliding', '2-track sliding', 'base', w, 2100, 650, 4, 2,
-      `Sliding wardrobe ${w} × 2100 mm · 2-track`, LAM, '2t', ['Hettich:TopLine']));
-    out.push(item('ws-2t', 'wardrobe-sliding', '2-track sliding', 'base', w, 2400, 650, 5, 3,
-      `Sliding wardrobe ${w} × 2400 mm · 2-track`, LAM, '2t-tall'));
+    out.push(item('ws-2t', 'wardrobe-sliding', '2-track sliding', 'base', w, 2100, 600, 4, 2,
+      `Sliding wardrobe ${w} × 2100 × 600 mm · 2-track`, LAM, '2t', ['Hettich:TopLine']));
+    out.push(item('ws-2t', 'wardrobe-sliding', '2-track sliding', 'base', w, 2400, 600, 5, 3,
+      `Sliding wardrobe ${w} × 2400 × 600 mm · 2-track`, LAM, '2t-tall'));
   }
   for (const w of [2400, 2700, 3000, 3600]) {
-    out.push(item('ws-3t', 'wardrobe-sliding', '3-track sliding', 'base', w, 2400, 700, 6, 4,
-      `Sliding wardrobe ${w} × 2400 mm · 3-track`, LAM, '3t'));
+    out.push(item('ws-3t', 'wardrobe-sliding', '3-track sliding', 'base', w, 2400, 600, 6, 4,
+      `Sliding wardrobe ${w} × 2400 × 600 mm · 3-track`, LAM, '3t'));
   }
+  // Infurnia swing and sliding default is 2100 × 600 (9662097 / 9668925).
+  out.push(item('ws-2t', 'wardrobe-sliding', '2-track sliding', 'base', 1800, 2100, 600, 4, 0,
+    'Sliding wardrobe 1800 × 2100 × 600 mm', LAM, 'inf', ['Hettich:TopLine']));
 
   // -- Walk-in modules — assemble open hanging / shelf / drawer columns -----
   // Hanging columns.
@@ -458,9 +475,9 @@ function wardrobes(): DefaultCabinetItem[] {
   }
 
   // -- Corner wardrobes -----------------------------------------------------
-  out.push(item('wcorn-L', 'wardrobe-corner', 'L-shape wardrobe', 'corner', 1200, 2100, 600, 3, 0,
+  out.push(item('wcorn-L', 'wardrobe-corner', 'L-shape wardrobe', 'corner', 1200, 2100, 1200, 3, 0,
     'L-shape wardrobe 1200 × 1200 mm', LAM, 'L'));
-  out.push(item('wcorn-L', 'wardrobe-corner', 'L-shape wardrobe', 'corner', 1500, 2400, 600, 4, 2,
+  out.push(item('wcorn-L', 'wardrobe-corner', 'L-shape wardrobe', 'corner', 1500, 2400, 1500, 4, 2,
     'L-shape wardrobe 1500 × 1500 mm', LAM, 'L-tall'));
   out.push(item('wcorn-diag', 'wardrobe-corner', 'Diagonal wardrobe', 'corner', 1200, 2400, 600, 4, 0,
     'Diagonal corner wardrobe 1200 × 2400 mm', LAM, 'diag'));
@@ -521,6 +538,24 @@ function livingStorage(): DefaultCabinetItem[] {
   for (const w of [600, 800, 900, 1200]) {
     out.push(item('liv-book', 'living-storage', 'Bookshelf', 'open', w, 2100, 320, 5, 0,
       `Bookshelf ${w} × 2100 mm`, LAM));
+  }
+  // Storage base: carcass height excludes the plinth. No stone counter.
+  for (const w of [600, 800, 900, 1200]) {
+    out.push(item('stor-base', 'living-storage', 'Storage base', 'base', w, 720, 560, 1, 0,
+      `Storage base ${w} × 720 × 560 mm`, LAM, '1d', ['storage-base']));
+  }
+  return out;
+}
+
+function partitionWork(): DefaultCabinetItem[] {
+  const out: DefaultCabinetItem[] = [];
+  for (const w of [600, 900, 1200, 1500, 1800]) {
+    out.push(item('part-full', 'partition', 'Full-height partition', 'open', w, 2400, 80, 0, 0,
+      `Partition ${w} × 2400 mm`, LAM, undefined, ['partition']));
+  }
+  for (const w of [900, 1200, 1500, 1800]) {
+    out.push(item('part-half', 'partition', 'Half partition', 'open', w, 1200, 80, 0, 0,
+      `Half partition ${w} × 1200 mm`, LAM, undefined, ['partition']));
   }
   return out;
 }
@@ -631,6 +666,7 @@ export function defaultCabinetLibrary(): DefaultCabinetItem[] {
     ...bedroomStorage(),
     ...bathStorage(),
     ...entryStorage(),
+    ...partitionWork(),
     ...catalogVolumeExpansion(),
   ];
   // Dedup by id (defensive — generators sometimes overlap on rare widths).

@@ -1,0 +1,333 @@
+id: hardware-store
+title:
+  en: Hardware Store
+  hi: हार्डवेयर store
+  kn: hardware store
+  or: hardware store
+photos:
+  - path: assets/areas/hardware-store.svg
+    caption:
+      en: Hinges, slides, fittings issue counter
+      hi: hinges slides fittings counter
+      kn: hinges slides fittings counter
+      or: hinges slides fittings counter
+    callouts: []
+specs:
+  SKUs: ~850 active
+  Issue method: Scan pick list
+  Min/max: System replenishment
+  Access: Assembly + maintenance
+sections:
+  purpose:
+    en: Issue hardware kits to assembly per pick list; receive and bin incoming stock with barcode control.
+    hi: pick list per hardware kits issue; incoming stock barcode bin.
+    kn: pick list hardware kits issue incoming barcode bin.
+    or: pick list hardware kits issue incoming barcode bin.
+  ppe:
+    en:
+      - Safety shoes
+      - Safety glasses
+      - Hearing protection
+      - No loose clothing/jewelry
+    hi:
+      - सुरक्षा जूते
+      - सुरक्षा चश्मा
+      - श्रवण सुरक्षा
+      - ढीले कपड़े/गहने नहीं
+    kn:
+      - ಸುರಕ್ಷತಾ shoes
+      - ಸುರಕ್ಷತಾ glasses
+      - ಶ್ರವಣ ಸುರಕ್ಷತೆ
+      - ಸಡಿಗಾದ ಬಟ್ಟೆ/ಆಭರಣ ಬೇಡ
+    or:
+      - ସୁରକ୍ଷା shoes
+      - ସୁରକ୍ଷା glasses
+      - ଶ୍ରବଣ ସୁରକ୍ଷା
+      - ଢିଲା ପୋଷାକ/ଗହଣା ନୁହେଁ
+  safetyZones:
+    en:
+      - Ladder zone when accessing high bins
+      - Box cutter blade policy — retract when not cutting
+      - No aisle blocking with pallets
+    hi:
+      - ladder zone high bins
+      - box cutter retract policy
+      - no aisle blocking pallets
+    kn:
+      - ladder zone
+      - box cutter retract
+      - no aisle blocking
+    or:
+      - ladder zone
+      - box cutter retract
+      - no aisle blocking
+  startupChecklist:
+    en:
+      - Verify pick list against job traveler ID
+      - Check scale zero before count issue
+      - Confirm bin labels match system location
+      - Inspect high-traffic bins for mix-ups
+      - Log temperature if glue/adhesive stored
+      - Clean issue counter
+    hi:
+      - pick list traveler ID
+      - scale zero before count
+      - bin labels location match
+      - high-traffic bins inspect
+      - temperature glue log
+      - clean counter
+    kn:
+      - pick list traveler ID
+      - scale zero
+      - bin labels match
+      - bins inspect
+      - temperature log
+      - clean counter
+    or:
+      - pick list traveler ID
+      - scale zero
+      - bin labels match
+      - bins inspect
+      - temperature log
+      - clean counter
+  shutdownChecklist:
+    en:
+      - Return unused kits to correct bins
+      - Close open boxes; seal with tape
+      - Sweep floor fasteners
+      - Lock cage for high-value SKUs
+    hi:
+      - unused kits return bins
+      - close open boxes seal
+      - sweep fasteners
+      - lock high-value cage
+    kn:
+      - unused kits return
+      - close boxes seal
+      - sweep fasteners
+      - lock cage
+    or:
+      - unused kits return
+      - close boxes seal
+      - sweep fasteners
+      - lock cage
+  dailyInspection:
+    en:
+      - Cycle-count bin spot check per schedule
+      - Verify no expired adhesive on shelf
+      - Check FIFO rotation on slides/hinges
+      - Confirm fire extinguisher at aisle end
+    hi:
+      - cycle-count spot check
+      - no expired adhesive
+      - FIFO slides hinges
+      - extinguisher aisle end
+    kn:
+      - cycle-count spot
+      - no expired adhesive
+      - FIFO rotation
+      - extinguisher aisle
+    or:
+      - cycle-count spot
+      - no expired adhesive
+      - FIFO rotation
+      - extinguisher aisle
+  operationSteps:
+    en:
+      - Scan pick list barcode at counter
+      - Pull bins in walk sequence — minimize travel
+      - Count hardware vs pick qty; use scale for bulk screws
+      - Bag kit with job label; staple to traveler
+      - Scan issue transaction to deduct inventory
+      - Stage kit in labeled tote for assembly bay
+      - Flag shortages to purchasing same day
+      - File signed pick list in job folder
+    hi:
+      - pick list scan counter
+      - bins walk sequence
+      - count vs pick qty scale screws
+      - bag kit job label traveler
+      - scan issue deduct inventory
+      - stage kit assembly bay tote
+      - shortages purchasing flag
+      - signed pick list file
+    kn:
+      - pick list scan
+      - bins walk sequence
+      - count pick qty scale
+      - bag kit label traveler
+      - scan issue deduct
+      - stage kit bay tote
+      - shortages flag purchasing
+      - pick list file
+    or:
+      - pick list scan
+      - bins walk sequence
+      - count pick qty scale
+      - bag kit label traveler
+      - scan issue deduct
+      - stage kit bay tote
+      - shortages flag purchasing
+      - pick list file
+  commonMistakes:
+    en:
+      - Issue without scan — inventory drift
+      - Mix SKUs in same bin
+      - Ignore partial box FIFO
+      - Leave cage unlocked unattended
+    hi:
+      - issue no scan
+      - mix SKUs bin
+      - ignore FIFO partial box
+      - cage unlocked unattended
+    kn:
+      - issue no scan
+      - mix SKUs bin
+      - ignore FIFO
+      - cage unlocked
+    or:
+      - issue no scan
+      - mix SKUs bin
+      - ignore FIFO
+      - cage unlocked
+  correctPractice:
+    en:
+      - Scan every issue and return
+      - One SKU per bin location
+      - FIFO partial boxes forward
+      - Cage locked when unattended
+    hi:
+      - scan every issue return
+      - one SKU per bin
+      - FIFO partial forward
+      - cage locked unattended
+    kn:
+      - scan every issue
+      - one SKU bin
+      - FIFO forward
+      - cage locked
+    or:
+      - scan every issue
+      - one SKU bin
+      - FIFO forward
+      - cage locked
+  qualityCheckpoints:
+    en:
+      - Pick accuracy 99.5% weekly
+      - Zero wrong hinge crank on issue
+      - Kit label matches traveler ID
+      - Shortages logged within 4 hours
+    hi:
+      - pick accuracy 99.5%
+      - zero wrong hinge crank
+      - kit label traveler ID
+      - shortages logged 4 h
+    kn:
+      - pick accuracy 99.5%
+      - zero wrong crank
+      - kit label traveler
+      - shortages 4 h
+    or:
+      - pick accuracy 99.5%
+      - zero wrong crank
+      - kit label traveler
+      - shortages 4 h
+  troubleshooting:
+    en:
+      - symptom: SKU not found at bin
+        cause: Mis-bin or stockout
+        action: Cycle count bin; raise PO if stockout
+      - symptom: Wrong hinge issued
+        cause: Similar SKU adjacent bin
+        action: Separate cranks; double-scan verify
+      - symptom: Scale count variance
+        cause: Scale not zeroed
+        action: Zero scale; use count tray
+      - symptom: Inventory negative in system
+        cause: Missed return scan
+        action: Process return scan; adjust with supervisor
+      - symptom: Damaged box on receipt
+        cause: Supplier packing failure
+        action: Photo; quarantine; notify purchasing
+      - symptom: Glue expired on shelf
+        cause: FIFO not followed
+        action: Remove expired; cycle count adhesive bin
+    hi:
+      - symptom: SKU not found
+        cause: mis-bin/stockout
+        action: cycle count; raise PO
+      - symptom: wrong hinge
+        cause: similar SKU adjacent
+        action: separate cranks; double-scan
+      - symptom: scale variance
+        cause: not zeroed
+        action: zero scale; count tray
+      - symptom: inventory negative
+        cause: missed return scan
+        action: return scan; supervisor adjust
+      - symptom: damaged receipt
+        cause: supplier packing fail
+        action: photo quarantine notify
+      - symptom: glue expired
+        cause: FIFO not followed
+        action: remove expired; cycle count
+    kn:
+      - symptom: SKU not found
+        cause: mis-bin/stockout
+        action: cycle count PO
+      - symptom: wrong hinge
+        cause: similar SKU
+        action: double-scan verify
+      - symptom: scale variance
+        cause: not zeroed
+        action: zero scale tray
+      - symptom: inventory negative
+        cause: missed return
+        action: return scan adjust
+      - symptom: damaged receipt
+        cause: supplier fail
+        action: photo quarantine
+      - symptom: glue expired
+        cause: FIFO failed
+        action: remove expired count
+    or:
+      - symptom: SKU not found
+        cause: mis-bin/stockout
+        action: cycle count PO
+      - symptom: wrong hinge
+        cause: similar SKU
+        action: double-scan verify
+      - symptom: scale variance
+        cause: not zeroed
+        action: zero scale tray
+      - symptom: inventory negative
+        cause: missed return
+        action: return scan adjust
+      - symptom: damaged receipt
+        cause: supplier fail
+        action: photo quarantine
+      - symptom: glue expired
+        cause: FIFO failed
+        action: remove expired count
+  emergency:
+    en:
+      - Hit nearest E-stop; call supervisor
+      - Do not restart until area is safe and inspected
+      - Use fire extinguisher only if trained and fire is small
+    hi:
+      - निकटतम E-stop दबाएँ; supervisor को call करें
+      - क्षेत्र safe और inspected होने तक restart न करें
+      - प्रशिक्षित हों और आग छोटी हो तभी extinguisher use करें
+    kn:
+      - ಹತ್ತಿರದ E-stop; supervisor call
+      - ಪ್ರದೇಶ safe inspected ವರೆ restart ಬೇಡ
+      - trained ಆಗಿದ್ದರೆ small fire extinguisher use
+    or:
+      - ନିକଟତମ E-stop; supervisor call
+      - ଅଞ୍ଚଳ safe inspected ପର୍ଯ୍ୟନ୍ତ restart ନୁହେଁ
+      - trained ଏବଂ small fire extinguisher use
+  signoff:
+    en: Hardware store authorization confirmed.
+    hi: Hardware store authorization confirm.
+    kn: Hardware store authorization confirmed.
+    or: Hardware store authorization confirmed.

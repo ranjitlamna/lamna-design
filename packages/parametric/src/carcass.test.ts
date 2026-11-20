@@ -4,10 +4,21 @@ import { buildStandardCarcass, carcassStats } from './carcass.js';
 describe('buildStandardCarcass', () => {
   const base = { width: 600, height: 720, depth: 580, thick: 18, material: 'MDF18' };
 
-  it('emits 5 panels for a plain box (no shelves, no drawers)', () => {
+  it('emits the carcass plus a shutter for a plain box (no shelves, no drawers)', () => {
     const panels = buildStandardCarcass(base);
-    expect(panels).toHaveLength(5);
-    expect(panels.map((p) => p.type).sort()).toEqual(['back', 'bottom', 'left', 'right', 'top']);
+    expect(panels).toHaveLength(6);
+    expect(panels.map((p) => p.type).sort()).toEqual(['back', 'bottom', 'left', 'right', 'shutter', 'top']);
+    const back = panels.find((p) => p.type === 'back');
+    expect(back?.thick).toBe(8);
+    expect(back?.width).toBe(600 - 36);
+    expect(back?.length).toBe(720 - 36);
+  });
+
+  it('cuts a 500 mm shelf in a 560 mm carcass', () => {
+    const panels = buildStandardCarcass({ ...base, depth: 560, shelves: 1 });
+    const shelf = panels.find((p) => p.type === 'shelf');
+    expect(shelf?.length).toBe(500);
+    expect(shelf?.width).toBe(600 - 36 - 1);
   });
 
   it('adds a shelf row with the requested copy count', () => {
@@ -24,6 +35,8 @@ describe('buildStandardCarcass', () => {
     expect(drawer!.copies).toBe(2);
     expect(drawer!.f).toContain('front');
     expect(drawer!.l).toContain('left');
+    expect(panels.find((p) => p.type === 'drawer_side')?.copies).toBe(4);
+    expect(panels.find((p) => p.type === 'drawer_bottom')?.thick).toBe(8);
   });
 
   it('throws when drawers overflow the interior height', () => {

@@ -50,6 +50,8 @@ describe('Production Design backed work orders', () => {
     const pd = await prisma.productionDesign.findUnique({ where: { id: productionDesignId } });
     expect(pd?.status).toBe('verified');
     expect(pd?.workOrderId).toBe(res.body.id);
+    const createdWo = await prisma.workOrder.findUnique({ where: { id: res.body.id } });
+    expect(createdWo?.productionDesignId).toBe(productionDesignId);
 
     const usage = await prisma.mesUsageRecord.findMany({
       where: { orgId: user.orgId, kind: 'wo.created', subjectId: res.body.id },
@@ -74,5 +76,70 @@ describe('Production Design backed work orders', () => {
     });
     expect(usage).toHaveLength(1);
     expect(usage[0]?.meta).toContain(productionDesignId);
+  });
+
+  it('verify-publish creates extra scoped WOs on the same ProductionDesign', async () => {
+    const user = await ensureUser({ id: 'pd-scope-user', orgId: 'pd-scope-org', roles: ['admin'] });
+    const scopedState = {
+      designName: 'Scoped PD',
+      rooms: [
+        { id: 'kitchen', name: 'Kitchen', walls: [], modules: [] },
+        { id: 'bedroom', name: 'Bedroom', walls: [], modules: [] },
+      ],
+      workscopes: [
+        { id: 'ws-k', name: 'Kitchen only', roomIds: ['kitchen'] },
+        { id: 'ws-b', name: 'Bedroom only', roomIds: ['bedroom'] },
+      ],
+      activeWorkscopeId: 'ws-k',
+    };
+    const created = await request(app)
+      .post('/api/v1/designs')
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ name: 'Scoped PD', state: scopedState });
+    expect(created.status).toBe(201);
+
+    const handoff = await request(app)
+      .post(`/api/v1/designs/${created.body.id}/send-to-production`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ mode: 'shared' });
+    expect([200, 201]).toContain(handoff.status);
+    const productionDesignId = handoff.body.productionDesignId as string;
+
+    const res = await request(app)
+      .post(`/api/v1/production-designs/${productionDesignId}/verify-publish`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({});
+    expect(res.status).toBe(201);
+    expect(res.body.workOrders).toHaveLength(2);
+
+    const siblings = await prisma.workOrder.findMany({
+      where: { productionDesignId },
+      orderBy: { createdAt: 'asc' },
+    });
+    expect(siblings).toHaveLength(2);
+    const pd = await prisma.productionDesign.findUnique({ where: { id: productionDesignId } });
+    expect(pd?.workOrderId).toBe(res.body.workOrder.id);
+    expect(siblings.map((w) => w.id)).toEqual(expect.arrayContaining([res.body.workOrder.id]));
+
+    const extra = siblings.find((w) => w.id !== res.body.workOrder.id);
+    expect(extra?.notes).toBe('Bedroom only');
+
+    const listed = await request(app)
+      .get('/api/v1/production-designs?status=verified')
+      .set('Authorization', `Bearer ${user.token}`);
+    expect(listed.status).toBe(200);
+    const row = listed.body.items.find((p: { id: string }) => p.id === productionDesignId);
+    expect(row.workOrders).toHaveLength(2);
+    expect(row.workOrders.map((w: { scopeName: string | null }) => w.scopeName)).toEqual(
+      expect.arrayContaining(['Kitchen only', 'Bedroom only'])
+    );
+
+    const republish = await request(app)
+      .post(`/api/v1/production-designs/${productionDesignId}/verify-publish`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ workOrderId: extra!.id });
+    expect(republish.status).toBe(201);
+    expect(republish.body.republished).toBe(true);
+    expect(republish.body.workOrder.id).toBe(extra!.id);
   });
 });

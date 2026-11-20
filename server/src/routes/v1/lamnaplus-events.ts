@@ -22,7 +22,13 @@ import { handleLabelScanEvent } from '../../services/label-scan.service.js';
 const router = Router();
 
 const EventBody = z.object({
-  event: z.enum(['jobwork.status', 'label.scan', 'material.stock', 'material.catalog']),
+  event: z.enum([
+    'jobwork.status',
+    'label.scan',
+    'material.stock',
+    'material.catalog',
+    'factory.station.blocker',
+  ]),
   /** Plus project id — used to find linked Design designs. */
   lamnaPlusProjectId: z.coerce.number().int().min(1).optional(),
   /** Plus organization id — fallback fan-out scope (Design orgId === String(organizationId)). */
@@ -92,6 +98,15 @@ function present(event: z.infer<typeof EventBody>): EventPresentation {
         body: change,
       };
     }
+    case 'factory.station.blocker': {
+      const station = str(d.station) ?? str(d.stage) ?? 'Station';
+      const panel = str(d.panelIdentifier) ?? str(d.panelKey);
+      return {
+        kind: 'factory.comment',
+        title: `${station} blocker`,
+        body: panel ? `Panel ${panel} — ${str(d.message) ?? 'needs designer action'}` : str(d.message),
+      };
+    }
   }
 }
 
@@ -125,7 +140,7 @@ router.post(
       });
       for (const dgn of designs) {
         // First linked design per org wins as the deep link target.
-        if (!orgHrefs.has(dgn.orgId)) orgHrefs.set(dgn.orgId, `/designs/${dgn.id}?panel=production`);
+        if (!orgHrefs.has(dgn.orgId)) orgHrefs.set(dgn.orgId, `/designs/${dgn.id}?panel=outputs-hub`);
       }
     }
     if (orgHrefs.size === 0 && event.organizationId) {
@@ -147,9 +162,16 @@ router.post(
             factoryJobId: str(event.data.factoryJobId),
             workOrderId: str(event.data.workOrderId),
             designId: str(event.data.designId),
+            lamnaPlusProjectId:
+              str(event.data.lamnaPlusProjectId) ??
+              (event.lamnaPlusProjectId != null ? String(event.lamnaPlusProjectId) : undefined),
             panelIdentifier: str(event.data.panelIdentifier) ?? str(event.data.panelUuid, 36),
             panelKey: str(event.data.panelKey, 512),
             panelUuid: str(event.data.panelUuid, 36),
+            panelName: str(event.data.panelName),
+            dimension: str(event.data.dimension),
+            material: str(event.data.material),
+            scanType: str(event.data.scanType),
           }).catch((err) => logger.warn({ err, orgId }, 'label.scan handler failed'))
         )
       );

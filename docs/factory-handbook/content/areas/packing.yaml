@@ -1,0 +1,333 @@
+id: packing
+title:
+  en: Packing Area
+  hi: पैकिंग क्षेत्र
+  kn: packing ವಲಯ
+  or: packing ଅଞ୍ଚଳ
+photos:
+  - path: assets/areas/packing.svg
+    caption:
+      en: Protect, wrap, and crate finished modules
+      hi: protect wrap crate modules
+      kn: protect wrap crate modules
+      or: protect wrap crate modules
+    callouts: []
+specs:
+  Wrap: Stretch + bubble
+  Crate: Plywood export
+  Max skid: 1200 kg
+  Label: QR + fragile stickers
+sections:
+  purpose:
+    en: Protect finished modules for transport — wrap, corner guard, crate, and label for dispatch.
+    hi: transport के लिए modules protect — wrap, corner guard, crate, label.
+    kn: transport modules protect wrap corner crate label.
+    or: transport modules protect wrap corner crate label.
+  ppe:
+    en:
+      - Safety shoes
+      - Safety glasses
+      - Hearing protection
+      - No loose clothing/jewelry
+    hi:
+      - सुरक्षा जूते
+      - सुरक्षा चश्मा
+      - श्रवण सुरक्षा
+      - ढीले कपड़े/गहने नहीं
+    kn:
+      - ಸುರಕ್ಷತಾ shoes
+      - ಸುರಕ್ಷತಾ glasses
+      - ಶ್ರವಣ ಸುರಕ್ಷತೆ
+      - ಸಡಿಗಾದ ಬಟ್ಟೆ/ಆಭರಣ ಬೇಡ
+    or:
+      - ସୁରକ୍ଷା shoes
+      - ସୁରକ୍ଷା glasses
+      - ଶ୍ରବଣ ସୁରକ୍ଷା
+      - ଢିଲା ପୋଷାକ/ଗହଣା ନୁହେଁ
+  safetyZones:
+    en:
+      - Strapping tension zone — keep clear
+      - Stretch wrap cutter blade storage
+      - Forklift approach lane marked
+    hi:
+      - strapping zone clear
+      - wrap cutter storage
+      - forklift lane marked
+    kn:
+      - strapping zone clear
+      - cutter storage
+      - forklift lane
+    or:
+      - strapping zone clear
+      - cutter storage
+      - forklift lane
+  startupChecklist:
+    en:
+      - Verify packing list vs modules staged
+      - Check wrap roll and corner guard stock
+      - Confirm crate nails/staples adequate
+      - Test scale calibration sticker
+      - Inspect foam inserts for job spec
+      - Photo station camera functional
+    hi:
+      - packing list vs modules
+      - wrap/corner stock
+      - crate fasteners adequate
+      - scale cal sticker
+      - foam inserts spec
+      - photo station OK
+    kn:
+      - packing list modules
+      - wrap corner stock
+      - crate fasteners
+      - scale cal
+      - foam inserts
+      - photo OK
+    or:
+      - packing list modules
+      - wrap corner stock
+      - crate fasteners
+      - scale cal
+      - foam inserts
+      - photo OK
+  shutdownChecklist:
+    en:
+      - Complete open crate before break
+      - Sweep packing debris
+      - Return unused guards to bin
+      - Log crates built on dispatch manifest
+    hi:
+      - open crate complete
+      - sweep debris
+      - guards return bin
+      - crates manifest log
+    kn:
+      - crate complete
+      - sweep debris
+      - guards return
+      - manifest log
+    or:
+      - crate complete
+      - sweep debris
+      - guards return
+      - manifest log
+  dailyInspection:
+    en:
+      - Check moisture indicator cards in export packs
+      - Verify fragile stickers applied
+      - Confirm no loose hardware in crate
+      - Scale spot-check weight vs estimate
+    hi:
+      - moisture cards export
+      - fragile stickers applied
+      - no loose hardware crate
+      - scale weight spot-check
+    kn:
+      - moisture cards
+      - fragile stickers
+      - no loose hardware
+      - scale spot-check
+    or:
+      - moisture cards
+      - fragile stickers
+      - no loose hardware
+      - scale spot-check
+  operationSteps:
+    en:
+      - Match module ID to packing list line
+      - Install corner guards on all exposed edges
+      - Bubble wrap faces; stretch wrap structural
+      - Build crate per export or domestic spec
+      - Add silica gel if sea freight spec
+      - Affix QR and fragile labels visible
+      - Capture photo set — 4 angles minimum
+      - Weigh crate; record on manifest; stage in dispatch lane
+    hi:
+      - module ID packing list
+      - corner guards all edges
+      - bubble stretch wrap
+      - crate export/domestic spec
+      - silica gel sea freight
+      - QR fragile labels
+      - photo 4 angles
+      - weigh manifest dispatch lane
+    kn:
+      - module ID list
+      - corner guards
+      - bubble stretch wrap
+      - crate spec
+      - silica gel if sea
+      - QR fragile labels
+      - photo 4 angles
+      - weigh manifest lane
+    or:
+      - module ID list
+      - corner guards
+      - bubble stretch wrap
+      - crate spec
+      - silica gel if sea
+      - QR fragile labels
+      - photo 4 angles
+      - weigh manifest lane
+  commonMistakes:
+    en:
+      - Ship without photo documentation
+      - Under-wrap sharp laminate corners
+      - Mix domestic and export crate specs
+      - Exceed skid weight limit
+    hi:
+      - ship no photo
+      - under-wrap sharp corners
+      - mix crate specs
+      - exceed skid weight
+    kn:
+      - ship no photo
+      - under-wrap corners
+      - mix crate specs
+      - exceed weight
+    or:
+      - ship no photo
+      - under-wrap corners
+      - mix crate specs
+      - exceed weight
+  correctPractice:
+    en:
+      - Photo set mandatory per crate
+      - Double wrap high-gloss faces
+      - Spec sheet on traveler for crate type
+      - Weigh every crate before release
+    hi:
+      - photo mandatory
+      - double wrap gloss
+      - traveler crate spec
+      - weigh every crate
+    kn:
+      - photo mandatory
+      - double wrap gloss
+      - traveler spec
+      - weigh every crate
+    or:
+      - photo mandatory
+      - double wrap gloss
+      - traveler spec
+      - weigh every crate
+  qualityCheckpoints:
+    en:
+      - No edge crush >2 mm on corners
+      - Labels scannable at 1 m
+      - Weight within ±3% of estimate
+      - Photos uploaded to job folder
+    hi:
+      - edge crush ≤2 mm
+      - labels scannable 1 m
+      - weight ±3% estimate
+      - photos uploaded folder
+    kn:
+      - edge crush ≤2 mm
+      - labels scannable
+      - weight ±3%
+      - photos uploaded
+    or:
+      - edge crush ≤2 mm
+      - labels scannable
+      - weight ±3%
+      - photos uploaded
+  troubleshooting:
+    en:
+      - symptom: Corner crush in transit test
+        cause: Insufficient corner guards
+        action: Add HDPE guards; double stack rule
+      - symptom: Condensation in crate
+        cause: Missing desiccant export
+        action: Add silica per export spec
+      - symptom: Label unreadable
+        cause: Applied over stretch film wrinkle
+        action: Smooth surface; reprint label
+      - symptom: Weight over limit
+        cause: Extra hardware left inside
+        action: Remove loose items; re-weigh
+      - symptom: Photo reject from QC
+        cause: Missing angle or blur
+        action: Retake full 4-angle set
+      - symptom: Strap cut injury
+        cause: Cutting toward body
+        action: Cut away; use sheaths storage
+    hi:
+      - symptom: corner crush
+        cause: insufficient guards
+        action: HDPE guards; double stack
+      - symptom: condensation
+        cause: missing desiccant
+        action: silica per spec
+      - symptom: label unreadable
+        cause: film wrinkle
+        action: smooth surface; reprint
+      - symptom: weight over limit
+        cause: hardware inside
+        action: remove items; re-weigh
+      - symptom: photo reject
+        cause: missing angle/blur
+        action: retake 4 angles
+      - symptom: strap cut injury
+        cause: cut toward body
+        action: cut away; sheaths
+    kn:
+      - symptom: corner crush
+        cause: insufficient guards
+        action: HDPE guards
+      - symptom: condensation
+        cause: missing desiccant
+        action: silica spec
+      - symptom: label unreadable
+        cause: film wrinkle
+        action: reprint label
+      - symptom: weight over
+        cause: hardware inside
+        action: remove re-weigh
+      - symptom: photo reject
+        cause: missing angle
+        action: retake 4 angles
+      - symptom: strap cut
+        cause: cut toward body
+        action: cut away
+    or:
+      - symptom: corner crush
+        cause: insufficient guards
+        action: HDPE guards
+      - symptom: condensation
+        cause: missing desiccant
+        action: silica spec
+      - symptom: label unreadable
+        cause: film wrinkle
+        action: reprint label
+      - symptom: weight over
+        cause: hardware inside
+        action: remove re-weigh
+      - symptom: photo reject
+        cause: missing angle
+        action: retake 4 angles
+      - symptom: strap cut
+        cause: cut toward body
+        action: cut away
+  emergency:
+    en:
+      - Hit nearest E-stop; call supervisor
+      - Do not restart until area is safe and inspected
+      - Use fire extinguisher only if trained and fire is small
+    hi:
+      - निकटतम E-stop दबाएँ; supervisor को call करें
+      - क्षेत्र safe और inspected होने तक restart न करें
+      - प्रशिक्षित हों और आग छोटी हो तभी extinguisher use करें
+    kn:
+      - ಹತ್ತಿರದ E-stop; supervisor call
+      - ಪ್ರದೇಶ safe inspected ವರೆ restart ಬೇಡ
+      - trained ಆಗಿದ್ದರೆ small fire extinguisher use
+    or:
+      - ନିକଟତମ E-stop; supervisor call
+      - ଅଞ୍ଚଳ safe inspected ପର୍ଯ୍ୟନ୍ତ restart ନୁହେଁ
+      - trained ଏବଂ small fire extinguisher use
+  signoff:
+    en: Packing area authorization confirmed.
+    hi: Packing authorization confirm.
+    kn: Packing authorization confirmed.
+    or: Packing authorization confirmed.

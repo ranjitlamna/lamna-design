@@ -1,0 +1,352 @@
+id: altendorf-wa8
+title:
+  en: Altendorf WA 8 Panel Saw
+  hi: Altendorf WA 8 पैनल saw
+  kn: Altendorf WA 8 ಪ್ಯಾನಲ್ saw
+  or: Altendorf WA 8 ପ୍ୟାନେଲ୍ saw
+photos:
+  - path: assets/machines/altendorf-wa8-front.svg
+    caption:
+      en: Sliding table panel saw
+      hi: sliding table panel saw
+      kn: sliding table panel saw
+      or: sliding table panel saw
+    callouts: []
+  - path: assets/machines/altendorf-wa8-guard.svg
+    caption:
+      en: Blade guard and riving knife
+      hi: blade guard और riving knife
+      kn: blade guard riving knife
+      or: blade guard riving knife
+    callouts:
+      - x: 45
+        "y": 35
+        label:
+          en: Riving knife
+          hi: riving knife
+          kn: riving knife
+          or: riving knife
+specs:
+  Table length: 2800 mm
+  Blade: 315 mm
+  Scoring: "Yes"
+  Max height: 80 mm
+  Dust port: 120 mm @ 3500 m³/h
+sections:
+  purpose:
+    en: Rip and cross-cut sheet goods to nested sizes with scoring for laminate faces.
+    hi: nested sizes के लिए laminate scoring के साथ rip/cross-cut.
+    kn: laminate scoring ಜೊತೆ nested sizes rip/cross-cut.
+    or: laminate scoring ସହ nested sizes rip/cross-cut.
+  ppe:
+    en:
+      - Safety shoes
+      - Safety glasses
+      - Hearing protection mandatory
+      - No gloves near blade
+    hi:
+      - सुरक्षा जूते
+      - सुरक्षा चश्मा
+      - श्रवण सुरक्षा अनिवार्य
+      - blade के पास gloves नहीं
+    kn:
+      - safety shoes
+      - safety glasses
+      - hearing protection mandatory
+      - blade ಹತ್ತಿರ gloves ಬೇಡ
+    or:
+      - safety shoes
+      - safety glasses
+      - hearing protection mandatory
+      - blade ପାଖରେ gloves ନୁହେଁ
+  safetyZones:
+    en:
+      - 1 m blade exclusion when running
+      - Never reach over blade line
+      - Scoring adjustment only under LOTO
+    hi:
+      - running में 1 m exclusion
+      - blade line के ऊपर हाथ नहीं
+      - LOTO under scoring adjust
+    kn:
+      - running 1 m exclusion
+      - blade line ಮೇಲೆ reach ಬೇಡ
+      - LOTO under scoring adjust
+    or:
+      - running 1 m exclusion
+      - blade line ଉପର reach ନୁହେଁ
+      - LOTO under scoring adjust
+  startupChecklist:
+    en:
+      - Verify guard and riving knife aligned
+      - Check scoring blade height
+      - Test dust extraction airflow
+      - Confirm fence square (5-point)
+      - Inspect push stick available
+      - Log blade tooth count
+    hi:
+      - guard/riving aligned
+      - scoring height check
+      - dust airflow test
+      - fence square 5-point
+      - push stick inspect
+      - tooth count log
+    kn:
+      - guard/riving aligned
+      - scoring height
+      - dust airflow
+      - fence square
+      - push stick
+      - tooth count log
+    or:
+      - guard/riving aligned
+      - scoring height
+      - dust airflow
+      - fence square
+      - push stick
+      - tooth count log
+  shutdownChecklist:
+    en:
+      - Wait blade stop before clearing offcuts
+      - Lower blade; key off
+      - Vacuum chips
+      - Lock spindle if blade change
+      - Record panels on shift log
+    hi:
+      - blade stop wait
+      - blade lower key off
+      - vacuum chips
+      - spindle lock if change
+      - shift log record
+    kn:
+      - blade stop wait
+      - blade lower key off
+      - vacuum
+      - spindle lock
+      - shift log
+    or:
+      - blade stop wait
+      - blade lower key off
+      - vacuum
+      - spindle lock
+      - shift log
+  dailyInspection:
+    en:
+      - Listen for arbor bearing whine
+      - Check belt tension
+      - Verify label printer alignment
+      - Inspect anti-kickback pawls
+    hi:
+      - bearing whine listen
+      - belt tension check
+      - label printer align
+      - pawls inspect
+    kn:
+      - bearing whine
+      - belt tension
+      - label printer
+      - pawls inspect
+    or:
+      - bearing whine
+      - belt tension
+      - label printer
+      - pawls inspect
+  operationSteps:
+    en:
+      - Load panel; verify grain arrow on label
+      - Set fence to cut width; double-read dimension
+      - Set scoring depth for laminate only
+      - Start dust collector; open damper
+      - Start blade; wait RPM stable
+      - Feed with push stick — hands past line never
+      - Apply label at outfeed; scan QR
+      - Stack parts on cart by job phase
+    hi:
+      - panel load; grain arrow verify
+      - fence cut width; double-read
+      - scoring depth laminate only
+      - dust collector start
+      - blade start RPM stable
+      - push stick feed
+      - outfeed label scan QR
+      - cart stack by phase
+    kn:
+      - panel load; grain verify
+      - fence width double-read
+      - scoring laminate only
+      - dust collector start
+      - blade RPM stable
+      - push stick feed
+      - label scan QR
+      - cart stack
+    or:
+      - panel load; grain verify
+      - fence width double-read
+      - scoring laminate only
+      - dust collector start
+      - blade RPM stable
+      - push stick feed
+      - label scan QR
+      - cart stack
+  commonMistakes:
+    en:
+      - Free-hand feed without push stick
+      - Cut unlabeled panels
+      - Disable riving knife
+      - Stand in kickback path
+    hi:
+      - push stick के बिना feed
+      - unlabeled cut
+      - riving disable
+      - kickback path stand
+    kn:
+      - no push stick feed
+      - unlabeled cut
+      - riving disable
+      - kickback path
+    or:
+      - no push stick feed
+      - unlabeled cut
+      - riving disable
+      - kickback path
+  correctPractice:
+    en:
+      - Use push stick last 300 mm
+      - Reject unlabeled stock
+      - Keep riving knife aligned
+      - Stand side of blade line
+    hi:
+      - last 300 mm push stick
+      - unlabeled reject
+      - riving aligned
+      - side stand
+    kn:
+      - last 300 mm push stick
+      - unlabeled reject
+      - riving aligned
+      - side stand
+    or:
+      - last 300 mm push stick
+      - unlabeled reject
+      - riving aligned
+      - side stand
+  qualityCheckpoints:
+    en:
+      - Length ±0.5 mm vs cutlist
+      - Squareness on sample corner
+      - Chip-free edges
+      - Label readable aligned to grain
+    hi:
+      - length ±0.5 mm
+      - squareness sample
+      - chip-free edges
+      - label grain aligned
+    kn:
+      - length ±0.5 mm
+      - squareness sample
+      - chip-free edges
+      - label aligned
+    or:
+      - length ±0.5 mm
+      - squareness sample
+      - chip-free edges
+      - label aligned
+  troubleshooting:
+    en:
+      - symptom: Burn marks on face
+        cause: Dull blade/slow feed
+        action: Sharpen blade; increase feed
+      - symptom: Scoring too deep
+        cause: Scoring height low
+        action: Raise 0.1 mm; test waste
+      - symptom: Kickback on rip
+        cause: Fence not parallel
+        action: Check fence; featherboard
+      - symptom: Poor dust pickup
+        cause: Blocked hose/damper
+        action: Clear hose; open damper
+      - symptom: Misaligned label
+        cause: Loose printer bracket
+        action: Re-align; test 3 panels
+      - symptom: Guard interlock fault
+        cause: Door open/switch fault
+        action: Close doors; reset; maintenance
+    hi:
+      - symptom: face burn marks
+        cause: dull blade/slow feed
+        action: blade sharpen; feed increase
+      - symptom: scoring too deep
+        cause: height low
+        action: raise 0.1 mm
+      - symptom: kickback rip
+        cause: fence parallel नहीं
+        action: fence check; featherboard
+      - symptom: poor dust
+        cause: blocked hose
+        action: hose clear; damper open
+      - symptom: misaligned label
+        cause: loose bracket
+        action: re-align test
+      - symptom: guard interlock
+        cause: door open
+        action: doors close; maintenance
+    kn:
+      - symptom: burn marks
+        cause: dull blade/slow feed
+        action: sharpen; feed increase
+      - symptom: scoring too deep
+        cause: height low
+        action: raise 0.1 mm
+      - symptom: kickback rip
+        cause: fence not parallel
+        action: fence check; featherboard
+      - symptom: poor dust
+        cause: blocked hose
+        action: hose clear
+      - symptom: misaligned label
+        cause: loose bracket
+        action: re-align
+      - symptom: guard interlock
+        cause: door open
+        action: doors close; maintenance
+    or:
+      - symptom: burn marks
+        cause: dull blade/slow feed
+        action: sharpen; feed increase
+      - symptom: scoring too deep
+        cause: height low
+        action: raise 0.1 mm
+      - symptom: kickback rip
+        cause: fence not parallel
+        action: fence check; featherboard
+      - symptom: poor dust
+        cause: blocked hose
+        action: hose clear
+      - symptom: misaligned label
+        cause: loose bracket
+        action: re-align
+      - symptom: guard interlock
+        cause: door open
+        action: doors close; maintenance
+  emergency:
+    en:
+      - E-stop if kickback; clear area
+      - Do not grab ejected panel until blade stopped
+      - Report all injuries/near-misses
+    hi:
+      - kickback E-stop; area clear
+      - blade stop तक panel न छुएं
+      - injuries report
+    kn:
+      - kickback E-stop
+      - blade stop wait panel
+      - injuries report
+    or:
+      - kickback E-stop
+      - blade stop wait
+      - injuries report
+  signoff:
+    en: Altendorf WA 8 authorization confirmed.
+    hi: Altendorf WA 8 authorization confirm.
+    kn: Altendorf WA 8 authorization confirmed.
+    or: Altendorf WA 8 authorization confirmed.

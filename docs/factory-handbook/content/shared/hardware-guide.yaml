@@ -1,0 +1,102 @@
+intro:
+  en: >-
+    Standard hardware used in Lamna Plus modular kitchens and wardrobes. Verify SKU on pick list before issue from
+    store.
+  hi: >-
+    लमना प्लस modular kitchens और wardrobes में उपयोग किया जाने वाला standard hardware। store से issue से पहले pick list
+    पर SKU verify करें।
+  kn: >-
+    ಲಮ್ನಾ ಪ್ಲಸ್ modular kitchens ಮತ್ತು wardrobes ನಲ್ಲಿ ಬಳಸುವ standard hardware. store ನಿಂದ issue ಮೊದಲು pick list ನಲ್ಲಿ
+    SKU verify ಮಾಡಿ.
+  or: >-
+    ଲାମନା ପ୍ଲସ୍ modular kitchens ଏବଂ wardrobes ରେ ବ୍ୟବହୃତ standard hardware। store ରୁ issue ପୂର୍ବରୁ pick list ରେ SKU
+    verify କରନ୍ତୁ।
+brands:
+  en:
+    - name: Hettich
+      description: Primary hinge and drawer slide supplier for base and wall units.
+      items:
+        - Sensys soft-close hinges 110°
+        - InnoTech drawer runners 450mm
+        - AvanTech you side panels
+        - Align drilling templates
+    - name: Blum
+      description: Premium lift systems and wide drawer solutions.
+      items:
+        - Aventos HK top lift
+        - Movento undermount slides
+        - TIP-ON push latch
+        - SERVO-DRIVE electric assist
+    - name: Ebco
+      description: Cost-effective hardware for carcass assembly and wardrobe internals.
+      items:
+        - SS hinges 0mm crank
+        - Telescopic slides 300mm
+        - Wardrobe hanging rods
+        - Shelf supports 5mm pin
+  hi:
+    - name: Hettich
+      description: base और wall units के लिए प्राथमिक hinge और drawer slide supplier।
+      items:
+        - Sensys soft-close hinges 110°
+        - InnoTech drawer runners 450mm
+        - AvanTech you side panels
+        - Align drilling templates
+    - name: Blum
+      description: premium lift systems और wide drawer solutions।
+      items:
+        - Aventos HK top lift
+        - Movento undermount slides
+        - TIP-ON push latch
+        - SERVO-DRIVE electric assist
+    - name: Ebco
+      description: carcass assembly और wardrobe internals के लिए cost-effective hardware।
+      items:
+        - SS hinges 0mm crank
+        - Telescopic slides 300mm
+        - Wardrobe hanging rods
+        - Shelf supports 5mm pin
+  kn:
+    - name: Hettich
+      description: base ಮತ್ತು wall units ಗೆ ಪ್ರಾಥಮಿಕ hinge ಮತ್ತು drawer slide supplier.
+      items:
+        - Sensys soft-close hinges 110°
+        - InnoTech drawer runners 450mm
+        - AvanTech you side panels
+        - Align drilling templates
+    - name: Blum
+      description: premium lift systems ಮತ್ತು wide drawer solutions.
+      items:
+        - Aventos HK top lift
+        - Movento undermount slides
+        - TIP-ON push latch
+        - SERVO-DRIVE electric assist
+    - name: Ebco
+      description: carcass assembly ಮತ್ತು wardrobe internals ಗೆ cost-effective hardware.
+      items:
+        - SS hinges 0mm crank
+        - Telescopic slides 300mm
+        - Wardrobe hanging rods
+        - Shelf supports 5mm pin
+  or:
+    - name: Hettich
+      description: base ଏବଂ wall units ପାଇଁ ପ୍ରାଥମିକ hinge ଏବଂ drawer slide supplier।
+      items:
+        - Sensys soft-close hinges 110°
+        - InnoTech drawer runners 450mm
+        - AvanTech you side panels
+        - Align drilling templates
+    - name: Blum
+      description: premium lift systems ଏବଂ wide drawer solutions।
+      items:
+        - Aventos HK top lift
+        - Movento undermount slides
+        - TIP-ON push latch
+        - SERVO-DRIVE electric assist
+    - name: Ebco
+      description: carcass assembly ଏବଂ wardrobe internals ପାଇଁ cost-effective hardware।
+      items:
+        - SS hinges 0mm crank
+        - Telescopic slides 300mm
+        - Wardrobe hanging rods
+        - Shelf supports 5mm pin

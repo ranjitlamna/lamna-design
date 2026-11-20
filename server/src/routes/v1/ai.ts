@@ -86,6 +86,7 @@ router.post(
         payload: body.payload,
         orgId: user.orgId,
         userId: user.id,
+        existingWalls: detail?.state.rooms.find((r) => r.id === roomId)?.walls,
       });
       sketchPatches = sketch.patches;
       sketchMessage = sketch.message;

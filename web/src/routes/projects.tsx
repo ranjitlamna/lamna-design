@@ -11,6 +11,7 @@ import { NewDesignDialog } from '../components/projects/NewDesignDialog';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { useCloneDesignTemplate } from '../hooks/useDesignTemplates';
 import { PortalSwitcher } from '../components/layout/PortalSwitcher';
+import { isPlusTestProject } from '../lib/plusTestProject';
 
 export default function ProjectsRoute() {
   const navigate = useNavigate();
@@ -21,6 +22,7 @@ export default function ProjectsRoute() {
   const deleteDesign = useDeleteDesign();
   const logout = useLogout();
   const [selectedProject, setSelectedProject] = useState<LamnaProject | null>(null);
+  const [showTestJobs, setShowTestJobs] = useState(false);
   const [newDesignOpen, setNewDesignOpen] = useState(false);
   const [designToDelete, setDesignToDelete] = useState<{ id: string; name: string } | null>(null);
   const designsQ = useDesignsList(selectedProject ? String(selectedProject.id) : undefined, {
@@ -28,7 +30,14 @@ export default function ProjectsRoute() {
   });
   const userName = useAuthStore((s) => s.getUserFullName());
 
-  const projects = projectsQ.data?.projects ?? [];
+  const projects = useMemo(() => {
+    const all = projectsQ.data?.projects ?? [];
+    return showTestJobs ? all : all.filter((p) => !isPlusTestProject(p.name));
+  }, [projectsQ.data?.projects, showTestJobs]);
+  const hiddenTestCount = useMemo(() => {
+    const all = projectsQ.data?.projects ?? [];
+    return all.filter((p) => isPlusTestProject(p.name)).length;
+  }, [projectsQ.data?.projects]);
   const designs = designsQ.data?.items ?? [];
 
   const projectStatusBadge = useMemo(() => {
@@ -76,7 +85,7 @@ export default function ProjectsRoute() {
         designId = design.id;
       }
       setNewDesignOpen(false);
-      navigate(`/design/${designId}`);
+      navigate(`/design/${designId}?lp=${encodeURIComponent(String(selectedProject.id))}`);
     } catch {
       toast.error('Failed to create design');
     }
@@ -117,6 +126,17 @@ export default function ProjectsRoute() {
               placeholder="Search projects..."
               className="w-full text-sm px-2 py-1.5 border border-slate-200 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
+            {hiddenTestCount > 0 || showTestJobs ? (
+              <label className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                <input
+                  type="checkbox"
+                  checked={showTestJobs}
+                  onChange={(e) => setShowTestJobs(e.target.checked)}
+                />
+                Show E2E / smoke jobs
+                {!showTestJobs && hiddenTestCount > 0 ? ` (${hiddenTestCount} hidden)` : ''}
+              </label>
+            ) : null}
           </div>
 
           {projectsQ.isLoading ? (
@@ -208,7 +228,9 @@ export default function ProjectsRoute() {
                   <button
                     type="button"
                     className="text-left font-medium text-slate-900 hover:text-blue-700 line-clamp-2"
-                    onClick={() => navigate(`/design/${d.id}`)}
+                    onClick={() =>
+                      navigate(`/design/${d.id}?lp=${encodeURIComponent(String(selectedProject.id))}`)
+                    }
                   >
                     {d.name}
                   </button>

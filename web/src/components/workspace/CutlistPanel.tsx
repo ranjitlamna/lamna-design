@@ -2,10 +2,17 @@ import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import {
   generateCutlist,
+  generateCutlistFromState,
   applyMfgRules,
   summariseRuleApplication,
   type BoardLayout,
   type BoardSpec,
+  boardSpecsFromCatalog,
+  FALLBACK_BOARD_SIZE,
+  stockSheetsFromCatalog,
+  nestBoardLabel,
+  nestPanels,
+  boardIdsForCutlistRows,
 } from '@lamna/parametric';
 import { useOptionalDesignId } from './dock/DesignContext';
 import { downloadModuleAssemblyPdf } from '../../services/assemblyPdf';
@@ -20,10 +27,10 @@ import {
   VENDOR_OPTIONS,
 } from '../../services/cnc';
 import type { CncVendor } from '@lamna/parametric';
-import { downloadLabelsPdf, LabelsPlusRequiredError } from '../../services/labels';
+import { downloadLabelsPdf, labelsCutlistFromState, LabelsPlusRequiredError } from '../../services/labels';
 
-/** Standard full sheet defaults for nesting preview (mm). */
-const DEFAULT_BOARD = { width: 2440, length: 1220, kerf: 4 };
+/** Fallback 4×8 sheet when catalog has no boardSizes. */
+const FALLBACK_BOARD = FALLBACK_BOARD_SIZE;
 import { downloadQuotePdf } from '../../services/quote';
 import {
   ArrowDownTrayIcon,
@@ -32,8 +39,11 @@ import {
   CloudArrowUpIcon,
 } from '@heroicons/react/24/outline';
 import { useWorkspaceStore } from '../../stores/workspace.store';
+import { cutlistFinishLabel } from '../../lib/cutlistFinish';
+import { formatBlockedReasons, pickRuleIdForBlockedRow } from '../../lib/ruleExplainability';
 import { useNesting, TRUESHAPE_ALGORITHM_ID } from '../../hooks/useNesting';
 import { useLpDesignLinks } from '../../hooks/useLamnaPlus';
+import { useMaterials } from '../../hooks/useMaterials';
 import { GuillotineNestingBoard, downloadGuillotineCutSheet, downloadBoardLayoutPdf } from './GuillotineNestingBoard';
 import type { GuillotineBoardLayout } from '@lamna/parametric';
 
@@ -101,24 +111,22 @@ function BoardPreview({ layout }: { layout: BoardLayout }) {
 function CutlistNestingTab({ rows }: { rows: CutlistRow[] }) {
   const nesting = useNesting();
   const designName = useDesignStore((s) => s.state.designName);
+  const matsQ = useMaterials();
+  const catalog = matsQ.data;
   const [machine, setMachine] = useState<'cnc-router' | 'beam-saw' | 'panel-saw'>('cnc-router');
   const [trueShape, setTrueShape] = useState(false);
   const [boardSize, setBoardSize] = useState(() => ({
-    width: DEFAULT_BOARD.width,
-    length: DEFAULT_BOARD.length,
-    kerf: DEFAULT_BOARD.kerf,
+    width: FALLBACK_BOARD.width,
+    length: FALLBACK_BOARD.length,
+    kerf: FALLBACK_BOARD.kerf,
   }));
 
-  const boards: BoardSpec[] = useMemo(() => {
-    const seen = new Map<string, BoardSpec>();
-    for (const r of rows) {
-      const k = `${r.material}|${r.thick}`;
-      if (!seen.has(k)) {
-        seen.set(k, { material: r.material, thick: r.thick, ...boardSize });
-      }
-    }
-    return Array.from(seen.values());
-  }, [rows, boardSize]);
+  const stock = useMemo(() => stockSheetsFromCatalog(rows, catalog, boardSize), [rows, catalog, boardSize]);
+
+  const boards: BoardSpec[] = useMemo(
+    () => boardSpecsFromCatalog(rows, catalog, boardSize),
+    [rows, catalog, boardSize]
+  );
 
   const onNest = () => {
     if (rows.length === 0) return;
@@ -149,7 +157,22 @@ function CutlistNestingTab({ rows }: { rows: CutlistRow[] }) {
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 text-[11px]">
       <p className="text-[10px] leading-snug text-[color:var(--muted-foreground)]">
         Sheet layouts per material/thickness. Uses the same server/local engine as Manufacturing → Board nesting.
+        Plus nest accepts <code className="font-mono">boards[]</code> only — catalog sizes expand into that list.
       </p>
+      {stock.length > 0 ? (
+        <ul className="flex flex-wrap gap-1" data-testid="nest-stock-sizes">
+          {stock.map((s) => (
+            <li
+              key={`${s.material}|${s.thick}|${s.length}x${s.width}`}
+              className="rounded border border-[color:var(--border)] px-1.5 py-0.5 font-mono text-[10px]"
+              data-testid={`nest-stock-${s.length}x${s.width}`}
+            >
+              {s.material} {s.length}×{s.width}
+              {s.qty != null ? ` ×${s.qty}` : ''}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <div className="grid grid-cols-4 gap-2">
         <label className="col-span-4 space-y-0.5">
           <span className="text-[10px] text-[color:var(--muted-foreground)]">Machine</span>
@@ -243,7 +266,7 @@ function CutlistNestingTab({ rows }: { rows: CutlistRow[] }) {
                 (machine === 'beam-saw' || machine === 'panel-saw') &&
                 'cuts' in b &&
                 Array.isArray((b as GuillotineBoardLayout).cuts);
-              const label = `Board ${i + 1} · ${b.board.material} · ${b.board.thick}mm · ${(b.utilization * 100).toFixed(1)}% · ${b.placed.length} panels`;
+              const label = nestBoardLabel(b, i);
               return (
                 <li key={i} className="rounded-md border border-[color:var(--border)] p-2">
                   {isGuillotine ? (
@@ -383,31 +406,43 @@ function CutlistCncTab({
   );
 }
 
-export function CutlistPanel() {
+export function CutlistPanel({
+  readOnly = false,
+  rows: rowsOverride,
+  designName: designNameOverride,
+  initialTab = 'lines',
+}: {
+  readOnly?: boolean;
+  rows?: CutlistRow[];
+  designName?: string;
+  initialTab?: CutlistTab;
+}) {
   const signature = useDesignStore((s) => moduleSignature(s.state));
-  const designName = useDesignStore((s) => s.state.designName);
+  const storeDesignName = useDesignStore((s) => s.state.designName);
+  const designName = designNameOverride ?? storeDesignName;
   const mfgRules = useDesignStore((s) => s.state.mfgRules);
   const displayLengthUnit = useWorkspaceStore((s) => s.displayLengthUnit);
+  const openPanel = useWorkspaceStore((s) => s.openPanel);
+  const setMfgRulesHighlightRuleId = useWorkspaceStore((s) => s.setMfgRulesHighlightRuleId);
   const designId = useOptionalDesignId();
   const linksQ = useLpDesignLinks(designId);
   const lpLinked = Boolean(linksQ.data?.design?.lamnaPlusProjectId);
+  const matsQ = useMaterials();
   const clientRevision = useDesignStore((s) => s.revision);
   const serverRevision = useDesignStore((s) => s.serverRevision);
 
-  const [tab, setTab] = useState<CutlistTab>('lines');
+  const [tab, setTab] = useState<CutlistTab>(initialTab);
   const [search, setSearch] = useState('');
   const [materialFilter, setMaterialFilter] = useState('');
   const [thickFilter, setThickFilter] = useState<number | ''>('');
 
   const baseRows = useMemo(
     () => {
-      const st = useDesignStore.getState().state;
-      const modules = st.rooms.flatMap((r) => r.modules);
-      const sweeps = st.rooms.flatMap((r) => r.sweepSolids ?? []);
-      return generateCutlist(modules, undefined, sweeps);
+      if (rowsOverride) return rowsOverride;
+      return generateCutlistFromState(useDesignStore.getState().state);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [signature]
+    [signature, rowsOverride]
   );
 
   const rows: EnrichedCutlistRow[] = useMemo(
@@ -465,6 +500,7 @@ export function CutlistPanel() {
       key={id}
       type="button"
       role="tab"
+      data-testid={`cutlist-tab-${id}`}
       aria-selected={tab === id}
       onClick={() => setTab(id)}
       className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
@@ -478,7 +514,7 @@ export function CutlistPanel() {
   );
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col" data-testid="cutlist-panel">
       <div
         className="flex flex-wrap items-center gap-2 border-b border-[color:var(--border)] bg-[color:var(--card)] px-3 py-1.5"
         role="tablist"
@@ -487,9 +523,11 @@ export function CutlistPanel() {
         <div className="flex flex-wrap items-center gap-1">
           {tabBtn('lines', 'Lines')}
           {tabBtn('nesting', 'Nesting')}
-          {tabBtn('cnc', 'CNC')}
+          {!readOnly ? tabBtn('cnc', 'CNC') : null}
         </div>
-        <RevisionBadge designId={designId} clientRevision={clientRevision} serverRevision={serverRevision} />
+        {!rowsOverride ? (
+          <RevisionBadge designId={designId} clientRevision={clientRevision} serverRevision={serverRevision} />
+        ) : null}
       </div>
 
       {tab === 'lines' && (
@@ -500,6 +538,7 @@ export function CutlistPanel() {
                 ? '0 panels'
                 : `${filteredRows.length}/${rows.length} panel(s) · ${totalPanels} total`}
             </p>
+            {!readOnly ? (
             <div className="flex flex-wrap items-center gap-1">
               <button
                 type="button"
@@ -525,12 +564,22 @@ export function CutlistPanel() {
                 type="button"
                 onClick={async () => {
                   try {
-                    await downloadLabelsPdf(rows, `${designName || 'labels'}.pdf`, {
+                    const labelRows = applyMfgRules(
+                      labelsCutlistFromState(useDesignStore.getState().state),
+                      mfgRules ?? []
+                    );
+                    const specs = boardSpecsFromCatalog(labelRows, matsQ.data);
+                    const nest = nestPanels(labelRows, specs);
+                    await downloadLabelsPdf(
+                      labelRows,
+                      `${designName || 'labels'}.pdf`,
+                      {
                       project: designName,
                       title: `${designName} labels`,
                       displayUnit: displayLengthUnit,
                       designId: designId ?? undefined,
                       clientRevision,
+                      panelBoardIds: boardIdsForCutlistRows(labelRows, nest.boards),
                     });
                   } catch (err) {
                     if (err instanceof LabelsPlusRequiredError) {
@@ -615,6 +664,7 @@ export function CutlistPanel() {
               </button>
               <PushToLamnaPlusButton disabled={rows.length === 0} />
             </div>
+            ) : null}
           </div>
           {(mfgRules?.length ?? 0) > 0 && rows.length > 0 && (
             <div
@@ -702,6 +752,7 @@ export function CutlistPanel() {
                     <th className="px-3 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider">W</th>
                     <th className="px-3 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider">L</th>
                     <th className="px-3 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider">Material</th>
+                    <th className="px-3 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider">Finish</th>
                     <th className="px-3 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider">Edges</th>
                     <th className="px-3 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider">Mfg</th>
                   </tr>
@@ -724,6 +775,7 @@ export function CutlistPanel() {
                         <td className="px-3 py-1 text-right font-mono">{r.width}</td>
                         <td className="px-3 py-1 text-right font-mono">{r.length}</td>
                         <td className="px-3 py-1">{r.material}</td>
+                        <td className="px-3 py-1">{cutlistFinishLabel(r)}</td>
                         <td className="px-3 py-1 font-mono text-[color:var(--muted-foreground)]">
                           {r.f}/{r.b}/{r.l}/{r.r}
                         </td>
@@ -749,12 +801,18 @@ export function CutlistPanel() {
                             </span>
                           ))}
                           {blocked && (
-                            <span
-                              className="mr-1 rounded bg-red-500/30 px-1 text-red-900"
-                              title={enriched.publishBlockReasons?.join(', ')}
+                            <button
+                              type="button"
+                              className="mr-1 rounded bg-red-500/30 px-1 text-left text-red-900 underline"
+                              title={formatBlockedReasons(enriched)}
+                              onClick={() => {
+                                const ruleId = pickRuleIdForBlockedRow(enriched);
+                                if (ruleId) setMfgRulesHighlightRuleId(ruleId);
+                                openPanel('mfg-rules', { toggle: false });
+                              }}
                             >
-                              ⛔ WO block
-                            </span>
+                              ⛔ Fix rule
+                            </button>
                           )}
                           {flagged && (
                             <span className="rounded bg-amber-500/30 px-1 text-amber-900" title={enriched.reviewFlags?.join(', ')}>

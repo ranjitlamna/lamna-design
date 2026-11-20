@@ -39,7 +39,11 @@ export function buildShareUrl(token: ShareToken): string {
   return `${base}/share/${token.designId}?t=${encodeURIComponent(token.token)}`;
 }
 
-/** Track 7.1 — plan + elevation read-only viewer URL (preview scope recommended). */
+/** Public quote / e-sign URL (C5). */
+export function buildQuoteShareUrl(token: ShareToken): string {
+  const base = (import.meta.env.VITE_PUBLIC_BASE_URL ?? window.location.origin).replace(/\/$/, '');
+  return `${base}/share/${token.designId}/quote?t=${encodeURIComponent(token.token)}`;
+}
 export function buildViewUrl(token: ShareToken): string {
   const base = (import.meta.env.VITE_PUBLIC_BASE_URL ?? window.location.origin).replace(/\/$/, '');
   return `${base}/view/${token.designId}?t=${encodeURIComponent(token.token)}`;

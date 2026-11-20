@@ -1,22 +1,56 @@
 /**
  * Edit-lock endpoints (Phase 12 — 2026-05-07).
  *
- * Mounted at `/api/v1/designs/:id/lock`. The lock is advisory — it gives a
- * predictable owner for non-Yjs edits (sheet PDF export, manual cutlist push,
- * stylepack reapply, mfg-rules edit). Yjs-driven canvas writes still flow
- * through the Yjs server which has its own concurrency model.
+ * Mounted at `/api/v1/designs/:id/lock`. The concurrent edit lock is advisory
+ * (D8): it names a primary saver. It does not reject REST writes.
  *
- * Concurrent designs.update() calls now check `lockedByUserId`; if it's set
- * and not equal to the requesting user, we return 423 Locked.
+ * `/api/v1/designs/:id/workflow-lock` is a separate hard freeze (`review` |
+ * `print`). While set, design-content writes return 423. The holder or an
+ * admin clears it. It does not change `lockedByUserId`.
  */
 import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler } from '../../middleware/error-handler.js';
 import { validateBody, validateParams } from '../../middleware/validate.js';
-import { BadRequest, Unauthorized } from '../../errors.js';
+import { BadRequest, Forbidden, NotFound, Unauthorized } from '../../errors.js';
 import { prisma } from '../../db.js';
 import { env } from '../../config/env.js';
 import * as notifications from '../../services/notifications.service.js';
+import * as audit from '../../services/audit.service.js';
+import { parseWorkflowLock, workflowLockHttpError } from '../../services/workflow-lock.js';
+
+const lockColumns = {
+  id: true,
+  lockedByUserId: true,
+  lockedAt: true,
+  workflowLock: true,
+  workflowLockedByUserId: true,
+  workflowLockedAt: true,
+} as const;
+
+function lockJson(
+  d: {
+    id: string;
+    lockedByUserId: string | null;
+    lockedAt: Date | null;
+    workflowLock: string | null;
+    workflowLockedByUserId: string | null;
+    workflowLockedAt: Date | null;
+  },
+  userId: string
+) {
+  const workflowLock = parseWorkflowLock(d.workflowLock);
+  return {
+    designId: d.id,
+    lockedByUserId: d.lockedByUserId,
+    lockedAt: d.lockedAt,
+    isMine: d.lockedByUserId === userId,
+    workflowLock,
+    workflowLockedByUserId: workflowLock ? d.workflowLockedByUserId : null,
+    workflowLockedAt: workflowLock ? d.workflowLockedAt : null,
+    workflowLockIsMine: Boolean(workflowLock && d.workflowLockedByUserId === userId),
+  };
+}
 
 const router = Router({ mergeParams: true });
 
@@ -34,18 +68,13 @@ router.get(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const d = await (prisma as any).design.findFirst({
       where: { id: req.params.id, orgId: user.orgId },
-      select: { id: true, lockedByUserId: true, lockedAt: true },
+      select: lockColumns,
     });
     if (!d) {
       res.status(404).json({ error: 'Design not found' });
       return;
     }
-    res.json({
-      designId: d.id,
-      lockedByUserId: d.lockedByUserId,
-      lockedAt: d.lockedAt,
-      isMine: d.lockedByUserId === user.id,
-    });
+    res.json(lockJson(d, user.id));
   })
 );
 
@@ -106,7 +135,7 @@ router.post(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const d = await (prisma as any).design.findFirst({
       where: { id: req.params.id, orgId: user.orgId },
-      select: { id: true, lockedByUserId: true, lockedAt: true },
+      select: lockColumns,
     });
     if (!d) {
       res.status(404).json({ error: 'Design not found' });
@@ -117,14 +146,9 @@ router.post(
       const updated = await (prisma as any).design.update({
         where: { id: req.params.id },
         data: { lockedByUserId: user.id, lockedAt: new Date() },
-        select: { id: true, lockedByUserId: true, lockedAt: true },
+        select: lockColumns,
       });
-      res.json({
-        designId: updated.id,
-        lockedByUserId: updated.lockedByUserId,
-        lockedAt: updated.lockedAt,
-        isMine: true,
-      });
+      res.json(lockJson(updated, user.id));
       return;
     }
     const isAdmin = (user.roles ?? []).includes('admin');
@@ -144,14 +168,9 @@ router.post(
     const updated = await (prisma as any).design.update({
       where: { id: req.params.id },
       data: { lockedByUserId: user.id, lockedAt: new Date() },
-      select: { id: true, lockedByUserId: true, lockedAt: true },
+      select: lockColumns,
     });
-    res.json({
-      designId: updated.id,
-      lockedByUserId: updated.lockedByUserId,
-      lockedAt: updated.lockedAt,
-      isMine: true,
-    });
+    res.json(lockJson(updated, user.id));
   })
 );
 
@@ -164,7 +183,7 @@ router.post(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const d = await (prisma as any).design.findFirst({
       where: { id: req.params.id, orgId: user.orgId },
-      select: { id: true, lockedByUserId: true, lockedAt: true },
+      select: lockColumns,
     });
     if (!d) {
       res.status(404).json({ error: 'Design not found' });
@@ -182,14 +201,9 @@ router.post(
     const updated = await (prisma as any).design.update({
       where: { id: req.params.id },
       data: { lockedByUserId: user.id, lockedAt: new Date() },
-      select: { id: true, lockedByUserId: true, lockedAt: true },
+      select: lockColumns,
     });
-    res.json({
-      designId: updated.id,
-      lockedByUserId: updated.lockedByUserId,
-      lockedAt: updated.lockedAt,
-      isMine: true,
-    });
+    res.json(lockJson(updated, user.id));
   })
 );
 
@@ -219,6 +233,98 @@ router.delete(
       data: { lockedByUserId: null, lockedAt: null },
     });
     res.status(204).end();
+  })
+);
+
+const WorkflowLockBody = z.object({
+  reason: z.enum(['review', 'print']),
+});
+
+router.post(
+  '/:id/workflow-lock',
+  validateParams(IdParam),
+  validateBody(WorkflowLockBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const reason = WorkflowLockBody.parse(req.body).reason;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const d = await (prisma as any).design.findFirst({
+      where: { id: req.params.id, orgId: user.orgId },
+      select: lockColumns,
+    });
+    if (!d) throw NotFound('Design not found');
+    const current = parseWorkflowLock(d.workflowLock);
+    const isAdmin = (user.roles ?? []).includes('admin');
+    if (current && d.workflowLockedByUserId !== user.id && !isAdmin) {
+      throw workflowLockHttpError(current);
+    }
+    if (current === reason && d.workflowLockedByUserId === user.id) {
+      res.json(lockJson(d, user.id));
+      return;
+    }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const updated = await (prisma as any).design.update({
+      where: { id: d.id },
+      data: {
+        workflowLock: reason,
+        workflowLockedByUserId: user.id,
+        workflowLockedAt: new Date(),
+      },
+      select: lockColumns,
+    });
+    await audit.record({
+      orgId: user.orgId,
+      actorId: user.id,
+      action: 'design.workflow_lock',
+      subjectType: 'Design',
+      subjectId: d.id,
+      meta: { workflowLock: reason },
+    });
+    res.json(lockJson(updated, user.id));
+  })
+);
+
+router.delete(
+  '/:id/workflow-lock',
+  validateParams(IdParam),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const d = await (prisma as any).design.findFirst({
+      where: { id: req.params.id, orgId: user.orgId },
+      select: lockColumns,
+    });
+    if (!d) throw NotFound('Design not found');
+    const current = parseWorkflowLock(d.workflowLock);
+    if (!current) {
+      res.json(lockJson(d, user.id));
+      return;
+    }
+    const isAdmin = (user.roles ?? []).includes('admin');
+    if (d.workflowLockedByUserId !== user.id && !isAdmin) {
+      throw Forbidden('Only the person who locked the file, or an admin, can unlock it.');
+    }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const updated = await (prisma as any).design.update({
+      where: { id: d.id },
+      data: {
+        workflowLock: null,
+        workflowLockedByUserId: null,
+        workflowLockedAt: null,
+      },
+      select: lockColumns,
+    });
+    await audit.record({
+      orgId: user.orgId,
+      actorId: user.id,
+      action: 'design.workflow_unlock',
+      subjectType: 'Design',
+      subjectId: d.id,
+      meta: { workflowLock: current },
+    });
+    res.json(lockJson(updated, user.id));
   })
 );
 

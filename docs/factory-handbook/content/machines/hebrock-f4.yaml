@@ -1,0 +1,352 @@
+id: hebrock-f4
+title:
+  en: Hebrock F4 Edge Bander
+  hi: Hebrock F4 एज बander
+  kn: Hebrock F4 Edge Bander
+  or: Hebrock F4 Edge Bander
+photos:
+  - path: assets/machines/hebrock-f4-front.svg
+    caption:
+      en: Edge bander — infeed and pressure zone
+      hi: edge bander infeed/pressure
+      kn: edge bander infeed/pressure
+      or: edge bander infeed/pressure
+    callouts: []
+  - path: assets/machines/hebrock-f4-glue.svg
+    caption:
+      en: Glue pot and temperature control
+      hi: glue pot/temperature
+      kn: glue pot/temperature
+      or: glue pot/temperature
+    callouts:
+      - x: 50
+        "y": 40
+        label:
+          en: Glue pot
+          hi: glue pot
+          kn: glue pot
+          or: glue pot
+specs:
+  Edge height: 10–45 mm
+  Feed speed: 8–18 m/min
+  Glue: EVA hot melt
+  Trim units: 3 (rough/fine/scraper)
+  Air pressure: 6 bar min
+sections:
+  purpose:
+    en: Apply PVC/ABS edge band to panel edges with glue, trim, and buff to spec.
+    hi: PVC/ABS edge band glue/trim/buff spec के अनुसार.
+    kn: PVC/ABS edge band glue trim buff spec ಪ್ರಕಾರ.
+    or: PVC/ABS edge band glue trim buff spec ଅନୁଯାୟୀ.
+  ppe:
+    en:
+      - Safety shoes
+      - Safety glasses
+      - Hearing protection
+      - Heat-resistant gloves at glue pot
+    hi:
+      - सुरक्षा जूते
+      - सुरक्षा चश्मा
+      - श्रवण सुरक्षा
+      - glue pot पर heat-resistant gloves
+    kn:
+      - safety shoes
+      - safety glasses
+      - hearing protection
+      - glue pot heat gloves
+    or:
+      - safety shoes
+      - safety glasses
+      - hearing protection
+      - glue pot heat gloves
+  safetyZones:
+    en:
+      - Infeed pinch zone — keep fingers clear
+      - Glue pot area >180°C when running
+      - Trim cutter zone guarded
+    hi:
+      - pinch zone fingers clear
+      - glue pot >180°C running
+      - trim zone guarded
+    kn:
+      - pinch zone clear
+      - glue pot hot
+      - trim guarded
+    or:
+      - pinch zone clear
+      - glue pot hot
+      - trim guarded
+  startupChecklist:
+    en:
+      - Verify glue pot temperature at setpoint
+      - Check compressed air ≥6 bar
+      - Inspect trim knives for chip
+      - Confirm dust extraction on
+      - Test emergency cable pull
+      - Log glue batch lot on traveler
+    hi:
+      - glue pot temp setpoint
+      - air ≥6 bar
+      - trim knives inspect
+      - dust extraction on
+      - emergency cable test
+      - glue lot log
+    kn:
+      - glue pot temp
+      - air ≥6 bar
+      - trim knives
+      - dust on
+      - cable test
+      - glue lot log
+    or:
+      - glue pot temp
+      - air ≥6 bar
+      - trim knives
+      - dust on
+      - cable test
+      - glue lot log
+  shutdownChecklist:
+    en:
+      - Run off remaining panel in queue
+      - Reduce glue pot to standby temp
+      - Clean glue nozzles per SOP
+      - Vacuum chips from trim zone
+      - Lock out for knife service if needed
+    hi:
+      - queue panel finish
+      - glue pot standby
+      - nozzle clean SOP
+      - trim zone vacuum
+      - knife service LOTO
+    kn:
+      - queue finish
+      - glue standby
+      - nozzle clean
+      - trim vacuum
+      - knife LOTO
+    or:
+      - queue finish
+      - glue standby
+      - nozzle clean
+      - trim vacuum
+      - knife LOTO
+  dailyInspection:
+    en:
+      - Check pressure roller wear pattern
+      - Verify panel thickness sensor cal
+      - Listen for trim motor strain
+      - Confirm buff wheels dressed
+    hi:
+      - roller wear check
+      - thickness sensor cal
+      - trim motor listen
+      - buff wheels dressed
+    kn:
+      - roller wear
+      - sensor cal
+      - trim motor
+      - buff wheels
+    or:
+      - roller wear
+      - sensor cal
+      - trim motor
+      - buff wheels
+  operationSteps:
+    en:
+      - Scan panel; confirm edge material code matches cutlist
+      - Set edge roll on creel; thread through glue pot
+      - Set feed speed per edge width spec
+      - Adjust pressure rollers for panel thickness
+      - Present panel edge to infeed guides square
+      - Monitor glue line at exit — no gaps or squeeze-out
+      - Verify trim and buff quality on first-off
+      - Stack edged panels face-to-face with interleaf
+    hi:
+      - panel scan; edge code match
+      - edge roll creel thread
+      - feed speed spec
+      - pressure rollers adjust
+      - infeed square present
+      - glue line monitor
+      - first-off trim buff verify
+      - face-to-face stack interleaf
+    kn:
+      - panel scan; edge match
+      - edge roll thread
+      - feed speed
+      - rollers adjust
+      - infeed square
+      - glue line monitor
+      - first-off verify
+      - stack interleaf
+    or:
+      - panel scan; edge match
+      - edge roll thread
+      - feed speed
+      - rollers adjust
+      - infeed square
+      - glue line monitor
+      - first-off verify
+      - stack interleaf
+  commonMistakes:
+    en:
+      - Hand-feed thick panels without support roller
+      - Run wrong edge color vs cutlist
+      - Clear jams while running
+      - Leave glue pot at run temp overnight unattended
+    hi:
+      - no support roller thick feed
+      - wrong edge color
+      - running jam clear
+      - glue pot run temp overnight
+    kn:
+      - no support roller
+      - wrong edge color
+      - running jam clear
+      - glue pot overnight
+    or:
+      - no support roller
+      - wrong edge color
+      - running jam clear
+      - glue pot overnight
+  correctPractice:
+    en:
+      - Use support rollers >25 mm thickness
+      - Verify edge SKU before thread-up
+      - LOTO before jam clear
+      - Standby temp when unattended >30 min
+    hi:
+      - support rollers >25 mm
+      - edge SKU verify
+      - LOTO jam clear
+      - standby temp unattended
+    kn:
+      - support rollers >25 mm
+      - edge SKU verify
+      - LOTO jam clear
+      - standby temp
+    or:
+      - support rollers >25 mm
+      - edge SKU verify
+      - LOTO jam clear
+      - standby temp
+  qualityCheckpoints:
+    en:
+      - Glue line continuous no voids
+      - Overhang ±0.3 mm after trim
+      - Buff uniform no scorch marks
+      - Edge peel test pass on first-off
+    hi:
+      - glue line continuous
+      - overhang ±0.3 mm
+      - buff uniform
+      - peel test pass
+    kn:
+      - glue continuous
+      - overhang ±0.3 mm
+      - buff uniform
+      - peel test pass
+    or:
+      - glue continuous
+      - overhang ±0.3 mm
+      - buff uniform
+      - peel test pass
+  troubleshooting:
+    en:
+      - symptom: Glue line gaps
+        cause: Low temp or dirty nozzle
+        action: Raise temp 5°C; clean nozzle
+      - symptom: Edge peel at corner
+        cause: Insufficient pressure or old glue
+        action: Increase roller pressure; fresh glue batch
+      - symptom: Burn on buff
+        cause: Buff wheel glazed
+        action: Dress wheel; reduce pressure
+      - symptom: Trim chatter marks
+        cause: Dull trim knife
+        action: Rotate or replace knife
+      - symptom: Panel stop in feed
+        cause: Dirty photocell or dust
+        action: Clean sensor; check air jet
+      - symptom: Glue pot smoke
+        cause: Over-temperature
+        action: Reduce setpoint; verify thermocouple
+    hi:
+      - symptom: glue gaps
+        cause: low temp/dirty nozzle
+        action: temp +5°C; clean
+      - symptom: corner peel
+        cause: low pressure/old glue
+        action: roller pressure; fresh glue
+      - symptom: buff burn
+        cause: wheel glazed
+        action: dress wheel
+      - symptom: trim chatter
+        cause: dull knife
+        action: replace knife
+      - symptom: feed stop
+        cause: dirty photocell
+        action: clean sensor
+      - symptom: glue pot smoke
+        cause: over-temp
+        action: reduce setpoint; thermocouple
+    kn:
+      - symptom: glue gaps
+        cause: low temp/nozzle
+        action: temp +5°C; clean
+      - symptom: corner peel
+        cause: low pressure/old glue
+        action: pressure; fresh glue
+      - symptom: buff burn
+        cause: wheel glazed
+        action: dress wheel
+      - symptom: trim chatter
+        cause: dull knife
+        action: replace knife
+      - symptom: feed stop
+        cause: dirty sensor
+        action: clean
+      - symptom: glue smoke
+        cause: over-temp
+        action: reduce setpoint
+    or:
+      - symptom: glue gaps
+        cause: low temp/nozzle
+        action: temp +5°C; clean
+      - symptom: corner peel
+        cause: low pressure/old glue
+        action: pressure; fresh glue
+      - symptom: buff burn
+        cause: wheel glazed
+        action: dress wheel
+      - symptom: trim chatter
+        cause: dull knife
+        action: replace knife
+      - symptom: feed stop
+        cause: dirty sensor
+        action: clean
+      - symptom: glue smoke
+        cause: over-temp
+        action: reduce setpoint
+  emergency:
+    en:
+      - Hit nearest E-stop; call supervisor
+      - Do not restart until area is safe and inspected
+      - Use fire extinguisher only if trained and fire is small
+    hi:
+      - निकटतम E-stop दबाएँ; supervisor को call करें
+      - क्षेत्र safe और inspected होने तक restart न करें
+      - प्रशिक्षित हों और आग छोटी हो तभी extinguisher use करें
+    kn:
+      - ಹತ್ತಿರದ E-stop; supervisor call
+      - ಪ್ರದೇಶ safe inspected ವರೆ restart ಬೇಡ
+      - trained ಆಗಿದ್ದರೆ small fire extinguisher use
+    or:
+      - ନିକଟତମ E-stop; supervisor call
+      - ଅଞ୍ଚଳ safe inspected ପର୍ଯ୍ୟନ୍ତ restart ନୁହେଁ
+      - trained ଏବଂ small fire extinguisher use
+  signoff:
+    en: Hebrock F4 edge bander authorization confirmed.
+    hi: Hebrock F4 authorization confirm.
+    kn: Hebrock F4 authorization confirmed.
+    or: Hebrock F4 authorization confirmed.

@@ -44,6 +44,9 @@ model Org {
   machineQueue          MachineQueue[]
   productionDesigns     ProductionDesign[]
   webhookSubscriptions  WebhookSubscription[]
+  apiKeys               ApiKey[]
+  businessUnits         BusinessUnit[]
+  oemPartners           OemPartner[]
 }
 
 model User {
@@ -59,14 +62,80 @@ model User {
    *  slack }, kinds: { 'render.failed': { email: true }, ... }, slackUrl?,
    *  email? }. Stored as JSON for forwards-compat. */
   notificationPrefs String?
+  /** X3 — optional home branch; lists stay org-wide unless `?businessUnitId=` is set. */
+  defaultBusinessUnitId String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   org           Org            @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  defaultBusinessUnit BusinessUnit? @relation(fields: [defaultBusinessUnitId], references: [id], onDelete: SetNull)
   authoredDesigns DesignVersion[] @relation("VersionAuthor")
   auditLogs     AuditLog[]
+  createdApiKeys ApiKey[]
+  ownedCatalogItems CatalogItem[] @relation("CatalogOwner")
 
   @@index([orgId])
+  @@index([defaultBusinessUnitId])
+}
+
+/**
+ * BI-INF-X3 — optional branch under one Org. Nullable FKs keep existing
+ * projects/catalog org-wide. Filter with `?businessUnitId=` — never hide by default.
+ */
+model BusinessUnit {
+  id        String   @id @default(cuid())
+  orgId     String
+  name      String
+  slug      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  org      Org           @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  projects Project[]
+  catalogItems CatalogItem[]
+  users    User[]
+  oemPartners OemPartner[]
+
+  @@unique([orgId, slug])
+  @@index([orgId])
+}
+
+/** TASK-OEM-PORTAL — partner registry row (field-kit sign-off, not Plus CNC lanes). */
+model OemPartner {
+  id             String   @id @default(cuid())
+  orgId          String
+  name           String
+  machineSerial  String?
+  status         String   @default("active")
+  notes          String?  @db.Text
+  businessUnitId String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  org          Org           @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  businessUnit BusinessUnit? @relation(fields: [businessUnitId], references: [id], onDelete: SetNull)
+
+  @@index([orgId])
+}
+
+model ApiKey {
+  id          String    @id @default(cuid())
+  orgId       String
+  name        String
+  prefix      String
+  keyHash     String    @unique
+  /** JSON string array, e.g. `["*"]` or `["read","write"]`. */
+  scopes      String    @default("[\"*\"]")
+  lastUsedAt  DateTime?
+  revokedAt   DateTime?
+  createdById String
+  createdAt   DateTime  @default(now())
+
+  org       Org  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([orgId])
+  @@index([prefix])
 }
 
 /**
@@ -101,16 +170,20 @@ model Project {
    * as string here). When set, cutlists pushed from this project's designs land
    * under this LamnaPlus project. */
   lamnaPlusProjectId String?
+  /** X3 — optional branch. Null = org-wide. */
+  businessUnitId String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   org            Org            @relation(fields: [orgId], references: [id], onDelete: Cascade)
   salesChannel   SalesChannel?  @relation(fields: [salesChannelId], references: [id], onDelete: SetNull)
+  businessUnit   BusinessUnit?  @relation(fields: [businessUnitId], references: [id], onDelete: SetNull)
   designs        Design[]
 
   @@index([orgId])
   @@index([orgId, updatedAt])
   @@index([lamnaPlusProjectId])
+  @@index([businessUnitId])
 }
 
 model Design {
@@ -121,11 +194,16 @@ model Design {
   /** Project hub pipeline: concept → design → review → production → completed (T-W10a). */
   pipelineStage    String   @default("concept")
   currentVersionId String?  @unique
-  /** Edit-lock owner. When non-null, only this user (and admins) may PATCH
-   * the design state. Set via POST /designs/:id/lock and cleared with
-   * DELETE /designs/:id/lock. Other writers receive a 423 Locked. */
+  /** Advisory concurrent editor (D8). Does not block REST writes.
+   * Set via POST /designs/:id/lock and cleared with DELETE /designs/:id/lock. */
   lockedByUserId   String?
   lockedAt         DateTime?
+  /** Hard content freeze for review or print: `review` | `print`.
+   * Blocks design-state writes until the holder or an admin clears it.
+   * Separate from lockedByUserId. */
+  workflowLock           String?
+  workflowLockedByUserId String?
+  workflowLockedAt       DateTime?
   /** When true, this design is a reusable starting point shown in
    * /projects → "Start from template" instead of the regular project list. */
   isTemplate       Boolean  @default(false)
@@ -216,7 +294,9 @@ model ProductionDesign {
   org       Org             @relation(fields: [orgId], references: [id], onDelete: Cascade)
   design    Design          @relation(fields: [designId], references: [id], onDelete: Cascade)
   version   DesignVersion   @relation(fields: [designVersionId], references: [id], onDelete: Restrict)
-  workOrder WorkOrder?      @relation(fields: [workOrderId], references: [id], onDelete: SetNull)
+  /** Primary WO pointer — stays unique. Extra scoped WOs use `WorkOrder.productionDesignId`. */
+  workOrder WorkOrder?      @relation("ProductionDesignPrimaryWo", fields: [workOrderId], references: [id], onDelete: SetNull)
+  scopedWorkOrders WorkOrder[] @relation("WorkOrderScopedToPd")
 
   @@index([orgId, status])
   @@index([designId, status])
@@ -229,6 +309,8 @@ model Material {
   edgebandingNotation String?
   pricePerSqm         Float?
   grainDirection      String?  // 'length' | 'width' | 'none'
+  /// JSON array of { length, width, qty? } stock sheets (BI-INF-E1).
+  boardSizes          String?  @db.Text
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 
@@ -395,6 +477,12 @@ model CatalogItem {
   publishedCutlistJson String? @db.Text
   /// JSON array of raw PanelDefinition (with expr strings) for live re-resolve (T-W4c).
   publishedPanelsRawJson String? @db.Text
+  /** K7 — personal catalog owner. Null + orgId = org-wide SKU. */
+  ownerUserId String?
+  ownerUser   User?    @relation("CatalogOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  /** X3 — optional branch. Null = org-wide. */
+  businessUnitId String?
+  businessUnit   BusinessUnit? @relation(fields: [businessUnitId], references: [id], onDelete: SetNull)
 
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
@@ -404,6 +492,8 @@ model CatalogItem {
   @@index([orgId])
   @@index([domain])
   @@index([customModuleId])
+  @@index([ownerUserId])
+  @@index([businessUnitId])
 }
 
 /** Phase C — outbound signed webhooks (WO, quote, design events). */
@@ -473,7 +563,7 @@ model WorkOrder {
   id        String   @id @default(cuid())
   orgId     String
   designId  String
-  state     String   @default("draft") // draft|cutting|edging|assembly|shipped
+  state     String   @default("draft") // draft|cutting|edging|drilling|assembly|qc|dispatch|shipped
   notes     String?
   /** JSON array of { kind, url, filename, createdAt } for attached artifacts
    * (cutlist CSV, label PDF, .cix bundle, server `cnc_bundle`, etc.). Plain JSON to keep SQLite happy. */
@@ -482,15 +572,19 @@ model WorkOrder {
   pinnedDesignRevision Int?
   /** Design-side correlation id for label scans / MES (not a Plus Jobwork). */
   factoryJobId         String?  @unique
+  /** N:1 back-link so extra scoped WOs belong to one ProductionDesign (A5-PD). */
+  productionDesignId   String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   org                Org                 @relation(fields: [orgId], references: [id], onDelete: Cascade)
   design             Design              @relation(fields: [designId], references: [id], onDelete: Cascade)
-  productionDesign   ProductionDesign?
+  productionDesign   ProductionDesign?   @relation("WorkOrderScopedToPd", fields: [productionDesignId], references: [id], onDelete: SetNull)
+  primaryForProductionDesign ProductionDesign? @relation("ProductionDesignPrimaryWo")
   machineQueue       MachineQueue[]
 
   @@index([orgId, state])
+  @@index([productionDesignId])
 }
 
 /** Shop-floor station pull queue (S2M / Phase B4). */
@@ -688,12 +782,15 @@ model RenderJob {
   outputUrl String?
   error     String?
   creditCost Int     @default(1)
-  /** Original enqueue params (engine, lighting, panoResolution) for faithful retry. */
+  /** Original enqueue params (engine, lighting, panoResolution, camera) for faithful retry. */
   payload   Json?
+  /** User who queued the job — free monthly grant is per (orgId, userId, month). */
+  createdByUserId String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([orgId, status])
+  @@index([orgId, createdByUserId, createdAt])
 }
 
 // Phase 7 - per-org render credits.

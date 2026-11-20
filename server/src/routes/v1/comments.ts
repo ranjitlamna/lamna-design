@@ -6,7 +6,7 @@ import { prisma } from '../../db.js';
 import { NotFound, Unauthorized } from '../../errors.js';
 import * as notifications from '../../services/notifications.service.js';
 
-const FACTORY_WO_STATES = ['cutting', 'edging', 'assembly', 'shipped'] as const;
+import { FACTORY_WO_STATES } from '@lamna/parametric';
 
 const router = Router();
 

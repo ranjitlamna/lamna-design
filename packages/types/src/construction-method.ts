@@ -34,6 +34,8 @@ export const ConstructionHardwareItemSchema = z.object({
   sku: z.string().min(1).max(120),
   qty: z.number().int().min(1).max(10_000),
   partType: ConstructionHardwarePartTypeSchema.optional(),
+  /** Plus Hardware Master category id (`hinge`, `handle`, …). Match is `(category, name)`. */
+  category: z.string().min(1).max(64).optional(),
 });
 export type ConstructionHardwareItem = z.infer<typeof ConstructionHardwareItemSchema>;
 
@@ -85,5 +87,6 @@ export const HardwarePickListItemSchema = z.object({
   qty: z.number().int().min(1),
   partType: ConstructionHardwarePartTypeSchema.optional(),
   panel: z.string().max(120).optional(),
+  category: z.string().min(1).max(64).optional(),
 });
 export type HardwarePickListItem = z.infer<typeof HardwarePickListItemSchema>;

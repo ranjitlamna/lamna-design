@@ -1,6 +1,11 @@
-import { useState, type ReactNode } from 'react';
+import { useState, useEffect, useMemo, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { ArrowDownTrayIcon, DocumentDuplicateIcon, PlusIcon, TrashIcon } from '@heroicons/react/24/outline';
 import { toast } from 'sonner';
+import { SCRAPBOOK_SYMBOL_KINDS, SCRAPBOOK_SYMBOL_LABELS, importScrapbookLibrary } from '../../../lib/scrapbookSymbols';
+import { countStaleSheets, isSheetStale, stampSheetsLinkedRevision } from '../../../lib/sheetViewportCache';
+import { mergeRegeneratedSheets, mergeSingleRegeneratedSheet, type SheetRegenDiff } from '../../../lib/regenerateStaleSheets';
+import { formatSheetDimLabel, extendSheetDimension, trimSheetDimension, sheetDimLengthMm } from '../../../lib/sheetDimension';
+import { pickElevationWall, projectElevationScene, wallLen } from '../../../lib/elevationProjection';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
 import { newId } from '../../../lib/ids';
@@ -14,16 +19,18 @@ import {
   buildWindowSchedule,
   buildWorkingDrawingSheets,
   collectAllUniqueRooms,
-  generateCutlist,
+  generateCutlistFromState,
+  resolveWorkscopeRooms,
   type ScheduleRequest,
   type ScheduleRow,
 } from '@lamna/parametric';
 import type { Sheet, SheetViewport, Space } from '@lamna/types';
 import { exportSheetToPdf, exportSheetsPdfZip, exportSheetsToPdf } from '../../../lib/pdfExport';
 import { useBranding } from '../../../hooks/useBranding';
-import { downloadFullDesignPhotometricReport } from '../../../services/photometric-report';
+import { maybeResampleSignOffOnOpen, type SignOffOpenBanner } from '../../../lib/publishSignOffPack';
 import { useOptionalDesignId } from '../dock/DesignContext';
 import { downloadPresentationDeckPdf } from '../../../services/presentationDeck';
+import { downloadFullDesignPhotometricReport } from '../../../services/photometric-report';
 import { SaveViewButton } from '../SaveViewButton';
 import {
   TITLE_BLOCK_TEMPLATES,
@@ -41,6 +48,7 @@ const SCHEDULE_CSV_KINDS: ScheduleRequest['kind'][] = [
   'module',
   'filler',
   'worktop',
+  'unified-boq',
 ];
 
 function downloadScheduleCsv(
@@ -87,10 +95,15 @@ const PAPER_SIZES_MM: Record<Sheet['paper'], [number, number]> = {
 export function SheetsPanel() {
   const sheetsRaw = useDesignStore((s) => s.state.sheets);
   const sheets = sheetsRaw ?? EMPTY_SHEETS;
-  const rooms = useDesignStore((s) => s.state.rooms);
   const revision = useDesignStore((s) => s.revision);
+  // resolveWorkscopeRooms always allocates a new array — must not be a zustand selector.
+  const rooms = useMemo(
+    () => resolveWorkscopeRooms(useDesignStore.getState().state),
+    [revision]
+  );
   const serverRevision = useDesignStore((s) => s.serverRevision);
   const addSheet = useDesignStore((s) => s.addSheet);
+  const replaceAllSheets = useDesignStore((s) => s.replaceAllSheets);
   const designId = useOptionalDesignId();
   const updateSheet = useDesignStore((s) => s.updateSheet);
   const removeSheet = useDesignStore((s) => s.removeSheet);
@@ -105,6 +118,17 @@ export function SheetsPanel() {
   const [genClientName, setGenClientName] = useState(defaultTemplate.fields.clientName ?? '');
   const [genDrawnBy, setGenDrawnBy] = useState(defaultTemplate.fields.drawnBy ?? '');
   const [genProjectCode, setGenProjectCode] = useState(defaultTemplate.fields.projectCode ?? '');
+  const staleCount = countStaleSheets(sheets, revision);
+  const [regenPreview, setRegenPreview] = useState<Array<{ name: string; diff: SheetRegenDiff }> | null>(null);
+  const [regenPreviewLoading, setRegenPreviewLoading] = useState(false);
+  const [openBanner, setOpenBanner] = useState<SignOffOpenBanner>('current');
+
+  useEffect(() => {
+    const live = useDesignStore.getState();
+    const r = maybeResampleSignOffOnOpen(live.state, live.revision, live.state.sheets ?? []);
+    setOpenBanner((prev) => (prev === r.banner ? prev : r.banner));
+    if (r.resampled) live.replaceAllSheets(r.sheets, { bumpRevision: false });
+  }, [revision]);
 
   const applyTitleTemplate = (templateId: string) => {
     setGenTitleTemplate(templateId);
@@ -151,6 +175,133 @@ export function SheetsPanel() {
     return { sheets: built, allRooms };
   };
 
+  const onRegenerateSingleSheet = async (sheetId: string) => {
+    try {
+      const { sheets: built } = await buildAutoSheets();
+      const stamped = stampSheetsLinkedRevision(built, revision);
+      const { next, regenerated, diff } = mergeSingleRegeneratedSheet(sheets, sheetId, stamped, revision);
+      if (!regenerated) {
+        toast.message('Sheet is current or could not match template');
+        return;
+      }
+      replaceAllSheets(next);
+      const detail = diff
+        ? `${diff.viewportCountBefore}→${diff.viewportCountAfter} viewports`
+        : 'updated';
+      toast.success(`Regenerated sheet at r${revision} · ${detail}`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Regenerate failed');
+    }
+  };
+
+  const onRegenerateStaleSheets = async () => {
+    if (staleCount === 0) {
+      toast.message('Sheets match current model revision');
+      return;
+    }
+    try {
+      const { sheets: built } = await buildAutoSheets();
+      const stamped = stampSheetsLinkedRevision(built, revision);
+      const { next, regenerated, diffs } = mergeRegeneratedSheets(sheets, stamped, revision);
+      if (regenerated === 0) {
+        toast.message('Could not match stale sheets — regenerate sheet set instead');
+        return;
+      }
+      replaceAllSheets(next);
+      setRegenPreview(null);
+      const vpDelta = diffs.reduce((s, d) => s + Math.abs(d.viewportCountAfter - d.viewportCountBefore), 0);
+      toast.success(`Regenerated ${regenerated} stale sheet(s) at r${revision}${vpDelta ? ` · ${vpDelta} viewport change(s)` : ''}`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Regenerate failed');
+    }
+  };
+
+  const onPreviewStaleRegen = async () => {
+    if (staleCount === 0) return;
+    setRegenPreviewLoading(true);
+    try {
+      const { sheets: built } = await buildAutoSheets();
+      const stamped = stampSheetsLinkedRevision(built, revision);
+      const preview = sheets
+        .filter((sh) => isSheetStale(sh, revision))
+        .map((sh) => {
+          const key = sh.titleBlock?.sheetNumber ?? sh.name;
+          const rebuilt = stamped.find((s) => (s.titleBlock?.sheetNumber ?? s.name) === key);
+          if (!rebuilt) return null;
+          return {
+            name: sh.name,
+            diff: {
+              viewportCountBefore: sh.viewports.length,
+              viewportCountAfter: rebuilt.viewports.length,
+              titleChanged: sh.name !== rebuilt.name,
+            },
+          };
+        })
+        .filter((x): x is { name: string; diff: SheetRegenDiff } => x != null);
+      setRegenPreview(preview);
+      if (preview.length === 0) toast.message('No matching templates for stale sheets');
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Preview failed');
+    } finally {
+      setRegenPreviewLoading(false);
+    }
+  };
+
+  const cloneBuiltSheetsForStore = (built: Sheet[]): Sheet[] =>
+    stampSheetsLinkedRevision(
+      built.map((sh) => ({
+        ...sh,
+        id: newId('sheet'),
+        viewports: sh.viewports.map((v) => ({ ...v, id: newId('vp') })),
+      })),
+      revision
+    );
+
+  const onLoadSheetSetIntoProject = async () => {
+    try {
+      const { sheets: built } = await buildAutoSheets();
+      if (built.length === 0) {
+        toast.message('Nothing to load', { description: 'Add rooms with walls first.' });
+        return;
+      }
+      const stamped = cloneBuiltSheetsForStore(built);
+      replaceAllSheets(stamped, { bumpRevision: false });
+      toast.success(`Loaded ${stamped.length} sheet(s) linked to r${revision}`);
+      setGenOpen(false);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Load failed');
+    }
+  };
+
+  const onImportScrapbookFile = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result ?? '[]')) as unknown;
+        const symbols = importScrapbookLibrary(parsed);
+        if (symbols.length === 0) {
+          toast.error('No valid scrapbook symbols in file');
+          return;
+        }
+        const target = sheets[0];
+        if (!target) {
+          toast.error('Add a sheet first');
+          return;
+        }
+        updateSheet(target.id, {
+          symbols: [
+            ...(target.symbols ?? []),
+            ...symbols.map((s) => ({ ...s, id: newId('sym') })),
+          ],
+        });
+        toast.success(`Imported ${symbols.length} scrapbook symbol(s) onto “${target.name}”`);
+      } catch {
+        toast.error('Invalid scrapbook JSON');
+      }
+    };
+    reader.readAsText(file);
+  };
+
   const onGeneratePdf = async () => {
     try {
       const { sheets: built, allRooms } = await buildAutoSheets();
@@ -160,13 +311,8 @@ export function SheetsPanel() {
       }
       exportSheetsToPdf(built, allRooms, 'working-drawings');
       if (appendGenerated) {
-        for (const sh of built) {
-          addSheet({
-            ...sh,
-            id: newId('sheet'),
-            viewports: sh.viewports.map((v) => ({ ...v, id: newId('vp') })),
-          });
-        }
+        const stamped = cloneBuiltSheetsForStore(built);
+        replaceAllSheets([...sheets, ...stamped]);
         toast.success('Sheet set generated', { description: 'PDF downloaded; sheets appended to the list.' });
       } else {
         toast.success('Sheet set downloaded');
@@ -208,7 +354,7 @@ export function SheetsPanel() {
         return;
       }
       const ds = useDesignStore.getState();
-      const base = generateCutlist(ds.state.rooms.flatMap((r) => r.modules));
+      const base = generateCutlistFromState(ds.state);
       const rows = applyMfgRules(base, ds.state.mfgRules ?? []);
       downloadPresentationDeckPdf({
         state: ds.state,
@@ -240,8 +386,9 @@ export function SheetsPanel() {
           Generate deck
         </button>
         <SaveViewButton />
-        <button
+          <button
           type="button"
+          data-testid="generate-sheet-set"
           onClick={() => setGenOpen((o) => !o)}
           className="inline-flex items-center gap-1 rounded-md border border-emerald-600/40 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-800 hover:bg-emerald-500/20"
           title="Auto-build plans → elevations → sections → schedules"
@@ -273,7 +420,91 @@ export function SheetsPanel() {
         >
           <PlusIcon className="size-3" /> New sheet
         </button>
+        <label
+          className="inline-flex items-center gap-1 rounded-md border border-[color:var(--border)] px-1.5 py-0.5 text-[10px] hover:bg-[color:var(--muted)] cursor-pointer"
+          title="Import org scrapbook JSON onto first sheet"
+        >
+          Import scrapbook
+          <input
+            type="file"
+            accept="application/json,.json"
+            className="sr-only"
+            data-testid="scrapbook-import-input"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) onImportScrapbookFile(f);
+              e.target.value = '';
+            }}
+          />
+        </label>
       </header>
+      {openBanner === 'updated-from-model' && (
+        <div
+          className="border-b border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[10px] text-emerald-950 dark:text-emerald-100"
+          data-testid="sheets-updated-from-model"
+        >
+          Sheets updated from model at r{revision}
+        </div>
+      )}
+      {openBanner === 'issued-frozen' && staleCount > 0 && (
+        <div
+          className="border-b border-slate-400/40 bg-slate-500/10 px-3 py-2 text-[10px]"
+          data-testid="sheets-issued-frozen"
+        >
+          Issued pack frozen — PDFs stay at their issue id. Publish a new pack to sample r{revision}.
+        </div>
+      )}
+      {staleCount > 0 && openBanner !== 'issued-frozen' && openBanner !== 'updated-from-model' && (
+        <div
+          className="flex flex-col gap-2 border-b border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[10px] text-amber-950 dark:text-amber-100"
+          data-testid="sheets-stale-banner"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span>
+              {staleCount} sheet{staleCount === 1 ? '' : 's'} stale — model is r{revision}
+            </span>
+            <button
+              type="button"
+              onClick={() => void onPreviewStaleRegen()}
+              disabled={regenPreviewLoading}
+              className="rounded border border-amber-700/40 bg-amber-500/20 px-2 py-0.5 font-medium hover:bg-amber-500/30 disabled:opacity-50"
+              data-testid="preview-stale-regen"
+            >
+              {regenPreviewLoading ? 'Previewing…' : 'Preview changes'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void onRegenerateStaleSheets()}
+              className="rounded border border-amber-700/40 bg-amber-500/20 px-2 py-0.5 font-medium hover:bg-amber-500/30"
+              data-testid="regenerate-stale-sheets"
+            >
+              Regenerate stale
+            </button>
+          </div>
+          <p className="text-[10px] leading-snug opacity-90" data-testid="sheet-viewport-semantics">
+            Sheet viewports are pinned snapshots — they do not live-link to the 3D model (unlike SketchUp LayOut).
+            Regenerate after design edits so shop PDFs match r{revision}. Use &quot;Preview changes&quot; before bulk
+            regen to review viewport count deltas.
+          </p>
+          <p
+            className="text-[10px] leading-snug opacity-80 border-l-2 border-amber-600/50 pl-2"
+            data-testid="sheet-live-link-callout"
+          >
+            Live-link guardrail: stale sheets never auto-update. Batch regen is intentional — factory PDFs stay pinned
+            until you confirm.
+          </p>
+          {regenPreview && regenPreview.length > 0 ? (
+            <ul className="list-disc pl-4 space-y-0.5" data-testid="regen-diff-preview">
+              {regenPreview.map(({ name, diff }) => (
+                <li key={name}>
+                  {name}: {diff.viewportCountBefore}→{diff.viewportCountAfter} viewports
+                  {diff.titleChanged ? ' · title may change' : ''}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-1 px-3 py-1.5 border-b border-[color:var(--border)] bg-[color:var(--muted)]/25">
         <span className="text-[10px] font-medium text-[color:var(--muted-foreground)] shrink-0">Schedules · CSV</span>
         {SCHEDULE_CSV_KINDS.map((k) => (
@@ -374,6 +605,14 @@ export function SheetsPanel() {
           <div className="flex flex-wrap gap-1">
             <button
               type="button"
+              onClick={() => void onLoadSheetSetIntoProject()}
+              className="rounded-md border border-emerald-700/40 bg-emerald-600/10 px-2 py-1 text-[10px] font-medium text-emerald-900 hover:bg-emerald-600/20 dark:text-emerald-100"
+              data-testid="load-sheet-set-into-project"
+            >
+              Load into project
+            </button>
+            <button
+              type="button"
               onClick={() => void onGeneratePdf()}
               className="rounded-md bg-emerald-600 text-white px-2 py-1 text-[10px] hover:bg-emerald-700"
             >
@@ -401,8 +640,10 @@ export function SheetsPanel() {
               key={sh.id}
               sheet={sh}
               rooms={rooms}
+              currentRevision={revision}
               onUpdate={(patch) => updateSheet(sh.id, patch)}
               onRemove={() => removeSheet(sh.id)}
+              onRegenerateSingle={() => onRegenerateSingleSheet(sh.id)}
             />
           ))}
         </ul>
@@ -414,17 +655,25 @@ export function SheetsPanel() {
 function SheetRow({
   sheet,
   rooms,
+  currentRevision,
   onUpdate,
   onRemove,
+  onRegenerateSingle,
 }: {
   sheet: Sheet;
   rooms: import('@lamna/types').Space[];
+  currentRevision: number;
   onUpdate: (patch: Partial<Sheet>) => void;
   onRemove: () => void;
+  onRegenerateSingle: () => void;
 }) {
   const [w, h] = PAPER_SIZES_MM[sheet.paper];
   const [pw, ph] = sheet.orientation === 'landscape' ? [w, h] : [h, w];
   const previewScale = 0.18;
+  const [dimAnchor, setDimAnchor] = useState<{ x: number; y: number } | null>(null);
+  const [dimPlaceActive, setDimPlaceActive] = useState(false);
+  const [selectedDimId, setSelectedDimId] = useState<string | null>(null);
+  const dimSymbols = (sheet.symbols ?? []).filter((s) => s.kind === 'dim-leader');
   const addViewport = (vp: SheetViewport) =>
     onUpdate({ viewports: [...sheet.viewports, vp] });
   const addSymbol = (kind: NonNullable<Sheet['symbols']>[number]['kind']) =>
@@ -434,6 +683,41 @@ function SheetRow({
         { id: newId('sym'), kind, x: pw * 0.08, y: ph * 0.12, rotationDeg: 0, scale: 1 },
       ],
     });
+  const placeSheetDimension = (sheetX: number, sheetY: number) => {
+    if (!dimAnchor) {
+      setDimAnchor({ x: sheetX, y: sheetY });
+      return;
+    }
+    const len = sheetDimLengthMm(dimAnchor.x, dimAnchor.y, sheetX, sheetY);
+    if (len < 20) {
+      setDimAnchor(null);
+      return;
+    }
+    onUpdate({
+      symbols: [
+        ...(sheet.symbols ?? []),
+        {
+          id: newId('sym'),
+          kind: 'dim-leader',
+          x: dimAnchor.x,
+          y: dimAnchor.y,
+          endX: sheetX,
+          endY: sheetY,
+          labelMm: Math.round(len),
+          rotationDeg: 0,
+          scale: 1,
+        },
+      ],
+    });
+    setDimAnchor(null);
+    setDimPlaceActive(false);
+    toast.success(`Dimension ${formatSheetDimLabel(len)} placed`);
+  };
+  const patchDimSymbol = (id: string, patch: Partial<NonNullable<Sheet['symbols']>[number]>) => {
+    onUpdate({
+      symbols: (sheet.symbols ?? []).map((s) => (s.id === id ? { ...s, ...patch } : s)),
+    });
+  };
   return (
     <li className="p-3 space-y-2">
       <div className="flex items-center gap-2">
@@ -444,6 +728,25 @@ function SheetRow({
           className="ws-input h-6 text-[11px] flex-1"
         />
         <RevisionBadge sheet={sheet} />
+        {isSheetStale(sheet, currentRevision) ? (
+          <>
+            <span
+              className="inline-flex items-center rounded border border-amber-600/50 bg-amber-500/15 px-1.5 h-5 text-[9px] font-medium text-amber-900 dark:text-amber-100"
+              data-testid="sheet-stale-badge"
+              title={`Linked r${sheet.linkedModelRevision ?? '?'} · model r${currentRevision}`}
+            >
+              Stale
+            </span>
+            <button
+              type="button"
+              onClick={onRegenerateSingle}
+              className="rounded border border-amber-600/40 px-1.5 h-5 text-[9px] font-medium text-amber-900 hover:bg-amber-50 dark:text-amber-100"
+              data-testid="regenerate-single-sheet"
+            >
+              Regen
+            </button>
+          </>
+        ) : null}
         <select
           value={sheet.paper}
           onChange={(e) => onUpdate({ paper: e.target.value as Sheet['paper'] })}
@@ -480,10 +783,11 @@ function SheetRow({
         </button>
       </div>
       <div className="flex flex-wrap gap-1" data-testid="sheet-symbol-palette">
-        {(['north-arrow', 'scale-bar', 'door-swing', 'section-cut'] as const).map((kind) => (
+        {SCRAPBOOK_SYMBOL_KINDS.map((kind) => (
           <button
             key={kind}
             type="button"
+            title={SCRAPBOOK_SYMBOL_LABELS[kind]}
             onClick={() => addSymbol(kind)}
             className="rounded border border-[color:var(--border)] px-1.5 py-0.5 text-[9px] hover:bg-[color:var(--muted)]"
           >
@@ -496,10 +800,98 @@ function SheetRow({
           </span>
         ) : null}
       </div>
+      <div className="flex flex-wrap gap-1 items-center">
+        <button
+          type="button"
+          data-testid="sheet-add-dimension"
+          onClick={() => {
+            if (dimPlaceActive) {
+              setDimPlaceActive(false);
+              setDimAnchor(null);
+            } else {
+              setDimPlaceActive(true);
+              setDimAnchor(null);
+            }
+          }}
+          className={`rounded border px-1.5 py-0.5 text-[9px] hover:bg-[color:var(--muted)] ${
+            dimPlaceActive ? 'border-blue-600 bg-blue-50 text-blue-900' : 'border-[color:var(--border)]'
+          }`}
+          title="Click two points on the sheet preview to place a dimension line"
+        >
+          {dimAnchor ? 'Click end point…' : dimPlaceActive ? 'Placing dimension…' : '+ dimension line'}
+        </button>
+        {dimPlaceActive ? (
+          <button
+            type="button"
+            onClick={() => {
+              setDimPlaceActive(false);
+              setDimAnchor(null);
+            }}
+            className="text-[9px] text-[color:var(--muted-foreground)] underline"
+          >
+            Cancel
+          </button>
+        ) : null}
+        {dimSymbols.length > 0 ? (
+          <div className="flex flex-wrap gap-1 items-center w-full" data-testid="sheet-dim-tools">
+            <select
+              value={selectedDimId ?? ''}
+              onChange={(e) => setSelectedDimId(e.target.value || null)}
+              className="ws-input h-6 text-[9px] max-w-[120px]"
+            >
+              <option value="">Select dim…</option>
+              {dimSymbols.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {formatSheetDimLabel(s.labelMm ?? sheetDimLengthMm(s.x, s.y, s.endX, s.endY))}
+                </option>
+              ))}
+            </select>
+            {selectedDimId ? (
+              <>
+                <button
+                  type="button"
+                  data-testid="sheet-dim-extend"
+                  onClick={() => {
+                    const sym = dimSymbols.find((s) => s.id === selectedDimId);
+                    if (!sym) return;
+                    patchDimSymbol(selectedDimId, extendSheetDimension(sym, 100));
+                  }}
+                  className="rounded border border-[color:var(--border)] px-1.5 py-0.5 text-[9px] hover:bg-[color:var(--muted)]"
+                  title="Extend dimension by 100 mm"
+                >
+                  Extend +100
+                </button>
+                <button
+                  type="button"
+                  data-testid="sheet-dim-trim"
+                  onClick={() => {
+                    const sym = dimSymbols.find((s) => s.id === selectedDimId);
+                    if (!sym) return;
+                    const len = sym.labelMm ?? sheetDimLengthMm(sym.x, sym.y, sym.endX, sym.endY);
+                    patchDimSymbol(selectedDimId, trimSheetDimension(sym, Math.max(20, len - 100)));
+                  }}
+                  className="rounded border border-[color:var(--border)] px-1.5 py-0.5 text-[9px] hover:bg-[color:var(--muted)]"
+                  title="Trim dimension by 100 mm"
+                >
+                  Trim −100
+                </button>
+              </>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
       <div className="flex items-start gap-2">
         <div
-          className="relative border border-[color:var(--border)] bg-white shrink-0"
+          className={`relative border border-[color:var(--border)] bg-white shrink-0 ${dimPlaceActive ? 'cursor-crosshair ring-1 ring-blue-400' : ''}`}
           style={{ width: pw * previewScale, height: ph * previewScale }}
+          data-testid="sheet-preview-canvas"
+          onClick={(e) => {
+            if (!dimPlaceActive) return;
+            const rect = e.currentTarget.getBoundingClientRect();
+            const sheetX = (e.clientX - rect.left) / previewScale;
+            const sheetY = (e.clientY - rect.top) / previewScale;
+            placeSheetDimension(sheetX, sheetY);
+          }}
         >
           {sheet.viewports.map((v) => {
             const room =
@@ -529,6 +921,64 @@ function SheetRow({
               </div>
             );
           })}
+          {(sheet.symbols ?? []).map((sym) => (
+            <DraggableSheetSymbol
+              key={sym.id}
+              symbol={sym}
+              previewScale={previewScale}
+              onMove={(x, y) =>
+                onUpdate({
+                  symbols: (sheet.symbols ?? []).map((s) =>
+                    s.id === sym.id
+                      ? {
+                          ...s,
+                          x,
+                          y,
+                          ...(s.endX != null && s.endY != null
+                            ? {
+                                endX: x + (s.endX - s.x),
+                                endY: y + (s.endY - s.y),
+                                labelMm: Math.round(
+                                  sheetDimLengthMm(x, y, x + (s.endX - s.x), y + (s.endY - s.y))
+                                ),
+                              }
+                            : {}),
+                        }
+                      : s
+                  ),
+                })
+              }
+            />
+          ))}
+          {dimAnchor ? (
+            <div
+              className="absolute z-20 size-2 rounded-full bg-blue-600 border border-white pointer-events-none"
+              style={{ left: dimAnchor.x * previewScale - 4, top: dimAnchor.y * previewScale - 4 }}
+            />
+          ) : null}
+          <svg
+            className="absolute inset-0 pointer-events-none z-[5]"
+            width={pw * previewScale}
+            height={ph * previewScale}
+            viewBox={`0 0 ${pw} ${ph}`}
+          >
+            {(sheet.symbols ?? [])
+              .filter((s) => s.kind === 'dim-leader' && s.endX != null && s.endY != null)
+              .map((s) => (
+                <g key={`dim-${s.id}`}>
+                  <line x1={s.x} y1={s.y} x2={s.endX!} y2={s.endY!} stroke="#2563eb" strokeWidth={1.2} />
+                  <text
+                    x={(s.x + s.endX!) / 2}
+                    y={(s.y + s.endY!) / 2 - 4}
+                    fontSize={8}
+                    fill="#1e3a8a"
+                    textAnchor="middle"
+                  >
+                    {formatSheetDimLabel(s.labelMm ?? sheetDimLengthMm(s.x, s.y, s.endX, s.endY))}
+                  </text>
+                </g>
+              ))}
+          </svg>
           <div className="absolute right-0 bottom-0 left-0 border-t border-[color:var(--border)] bg-[color:var(--muted)]/60 px-1 text-[8px] flex items-center justify-between" style={{ height: 14 }}>
             <span className="truncate">{sheet.titleBlock?.projectName ?? '—'}</span>
             <span className="font-mono">{sheet.titleBlock?.sheetNumber ?? ''}</span>
@@ -570,6 +1020,8 @@ function SheetRow({
                 'worktop',
                 'hardware',
                 'appliance',
+                'boq',
+                'unified-boq',
               ] as const
             ).map((k) => (
               <button
@@ -588,6 +1040,7 @@ function SheetRow({
                   })
                 }
                 className="rounded border border-[color:var(--border)] px-1.5 py-0.5 text-[10px] hover:bg-[color:var(--muted)]"
+                data-testid={`add-${k}-schedule`}
               >
                 + {k} schedule
               </button>
@@ -671,26 +1124,115 @@ function PlanThumb({ room }: { room: Space }) {
   );
 }
 
-/** SVG elevation: longest wall as backdrop with door/window cutouts. */
+/** SVG elevation: solids + openings + jaali + auto-dim chains (matches PDF). */
 function ElevationThumb({ room, wallId }: { room: Space; wallId?: string }) {
   if (room.walls.length === 0) return <span className="px-0.5 truncate">elev: empty</span>;
-  const wall = (wallId && room.walls.find((w) => w.id === wallId)) ||
-    [...room.walls].sort((a, b) => wallLen(b) - wallLen(a))[0]!;
+  const wall = pickElevationWall(room, wallId);
+  if (!wall) return <span className="px-0.5 truncate">elev: empty</span>;
   const wallL = wallLen(wall);
   const wallH = wall.height || 2700;
-  const doors = (room.doors ?? []).filter((d) => d.wallId === wall.id);
-  const wins = (room.windows ?? []).filter((w) => w.wallId === wall.id);
+  const { features, dims } = projectElevationScene(room, wall);
+  const stroke = Math.max(wallL, wallH) / 200;
+  const padL = 480;
+  const padB = 480;
+  const padR = 160;
+  const padT = 40;
   return (
-    <svg viewBox={`0 0 ${wallL} ${wallH}`} preserveAspectRatio="xMidYMid meet" className="w-full h-full">
+    <svg
+      viewBox={`${-padL} ${-padT} ${wallL + padL + padR} ${wallH + padT + padB}`}
+      preserveAspectRatio="xMidYMid meet"
+      className="w-full h-full"
+      data-testid="elevation-thumb"
+    >
       <rect x={0} y={0} width={wallL} height={wallH} fill="rgba(255,255,255,0.6)" stroke="#1f2937" strokeWidth={Math.max(wallL, wallH) / 80} />
-      {doors.map((d) => (
-        <rect key={d.id} x={d.position} y={wallH - d.height} width={d.width} height={d.height} fill="#f5deb3" stroke="#1f2937" strokeWidth={Math.max(wallL, wallH) / 200} />
+      {features.map((f, i) => (
+        <rect
+          key={`${f.kind}-${f.moduleId ?? f.name}-${i}`}
+          data-kind={f.kind}
+          data-role={f.role}
+          x={f.x}
+          y={wallH - (f.z + f.h)}
+          width={Math.max(f.w, 1)}
+          height={Math.max(f.h, 1)}
+          fill={f.fill ?? 'rgba(226,232,240,0.9)'}
+          stroke="#1f2937"
+          strokeWidth={stroke}
+        />
       ))}
-      {wins.map((w) => {
-        const sill = w.sillHeight ?? 900;
-        return <rect key={w.id} x={w.position} y={wallH - (sill + w.height)} width={w.width} height={w.height} fill="#bae6fd" stroke="#1f2937" strokeWidth={Math.max(wallL, wallH) / 200} />;
-      })}
+      {dims.map((d, i) =>
+        d.axis === 'x' ? (
+          <g key={`dx-${i}`} data-elev-dim={d.kind}>
+            <line x1={d.start} y1={wallH - d.at} x2={d.end} y2={wallH - d.at} stroke="#4b5563" strokeWidth={stroke} />
+          </g>
+        ) : (
+          <g key={`dz-${i}`} data-elev-dim={d.kind}>
+            <line x1={d.at} y1={wallH - d.start} x2={d.at} y2={wallH - d.end} stroke="#4b5563" strokeWidth={stroke} />
+          </g>
+        )
+      )}
     </svg>
+  );
+}
+
+function DraggableSheetSymbol({
+  symbol,
+  previewScale,
+  onMove,
+}: {
+  symbol: NonNullable<Sheet['symbols']>[number];
+  previewScale: number;
+  onMove: (x: number, y: number) => void;
+}) {
+  const step = 5;
+  const onPointerDown = (e: ReactPointerEvent) => {
+    e.preventDefault();
+    const target = e.currentTarget as HTMLElement;
+    target.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const origX = symbol.x;
+    const origY = symbol.y;
+    const onMoveEvt = (ev: PointerEvent) => {
+      onMove(origX + (ev.clientX - startX) / previewScale, origY + (ev.clientY - startY) / previewScale);
+    };
+    const onUp = (ev: PointerEvent) => {
+      target.releasePointerCapture(ev.pointerId);
+      window.removeEventListener('pointermove', onMoveEvt);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMoveEvt);
+    window.addEventListener('pointerup', onUp);
+  };
+  const onKeyDown = (e: ReactKeyboardEvent) => {
+    const delta: Record<string, [number, number]> = {
+      ArrowLeft: [-step, 0],
+      ArrowRight: [step, 0],
+      ArrowUp: [0, -step],
+      ArrowDown: [0, step],
+    };
+    const d = delta[e.key];
+    if (!d) return;
+    e.preventDefault();
+    onMove(symbol.x + d[0]!, symbol.y + d[1]!);
+  };
+  return (
+    <div
+      role="img"
+      tabIndex={0}
+      aria-label={`${symbol.kind} annotation — drag or arrow keys to move`}
+      onPointerDown={onPointerDown}
+      onKeyDown={onKeyDown}
+      className="absolute z-10 cursor-move rounded border border-blue-500/60 bg-blue-50/80 text-[7px] px-0.5 select-none touch-none focus:outline focus:outline-2 focus:outline-blue-500"
+      style={{
+        left: symbol.x * previewScale,
+        top: symbol.y * previewScale,
+        transform: `rotate(${symbol.rotationDeg ?? 0}deg) scale(${symbol.scale ?? 1})`,
+      }}
+      data-testid={`sheet-symbol-${symbol.kind}`}
+      data-sheet-symbol
+    >
+      {symbol.kind.replace('-', ' ')}
+    </div>
   );
 }
 
@@ -722,10 +1264,6 @@ function SectionThumb({ room, sectionPlaneId }: { room: Space; sectionPlaneId?: 
       })}
     </svg>
   );
-}
-
-function wallLen(w: { start: { x: number; y: number }; end: { x: number; y: number } }) {
-  return Math.hypot(w.end.x - w.start.x, w.end.y - w.start.y);
 }
 
 /**
@@ -1060,6 +1598,48 @@ function SchedulePreview({
           ) : (
             <span className="font-mono">{tag}</span>
           );
+        if (sk === 'hardware') {
+          const hwRows = buildHardwareSchedule(rooms);
+          return (
+            <div key={vp.id} className="rounded border border-[color:var(--border)] p-1">
+              <div className="text-[10px] font-semibold mb-0.5">{vp.title}</div>
+              <div data-testid="sheet-hardware-schedule">
+                {hwRows.length === 0 ? (
+                  <div className="text-[10px] text-[color:var(--muted-foreground)]">
+                    No hardware rows — attach seeds in Hardware panel or set kitchen hinge SKU in K&amp;W prefs.
+                  </div>
+                ) : (
+                  <ScheduleTypedTable
+                    headers={['Tag', 'Qty', 'SKU', 'Role', 'Rooms', 'Modules']}
+                    slice={hwRows.slice(0, 6)}
+                    renderRow={(row) => (
+                      <tr key={row.tag}>
+                        <td className="align-top">
+                          {tagCell(row.tag, () => {
+                            const mid = row.sourceModuleIds[0];
+                            if (mid) select({ kind: 'module', id: mid, parentId: row.sourceRoomId });
+                          })}
+                        </td>
+                        <td>{row.qty}</td>
+                        <td className="max-w-[3rem] truncate" title={row.sku}>
+                          {row.sku}
+                        </td>
+                        <td>{row.role}</td>
+                        <td className="max-w-[3rem] truncate" title={row.roomNames}>
+                          {row.roomNames}
+                        </td>
+                        <td className="max-w-[4rem] truncate" title={row.sourceModuleIds.join(',')}>
+                          {row.sourceModuleIds.length} mod
+                        </td>
+                      </tr>
+                    )}
+                    moreCount={Math.max(0, hwRows.length - 6)}
+                  />
+                )}
+              </div>
+            </div>
+          );
+        }
         return (
           <div key={vp.id} className="rounded border border-[color:var(--border)] p-1">
             <div className="text-[10px] font-semibold mb-0.5">{vp.title}</div>
@@ -1111,33 +1691,6 @@ function SchedulePreview({
                   </tr>
                 )}
                 moreCount={Math.max(0, buildWindowSchedule(rooms).length - 6)}
-              />
-            ) : sk === 'hardware' ? (
-              <ScheduleTypedTable
-                headers={['Tag', ...rows[0]!.cells.map((c) => c.key)]}
-                slice={buildHardwareSchedule(rooms).slice(0, 6)}
-                renderRow={(row) => (
-                  <tr key={row.tag}>
-                    <td className="align-top">
-                      {tagCell(row.tag, () => {
-                        const mid = row.sourceModuleIds[0];
-                        if (mid) select({ kind: 'module', id: mid, parentId: row.sourceRoomId });
-                      })}
-                    </td>
-                    <td>{row.qty}</td>
-                    <td className="max-w-[3rem] truncate" title={row.sku}>
-                      {row.sku}
-                    </td>
-                    <td>{row.role}</td>
-                    <td className="max-w-[3rem] truncate" title={row.roomNames}>
-                      {row.roomNames}
-                    </td>
-                    <td className="max-w-[4rem] truncate" title={row.sourceModuleIds.join(',')}>
-                      {row.sourceModuleIds.length} mod
-                    </td>
-                  </tr>
-                )}
-                moreCount={Math.max(0, buildHardwareSchedule(rooms).length - 6)}
               />
             ) : sk === 'appliance' ? (
               <ScheduleTypedTable

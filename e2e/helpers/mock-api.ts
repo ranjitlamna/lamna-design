@@ -141,11 +141,23 @@ export async function setupDesignApiFallback(page: Page) {
       });
       return;
     }
+    if (url.includes('/branding')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          branding: { displayName: 'Lamna E2E', logoUrl: null, tagline: null, expiryNotice: null },
+        }),
+      });
+      return;
+    }
     if (url.includes('/materials')) {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify([]),
+        body: JSON.stringify({
+          items: [{ id: 'mat-local-1', name: 'White Laminate' }],
+        }),
       });
       return;
     }
@@ -246,6 +258,10 @@ export async function setupWalkthroughDesignMocks(page: Page) {
   const payload = walkthroughDesignPayload();
 
   await page.route(`**/api/v1/designs/${WALKTHROUGH_DESIGN_ID}**`, async (route) => {
+    if (route.request().url().includes('/lock')) {
+      await route.fallback();
+      return;
+    }
     const method = route.request().method();
     if (method === 'GET') {
       await route.fulfill({

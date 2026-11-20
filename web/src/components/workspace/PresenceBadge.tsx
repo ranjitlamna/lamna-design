@@ -15,7 +15,6 @@ function colorFor(id: string) {
 
 export function PresenceBadge({ designId }: Props) {
   const { peers, connected } = usePresence({ designId });
-  if (!connected && peers.length === 0) return null;
 
   const followPeer = (peerId: string) => {
     const peer = peers.find((p) => p.userId === peerId);
@@ -38,14 +37,26 @@ export function PresenceBadge({ designId }: Props) {
   return (
     <div
       className="flex items-center gap-1"
-      title={`${peers.length} other(s) viewing`}
+      title={
+        peers.length > 0
+          ? `${peers.length} other(s) viewing`
+          : connected
+            ? 'Live — solo session'
+            : 'Connecting presence…'
+      }
       data-testid="presence-badge"
       data-peer-count={peers.length}
+      data-connected={connected ? 'true' : 'false'}
     >
       <span
-        className={`w-2 h-2 rounded-full ${connected ? 'bg-emerald-400' : 'bg-slate-300'}`}
-        title={connected ? 'Live' : 'Disconnected'}
+        className={`w-2 h-2 rounded-full ${connected ? 'bg-emerald-400' : 'bg-slate-300 animate-pulse'}`}
+        title={connected ? 'Live' : 'Connecting'}
       />
+      {peers.length === 0 ? (
+        <span className="text-[10px] text-[color:var(--muted-foreground)] hidden sm:inline">
+          {connected ? 'Live' : '…'}
+        </span>
+      ) : (
       <div className="flex -space-x-1">
         {peers.slice(0, 4).map((p) => (
           <button
@@ -65,6 +76,7 @@ export function PresenceBadge({ designId }: Props) {
           </span>
         )}
       </div>
+      )}
     </div>
   );
 }

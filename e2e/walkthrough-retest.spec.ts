@@ -1,7 +1,7 @@
 /**
  * 12 Jun designer walkthrough retest smokes (13 Jun 2026).
  */
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './support/base-test';
 import { WALKTHROUGH_DESIGN_ID } from './fixtures/walkthrough-design';
 import { assertDesignModulesInsideRooms } from './helpers/placement-bounds';
 import {
@@ -168,7 +168,11 @@ test.describe('12 Jun walkthrough retest smokes', () => {
 
     // 4 — Boolean subtract entry (SketchUp Edit flyout)
     await openSketchUpMenu(page, 'edit');
-    await expect(page.getByRole('button', { name: 'Boolean subtract' })).toBeVisible();
+    await expect(
+      page
+        .getByRole('button', { name: 'Boolean subtract' })
+        .and(page.locator('button:not([data-testid="sketchup-freeform-subtract"])'))
+    ).toBeVisible();
     await page.keyboard.press('Escape');
 
     // 5 — Construction methods (SketchUp Build flyout)

@@ -1,0 +1,58 @@
+dos:
+  en:
+    - Wear issued PPE at all times in production zones
+    - Report near-misses and hazards before end of shift
+    - Keep walkways clear; return tools to shadow boards
+    - Verify panel labels match cutlist before machining
+    - Lock out and tag before any guard removal or jam clearing
+    - Wash hands before hardware store and assembly food-adjacent jobs
+  hi:
+    - उत्पादन क्षेत्रों में हर समय जारी PPE पहनें
+    - शिफ्ट समाप्ति से पहले near-misses और खतरों की रिपोर्ट करें
+    - रास्ते साफ रखें; उपकरण shadow boards पर लौटाएँ
+    - मशीनिंग से पहले पैनल लेबल cutlist से मेल खाते हैं verify करें
+    - guard हटाने या jam साफ करने से पहले lock out और tag करें
+    - hardware store और assembly में हाथ धोएँ
+  kn:
+    - ಉತ್ಪಾದನಾ ವಲಯಗಳಲ್ಲಿ ಎಲ್ಲಾ ಸಮಯದಲ್ಲೂ ನೀಡಿದ PPE ಧರಿಸಿ
+    - ಶಿಫ್ಟ್ ಅಂತ್ಯಕ್ಕೂ ಮೊದಲು near-misses ಮತ್ತು ಅಪಾಯಗಳನ್ನು ವರದಿ ಮಾಡಿ
+    - ಮಾರ್ಗಗಳನ್ನು ಸ್ವಚ್ಛವಾಗಿ ಇರಿಸಿ; ಉಪಕರಣಗಳನ್ನು shadow boards ಗೆ ಹಿಂದಿರುಗಿಸಿ
+    - ಮೆಷಿನಿಂಗ್‌ಗೂ ಮೊದಲು ಪ್ಯಾನಲ್ ಲೇಬಲ್ cutlist ಜೊತೆ ಹೊಂದಾಣಿಕೆ ಪರಿಶೀಲಿಸಿ
+    - guard ತೆಗೆಯುವหรือ jam clearing ಮೊದಲು lock out ಮತ್ತು tag ಮಾಡಿ
+    - hardware store ಮತ್ತು assembly ನಲ್ಲಿ ಕೈಗಳನ್ನು ತೊಳೆಯಿರಿ
+  or:
+    - ଉତ୍ପାଦନ ଜୋନରେ ସର୍ବଦା ପ୍ରଦାନ PPE ପିନ୍ଦନ୍ତୁ
+    - ଶିଫ୍ଟ ଶେଷ ପୂର୍ବରୁ near-misses ଏବଂ ବିପଦ ଜଣାନ୍ତୁ
+    - ବାଟ ସଫା ରଖନ୍ତୁ; ଉପକରଣ shadow boards କୁ ଫେରାନ୍ତୁ
+    - ମେସିନିଂ ପୂର୍ବରୁ ପ୍ୟାନେଲ୍ ଲେବଲ୍ cutlist ସହ ମେଳ ଯାଞ୍ଚ କରନ୍ତୁ
+    - guard ଅପସାରଣ କିମ୍ବା jam clearing ପୂର୍ବରୁ lock out ଏବଂ tag କରନ୍ତୁ
+    - hardware store ଏବଂ assembly ରେ ହାତ ଧୋଇବେ
+donts:
+  en:
+    - Never bypass interlocks, light curtains, or two-hand controls
+    - Do not run machines with missing or damaged guards
+    - No mobile phones in active machining zones
+    - Never stack panels above shoulder height without rack support
+    - Do not override pressure or speed limits without engineering approval
+    - No unauthorized visitors inside machine enclosures
+  hi:
+    - interlocks, light curtains या two-hand controls bypass न करें
+    - guard missing या क्षतिग्रस्त होने पर मशीन न चलाएँ
+    - सक्रिय machining zones में mobile phone नहीं
+    - rack support के बिना shoulder height से ऊपर panels stack न करें
+    - engineering approval के बिना pressure या speed limits override न करें
+    - machine enclosures में अनधिकृत visitors नहीं
+  kn:
+    - interlocks, light curtains ಅಥವಾ two-hand controls bypass ಮಾಡಬೇಡಿ
+    - guard ಕಾಣೆಯಾಗಿದ್ದರೆ ಅಥವಾ ಹಾನಿಯಾದರೆ ಯಂತ್ರ ನಡೆಸಬೇಡಿ
+    - ಸಕ್ರಿಯ machining zones ನಲ್ಲಿ mobile phone ಬೇಡ
+    - rack support ಇಲ್ಲದೆ shoulder height ಮೇಲೆ panels stack ಮಾಡಬೇಡಿ
+    - engineering approval ಇಲ್ಲದೆ pressure ಅಥವಾ speed limits override ಮಾಡಬೇಡಿ
+    - machine enclosures ನಲ್ಲಿ ಅನಧಿಕೃತ visitors ಬೇಡ
+  or:
+    - interlocks, light curtains କିମ୍ବା two-hand controls bypass କରନ୍ତୁ ନାହିଁ
+    - guard ନଥିବା କିମ୍ବା କ୍ଷତିଗ୍ରସ୍ତ ହେଲେ ମେସିନ୍ ଚଳାନ୍ତୁ ନାହିଁ
+    - ସକ୍ରିୟ machining zones ରେ mobile phone ନୁହେଁ
+    - rack support ବିନା shoulder height ଉପରେ panels stack କରନ୍ତୁ ନାହିଁ
+    - engineering approval ବିନା pressure କିମ୍ବା speed limits override କରନ୍ତୁ ନାହିଁ
+    - machine enclosures ଭିତରେ ଅନଧିକୃତ visitors ନୁହଁ

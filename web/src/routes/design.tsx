@@ -10,16 +10,20 @@ import { StagedLayout } from '../components/workspace/sketchup/StagedLayout';
 import { registerWorkspacePanels } from '../components/workspace/dock/panels';
 import { DesignIdContext } from '../components/workspace/dock/DesignContext';
 import { useDesign } from '../hooks/useDesigns';
+import { useDesignLock } from '../hooks/useDesignLock';
 import { useDesignStore } from '../stores/design.store';
 import { isWorkspaceStage, useWorkspaceStore } from '../stores/workspace.store';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import { useLayoutSync } from '../hooks/useLayoutSync';
 import { useAutosave } from '../hooks/useAutosave';
 import { useLiveSync } from '../hooks/useLiveSync';
+import { useEnsureLpProjectLink } from '../hooks/useEnsureLpProjectLink';
 import { toast } from 'sonner';
 import { OnboardingTour } from '../components/workspace/OnboardingTour';
 import { WidePanelDialog } from '../components/workspace/WidePanelDialog';
 import { KwDefaultsWizard } from '../components/workspace/panels/KwDefaultsWizard';
+import { KwRunApplyDialog } from '../components/workspace/panels/KwRunApplyDialog';
+import { KW_WIZARD_OPEN_EVENT, resolveKwWizardDialog } from '../lib/kwWizardPrompt';
 import { DesignPresenceProvider } from '../components/collab/DesignPresenceContext';
 
 // Register the panels exactly once at module load time. Doing this here keeps
@@ -33,10 +37,20 @@ export default function DesignRoute() {
   const stageFromUrl = searchParams.get('stage');
 
   const designQ = useDesign(id ?? null);
+  const lockQ = useDesignLock(id ?? null);
   const hydrate = useDesignStore((s) => s.hydrateFromServer);
+  const setWorkflowLocked = useDesignStore((s) => s.setWorkflowLocked);
+  const workflowLocked = useDesignStore((s) => s.workflowLocked);
   const designName = useDesignStore((s) => s.state.designName);
   const editorLayout = useWorkspaceStore((s) => s.editorLayout);
   const [kwWizardOpen, setKwWizardOpen] = useState(false);
+  const [kwRunOpen, setKwRunOpen] = useState(false);
+
+  useEffect(() => {
+    if (import.meta.env.VITE_QA_INSPECTOR === '1') {
+      void import('../qa/installInspector').then((m) => m.installLamnaQaInspector());
+    }
+  }, []);
   const handleMissingMaterial = useCallback((names: string[]) => {
     toast.warning(
       `Material${names.length === 1 ? '' : 's'} not in LamnaPlus: ${names.slice(0, 3).join(', ')}${names.length > 3 ? '…' : ''}. Open Materials panel to create.`,
@@ -51,12 +65,31 @@ export default function DesignRoute() {
     designId: id ?? null,
     onMissingMaterial: handleMissingMaterial,
   });
+  useEnsureLpProjectLink(id ?? null);
 
   useEffect(() => {
     if (designQ.data) {
       hydrate(designQ.data.state, designQ.data.currentRevision);
     }
   }, [designQ.data, hydrate]);
+
+  useEffect(() => {
+    if (!lockQ.isSuccess) return;
+    const reason = lockQ.data?.workflowLock;
+    const locked = reason === 'review' || reason === 'print';
+    setWorkflowLocked(locked);
+    if (!locked || !designQ.data) return;
+    const ds = useDesignStore.getState();
+    if (ds.revision !== ds.lastSavedRevision) {
+      hydrate(designQ.data.state, designQ.data.currentRevision);
+    }
+  }, [lockQ.isSuccess, lockQ.data, designQ.data, setWorkflowLocked, hydrate]);
+
+  useEffect(() => {
+    return () => {
+      useDesignStore.getState().setWorkflowLocked(false);
+    };
+  }, [id]);
 
   // Deep-link stage (?stage=site|design|…) — URL wins over persisted default on load.
   useEffect(() => {
@@ -67,9 +100,16 @@ export default function DesignRoute() {
   }, [id, stageFromUrl]);
 
   useEffect(() => {
-    const fn = () => setKwWizardOpen(true);
-    window.addEventListener('lamna-open-kw-wizard', fn);
-    return () => window.removeEventListener('lamna-open-kw-wizard', fn);
+    const fn = (e: Event) => {
+      const reason = (e as CustomEvent<{ reason?: string }>).detail?.reason;
+      if (resolveKwWizardDialog(reason) === 'apply-run') {
+        setKwRunOpen(true);
+      } else {
+        setKwWizardOpen(true);
+      }
+    };
+    window.addEventListener(KW_WIZARD_OPEN_EVENT, fn);
+    return () => window.removeEventListener(KW_WIZARD_OPEN_EVENT, fn);
   }, []);
 
   if (!id) {
@@ -93,7 +133,20 @@ export default function DesignRoute() {
     );
   }
 
-  const topBar = <TopRibbon designId={id} designName={designName} />;
+  const lockReason = lockQ.data?.workflowLock === 'print' ? 'print' : 'review';
+  const topBar = (
+    <>
+      {workflowLocked ? (
+        <div
+          role="status"
+          className="border-b border-sky-600/30 bg-sky-500/10 px-3 py-1 text-center text-[11px] text-sky-900"
+        >
+          Locked for {lockReason}. Canvas edits, undo, and save stay frozen until the file is unlocked.
+        </div>
+      ) : null}
+      <TopRibbon designId={id} designName={designName} />
+    </>
+  );
   const center = <CenterStage />;
   const layout =
     editorLayout === 'sketchup' ? (
@@ -112,6 +165,7 @@ export default function DesignRoute() {
       <PresentMode />
       <OnboardingTour />
       {id ? <KwDefaultsWizard open={kwWizardOpen} onClose={() => setKwWizardOpen(false)} designId={id} /> : null}
+      <KwRunApplyDialog open={kwRunOpen} onClose={() => setKwRunOpen(false)} />
       </DesignPresenceProvider>
     </DesignIdContext.Provider>
   );

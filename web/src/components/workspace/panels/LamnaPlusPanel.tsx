@@ -105,13 +105,16 @@ function LamnaPlusPanelInner({ designId }: { designId: string }) {
         >
           <select
             className="w-full rounded-md border border-[color:var(--border)] bg-[color:var(--background)] px-2 py-1 text-xs"
-            value={lpProjectId ?? ''}
+            value={lpProjectId != null ? String(lpProjectId) : ''}
             disabled={projectsQ.isLoading || linkProject.isPending}
             onChange={(e) => void onLink(e.target.value)}
           >
             <option value="">— Not linked —</option>
+            {lpProjectId != null && !(projectsQ.data ?? []).some((p) => p.id === lpProjectId) ? (
+              <option value={String(lpProjectId)}>Linked project #{lpProjectId}</option>
+            ) : null}
             {(projectsQ.data ?? []).map((p) => (
-              <option key={p.id} value={p.id}>
+              <option key={p.id} value={String(p.id)}>
                 {p.name} (#{p.id})
               </option>
             ))}

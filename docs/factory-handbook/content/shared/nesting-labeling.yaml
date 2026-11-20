@@ -1,0 +1,42 @@
+steps:
+  en:
+    - Import approved cutlist CSV into nesting software; verify project ID and revision
+    - Confirm grain direction symbols match laminate face codes on pick list
+    - Assign remnant priority for offcuts above minimum usable size (300×300 mm)
+    - Print QR labels; affix to panel face before leaving saw station
+    - Scan label at each downstream machine to log traceability
+    - Bundle nested sheets by job phase (carcass, shutter, filler) with color tags
+    - Record sheet yield % and flag waste above 12% to supervisor
+    - Store labeled offcuts in remnant rack with date and material code
+  hi:
+    - अनुमोदित cutlist CSV nesting software में import करें; project ID और revision verify करें
+    - grain direction symbols pick list पर laminate face codes से match confirm करें
+    - 300×300 mm से ऊपर usable size offcuts के लिए remnant priority assign करें
+    - QR labels print करें; saw station छोड़ने से पहले panel face पर लगाएँ
+    - traceability log के लिए प्रत्येक downstream machine पर label scan करें
+    - job phase (carcass, shutter, filler) के अनुसार color tags के साथ bundle करें
+    - sheet yield % record करें; 12% से अधिक waste supervisor को flag करें
+    - date और material code के साथ remnant rack में labeled offcuts store करें
+  kn:
+    - ಅನುಮೋದಿತ cutlist CSV nesting software ಗೆ import ಮಾಡಿ; project ID ಮತ್ತು revision verify ಮಾಡಿ
+    - grain direction symbols pick list ನ laminate face codes ಜೊತೆ match confirm ಮಾಡಿ
+    - 300×300 mm ಮೇಲೆ usable size offcuts ಗೆ remnant priority assign ಮಾಡಿ
+    - QR labels print ಮಾಡಿ; saw station ಬಿಡುವ ಮೊದಲು panel face ಗೆ affix ಮಾಡಿ
+    - traceability log ಗೆ ಪ್ರತಿ downstream machine ನಲ್ಲಿ label scan ಮಾಡಿ
+    - job phase (carcass, shutter, filler) ಪ್ರಕಾರ color tags ಜೊತೆ bundle ಮಾಡಿ
+    - sheet yield % record ಮಾಡಿ; 12% ಮೇಲೆ waste supervisor ಗೆ flag ಮಾಡಿ
+    - date ಮತ್ತು material code ಜೊತೆ remnant rack ನಲ್ಲಿ labeled offcuts store ಮಾಡಿ
+  or:
+    - ଅନୁମୋଦିତ cutlist CSV nesting software ରେ import କରନ୍ତୁ; project ID ଏବଂ revision verify କରନ୍ତୁ
+    - grain direction symbols pick list ର laminate face codes ସହ match confirm କରନ୍ତୁ
+    - 300×300 mm ଉପରେ usable size offcuts ପାଇଁ remnant priority assign କରନ୍ତୁ
+    - QR labels print କରନ୍ତୁ; saw station ଛାଡିବା ପୂର୍ବରୁ panel face ରେ affix କରନ୍ତୁ
+    - traceability log ପାଇଁ ପ୍ରତ୍ୟେକ downstream machine ରେ label scan କରନ୍ତୁ
+    - job phase (carcass, shutter, filler) ଅନୁଯାୟୀ color tags ସହ bundle କରନ୍ତୁ
+    - sheet yield % record କରନ୍ତୁ; 12% ଉପରେ waste supervisor କୁ flag କରନ୍ତୁ
+    - date ଏବଂ material code ସହ remnant rack ରେ labeled offcuts store କରନ୍ତୁ
+note:
+  en: Mismatched labels are a stop-work event. Do not machine unlabeled panels.
+  hi: गलत labels stop-work event हैं। unlabeled panels machine न करें।
+  kn: ತಪ್ಪಾದ labels stop-work event. unlabeled panels machine ಮಾಡಬೇಡಿ.
+  or: ଭୁଲ labels stop-work event। unlabeled panels machine କରନ୍ତୁ ନାହିଁ।

@@ -2,6 +2,9 @@ import { Group, Rect, Text } from 'react-konva';
 import type { SnapKind } from '@lamna/parametric';
 import { snapKindDisplay } from '../../lib/planSnaps';
 
+/** Vertical offset from snap point — smaller = nearer cursor (rev 10 P1). */
+export const PLAN_SNAP_CHIP_OFFSET_MM = 140;
+
 /** BI-D4 — small chip at a world-space point (stage uses mm + camera scale). */
 export function PlanSnapChip({
   x,
@@ -18,7 +21,7 @@ export function PlanSnapChip({
   if (kind === 'free') return null;
   const { glyph, label } = snapKindDisplay(kind);
   return (
-    <Group x={x} y={y - 380} scaleX={invScale} scaleY={invScale} listening={false}>
+    <Group x={x} y={y - PLAN_SNAP_CHIP_OFFSET_MM} scaleX={invScale} scaleY={invScale} listening={false}>
       <Rect
         x={-76}
         y={-15}

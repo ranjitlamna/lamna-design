@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { CutlistRow, MfgRule, Module } from '@lamna/types';
-import { applyMfgRules, contextFor, evaluatePredicate, summariseRuleApplication } from './mfgRules.js';
+import {
+  applyMfgRules,
+  canonicalizeMfgRules,
+  contextFor,
+  evaluatePredicate,
+  SHOP_SHEET_SHORT_MM,
+  summariseRuleApplication,
+} from './mfgRules.js';
 
 const baseRow: CutlistRow = {
   panel: 'Left Panel',
@@ -164,5 +171,41 @@ describe('mfgRules — applyMfgRules', () => {
     const row = enriched[0]!;
     expect(row.publishBlockReasons).toEqual(['panel exceeds CNC bed']);
     expect(row.reviewFlags).toEqual(['check grain']);
+  });
+
+  it('canonicalizes leftover 500 mm shop-width gate to 1220 mm sheet short side', () => {
+    const rules: MfgRule[] = [
+      {
+        id: 'shop',
+        name: 'Shop width gate',
+        enabled: true,
+        when: { field: 'width', op: 'gt', value: 500 },
+        then: { blockPublish: 'Panel width exceeds shop limit — adjust or override rule' },
+      },
+    ];
+    const canon = canonicalizeMfgRules(rules);
+    expect(canon[0]?.when).toMatchObject({ field: 'width', op: 'gt', value: SHOP_SHEET_SHORT_MM });
+
+    const carcass580 = applyMfgRules([baseRow], rules);
+    expect(carcass580[0]?.publishBlockReasons).toBeUndefined();
+
+    const oversize = applyMfgRules([{ ...baseRow, width: 1300 }], rules);
+    expect(oversize[0]?.publishBlockReasons).toEqual([
+      'Panel width exceeds shop limit — adjust or override rule',
+    ]);
+  });
+
+  it('leaves a custom 500 mm gate named differently alone', () => {
+    const rules: MfgRule[] = [
+      {
+        id: 'custom',
+        name: 'Drawer max',
+        enabled: true,
+        when: { field: 'width', op: 'gt', value: 500 },
+        then: { blockPublish: 'drawer too wide' },
+      },
+    ];
+    expect(canonicalizeMfgRules(rules)[0]?.when).toMatchObject({ value: 500 });
+    expect(applyMfgRules([baseRow], rules)[0]?.publishBlockReasons).toEqual(['drawer too wide']);
   });
 });

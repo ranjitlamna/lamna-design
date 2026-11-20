@@ -27,7 +27,7 @@ Scores are 0-5, using the existing `lamna-vs-infurnia-report.md` rubric.
 
 ## Executive Summary
 
-Lamna is now broadly ahead of the previous comparison baseline because most BI tickets in `lamna-beat-infurnia-tracker.md` are closed. The strongest leads are platform openness, self-hosting, webhooks, IFC/DXF direction, branded sharing, phone AR, photometric reporting, constraint-style CAD features, and quote/rule depth.
+Lamna is now broadly ahead of the previous comparison baseline because most April BI tickets are closed (see [`docs/TRACKER.md`](../docs/TRACKER.md)). The strongest leads are platform openness, self-hosting, webhooks, IFC/DXF direction, branded sharing, phone AR, photometric reporting, constraint-style CAD features, and quote/rule depth.
 
 The remaining risk is not "missing category" coverage. It is product depth: Infurnia still looks more mature in native VR, SketchUp-style 3D sketching, polished cabinet/component authoring, wardrobe internals, native DWG/blocks, and MES shop-floor event depth.
 

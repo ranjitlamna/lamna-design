@@ -37,6 +37,13 @@ import {
 } from './useLamnaPlus';
 import { buildFloorContextMap, composeSpaceName } from '../lib/floor-naming';
 import { moduleDisplayName } from '../lib/moduleDisplayName';
+import {
+  modulesNeedingNewSpaceItem,
+  parseLpResultId,
+  shouldReplaceCutlist,
+  shouldScheduleLiveSync,
+} from '../lib/liveSyncSchedule';
+import { normalizeMaterialName, resolveLpMaterial } from '../lib/lpMaterialResolve';
 import { designApi } from '../lib/api';
 import type { CutlistRow } from '@lamna/types';
 
@@ -64,6 +71,14 @@ function* iterateRooms(state: DesignState): Generator<RoomWithFloor> {
   }
 }
 
+/** Server always sends these arrays. A partial body must not throw inside the subscriber. */
+function usableLinks(links: LpDesignLinks | undefined | null): links is LpDesignLinks {
+  return !!links
+    && Array.isArray(links.spaceLinks)
+    && Array.isArray(links.moduleLinks)
+    && Array.isArray(links.cutlistLinks);
+}
+
 function buildMaterialIndex(materials: LpMaterial[] | undefined): Map<string, LpMaterial> {
   const map = new Map<string, LpMaterial>();
   if (!materials) return map;
@@ -71,10 +86,6 @@ function buildMaterialIndex(materials: LpMaterial[] | undefined): Map<string, Lp
     map.set(normalizeMaterialName(m.name), m);
   }
   return map;
-}
-
-function normalizeMaterialName(s: string): string {
-  return s.trim().toLowerCase();
 }
 
 /** Stable hash of a module's cutlist payload — drives the
@@ -113,6 +124,7 @@ export function useLiveSync(opts: UseLiveSyncOptions): {
     ? Number(linksQ.data.design.lamnaPlusProjectId)
     : null;
   const materialsQ = useLpMaterials(lpProjectId);
+  const serverRevision = useDesignStore((s) => s.serverRevision);
 
   // Refs so the subscriber closure always sees the latest snapshot without
   // re-subscribing on every change.
@@ -152,7 +164,10 @@ export function useLiveSync(opts: UseLiveSyncOptions): {
 
     let structuralTimer: ReturnType<typeof setTimeout> | null = null;
     let cutlistTimer: ReturnType<typeof setTimeout> | null = null;
-    let lastRevision = useDesignStore.getState().revision;
+    let lastTick = {
+      revision: useDesignStore.getState().revision,
+      serverRevision: useDesignStore.getState().serverRevision,
+    };
     // We snapshot the state so reconcile can run async without races.
     let pendingStructural = false;
     let pendingCutlist = false;
@@ -166,7 +181,7 @@ export function useLiveSync(opts: UseLiveSyncOptions): {
       const dId = designIdRef.current;
       const lpProj = lpProjectIdRef.current;
       const links = linksRef.current;
-      if (!dId || !lpProj || !links) return;
+      if (!dId || !lpProj || !usableLinks(links)) return;
       const state = useDesignStore.getState().state;
       const floorMap = buildFloorContextMap(state);
 
@@ -185,21 +200,22 @@ export function useLiveSync(opts: UseLiveSyncOptions): {
 
       let activity = 0;
       const writes: Promise<unknown>[] = [];
+      const spaceCreates: Array<{ key: RoomKey; done: Promise<{ resultIds?: string }> }> = [];
 
       // 1. Rooms — create / rename / delete spaces.
       for (const [key, entry] of currentRooms) {
         const link = linkByRoom.get(key);
         if (!link) {
           activity++;
-          writes.push(
-            lpSyncApi.createSpace({
-              designId: dId,
-              lamnaPlusProjectId: lpProj,
-              roomId: entry.room.id,
-              floorId: entry.floorId,
-              name: entry.desiredName,
-            })
-          );
+          const done = lpSyncApi.createSpace({
+            designId: dId,
+            lamnaPlusProjectId: lpProj,
+            roomId: entry.room.id,
+            floorId: entry.floorId,
+            name: entry.desiredName,
+          });
+          spaceCreates.push({ key, done });
+          writes.push(done);
         } else if (link.nameKey !== entry.desiredName) {
           activity++;
           writes.push(
@@ -220,33 +236,89 @@ export function useLiveSync(opts: UseLiveSyncOptions): {
         }
       }
 
-      // 2. Modules — only those whose room has a known lpSpaceId can be
-      // dispatched. New rooms wait one cycle for the space to be created
-      // before their modules sync.
+      await Promise.allSettled(writes);
+      writes.length = 0;
+
+      // Same pass: new spaces must be addressable before module create.
+      // hydrateFromServer does not bump `revision`, so a "next cycle" never comes.
+      if (spaceCreates.length > 0) {
+        for (const { key, done } of spaceCreates) {
+          try {
+            const out = await done;
+            const lpSpaceId = parseLpResultId(out.resultIds, 'lpSpaceId');
+            const entry = currentRooms.get(key);
+            if (lpSpaceId && entry && !linkByRoom.has(key)) {
+              linkByRoom.set(key, {
+                id: `pending-${key}`,
+                designId: dId,
+                roomId: entry.room.id,
+                floorId: entry.floorId,
+                lpSpaceId: String(lpSpaceId),
+                lamnaPlusProjectId: String(lpProj),
+                nameKey: entry.desiredName,
+              });
+            }
+          } catch {
+            /* create failed — skip modules until a later tick */
+          }
+        }
+        try {
+          const fresh = await qc.fetchQuery({
+            queryKey: ['lp', 'design-links', dId],
+            queryFn: async () => {
+              const res = await designApi.get<LpDesignLinks>(`/lamnaplus/designs/${dId}/links`);
+              return res.data;
+            },
+          });
+          if (usableLinks(fresh)) {
+            linksRef.current = fresh;
+            for (const sl of fresh.spaceLinks) {
+              linkByRoom.set(roomKey(sl.floorId, sl.roomId), sl);
+            }
+          }
+        } catch {
+          /* keep inline resultIds map */
+        }
+      }
+
+      // 2. Modules — room must already have an lpSpaceId (created above or linked).
+      const activeLinks = linksRef.current ?? links;
+      if (!usableLinks(activeLinks)) return;
       const moduleByLink = new Map<string, (typeof links.moduleLinks)[number]>();
-      for (const ml of links.moduleLinks) moduleByLink.set(ml.moduleId, ml);
+      for (const ml of activeLinks.moduleLinks) moduleByLink.set(ml.moduleId, ml);
+
+      const moduleOrder: string[] = [];
+      for (const { room } of iterateRooms(state)) {
+        for (const mod of room.modules) moduleOrder.push(mod.id);
+      }
+      const stolen = modulesNeedingNewSpaceItem(activeLinks.moduleLinks, moduleOrder);
 
       const seenModuleIds = new Set<string>();
       for (const { room, floorId } of iterateRooms(state)) {
         const sl = linkByRoom.get(roomKey(floorId, room.id));
-        if (!sl) continue; // wait for next reconcile
+        if (!sl) continue;
         const lpSpaceId = Number(sl.lpSpaceId);
         for (const mod of room.modules) {
           seenModuleIds.add(mod.id);
           const desiredName = moduleDisplayName(mod);
-          const link = moduleByLink.get(mod.id);
+          const link = stolen.has(mod.id) ? undefined : moduleByLink.get(mod.id);
           if (!link) {
             activity++;
-            writes.push(
-              lpSyncApi.createSpaceItem({
+            try {
+              // Sequential — same display name must not race Plus name-match.
+              const created = lpSyncApi.createSpaceItem({
                 designId: dId,
                 roomId: room.id,
                 moduleId: mod.id,
                 lpSpaceId,
                 name: desiredName,
-                description: `${mod.type} ${mod.width}×${mod.height}×${mod.depth}mm`,
-              })
-            );
+                description: `${mod.id} ${mod.type} ${mod.width}×${mod.height}×${mod.depth}mm`,
+              });
+              writes.push(created);
+              await created;
+            } catch {
+              /* next tick */
+            }
           } else if (link.nameKey !== desiredName) {
             activity++;
             writes.push(
@@ -273,8 +345,23 @@ export function useLiveSync(opts: UseLiveSyncOptions): {
 
       onActivityRef.current?.(activity);
       await Promise.allSettled(writes);
-      // Refresh the cached link state so the next reconcile sees the new ids.
-      void refreshLinks();
+      if (writes.length > 0) {
+        try {
+          const fresh = await qc.fetchQuery({
+            queryKey: ['lp', 'design-links', dId],
+            queryFn: async () => {
+              const res = await designApi.get<LpDesignLinks>(`/lamnaplus/designs/${dId}/links`);
+              return res.data;
+            },
+          });
+          if (usableLinks(fresh)) linksRef.current = fresh;
+        } catch {
+          void refreshLinks();
+        }
+        scheduleCutlist();
+      } else {
+        void refreshLinks();
+      }
     }
 
     async function reconcileCutlist() {
@@ -284,7 +371,7 @@ export function useLiveSync(opts: UseLiveSyncOptions): {
       const lpProj = lpProjectIdRef.current;
       const links = linksRef.current;
       const materials = materialsRef.current;
-      if (!dId || !lpProj || !links) return;
+      if (!dId || !lpProj || !usableLinks(links)) return;
       const state = useDesignStore.getState().state;
 
       const matIndex = buildMaterialIndex(materials);
@@ -298,7 +385,7 @@ export function useLiveSync(opts: UseLiveSyncOptions): {
         for (const mod of room.modules) {
           if (!moduleLink.get(mod.id)) continue;
           for (const r of moduleProductionRows(mod, state)) {
-            if (!matIndex.has(normalizeMaterialName(r.material))) pendingMaterialNames.add(r.material);
+            if (!resolveLpMaterial(matIndex, r.material)) pendingMaterialNames.add(r.material);
           }
         }
       }
@@ -335,9 +422,21 @@ export function useLiveSync(opts: UseLiveSyncOptions): {
           if (!link) continue; // module not yet space-item'd
 
           const panels = panelsForModule(mod, state, activeIndex, missingMaterials);
+          if (panels.length === 0) continue;
           const contentHash = hashCutlist(panels);
           const existing = cutlistLink.get(mod.id);
-          if (existing?.contentHash === contentHash) continue;
+          if (
+            !shouldReplaceCutlist({
+              contentHash,
+              existingHash: existing?.contentHash,
+              moduleSpaceItemId: link.lpSpaceItemId,
+              existingSpaceItemId: existing?.lpSpaceItemId,
+              existingCutlistIds: existing?.lpCutlistIds,
+              panelCount: panels.length,
+            })
+          ) {
+            continue;
+          }
 
           activity++;
           writes.push(
@@ -390,8 +489,9 @@ export function useLiveSync(opts: UseLiveSyncOptions): {
     scheduleCutlist();
 
     const unsub = useDesignStore.subscribe((s) => {
-      if (s.revision === lastRevision) return;
-      lastRevision = s.revision;
+      const next = { revision: s.revision, serverRevision: s.serverRevision };
+      if (!shouldScheduleLiveSync(lastTick, next)) return;
+      lastTick = next;
       scheduleStructural();
       scheduleCutlist();
     });
@@ -405,7 +505,7 @@ export function useLiveSync(opts: UseLiveSyncOptions): {
       void pendingStructural;
       void pendingCutlist;
     };
-  }, [designId, qc]);
+  }, [designId, qc, lpProjectId, serverRevision]);
 
   return {
     enabled,
@@ -450,7 +550,7 @@ function panelsForModule(
   const rows = moduleProductionRows(mod, state);
   const panels: ReturnType<typeof panelsForModule> = [];
   for (const r of rows) {
-    const mat = matIndex.get(normalizeMaterialName(r.material));
+    const mat = resolveLpMaterial(matIndex, r.material);
     if (!mat) {
       missing.add(r.material);
       continue;

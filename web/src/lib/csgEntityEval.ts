@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { booleanOp } from './csg';
 import { importMeshToBufferGeometry, bufferGeometryToImportMesh } from './meshPushPull';
 import type { Module, Space, SweepSolid, CsgOp, CsgEntityRef } from '@lamna/types';
-import { latheSolid, resolveSweepProfile, sweepProfile } from '@lamna/parametric';
+import { latheSolid, resolveBoundSweep, resolveSweepProfile, sweepProfile } from '@lamna/parametric';
 
 const M = 0.001;
 
@@ -64,7 +64,7 @@ export function resolveEntityGeometry(
   }
   const sw = room.sweepSolids?.find((s) => s.id === ref.entityId);
   if (!sw) return null;
-  return sweepSolidGeometry(sw);
+  return sweepSolidGeometry(resolveBoundSweep(sw, { modules: room.modules, walls: room.walls }));
 }
 
 /** Replay csgOps on a module; returns new import mesh payload or null. */

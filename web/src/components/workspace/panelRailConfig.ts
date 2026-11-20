@@ -76,6 +76,7 @@ const RAIL_META: Record<
   photometric: { label: 'Photometric', Icon: LightBulbIcon },
   'world-site': { label: 'World / site', Icon: MapIcon },
   'kw-prefs': { label: 'K&W defaults', Icon: Cog6ToothIcon },
+  'wardrobe-internals': { label: 'Wardrobe internals', Icon: RectangleStackIcon },
   'design-templates': { label: 'Design templates', Icon: DocumentDuplicateIcon },
   'bake-views': { label: 'Bake views', Icon: SparklesIcon },
   'design-tours': { label: 'Design tours', Icon: VideoCameraIcon },
@@ -92,8 +93,8 @@ export function railItemFor(id: Exclude<PanelId, 'tool-rail' | 'minimap'>): Rail
 }
 
 /**
- * Stage-curated panel order from `comparison/lamna-ux-redesign.md` § Stage Curation,
- * extended so every dock `PanelId` (except `tool-rail` / `minimap`) appears at least once (IV-D1).
+ * Stage-curated panel order.
+ * Every dock `PanelId` (except `tool-rail` / `minimap`) appears at least once.
  */
 export const STAGE_RAIL_ORDER: Record<WorkspaceStage, Exclude<PanelId, 'tool-rail' | 'minimap'>[]> = {
   site: ['world-site', 'buildings', 'floors', 'rooms', 'tracing'],
@@ -105,6 +106,7 @@ export const STAGE_RAIL_ORDER: Record<WorkspaceStage, Exclude<PanelId, 'tool-rai
     'hardware',
     'stylepacks',
     'kw-prefs',
+    'wardrobe-internals',
     'component-designer',
     'vendor-store',
     'sales-channels',

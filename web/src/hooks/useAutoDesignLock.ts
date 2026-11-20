@@ -43,7 +43,7 @@ export function useAutoDesignLock(designId: string | null | undefined): {
       return;
     }
     if (data.lockedByUserId) {
-      toast.warning('This design is locked by another user. Edits will be rejected until released.', {
+      toast.warning('Another designer is the primary saver. Your edits still sync live.', {
         id: `lock-${designId}`,
         duration: 8000,
       });

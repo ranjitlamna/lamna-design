@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { z } from 'zod';
+import { detectBlenderPath } from '../lib/blender-path.js';
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -16,6 +17,8 @@ const EnvSchema = z.object({
   RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(10_000).default(120),
   /** Stricter ceiling for anonymous share-token routes (`/api/v1/share/designs/*`). */
   RATE_LIMIT_SHARE_MAX: z.coerce.number().int().min(1).max(2000).default(45),
+  /** Per-minute ceiling for `Bearer lmk_…` integrator keys (X1). */
+  RATE_LIMIT_API_KEY_MAX: z.coerce.number().int().min(1).max(10_000).default(60),
   /** When set, `GET /metrics` requires `Authorization: Bearer <token>`. */
   METRICS_TOKEN: z.string().optional().or(z.literal('')),
   BODY_LIMIT: z.string().default('5mb'),
@@ -24,6 +27,11 @@ const EnvSchema = z.object({
   MAX_UPLOAD_MB: z.coerce.number().int().min(1).max(500).default(20),
 
   REDIS_URL: z.string().optional().or(z.literal('')),
+
+  /** BullMQ render worker parallelism (C2). */
+  RENDER_WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(2),
+  /** TASK-RENDER-SLA — max queued+running jobs per org. 0 = unlimited. */
+  RENDER_MAX_INFLIGHT: z.coerce.number().int().min(0).max(10_000).default(24),
 
   // Optional: absolute path to a Blender executable. When set, the render
   // worker will spawn `blender --background --python …` to produce real
@@ -74,13 +82,19 @@ const EnvSchema = z.object({
     .transform((v) => (v ? v === '1' || /^true$/i.test(v) || /^yes$/i.test(v) : false)),
 
   /** T-W11c — render credit debits (HD / EEVEE still is free by default). */
-  RENDER_CREDIT_FHD: z.coerce.number().int().min(0).max(10_000).default(0),
+  RENDER_CREDIT_HD: z.coerce.number().int().min(0).max(10_000).default(0),
+  /** FHD still. Default 1. 4K uses RENDER_CREDIT_4K on every engine, including EEVEE. */
+  RENDER_CREDIT_FHD: z.coerce.number().int().min(0).max(10_000).default(1),
   RENDER_CREDIT_4K: z.coerce.number().int().min(0).max(10_000).default(5),
   RENDER_CREDIT_PANO_4K: z.coerce.number().int().min(0).max(10_000).default(10),
   RENDER_CREDIT_PANO_6K: z.coerce.number().int().min(0).max(10_000).default(12),
   RENDER_CREDIT_PANO_8K: z.coerce.number().int().min(0).max(10_000).default(20),
+  /** Viewport capture + AI enhance — no Blender (rev 17). */
+  RENDER_CREDIT_AI_VIEWPORT: z.coerce.number().int().min(0).max(10_000).default(2),
   /** Product banner: "100 free / month" for `GET /render/credits` (org-level, marketing). */
   RENDER_FREE_CREDITS_PER_MONTH: z.coerce.number().int().min(0).max(10_000).default(100),
+  /** BI-INF-E9 — monthly free grant per user (defaults to 200; Infurnia 2026-09). */
+  RENDER_FREE_CREDITS_PER_USER: z.coerce.number().int().min(0).max(10_000).default(200),
 
   /**
    * BI-X3 — AI assist (`POST /ai/*`). `none` = adapters return 503; otherwise used as provider key.
@@ -155,8 +169,14 @@ if (!parsed.success) {
 }
 
 const raw = parsed.data;
+
+/** Auto-detect Blender when BLENDER_PATH unset (rev 12 P0 photoreal out-of-box). */
+const resolvedBlenderPath =
+  raw.BLENDER_PATH?.trim() || detectBlenderPath() || '';
+
 export const env = {
   ...raw,
+  BLENDER_PATH: resolvedBlenderPath,
   isProd: raw.NODE_ENV === 'production',
   isTest: raw.NODE_ENV === 'test',
   corsOrigins: raw.CORS_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean),

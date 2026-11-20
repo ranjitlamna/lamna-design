@@ -20,6 +20,8 @@ describe('cncFormats', () => {
   it('isCncBundleFormat guards known ids', () => {
     expect(isCncBundleFormat('mpr')).toBe(true);
     expect(isCncBundleFormat('csv')).toBe(true);
+    expect(isCncBundleFormat('ban')).toBe(true);
+    expect(isCncBundleFormat('tcn')).toBe(true);
     expect(isCncBundleFormat('nope')).toBe(false);
   });
 
@@ -39,6 +41,11 @@ describe('cncFormats', () => {
     expect(ops.bores[0]).toMatchObject({ face: 'F', x: 32, y: 8, diameter: 5, depth: 12.5 });
     expect(ops.dados[0]).toMatchObject({ x1: 0, x2: 580, depth: 10 });
     expect(ops.system32[0]).toMatchObject({ face: 'F', y: 37, diameter: 5, depth: 13 });
+  });
+
+  it('rowToPgmx with pgmxFull does not invent corner dowels when info has no bores', () => {
+    const { contents } = rowToPgmx(row, 1, { pgmxFull: true });
+    expect(contents).not.toContain('<Drills');
   });
 
   it('rowToPgmx with pgmxFull emits Drills, Groove and System32 from info DSL', () => {

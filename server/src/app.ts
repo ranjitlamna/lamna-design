@@ -6,7 +6,7 @@ import compression from 'compression';
 import rateLimit from 'express-rate-limit';
 import { pinoHttp } from 'pino-http';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { env } from './config/env.js';
 import { logger } from './logger.js';
 import { prisma } from './db.js';
@@ -15,6 +15,7 @@ import { authMiddleware } from './middleware/auth.js';
 import v1Router from './routes/v1/index.js';
 import { getOpenApiDocument } from './openapi/openapi-spec.js';
 import { httpRequestDuration, prometheusContentType, renderPrometheusText } from './metrics.js';
+import { API_KEY_PREFIX } from './lib/apiKeyCrypto.js';
 
 export function createApp() {
   const app = express();
@@ -135,6 +136,8 @@ export function createApp() {
   app.use(cookieParser());
 
   const sharePathPrefix = '/api/v1/share/designs';
+  const bearerOf = (req: { headers: { authorization?: string } }) =>
+    (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '').trim();
   const publicShareLimiter = rateLimit({
     windowMs: 60_000,
     limit: env.RATE_LIMIT_SHARE_MAX,
@@ -145,6 +148,17 @@ export function createApp() {
       return !u.startsWith(sharePathPrefix);
     },
   });
+  const apiKeyLimiter = rateLimit({
+    windowMs: 60_000,
+    limit: env.RATE_LIMIT_API_KEY_MAX,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    skip: (req) => !bearerOf(req).startsWith(API_KEY_PREFIX),
+    keyGenerator: (req) => {
+      const t = bearerOf(req);
+      return `ak:${createHash('sha256').update(t).digest('hex').slice(0, 32)}`;
+    },
+  });
   const generalApiLimiter = rateLimit({
     windowMs: 60_000,
     limit: env.RATE_LIMIT_MAX,
@@ -152,10 +166,12 @@ export function createApp() {
     legacyHeaders: false,
     skip: (req) => {
       const u = (req.originalUrl ?? req.url ?? '').split('?')[0] ?? '';
-      return u.startsWith(sharePathPrefix);
+      if (u.startsWith(sharePathPrefix)) return true;
+      return bearerOf(req).startsWith(API_KEY_PREFIX);
     },
   });
   app.use('/api', publicShareLimiter);
+  app.use('/api', apiKeyLimiter);
   app.use('/api', generalApiLimiter);
 
   // Prometheus scrape (WS-P1-10 / WS-X-34 ops). Optional bearer gate in prod.

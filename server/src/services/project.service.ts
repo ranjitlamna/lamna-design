@@ -1,10 +1,16 @@
 import { prisma } from '../db.js';
 import { BadRequest, NotFound } from '../errors.js';
 import * as audit from './audit.service.js';
+import { businessUnitWhere } from '../lib/businessUnitAccess.js';
 
-export async function listForOrg(orgId: string, cursor?: string, limit = 50) {
+export async function listForOrg(
+  orgId: string,
+  cursor?: string,
+  limit = 50,
+  businessUnitId?: string | null
+) {
   const items = await prisma.project.findMany({
-    where: { orgId },
+    where: businessUnitWhere(orgId, businessUnitId),
     take: limit + 1,
     cursor: cursor ? { id: cursor } : undefined,
     skip: cursor ? 1 : 0,
@@ -18,6 +24,7 @@ export async function listForOrg(orgId: string, cursor?: string, limit = 50) {
       orgId: p.orgId,
       name: p.name,
       salesChannelId: p.salesChannelId ?? null,
+      businessUnitId: p.businessUnitId ?? null,
       createdAt: p.createdAt.toISOString(),
       updatedAt: p.updatedAt.toISOString(),
     })),

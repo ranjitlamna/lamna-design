@@ -1,4 +1,5 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './support/base-test';
+import { allowInTest } from './support/monitor';
 import { WALKTHROUGH_DESIGN_ID } from './fixtures/walkthrough-design';
 import {
   blockOnboardingTour,
@@ -16,7 +17,10 @@ const SHARE_TOKEN = 'e2e-share-token';
 test.describe('Track 7 collaboration P0', () => {
   test.setTimeout(60_000);
 
-  test('public share viewer tape measure returns mm', async ({ page }) => {
+  test('public share viewer tape measure returns mm', async ({ page, monitorLog }) => {
+    // Anonymous share viewer: session refresh is expected to be rejected.
+    allowInTest(monitorLog, { network: ['/auth/refresh'] });
+    await setupDesignApiFallback(page);
     await setupShareViewerMock(page, SHARE_TOKEN);
     await page.goto(`/view/${WALKTHROUGH_DESIGN_ID}?t=${SHARE_TOKEN}`);
     await expect(page.getByText('Read-only viewer')).toBeVisible({ timeout: 15_000 });
@@ -70,6 +74,35 @@ test.describe('Track 7 collaboration P0', () => {
         timeout: 2_000,
       })
       .toBeGreaterThanOrEqual(1);
+
+    await context.close();
+  });
+
+  test('two tabs: rename kitchen on A appears on B (Yjs rooms map)', async ({ browser }) => {
+    const context = await browser.newContext();
+    await setupPresenceWsRelay(context);
+
+    const pageA = await context.newPage();
+    const pageB = await context.newPage();
+
+    for (const page of [pageA, pageB]) {
+      await blockOnboardingTour(page);
+      await setupDesignApiFallback(page);
+      await setupWalkthroughDesignMocks(page);
+      await setupAuthMocks(page);
+      await login(page);
+    }
+
+    await openWalkthroughDesign(pageA);
+    await openWalkthroughDesign(pageB);
+
+    await pageA.getByRole('button', { name: /Plan \(1\)/i }).click();
+    await expect(pageA.getByTestId('room-name')).toBeVisible({ timeout: 10_000 });
+    await pageA.getByTestId('room-name').fill('Kitchen A');
+    await expect(pageA.getByTestId('room-name')).toHaveValue('Kitchen A');
+
+    await pageB.getByRole('button', { name: /Plan \(1\)/i }).click();
+    await expect(pageB.getByTestId('room-name')).toHaveValue('Kitchen A', { timeout: 10_000 });
 
     await context.close();
   });

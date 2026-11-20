@@ -2,7 +2,7 @@ import { prisma } from '../db.js';
 import { BadRequest, NotFound, Conflict } from '../errors.js';
 import { recordMesUsage } from './mes-usage.service.js';
 
-export const STATION_KINDS = ['beam-saw', 'panel-saw', 'cnc', 'edgeband'] as const;
+export const STATION_KINDS = ['beam-saw', 'panel-saw', 'cnc', 'edgeband', 'drilling', 'qc', 'packing'] as const;
 export type StationKind = (typeof STATION_KINDS)[number];
 
 export interface MachineQueuePayload {
@@ -69,6 +69,12 @@ export async function enqueueMachineQueueItems(input: {
       payload: basePayload,
     });
   }
+
+  rows.push(
+    { stationKind: 'drilling', priority: 40, payload: basePayload },
+    { stationKind: 'qc', priority: 50, payload: basePayload },
+    { stationKind: 'packing', priority: 60, payload: basePayload }
+  );
 
   if (rows.length === 0) return 0;
 

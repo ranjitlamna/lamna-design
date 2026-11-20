@@ -29,13 +29,14 @@ import designLocksRouter from './design-locks.js';
 import designTemplatesRouter from './design-templates.js';
 import ifcRouter from './ifc.js';
 import importsRouter from './imports.js';
+import mfgRulesRouter from './mfg-rules.js';
 import bakeRouter from './bake.js';
 import worldRouter from './world.js';
 import aiRouter from './ai.js';
 import assetPacksRouter from './asset-packs.js';
 import stationsRouter from './stations.js';
 import internalEstimatorRouter from '../internal/estimator.js';
-import { authMiddleware } from '../../middleware/auth.js';
+import { authMiddleware, requireApiKeyScope } from '../../middleware/auth.js';
 
 const v1 = Router();
 
@@ -50,6 +51,7 @@ v1.use('/internal/estimator', internalEstimatorRouter);
 
 // Authenticated
 v1.use(authMiddleware);
+v1.use(requireApiKeyScope);
 v1.use('/me', meRouter);
 v1.use('/projects', projectsRouter);
 v1.use('/designs', designsRouter);
@@ -92,6 +94,7 @@ v1.use('/designs', ifcRouter);
 v1.use('/designs', bakeRouter);
 // .skp / .blend importer — backed by the Blender worker.
 v1.use('/imports', importsRouter);
+v1.use('/mfg-rules', mfgRulesRouter);
 v1.use('/world', worldRouter);
 v1.use('/ai', aiRouter);
 v1.use('/asset-packs', assetPacksRouter);

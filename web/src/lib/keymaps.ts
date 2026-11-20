@@ -34,6 +34,7 @@ export const LAMNA_TOOL_KEYS: Record<string, Tool> = {
   j: 'offset',
   r: 'fillet',
   x: 'trim',
+  a: 'draft-arc',
 };
 
 /** SketchUp-style tool bindings (Phase A — migration muscle memory). */
@@ -157,6 +158,7 @@ export const LAMNA_SHORTCUTS: ShortcutEntry[] = [
   { combo: 'J', description: 'Offset tool', scope: 'tool' },
   { combo: 'R', description: 'Fillet tool', scope: 'tool' },
   { combo: 'X', description: 'Trim tool', scope: 'tool' },
+  { combo: 'A', description: 'CAD Arc tool', scope: 'tool' },
   { combo: 'Ctrl+Z', description: 'Undo', scope: 'edit' },
   { combo: 'Ctrl+Shift+Z / Ctrl+Y', description: 'Redo', scope: 'edit' },
   {

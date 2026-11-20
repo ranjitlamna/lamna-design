@@ -6,8 +6,8 @@ export function resolveWorkOrderJobStatus(
   cutRatio: number
 ): JobNodeStatus {
   const state = workOrderState ?? 'draft';
-  if (state === 'shipped' || state === 'assembly') return 'assembled';
-  if (state === 'edging') return 'cut';
+  if (state === 'shipped' || state === 'dispatch' || state === 'qc' || state === 'assembly') return 'assembled';
+  if (state === 'edging' || state === 'drilling') return 'cut';
   if (cutRatio >= 1) return 'cut';
   if (cutRatio > 0) return 'cut';
   if (state === 'cutting' || state === 'draft') return 'pushed';

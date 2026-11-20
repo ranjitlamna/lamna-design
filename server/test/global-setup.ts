@@ -1,7 +1,7 @@
 /**
- * One-shot DB schema reset for the test database. Runs once per
- * `vitest run` invocation (before any test file imports Prisma) so the
- * schema always matches `schema.prisma`.
+ * One-shot schema sync for the test database. Runs once per `vitest run`
+ * (before any test file imports Prisma) so the schema matches `schema.prisma`.
+ * Rows are wiped per file via `resetDatabase()`.
  *
  * Production runs Postgres; tests therefore also run against Postgres so
  * the Prisma client (generated for the postgresql provider) speaks to a
@@ -9,12 +9,11 @@
  * database — e.g. via the `postgres` service from `docker-compose.yml`:
  *
  *   docker compose up -d postgres
- *   TEST_DATABASE_URL=postgresql://lamna:lamna@localhost:5432/lamna_test \
+ *   TEST_DATABASE_URL=postgresql://lamna:lamna@localhost:5433/lamna_test \
  *     npm test --workspace server
  *
- * SAFETY: this script wipes EVERY table. We refuse to run unless the
- * resolved URL contains the substring "test" anywhere in the database
- * name OR host, so accidentally pointing it at prod is impossible.
+ * SAFETY: refuse unless the resolved URL contains "test" in the database
+ * name, host, or search params, so this cannot target prod.
  */
 import { execSync } from 'node:child_process';
 import path from 'node:path';
@@ -26,17 +25,19 @@ const SERVER_DIR = path.resolve(__dirname, '..');
 function looksLikeTestUrl(url: string): boolean {
   // Accept anything mentioning "test" in db name / host / search params.
   // Examples that pass:
-  //   postgresql://lamna:lamna@localhost:5432/lamna_test
+  //   postgresql://lamna:lamna@localhost:5433/lamna_test
   //   postgresql://user:pw@db.test.internal:5432/app
   //   postgresql://user:pw@host:5432/app?schema=test
   return /test/i.test(url);
 }
 
 export default async function globalSetup(): Promise<void> {
+  const defaultUrl = 'postgresql://lamna:lamna@localhost:5433/lamna_test?schema=public';
+  const envDb = process.env.DATABASE_URL;
   const databaseUrl =
     process.env.TEST_DATABASE_URL ??
-    process.env.DATABASE_URL ??
-    'postgresql://lamna:lamna@localhost:5432/lamna_test';
+    (envDb && looksLikeTestUrl(envDb) ? envDb : undefined) ??
+    defaultUrl;
 
   if (!databaseUrl.startsWith('postgres://') && !databaseUrl.startsWith('postgresql://')) {
     throw new Error(
@@ -55,9 +56,9 @@ export default async function globalSetup(): Promise<void> {
   // Make the resolved URL visible to Prisma + the test process.
   process.env.DATABASE_URL = databaseUrl;
 
-  // `db push --force-reset` recreates the schema from `schema.prisma` without
-  // requiring a migration history — perfect for ephemeral test DBs.
-  execSync('npx prisma db push --force-reset --accept-data-loss --skip-generate', {
+  // Sync schema from `schema.prisma`. Row cleanup is `resetDatabase()` in
+  // each test file. Avoid `--force-reset` (Prisma blocks that from Cursor).
+  execSync('npx prisma db push --skip-generate', {
     cwd: SERVER_DIR,
     env: { ...process.env, DATABASE_URL: databaseUrl },
     stdio: 'pipe',

@@ -11,7 +11,17 @@ This monorepo contains:
 | `packages/types/`       | Shared Zod schemas + TypeScript types. |
 | `packages/parametric/`  | Cabinet engine, cutlist solver, nesting (MAXRECTS-BSSF), CNC postprocessors. |
 | `e2e/`                  | Playwright specs for the canvas, station UI, admin, etc. |
-| `comparison/`           | Dated capability audits vs. competitors. |
+| `comparison/`           | Dated capability audits vs. competitors (evidence, not the backlog). |
+
+### Product docs (source of truth)
+
+Same trio as LamnaPlus. **Do not add a fourth tracker.**
+
+| File | Purpose |
+|------|---------|
+| [`docs/CAPABILITIES.md`](docs/CAPABILITIES.md) | What the product does today |
+| [`docs/BACKLOG.md`](docs/BACKLOG.md) | Open work |
+| [`docs/TRACKER.md`](docs/TRACKER.md) | Milestones + session log |
 
 ### Product portals (web)
 
@@ -48,9 +58,9 @@ npm -w web test
 
 # Server integration tests (disposable Postgres; URL must contain "test")
 docker compose -f docker-compose.test.yml up -d
-# or: docker compose up -d postgres   # also creates lamna_test on first init
-TEST_DATABASE_URL=postgresql://lamna:lamna@localhost:5432/lamna_test?schema=public \
-  npm test --workspace server
+# Test Postgres listens on **5433** locally (avoids conflict with native Postgres on 5432).
+# CI still uses 5432 via GitHub Actions service + TEST_DATABASE_URL.
+npm test --workspace server
 docker compose -f docker-compose.test.yml down
 
 # Production bundles
@@ -223,5 +233,6 @@ Yjs documents are persisted to `DesignVersion.state` whenever a room becomes emp
 
 ## See also
 
-- [`comparison/`](./comparison/) — dated audits vs. Infurnia and other competitors.
+- [`docs/CAPABILITIES.md`](docs/CAPABILITIES.md) — feature reference. [`docs/BACKLOG.md`](docs/BACKLOG.md) — planned work.
+- [`comparison/`](./comparison/) — dated audits vs. Infurnia and other competitors (evidence only).
 - [`integrations/`](./integrations/) — N8N + Zapier recipes for the public REST API.

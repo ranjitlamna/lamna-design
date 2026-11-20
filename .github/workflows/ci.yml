@@ -64,11 +64,27 @@ jobs:
       - name: Lint web
         run: npm run lint
 
-      - name: Unit tests
-        run: npm test --workspaces --if-present
+      # Root, parametric, dwg, server src units and web — coverage must not drop
+      # below qa/coverage-baseline.json (raise it with `npm run test:coverage:update`).
+      - name: Unit tests + coverage ratchet
+        run: npm run test:coverage
+
+      - name: Server integration tests
+        run: npm -w server test
+
+      - name: Upload coverage reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-reports
+          path: qa/reports/coverage
+          retention-days: 14
 
       - name: Build web
         run: npm -w web run build
+
+      - name: QA inspector absent from production bundle
+        run: node scripts/qa-inspector-prod-check.mjs
 
       - name: Build server
         run: npm -w server run build
@@ -80,6 +96,12 @@ jobs:
       - name: OpenAPI route drift check
         run: npm run openapi:check
 
+      - name: Generate typed API client
+        run: npm run api-client:generate
+
+      - name: API client OpenAPI drift
+        run: git diff --exit-code packages/api-client/src/generated.ts
+
       # WS-X-34 — front-end performance budget guard.
       - name: Perf budget
         run: npm run perf:budget
@@ -88,10 +110,10 @@ jobs:
       - name: CSP & Trusted Types
         run: npm run csp:check
 
-      # WS-X-35 — fail on high-severity prod dependency advisories.
-      - name: Security audit (high+)
-        run: npm run audit:security
-        continue-on-error: true
+      # WS-X-35 — fail on high/critical prod advisories not already tracked in
+      # qa/audit-baseline.json. Shrink the baseline as upgrades land.
+      - name: Security audit (no new high+)
+        run: npm run audit:ratchet
 
   e2e:
     runs-on: ubuntu-latest
@@ -118,7 +140,8 @@ jobs:
       TEST_DATABASE_URL: postgresql://lamna:lamna@localhost:5432/lamna_test?schema=public
       NODE_ENV: test
       JWT_SECRET: ci-test-secret-please-change
-      CORS_ORIGINS: http://localhost:5173
+      CORS_ORIGINS: http://localhost:5173,http://localhost:5174
+      PLAYWRIGHT_BROWSERS_PATH: .playwright-browsers
 
     steps:
       - uses: actions/checkout@v4
@@ -131,14 +154,62 @@ jobs:
       - run: npm -w server exec prisma generate
       - run: npm -w server exec prisma migrate deploy
       - run: npx playwright install --with-deps chromium
-      - name: Walkthrough retest smokes (Track 0)
-        run: npx playwright test e2e/walkthrough-retest.spec.ts
-      - name: Full e2e suite (non-blocking)
-        run: npm run test:e2e -- --grep-invert walkthrough-retest
-        continue-on-error: true
+      - name: E2E smoke + persistence (blocking)
+        env:
+          QA_E2E: '1'
+          VITE_QA_INSPECTOR: '1'
+        run: npm run test:e2e:smoke
+      - name: Visual core (blocking, Linux baselines)
+        env:
+          QA_E2E: '1'
+          VITE_QA_INSPECTOR: '1'
+        run: npm run test:visual
+      - run: node scripts/qa-run-summary.mjs
+        if: always()
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: playwright-report
-          path: playwright-report
+          path: |
+            qa/reports/
+            test-results/
+          retention-days: 14
+
+  # Full regression: blocking on main/master pushes, report-only on PRs.
+  e2e-regression:
+    runs-on: ubuntu-latest
+    needs: build-and-test
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      QA_E2E: '1'
+      VITE_QA_INSPECTOR: '1'
+      PLAYWRIGHT_BROWSERS_PATH: .playwright-browsers
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build:packages
+      - run: npx playwright install --with-deps chromium
+      - name: E2E regression shard ${{ matrix.shard }}/4
+        run: npm run test:e2e:regression -- --shard=${{ matrix.shard }}/4
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
+      # Quarantined specs keep running so a fix is noticed; they never block.
+      - name: Quarantined specs (report only)
+        if: matrix.shard == 1
+        run: npm run test:quarantine
+        continue-on-error: true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-regression-${{ matrix.shard }}
+          path: |
+            qa/reports/
+            test-results/
           retention-days: 14

@@ -72,6 +72,7 @@ export function NotificationBell() {
     <div ref={ref} className="relative">
       <button
         type="button"
+        data-testid="notification-bell"
         onClick={() => setOpen((x) => !x)}
         className="rounded-md p-1.5 text-[color:var(--muted-foreground)] hover:text-[color:var(--foreground)] hover:bg-[color:var(--muted)] relative"
         title={unread > 0 ? `${unread} new notifications` : 'Notifications'}
@@ -84,7 +85,10 @@ export function NotificationBell() {
         )}
       </button>
       {open && (
-        <div className="absolute right-0 mt-1 w-80 max-h-[420px] overflow-auto bg-[color:var(--background)] border border-[color:var(--border)] rounded-md shadow-lg z-50">
+        <div
+          data-testid="notification-panel"
+          className="absolute right-0 mt-1 w-80 max-h-[420px] overflow-auto bg-[color:var(--background)] border border-[color:var(--border)] rounded-md shadow-lg z-50"
+        >
           <div className="flex items-center justify-between px-3 py-2 border-b border-[color:var(--border)]">
             <span className="text-xs font-medium">Notifications</span>
             {unread > 0 && (

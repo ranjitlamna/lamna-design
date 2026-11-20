@@ -1,0 +1,26 @@
+note:
+  en: Document control — supervisors maintain master copies. Operators use latest revision at each station.
+  hi: दस्तावेज़ नियंत्रण — सुपरवाइज़र master copies रखते हैं। ऑपरेटर प्रत्येक स्टेशन पर latest revision उपयोग करें।
+  kn: ದಾಖಲೆ ನಿಯಂತ್ರಣ — ಮೇಲ್ವಿಚಾರಕರು master copies ನಿರ್ವಹಿಸುತ್ತಾರೆ. ಆಪರೇಟರ್‌ಗಳು ಪ್ರತಿ ಸ್ಟೇಷನ್‌ನಲ್ಲಿ latest revision ಬಳಸುತ್ತಾರೆ.
+  or: ଡକ୍ୟୁମେଣ୍ଟ ନିୟନ୍ତ୍ରଣ — ସୁପରଭାଇଜରମାନେ master copies ରଖନ୍ତି। ଅପରେଟରମାନେ ପ୍ରତ୍ୟେକ ଷ୍ଟେସନ୍‌ରେ latest revision ବ୍ୟବହାର କରନ୍ତୁ।
+items:
+  en:
+    - Handbook revision date on cover must match issued copy
+    - Obsolete SOP sheets removed from floor within 24 hours of update
+    - Laminated quick-reference cards updated with each revision
+    - Training sign-off filed in HR folder before solo machine operation
+  hi:
+    - cover पर handbook revision date issued copy से match करना चाहिए
+    - update के 24 घंटे के भीतर floor से obsolete SOP sheets हटाएं
+    - laminated quick-reference cards प्रत्येक revision के साथ update करें
+    - solo machine operation से पहले HR folder में training sign-off file करें
+  kn:
+    - cover ನ handbook revision date issued copy ಜೊತೆ match ಆಗಬೇಕು
+    - update ನ 24 ಗಂಟೆಯ ಒಳಗೆ floor ನಿಂದ obsolete SOP sheets ತೆಗೆಯಿರಿ
+    - laminated quick-reference cards ಪ್ರತಿ revision ಜೊತೆ update ಮಾಡಿ
+    - solo machine operation ಮೊದಲು HR folder ನಲ್ಲಿ training sign-off file ಮಾಡಿ
+  or:
+    - cover ର handbook revision date issued copy ସହ match ହେବା ଉଚିତ
+    - update ର 24 ଘଣ୍ଟା ଭିତରେ floor ରୁ obsolete SOP sheets ଦୂର କରନ୍ତୁ
+    - laminated quick-reference cards ପ୍ରତ୍ୟେକ revision ସହ update କରନ୍ତୁ
+    - solo machine operation ପୂର୍ବରୁ HR folder ରେ training sign-off file କରନ୍ତୁ

@@ -30,7 +30,7 @@ const NestRequestSchema = z.object({
   boards: z.array(BoardSchema).min(1).max(50),
   /** Optional optimizer algorithm (default maxrects-bssf@1). */
   algorithm: z.string().max(64).optional(),
-  /** Saw machine mode — routes to guillotine-strip@1 when beam-saw or panel-saw. */
+  /** Saw machine mode — LamnaPlus runs maxrects-guillotine@1 for beam-saw or panel-saw. */
   machine: z.enum(['beam-saw', 'panel-saw', 'cnc-router']).optional(),
 });
 

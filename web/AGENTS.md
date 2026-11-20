@@ -3,6 +3,8 @@
 This file documents project-specific guardrails that have been learned the
 hard way. Read it before editing any file under `web/src/`.
 
+Product planning (Plus pattern): [`docs/CAPABILITIES.md`](../docs/CAPABILITIES.md), [`docs/BACKLOG.md`](../docs/BACKLOG.md), [`docs/TRACKER.md`](../docs/TRACKER.md). Do not create a new tracker markdown.
+
 ## 1. Zustand selector stability
 
 We use Zustand 5, which compares snapshots with `Object.is` to decide whether

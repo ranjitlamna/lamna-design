@@ -16,6 +16,7 @@ import { prisma } from '../../db.js';
 import { sendDesignToProduction } from '../../services/design-production-handoff.service.js';
 import { pushDesignCutlist } from '../../services/push-cutlist.service.js';
 import { releaseDesignToFactory } from '../../services/release-to-factory.service.js';
+import { raiseFactoryBlocker } from '../../services/factory-blocker.service.js';
 import { scheduleWebhookDeliveries } from '../../services/webhook-delivery.service.js';
 import { logOpsEvent } from '../../services/observability.service.js';
 import {
@@ -370,6 +371,7 @@ router.post(
 const ReleaseBody = z.object({
   dryRun: z.boolean().optional(),
   notes: z.string().max(2000).optional(),
+  workscopeId: z.string().max(64).optional(),
 });
 
 router.post(
@@ -383,9 +385,29 @@ router.post(
     const result = await releaseDesignToFactory(
       { id: user.id, orgId: user.orgId, token: user.token },
       req.params.id!,
-      { dryRun: body.dryRun, notes: body.notes }
+      { dryRun: body.dryRun, notes: body.notes, workscopeId: body.workscopeId }
     );
     res.status(result.idempotent ? 200 : 201).json(result);
+  })
+);
+
+const FactoryBlockerBody = z.object({
+  station: z.string().min(1).max(64),
+  panelIdentifier: z.string().max(128).optional(),
+  message: z.string().min(1).max(2000),
+});
+
+router.post(
+  '/:id/factory-blocker',
+  requireRole('production'),
+  validateParams(IdParam),
+  validateBody(FactoryBlockerBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const body = FactoryBlockerBody.parse(req.body);
+    const result = await raiseFactoryBlocker(user, req.params.id!, body);
+    res.status(201).json({ ok: true, ...result });
   })
 );
 

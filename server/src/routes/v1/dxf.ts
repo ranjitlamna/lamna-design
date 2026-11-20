@@ -4,6 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { dxfToSpace, emitDxf, parseDxf } from '@lamna/dwg';
+import { resolveWorkscopeRooms } from '@lamna/parametric';
 import { asyncHandler } from '../../middleware/error-handler.js';
 import { validateParams } from '../../middleware/validate.js';
 import { BadRequest, PayloadTooLarge, Unauthorized } from '../../errors.js';
@@ -42,6 +43,7 @@ router.get(
     const detail = await designs.getDetail(user.orgId, req.params.id!);
     const q = ExportDisplayQuery.parse(req.query);
     const text = emitDxf(detail.state, {
+      rooms: resolveWorkscopeRooms(detail.state),
       displayLengthUnit: q.displayLengthUnit,
       layerConvention: q.layerConvention,
     });
@@ -65,6 +67,7 @@ router.get(
     const detail = await designs.getDetail(user.orgId, req.params.id!);
     const q = ExportDisplayQuery.parse(req.query);
     const text = emitDxf(detail.state, {
+      rooms: resolveWorkscopeRooms(detail.state),
       displayLengthUnit: q.displayLengthUnit,
       layerConvention: q.layerConvention,
     });

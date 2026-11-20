@@ -68,6 +68,7 @@ export async function refineRenderedImage(args: {
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${secret}`,
+        'X-Requested-With': 'XMLHttpRequest',
         'X-Lamna-Org-Id': args.orgId,
       },
       body: JSON.stringify({

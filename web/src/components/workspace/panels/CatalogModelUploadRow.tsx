@@ -35,6 +35,7 @@ export function CatalogModelUploadRow({
   const [shelves, setShelves] = useState(0);
   const [drawers, setDrawers] = useState(0);
   const [file, setFile] = useState<File | null>(null);
+  const [companionFiles, setCompanionFiles] = useState<File[]>([]);
   const [categorySlug, setCategorySlug] = useState('');
   const [brandId, setBrandId] = useState('');
   const [skuCode, setSkuCode] = useState('');
@@ -87,6 +88,7 @@ export function CatalogModelUploadRow({
         defaultShelves: shelves,
         defaultDrawers: drawers,
         file,
+        companionFiles,
         domain: catalogDomain,
         ...(categorySlug.trim() ? { category: categorySlug.trim() } : {}),
         ...(brandId.trim() ? { brandId: brandId.trim() } : {}),
@@ -96,6 +98,7 @@ export function CatalogModelUploadRow({
       toast.success('Catalog item created');
       setName('');
       setFile(null);
+      setCompanionFiles([]);
       setBrandId('');
       setSkuCode('');
       setCatalogGroupSlug('');
@@ -223,7 +226,14 @@ export function CatalogModelUploadRow({
             ref={fileRef}
             type="file"
             accept={CATALOG_MODEL_ACCEPT}
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            multiple
+            onChange={(e) => {
+              const list = Array.from(e.target.files ?? []);
+              const mtl = list.filter((f) => f.name.toLowerCase().endsWith('.mtl'));
+              const main = list.find((f) => !f.name.toLowerCase().endsWith('.mtl')) ?? list[0] ?? null;
+              setFile(main);
+              setCompanionFiles(mtl);
+            }}
             className="text-[10px] max-w-[200px]"
           />
         </label>

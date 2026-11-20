@@ -3,6 +3,7 @@ import { CubeTransparentIcon, DocumentDuplicateIcon, SparklesIcon } from '@heroi
 import { Dialog, FormField, inputClass } from '../ui/Dialog';
 import { Button } from '../ui/Button';
 import { useDesignTemplates } from '../../hooks/useDesignTemplates';
+import { blankRoomPlanLabel } from '../../services/mock-data';
 
 interface Props {
   open: boolean;
@@ -35,6 +36,7 @@ export function NewDesignDialog({
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const templatesQ = useDesignTemplates();
+  const blankPlanLabel = blankRoomPlanLabel();
 
   useEffect(() => {
     if (open) {
@@ -108,7 +110,7 @@ export function NewDesignDialog({
             <div>
               <p className="text-sm font-medium">Blank design</p>
               <p className="text-xs text-[color:var(--muted-foreground)]">
-                Empty 5m × 4m room — build everything from scratch.
+                Empty {blankPlanLabel} room — build everything from scratch.
               </p>
             </div>
           </button>
@@ -201,7 +203,7 @@ export function NewDesignDialog({
           </FormField>
           {!pickedTemplate && (
             <div className="rounded-lg border border-[color:var(--border)]/60 bg-[color:var(--muted)]/30 p-3 text-xs text-[color:var(--muted-foreground)]">
-              The empty floor plan starts at <span className="font-mono">5m × 4m</span>.
+              The empty floor plan starts at <span className="font-mono">{blankPlanLabel}</span>.
               You can rename and delete this design later from the workspace.
             </div>
           )}

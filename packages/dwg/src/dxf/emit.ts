@@ -1,4 +1,4 @@
-import type { DesignState, Layer, Module, Space } from '@lamna/types';
+import type { DesignState, Layer, Module, Space, Wall } from '@lamna/types';
 import { DEFAULT_LAYERS } from '@lamna/types';
 import { encodeTags, type DxfTag } from './format.js';
 import { formatDxfExportLengthMmCompact, type DxfDisplayLengthUnit } from './exportDisplayLength.js';
@@ -6,6 +6,7 @@ import {
   builtInLayerRows,
   semanticLayerName,
   type DxfLayerConvention,
+  type DxfSemanticRole,
 } from './layerConvention.js';
 
 export type { DxfDisplayLengthUnit } from './exportDisplayLength.js';
@@ -32,6 +33,11 @@ export interface DxfEmitOptions {
    * Layer naming: `lamna` (default `LMN_*`) or `aia` (`A-WALL`, `A-DOOR`, …).
    */
   layerConvention?: DxfLayerConvention;
+  /**
+   * SketchUp 2026 parity — emit entities on design layer **names** (tags) instead of
+   * semantic `LMN_*` / AIA fallbacks when no explicit `layerId` is set (rev 16 P2).
+   */
+  useLayerNamesAsTags?: boolean;
 }
 
 export interface DxfDrawingPackOptions {
@@ -57,7 +63,10 @@ export function emitDxf(state: DesignState, options: DxfEmitOptions = {}): strin
   const includeDimensions = options.includeDimensions !== false;
   const dimLabelUnit = options.displayLengthUnit ?? 'mm';
   const convention = options.layerConvention ?? 'lamna';
+  const useLayerNamesAsTags = options.useLayerNamesAsTags === true;
   const layers = mergedLayers(state.layers ?? []);
+  const tagLayer = (role: DxfSemanticRole, layerId: string | undefined) =>
+    layerName(semanticLayerName(convention, role), layerId, layers, role, useLayerNamesAsTags);
 
   const out: string[] = [];
   out.push(
@@ -74,14 +83,7 @@ export function emitDxf(state: DesignState, options: DxfEmitOptions = {}): strin
   const entityTags: DxfTag[] = [[0, 'SECTION'], [2, 'ENTITIES']];
   for (const room of rooms) {
     for (const wall of room.walls) {
-      pushLine(
-        entityTags,
-        layerName(semanticLayerName(convention, 'wall'), wall.layerId, layers),
-        wall.start.x,
-        -wall.start.y,
-        wall.end.x,
-        -wall.end.y
-      );
+      pushWall(entityTags, tagLayer('wall', wall.layerId), wall);
     }
     for (const door of room.doors ?? []) {
       const wall = room.walls.find((w) => w.id === door.wallId);
@@ -89,7 +91,7 @@ export function emitDxf(state: DesignState, options: DxfEmitOptions = {}): strin
       const seg = openingEndpoints(wall, door.position, door.width);
       pushLine(
         entityTags,
-        layerName(semanticLayerName(convention, 'door'), door.layerId, layers),
+        tagLayer('door', door.layerId),
         seg.x1,
         -seg.y1,
         seg.x2,
@@ -102,7 +104,7 @@ export function emitDxf(state: DesignState, options: DxfEmitOptions = {}): strin
       const seg = openingEndpoints(wall, win.position, win.width);
       pushLine(
         entityTags,
-        layerName(semanticLayerName(convention, 'window'), win.layerId, layers),
+        tagLayer('window', win.layerId),
         seg.x1,
         -seg.y1,
         seg.x2,
@@ -113,14 +115,14 @@ export function emitDxf(state: DesignState, options: DxfEmitOptions = {}): strin
       for (const m of room.modules) {
         pushModuleRect(
           entityTags,
-          layerName(semanticLayerName(convention, 'cabinet'), m.layerId, layers),
+          tagLayer('cabinet', m.layerId),
           m
         );
       }
     }
     if (includeDimensions) {
       for (const dim of room.dimensions ?? []) {
-        const layer = layerName(semanticLayerName(convention, 'dim'), dim.layerId, layers);
+        const layer = tagLayer('dim', dim.layerId);
         pushLine(entityTags, layer, dim.start.x, -dim.start.y, dim.end.x, -dim.end.y);
         const midX = (dim.start.x + dim.end.x) / 2;
         const midY = -(dim.start.y + dim.end.y) / 2;
@@ -138,7 +140,7 @@ export function emitDxf(state: DesignState, options: DxfEmitOptions = {}): strin
     // up its own `layerId` (so user-named layers travel through the file)
     // or falls back to a sane built-in (`LMN_NOTES`).
     for (const d of room.drafts ?? []) {
-      const layer = layerName(semanticLayerName(convention, 'notes'), d.layerId, layers);
+      const layer = tagLayer('notes', d.layerId);
       if (d.kind === 'line') {
         pushLine(entityTags, layer, d.start.x, -d.start.y, d.end.x, -d.end.y);
       } else if (d.kind === 'polyline') {
@@ -172,7 +174,7 @@ export function emitDxf(state: DesignState, options: DxfEmitOptions = {}): strin
       if (c) {
         pushText(
           entityTags,
-          layerName(semanticLayerName(convention, 'roomLabel'), undefined, layers),
+          tagLayer('roomLabel', undefined),
           c.x,
           -c.y,
           room.name
@@ -453,6 +455,75 @@ function pushLayer(tags: DxfTag[], name: string, hex: string): void {
   tags.push([6, 'CONTINUOUS']);
 }
 
+function pushWall(tags: DxfTag[], layer: string, wall: Wall): void {
+  const g = arcGeom(wall);
+  if (g) {
+    const sweep = arcLen(wall, g) / g.radius;
+    const sign = wall.arc!.bulge > 0 ? -1 : 1;
+    const bulge = Math.tan(sweep / 4) * sign;
+    tags.push([0, 'LWPOLYLINE']);
+    tags.push([8, layer]);
+    tags.push([90, 2]);
+    tags.push([70, 0]);
+    tags.push([10, wall.start.x]);
+    tags.push([20, -wall.start.y]);
+    tags.push([42, Number(bulge.toFixed(6))]);
+    tags.push([10, wall.end.x]);
+    tags.push([20, -wall.end.y]);
+    return;
+  }
+  pushLine(tags, layer, wall.start.x, -wall.start.y, wall.end.x, -wall.end.y);
+}
+
+function arcGeom(w: Wall): { centre: { x: number; y: number }; radius: number; startAngle: number; endAngle: number; ccw: boolean } | null {
+  if (w.shape !== 'arc' || !w.arc || !Number.isFinite(w.arc.bulge) || w.arc.bulge === 0) return null;
+  const dx = w.end.x - w.start.x;
+  const dy = w.end.y - w.start.y;
+  const chord = Math.hypot(dx, dy);
+  if (chord === 0) return null;
+  const sagitta = w.arc.bulge;
+  const radius = (chord * chord + 4 * sagitta * sagitta) / (8 * Math.abs(sagitta));
+  const mx = (w.start.x + w.end.x) / 2;
+  const my = (w.start.y + w.end.y) / 2;
+  const nx = -dy / chord;
+  const ny = dx / chord;
+  const dist = radius - Math.abs(sagitta);
+  const sign = sagitta >= 0 ? -1 : 1;
+  const centre = { x: mx + nx * dist * sign, y: my + ny * dist * sign };
+  return {
+    centre,
+    radius,
+    startAngle: Math.atan2(w.start.y - centre.y, w.start.x - centre.x),
+    endAngle: Math.atan2(w.end.y - centre.y, w.end.x - centre.x),
+    ccw: sagitta < 0,
+  };
+}
+
+function arcLen(w: Wall, g: NonNullable<ReturnType<typeof arcGeom>>): number {
+  let sweep = g.endAngle - g.startAngle;
+  if (g.ccw && sweep < 0) sweep += 2 * Math.PI;
+  if (!g.ccw && sweep > 0) sweep -= 2 * Math.PI;
+  return g.radius * Math.abs(sweep);
+}
+
+function pointOnWall(w: Wall, d: number): { x: number; y: number } {
+  const g = arcGeom(w);
+  if (!g) {
+    const dx = w.end.x - w.start.x;
+    const dy = w.end.y - w.start.y;
+    const len = Math.hypot(dx, dy) || 1;
+    return { x: w.start.x + (dx / len) * d, y: w.start.y + (dy / len) * d };
+  }
+  const L = arcLen(w, g);
+  const clamped = Math.max(0, Math.min(L, d));
+  let a0 = g.startAngle;
+  let a1 = g.endAngle;
+  if (g.ccw && a1 < a0) a1 += 2 * Math.PI;
+  if (!g.ccw && a1 > a0) a1 -= 2 * Math.PI;
+  const a = a0 + (a1 - a0) * (clamped / L);
+  return { x: g.centre.x + g.radius * Math.cos(a), y: g.centre.y + g.radius * Math.sin(a) };
+}
+
 function pushLine(tags: DxfTag[], layer: string, x1: number, y1: number, x2: number, y2: number): void {
   tags.push([0, 'LINE']);
   tags.push([8, layer]);
@@ -500,21 +571,13 @@ function pushModuleRect(tags: DxfTag[], layer: string, m: Module): void {
 }
 
 function openingEndpoints(
-  wall: { start: { x: number; y: number }; end: { x: number; y: number } },
+  wall: Wall,
   position: number,
   width: number
 ): { x1: number; y1: number; x2: number; y2: number } {
-  const dx = wall.end.x - wall.start.x;
-  const dy = wall.end.y - wall.start.y;
-  const len = Math.hypot(dx, dy) || 1;
-  const ux = dx / len;
-  const uy = dy / len;
-  return {
-    x1: wall.start.x + ux * position,
-    y1: wall.start.y + uy * position,
-    x2: wall.start.x + ux * (position + width),
-    y2: wall.start.y + uy * (position + width),
-  };
+  const a = pointOnWall(wall, position);
+  const b = pointOnWall(wall, position + width);
+  return { x1: a.x, y1: a.y, x2: b.x, y2: b.y };
 }
 
 function distance(a: { x: number; y: number }, b: { x: number; y: number }): number {
@@ -530,11 +593,34 @@ function mergedLayers(custom: Layer[]): Layer[] {
   return merged;
 }
 
-function layerName(fallback: string, layerId: string | undefined, layers: Layer[]): string {
-  if (!layerId) return fallback;
-  const l = layers.find((x) => x.id === layerId);
-  return l ? sanitizeName(l.name) : fallback;
+function layerName(
+  fallback: string,
+  layerId: string | undefined,
+  layers: Layer[],
+  role?: DxfSemanticRole,
+  useTags?: boolean
+): string {
+  if (layerId) {
+    const l = layers.find((x) => x.id === layerId);
+    if (l) return sanitizeName(l.name);
+  }
+  if (useTags && role) {
+    const defaultId = SEMANTIC_DEFAULT_LAYER[role];
+    const l = layers.find((x) => x.id === defaultId);
+    if (l) return sanitizeName(l.name);
+  }
+  return fallback;
 }
+
+const SEMANTIC_DEFAULT_LAYER: Record<DxfSemanticRole, string> = {
+  wall: 'layer-walls',
+  door: 'layer-openings',
+  window: 'layer-openings',
+  cabinet: 'layer-modules',
+  dim: 'layer-dims',
+  notes: 'layer-notes',
+  roomLabel: 'layer-notes',
+};
 
 function sanitizeName(name: string): string {
   // DXF layer names cannot contain certain characters; replace with `_`.

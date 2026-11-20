@@ -12,7 +12,10 @@ describe('job-tree-status.service', () => {
     expect(resolveWorkOrderJobStatus('cutting', 0.5)).toBe('cut');
     expect(resolveWorkOrderJobStatus('cutting', 1)).toBe('cut');
     expect(resolveWorkOrderJobStatus('edging', 1)).toBe('cut');
+    expect(resolveWorkOrderJobStatus('drilling', 1)).toBe('cut');
     expect(resolveWorkOrderJobStatus('assembly', 1)).toBe('assembled');
+    expect(resolveWorkOrderJobStatus('qc', 1)).toBe('assembled');
+    expect(resolveWorkOrderJobStatus('dispatch', 1)).toBe('assembled');
     expect(resolveWorkOrderJobStatus('shipped', 1)).toBe('assembled');
   });
 

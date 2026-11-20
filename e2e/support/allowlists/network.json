@@ -1,0 +1,10 @@
+[
+  "/api/v1/notifications",
+  "/render/worker-health",
+  "/lamna-auth/auth/refresh",
+  "/auth/login",
+  "/api/v1/me",
+  "/lamnaplus/",
+  "/nesting",
+  "/api/v1/nesting"
+]

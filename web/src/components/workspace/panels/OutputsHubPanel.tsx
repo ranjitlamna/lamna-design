@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
-import { applyMfgRules, generateCutlist, summariseRuleApplication } from '@lamna/parametric';
+import { applyMfgRules, generateCutlistFromState, summariseRuleApplication, reconcileQuoteVsBoq, sawGroupedQty, edgeBandPerEdge, getLabelTemplate, LABEL_TEMPLATE_PRESETS, stockSheetsFromCatalog, type LabelTemplateId } from '@lamna/parametric';
 import {
   ArchiveBoxIcon,
   ArrowDownTrayIcon,
@@ -15,8 +15,13 @@ import {
   ShieldCheckIcon,
   WrenchScrewdriverIcon,
 } from '@heroicons/react/24/outline';
-import type { CutlistRow } from '@lamna/types';
+import type { CutlistRow, Sheet, Workscope } from '@lamna/types';
+import { useLpDesignLinks, useLpSyncStatus } from '../../../hooks/useLamnaPlus';
+import { useNotifications } from '../../../hooks/useNotifications';
+import { formatFactoryPinLine, resolveFactoryHandoffStatus } from '../../../lib/factoryHandoffStatus';
+import { readFactoryHandoffMeta } from '@lamna/parametric';
 import { useOptionalDesignId } from '../dock/DesignContext';
+import { newId } from '../../../lib/ids';
 import { useDesignStore, moduleSignature } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
 import { useCutlistRuleHealth } from '../../../hooks/useCutlistRuleHealth';
@@ -25,17 +30,29 @@ import { useAuthStore } from '../../../stores/auth.store';
 import { useQuote } from '../../../hooks/useQuote';
 import { useRenderJobs } from '../../../hooks/useRender';
 import { useCncFormats } from '../../../services/cnc';
-import {
-  useProductionDesigns,
-  useVerifyPublishProductionDesign,
-} from '../../../hooks/useProductionDesigns';
+import { useProductionDesigns, useVerifyPublishProductionDesign } from '../../../hooks/useProductionDesigns';
+import { useMaterials } from '../../../hooks/useMaterials';
 import { usePublishToFactory } from '../../../hooks/usePublishToFactory';
 import { useWorkOrders, parseArtifacts, type WorkOrder } from '../../../hooks/useWorkOrders';
 import type { PanelId } from '../../../stores/workspace.store';
 import { designApi } from '../../../lib/api';
 import { downloadProductionPackZip } from '../../../services/productionPack';
+import { designStateToGlbBlob } from '../../../lib/designStateGlb';
 import { BoqSummaryBlock } from './BoqSummaryBlock';
-import { publishDrawingSetWithToast } from '../../../lib/publishDrawingSet';
+import { formatUserFacingError } from '../../../lib/apiErrors';
+import { publishDrawingSetWithToast, publishShopPackageWithToast } from '../../../lib/publishDrawingSet';
+import { planSignOffPack, applySignOffOrgTemplate, brandingToSignOffTemplate } from '../../../lib/publishSignOffPack';
+import { useBranding } from '../../../hooks/useBranding';
+import { cloneSheetsForDesignStore } from '../../../lib/publishDrawingSet';
+import { countStaleSheets } from '../../../lib/sheetViewportCache';
+import {
+  plusOfflineBannerLines,
+  plusOfflineCapabilities,
+  resolvePlusLinkState,
+} from '../../../lib/plusOfflineStatus';
+
+const EMPTY_WORKSCOPES: Workscope[] = [];
+const EMPTY_SHEETS: Sheet[] = [];
 
 function formatHandoffAt(iso: string | null | undefined): string {
   if (!iso) return 'Never';
@@ -72,6 +89,7 @@ function HubCard({
       <div className="mt-auto flex flex-wrap items-center gap-1.5">
         <button
           type="button"
+          data-testid={`hub-open-${panelId}`}
           onClick={() => openPanel(panelId, { toggle: false })}
           className="rounded border border-[color:var(--border)] bg-[color:var(--muted)]/30 px-2 py-1 text-[11px] font-medium hover:bg-[color:var(--muted)]"
         >
@@ -94,11 +112,21 @@ export function OutputsHubPanel() {
   const displayLengthUnit = useWorkspaceStore((s) => s.displayLengthUnit);
   const signature = useDesignStore((s) => moduleSignature(s.state));
   const mfgRules = useDesignStore((s) => s.state.mfgRules);
+  const workscopes = useDesignStore((s) => s.state.workscopes ?? EMPTY_WORKSCOPES);
+  const activeWorkscopeId = useDesignStore((s) => s.state.activeWorkscopeId);
+  const setActiveWorkscopeId = useDesignStore((s) => s.setActiveWorkscopeId);
+  const addWorkscope = useDesignStore((s) => s.addWorkscope);
+  const selectedRoomId = useDesignStore((s) => s.selectedRoomId);
   const revision = useDesignStore((s) => s.revision);
   const lastSavedRevision = useDesignStore((s) => s.lastSavedRevision);
   const serverRevision = useDesignStore((s) => s.serverRevision);
   const cutlistHealth = useCutlistRuleHealth();
   const sheetCount = useDesignStore((s) => s.state.sheets?.length ?? 0);
+  const sheets = useDesignStore((s) => s.state.sheets ?? EMPTY_SHEETS);
+  const staleSheetCount = countStaleSheets(sheets, revision);
+  const issuedPackId = sheets[0]?.issueId;
+  const brandingQ = useBranding();
+  const replaceAllSheets = useDesignStore((s) => s.replaceAllSheets);
   const room = useDesignStore(
     (s) => s.state.rooms.find((r) => r.id === s.selectedRoomId) ?? s.state.rooms[0]
   );
@@ -110,8 +138,7 @@ export function OutputsHubPanel() {
 
   const cutlistSummary = useMemo(() => {
     void signature;
-    const modules = useDesignStore.getState().state.rooms.flatMap((r) => r.modules);
-    const base = generateCutlist(modules);
+    const base = generateCutlistFromState(useDesignStore.getState().state);
     const rows = applyMfgRules(base, mfgRules ?? []);
     const cov = summariseRuleApplication(rows);
     const ruleHits = Object.values(cov).reduce((a, n) => a + n, 0);
@@ -121,12 +148,26 @@ export function OutputsHubPanel() {
 
   const packRows: CutlistRow[] = useMemo(() => {
     void signature;
-    const st = useDesignStore.getState().state;
-    const modules = st.rooms.flatMap((r) => r.modules);
-    const sweeps = st.rooms.flatMap((r) => r.sweepSolids ?? []);
-    const base = generateCutlist(modules, undefined, sweeps);
+    const base = generateCutlistFromState(useDesignStore.getState().state);
     return applyMfgRules(base, mfgRules ?? []);
   }, [signature, mfgRules]);
+
+  const matsQ = useMaterials();
+  const sawPreview = useMemo(() => sawGroupedQty(packRows), [packRows]);
+  const edgePreview = useMemo(() => edgeBandPerEdge(packRows), [packRows]);
+  const stockPreview = useMemo(
+    () => stockSheetsFromCatalog(packRows, matsQ.data),
+    [packRows, matsQ.data]
+  );
+  const [labelPreset, setLabelPreset] = useState<LabelTemplateId>(() => {
+    try {
+      const raw = localStorage.getItem('lamna.labelTemplateId');
+      return getLabelTemplate(raw).id;
+    } catch {
+      return 'L30';
+    }
+  });
+  const labelTemplate = getLabelTemplate(labelPreset);
 
   const quoteParams = useMemo(
     () => ({
@@ -146,6 +187,15 @@ export function OutputsHubPanel() {
       : quoteQ.isError
         ? 'Quote unavailable (save design or check network).'
         : 'Open to generate a live quotation.';
+
+  const quoteBoq = useMemo(() => {
+    const lines = quoteQ.data?.summary?.lines ?? [];
+    const extras = (quoteQ.data?.summary?.addons ?? []).map((a) => ({
+      label: a.label,
+      amount: a.amount,
+    }));
+    return reconcileQuoteVsBoq(lines, packRows, extras);
+  }, [quoteQ.data, packRows]);
 
   const renderJobs = useRenderJobs();
   const renderForDesign = useMemo(() => {
@@ -170,6 +220,11 @@ export function OutputsHubPanel() {
     () => pdQ.data?.find((r) => r.designId === designId && r.status === 'verified'),
     [pdQ.data, designId]
   );
+  const handoffDrift = useMemo(() => {
+    if (!pendingPd) return false;
+    const liveRev = Math.max(pendingPd.liveRevision ?? 0, serverRevision ?? 0);
+    return pendingPd.drift || liveRev > pendingPd.pinnedRevision;
+  }, [pendingPd, serverRevision]);
 
   const verifyMut = useVerifyPublishProductionDesign();
   const publishToFactory = usePublishToFactory(designId ?? '');
@@ -187,10 +242,32 @@ export function OutputsHubPanel() {
   } | null>(null);
   const [lastHandoff, setLastHandoff] = useState<{ productionDesignId: string } | null>(null);
   const [ifcBusy, setIfcBusy] = useState(false);
+  const [glbBusy, setGlbBusy] = useState(false);
   const [drawingSetBusy, setDrawingSetBusy] = useState(false);
+  const [shopPackageBusy, setShopPackageBusy] = useState(false);
   const [packBusy, setPackBusy] = useState(false);
   const [packProgress, setPackProgress] = useState<string | null>(null);
+  const [blockerStation, setBlockerStation] = useState('edge-banding');
+  const [blockerPanel, setBlockerPanel] = useState('');
+  const [blockerMessage, setBlockerMessage] = useState('');
+  const [blockerBusy, setBlockerBusy] = useState(false);
   const designName = useDesignStore((s) => s.state.designName);
+
+  const linksQ = useLpDesignLinks(designId ?? null);
+  const plusSyncQ = useLpSyncStatus({ refetchIntervalMs: 15_000 });
+  const notesQ = useNotifications({ enabled: !!designId, limit: 40 });
+  const plusLinkState = resolvePlusLinkState({
+    designId,
+    isLoading: false,
+    lamnaPlusProjectId: linksQ.data?.design?.lamnaPlusProjectId
+      ? Number(linksQ.data.design.lamnaPlusProjectId)
+      : null,
+  });
+  const plusCaps = plusOfflineCapabilities(plusLinkState);
+  const plusBannerLines = plusOfflineBannerLines(plusCaps);
+  const hasFactoryBlocker = (notesQ.data?.items ?? []).some(
+    (n) => n.kind === 'factory.comment' && !n.readAt
+  );
 
   const mesSummary =
     woQ.isLoading ? 'Loading work orders…' : `${wosForDesign.length} work order(s) for this design`;
@@ -200,6 +277,47 @@ export function OutputsHubPanel() {
     () => (latestWo ? parseArtifacts(latestWo.artifacts) : []),
     [latestWo]
   );
+  const handoffMeta = useMemo(
+    () => readFactoryHandoffMeta(latestWo?.artifacts) ?? null,
+    [latestWo]
+  );
+  const pinnedRevision =
+    handoffMeta?.pinnedRevision ??
+    latestWo?.pinnedDesignRevision ??
+    verifiedPd?.pinnedRevision ??
+    pendingPd?.pinnedRevision;
+  const liveRevision = Math.max(
+    pendingPd?.liveRevision ?? 0,
+    verifiedPd?.liveRevision ?? 0,
+    serverRevision ?? 0,
+    revision
+  );
+  const pinDrift =
+    pinnedRevision != null && liveRevision > 0 && liveRevision !== pinnedRevision;
+  const factoryStatus = resolveFactoryHandoffStatus({
+    plusLink: plusLinkState,
+    plusReachable: !linksQ.isError && !plusSyncQ.isError,
+    pendingVerify: !!pendingPd,
+    released: !!verifiedPd || wosForDesign.length > 0,
+    hasBlocker: hasFactoryBlocker,
+    publishBlocked: cutlistHealth.publishBlocked,
+    drifted: pinDrift || handoffDrift,
+    pinnedRevision,
+    liveRevision: liveRevision > 0 ? liveRevision : null,
+  });
+  const releaseDisabled =
+    factoryStatus.id === 'unlinked' ||
+    factoryStatus.id === 'plus_down' ||
+    factoryStatus.id === 'blocker' ||
+    factoryStatus.id === 'cutlist_blocked';
+  const factoryPinLine = formatFactoryPinLine({
+    pinnedRevision,
+    liveRevision: liveRevision > 0 ? liveRevision : null,
+    cutlistHash: handoffMeta?.cutlistHash ?? verifiedPd?.cutlistHash ?? pendingPd?.cutlistHash,
+    nestUtilizationPct:
+      handoffMeta?.nestUtilizationPct ?? verifiedPd?.nestUtilizationPct ?? pendingPd?.nestUtilizationPct,
+    scopeName: handoffMeta?.scopeName,
+  });
 
   const passFailLine = useMemo(() => {
     if (cutlistHealth.rowCount === 0) return { ok: null as boolean | null, line: 'No cutlist rows yet.' };
@@ -251,6 +369,26 @@ export function OutputsHubPanel() {
     }
   };
 
+  const downloadLiveGlb = async () => {
+    setGlbBusy(true);
+    try {
+      const blob = await designStateToGlbBlob(useDesignStore.getState().state);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${(designName || designId || 'design').replace(/[^\w-]+/g, '_')}.glb`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success('Live GLB from panel boxes. USDZ still needs a bake.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'GLB export failed');
+    } finally {
+      setGlbBusy(false);
+    }
+  };
+
   if (!designId) {
     return (
       <p className="p-4 text-xs text-[color:var(--muted-foreground)]">Open a design to use the outputs hub.</p>
@@ -264,7 +402,118 @@ export function OutputsHubPanel() {
         <p className="text-[11px] text-[color:var(--muted-foreground)] mt-0.5">
           Quote, drawings, manufacturing, renders, and production handoff in one place.
         </p>
+        <div className="mt-2 flex flex-wrap items-center gap-1.5" data-testid="workscope-picker">
+          <label className="text-[10px] text-[color:var(--muted-foreground)]" htmlFor="workscope-select">
+            Workscope
+          </label>
+          <select
+            id="workscope-select"
+            className="rounded border border-[color:var(--border)] bg-[color:var(--card)] px-1.5 py-0.5 text-[11px]"
+            value={activeWorkscopeId ?? ''}
+            onChange={(e) => setActiveWorkscopeId(e.target.value || undefined)}
+          >
+            <option value="">All rooms</option>
+            {workscopes.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.name}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="rounded border border-[color:var(--border)] px-1.5 py-0.5 text-[10px] hover:bg-[color:var(--muted)]"
+            onClick={() => {
+              const rooms = useDesignStore.getState().state.rooms;
+              const room = rooms.find((r) => r.id === selectedRoomId) ?? rooms[0];
+              if (!room) {
+                toast.error('Add a room before creating a workscope');
+                return;
+              }
+              const id = newId('ws');
+              addWorkscope({ id, name: room.name, roomIds: [room.id] });
+              setActiveWorkscopeId(id);
+            }}
+          >
+            Scope this room
+          </button>
+        </div>
       </header>
+
+      <section
+        className={
+          factoryStatus.tone === 'danger'
+            ? 'rounded-lg border border-red-500/50 bg-red-500/10 p-3 space-y-1'
+            : factoryStatus.tone === 'warn'
+              ? 'rounded-lg border border-amber-300/60 bg-amber-50/80 p-3 text-amber-950 dark:bg-amber-950/20 dark:text-amber-100 space-y-1'
+              : factoryStatus.tone === 'ok'
+                ? 'rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 space-y-1'
+                : 'rounded-lg border border-[color:var(--border)] bg-[color:var(--card)] p-3 space-y-1'
+        }
+        data-testid="factory-handoff-status"
+        data-status={factoryStatus.id}
+      >
+        <h3 className="text-xs font-semibold">Factory · {factoryStatus.label}</h3>
+        <p className="text-[11px] leading-snug">{factoryStatus.detail}</p>
+        {factoryPinLine && (
+          <p className="text-[11px] font-mono leading-snug" data-testid="factory-pin">
+            {factoryPinLine}
+          </p>
+        )}
+        {factoryStatus.id === 'unlinked' && plusBannerLines.length > 0 && (
+          <ul className="mt-1 space-y-0.5 text-[11px] leading-snug list-disc pl-4">
+            {plusBannerLines.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        )}
+        {factoryStatus.id === 'pending_verify' && pendingPd && handoffDrift && (
+          <p className="text-[11px] leading-snug">
+            Live r{Math.max(pendingPd.liveRevision ?? 0, serverRevision ?? 0, revision)} vs pinned r
+            {pendingPd.pinnedRevision}. Re-verify before the shop runs a stale cutlist.
+          </p>
+        )}
+        {factoryStatus.cta === 'link-plus' && (
+          <button
+            type="button"
+            onClick={() => openPanel('lamnaplus', { toggle: false })}
+            className="mt-1 rounded border border-amber-400/60 bg-white/80 px-2 py-1 text-[10px] font-semibold hover:bg-amber-100/60 dark:bg-black/20"
+          >
+            Link LamnaPlus project
+          </button>
+        )}
+        {factoryStatus.cta === 'reconnect' && (
+          <button
+            type="button"
+            onClick={() => openPanel('lamnaplus', { toggle: false })}
+            className="mt-1 rounded border border-red-400/60 px-2 py-1 text-[10px] font-semibold"
+          >
+            Reconnect Plus
+          </button>
+        )}
+        {factoryStatus.cta === 'verify' && (
+          <Link to="/production" className="inline-flex text-[11px] font-medium text-[color:var(--primary)] underline">
+            Open production portal
+          </Link>
+        )}
+        {factoryStatus.cta === 'fix-rules' && (
+          <button
+            type="button"
+            onClick={() =>
+              cutlistHealth.firstRuleId ? openMfgRulesToFirstIssue() : openPanel('mfg-rules', { toggle: false })
+            }
+            className="mt-1 rounded border border-amber-400/60 bg-white/80 px-2 py-1 text-[10px] font-semibold hover:bg-amber-100/60 dark:bg-black/20"
+          >
+            Fix manufacturing rules
+          </button>
+        )}
+        {factoryStatus.cta === 'republish' && (
+          <p className="text-[11px] leading-snug">Use Publish to factory below to pin live onto the shop WO.</p>
+        )}
+        {factoryStatus.id === 'unlinked' ? <span className="sr-only" data-testid="plus-offline-banner" /> : null}
+        {factoryStatus.id === 'pending_verify' && handoffDrift ? (
+          <span className="sr-only" data-testid="drift-banner" />
+        ) : null}
+      </section>
 
       <section className="rounded-lg border border-[color:var(--border)] bg-[color:var(--card)] p-3 space-y-2">
         <h3 className="text-xs font-semibold">Design-side manufacturing check</h3>
@@ -305,14 +554,89 @@ export function OutputsHubPanel() {
         )}
       </section>
 
+      <section
+        className="rounded-lg border border-[color:var(--border)] bg-[color:var(--card)] p-3 space-y-2"
+        data-testid="saw-preview"
+      >
+        <h3 className="text-xs font-semibold">What the saw will get</h3>
+        <p className="text-[11px] text-[color:var(--muted-foreground)] leading-snug">
+          Read-only L×W grouped qty. Edge bander is band-per-edge. Nest uses declared catalog
+          sheets (Plus B12 stock scope). No Infurnia CutlistPreset table — Plus B15 label sizes
+          below.
+        </p>
+        {sawPreview.length === 0 ? (
+          <p className="text-[11px] text-[color:var(--muted-foreground)]">No panels yet.</p>
+        ) : (
+          <ul className="text-[11px] font-mono space-y-0.5 max-h-28 overflow-y-auto">
+            {sawPreview.map((g) => (
+              <li key={g.key}>
+                {g.qty}× {g.length}×{g.width}×{g.thick} · {g.material}
+              </li>
+            ))}
+          </ul>
+        )}
+        {stockPreview.length > 0 && (
+          <p className="text-[10px] text-[color:var(--muted-foreground)]">
+            Declared sheets:{' '}
+            {stockPreview
+              .map((s) => `${s.length}×${s.width}${s.qty != null ? `×${s.qty}` : ''} ${s.material}`)
+              .join(' · ')}
+          </p>
+        )}
+        <div className="text-[11px] space-y-0.5">
+          <p className="font-medium">Edge bander</p>
+          {(['f', 'b', 'l', 'r'] as const).map((side) => {
+            const lines = edgePreview[side];
+            if (lines.length === 0) return null;
+            return (
+              <p key={side} className="font-mono text-[10px]">
+                {side.toUpperCase()}:{' '}
+                {lines.map((l) => `${l.code} ×${l.panelQty}`).join(', ')}
+              </p>
+            );
+          })}
+        </div>
+        <div data-testid="label-preset-picker" className="space-y-1">
+          <p className="text-[11px] font-medium">Plus label preset</p>
+          <div className="flex flex-wrap gap-1">
+            {(Object.keys(LABEL_TEMPLATE_PRESETS) as LabelTemplateId[]).map((id) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  setLabelPreset(id);
+                  try {
+                    localStorage.setItem('lamna.labelTemplateId', id);
+                  } catch {
+                    /* ignore */
+                  }
+                }}
+                className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${
+                  labelPreset === id
+                    ? 'border-[color:var(--primary)] bg-[color:var(--primary)] text-[color:var(--primary-foreground)]'
+                    : 'border-[color:var(--border)] hover:bg-[color:var(--muted)]'
+                }`}
+              >
+                {id}
+              </button>
+            ))}
+          </div>
+          <p className="text-[10px] text-[color:var(--muted-foreground)]">
+            {labelTemplate.id} {labelTemplate.widthMm}×{labelTemplate.heightMm} mm · Plus print
+            (L12/L30/C70). Shop picks this size on Generate Labels.
+          </p>
+        </div>
+      </section>
+
       <section className="rounded-lg border border-[color:var(--border)] bg-[color:var(--card)] p-3 space-y-2">
         <div className="flex items-center gap-2">
           <ArchiveBoxIcon className="size-4 text-[color:var(--muted-foreground)]" />
           <h3 className="text-xs font-semibold">Production pack</h3>
         </div>
         <p className="text-[11px] text-[color:var(--muted-foreground)] leading-snug">
-          One ZIP for the shop floor: part-list CSV, guillotine cut sheets, nest summary, and Plus-minted label PDF.
-          No work order required — same outputs Production portal attaches after verify.
+          One ZIP for the shop floor: part-list CSV, material requirement sheet (CSV + PDF), guillotine cut
+          sheets, nest summary, and Plus-minted label PDF when linked. No work order required — same outputs
+          Production portal attaches after verify.
         </p>
         <button
           type="button"
@@ -331,6 +655,7 @@ export function OutputsHubPanel() {
                   serverRevision,
                   displayUnit: displayLengthUnit,
                   onProgress: setPackProgress,
+                  plusLinked: plusLinkState === 'linked',
                 });
                 const util =
                   result.utilizationPct != null ? ` · ${result.utilizationPct.toFixed(1)}% sheet use` : '';
@@ -343,7 +668,7 @@ export function OutputsHubPanel() {
                   `Production pack downloaded — ${result.boardCount} board(s)${util}${labelsNote}${warn}${sourceNote}`
                 );
               } catch (err) {
-                toast.error(err instanceof Error ? err.message : 'Production pack failed');
+                toast.error(formatUserFacingError(err, 'Production pack failed'));
               } finally {
                 setPackBusy(false);
                 setPackProgress(null);
@@ -364,6 +689,29 @@ export function OutputsHubPanel() {
 
       <BoqSummaryBlock />
 
+      <section
+        data-testid="quote-boq-reconcile"
+        className="rounded-lg border border-[color:var(--border)] bg-[color:var(--card)] p-3 space-y-1"
+      >
+        <h3 className="text-xs font-semibold">Quote ↔ BOQ</h3>
+        <p className="text-[11px] text-[color:var(--muted-foreground)]">
+          {quoteBoq.withinTolerance
+            ? 'Material areas match cutlist within 2%.'
+            : 'Material totals differ — check missing lines or extras.'}
+        </p>
+        {quoteBoq.missingOnQuote.length > 0 ? (
+          <p className="text-[10px]">Missing on quote: {quoteBoq.missingOnQuote.join(', ')}</p>
+        ) : null}
+        {quoteBoq.missingOnBoq.length > 0 ? (
+          <p className="text-[10px]">Missing on BOQ: {quoteBoq.missingOnBoq.join(', ')}</p>
+        ) : null}
+        {quoteBoq.extras.length > 0 ? (
+          <p className="text-[10px] text-[color:var(--muted-foreground)]">
+            Extras: {quoteBoq.extras.map((e) => `${e.label} ${e.amount}`).join(', ')}
+          </p>
+        ) : null}
+      </section>
+
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <HubCard
           title="Quote"
@@ -381,19 +729,96 @@ export function OutputsHubPanel() {
           }
           panelId="sheets"
           footer={
-            <button
-              type="button"
-              data-testid="publish-drawing-set"
-              disabled={drawingSetBusy}
-              onClick={() => {
-                setDrawingSetBusy(true);
-                void publishDrawingSetWithToast({ designName: designName || designId })
-                  .finally(() => setDrawingSetBusy(false));
-              }}
-              className="rounded border border-[color:var(--border)] bg-[color:var(--card)] px-2 py-1 text-[11px] font-medium hover:bg-[color:var(--muted)] disabled:opacity-50"
-            >
-              {drawingSetBusy ? 'Publishing…' : 'Publish drawing set'}
-            </button>
+            <>
+              <button
+                type="button"
+                data-testid="publish-sign-off-pack"
+                disabled={drawingSetBusy || shopPackageBusy}
+                onClick={() => {
+                  setDrawingSetBusy(true);
+                  const live = useDesignStore.getState();
+                  const planned = planSignOffPack(live.state, live.revision, live.state.sheets ?? EMPTY_SHEETS);
+                  replaceAllSheets(cloneSheetsForDesignStore(planned.sheets));
+                  void publishShopPackageWithToast({
+                    designName: designName || designId,
+                    currentRevision: live.revision,
+                  }).finally(() => setDrawingSetBusy(false));
+                }}
+                className="rounded border border-[color:var(--border)] bg-[color:var(--card)] px-2 py-1 text-[11px] font-medium hover:bg-[color:var(--muted)] disabled:opacity-50"
+              >
+                {drawingSetBusy ? 'Publishing…' : 'Sign-off pack'}
+              </button>
+              {issuedPackId ? (
+                <span
+                  data-testid="sign-off-issue-id"
+                  className="ml-1 rounded bg-[color:var(--muted)] px-1.5 py-0.5 font-mono text-[10px]"
+                  title="Shared issue identity for every page"
+                >
+                  issue {issuedPackId.slice(0, 8)}
+                </span>
+              ) : null}
+              <button
+                type="button"
+                data-testid="apply-org-sign-off-template"
+                disabled={drawingSetBusy || shopPackageBusy || sheets.length === 0}
+                onClick={() => {
+                  const live = useDesignStore.getState();
+                  const current = live.state.sheets ?? EMPTY_SHEETS;
+                  if (current.length === 0) {
+                    toast.error('Generate a sign-off pack first, then swap org branding without re-geom.');
+                    return;
+                  }
+                  const next = applySignOffOrgTemplate(
+                    current,
+                    brandingToSignOffTemplate(brandingQ.data ?? {})
+                  );
+                  replaceAllSheets(cloneSheetsForDesignStore(next));
+                  toast.success('Org branding applied — viewports unchanged');
+                }}
+                className="rounded border border-[color:var(--border)] bg-[color:var(--card)] px-2 py-1 text-[11px] font-medium hover:bg-[color:var(--muted)] disabled:opacity-50"
+              >
+                Apply org template
+              </button>
+              {staleSheetCount > 0 ? (
+                <span
+                  data-testid="sign-off-stale-badge"
+                  className="ml-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-900"
+                >
+                  {staleSheetCount} stale
+                </span>
+              ) : null}
+              <button
+                type="button"
+                data-testid="publish-drawing-set"
+                disabled={drawingSetBusy || shopPackageBusy}
+                onClick={() => {
+                  setDrawingSetBusy(true);
+                  void publishDrawingSetWithToast({ designName: designName || designId })
+                    .finally(() => setDrawingSetBusy(false));
+                }}
+                className="rounded border border-[color:var(--border)] bg-[color:var(--card)] px-2 py-1 text-[11px] font-medium hover:bg-[color:var(--muted)] disabled:opacity-50"
+              >
+                {drawingSetBusy ? 'Publishing…' : 'Publish drawing set'}
+              </button>
+              <button
+                type="button"
+                data-testid="publish-shop-package"
+                disabled={drawingSetBusy || shopPackageBusy || cutlistHealth.rowCount === 0}
+                onClick={() => {
+                  setShopPackageBusy(true);
+                  void publishShopPackageWithToast({
+                    designName: designName || designId,
+                    currentRevision: revision,
+                  }).finally(() => setShopPackageBusy(false));
+                }}
+                className="rounded border border-[color:var(--border)] bg-[color:var(--card)] px-2 py-1 text-[11px] font-medium hover:bg-[color:var(--muted)] disabled:opacity-50"
+              >
+                {shopPackageBusy ? 'Building…' : 'Shop package PDF'}
+              </button>
+              <p className="mt-1 text-[9px] text-[color:var(--muted-foreground)] leading-snug">
+                Static snapshot — regenerate after model edits. See docs/drawings-export.md.
+              </p>
+            </>
           }
         />
         <HubCard
@@ -409,14 +834,24 @@ export function OutputsHubPanel() {
           summary="IFC4 STEP — walls, slab, modules for Revit, ArchiCAD, SketchUp bridge."
           panelId="interop"
           footer={
-            <button
-              type="button"
-              disabled={ifcBusy}
-              onClick={() => void downloadIfc()}
-              className="rounded border border-[color:var(--border)] bg-[color:var(--card)] px-2 py-1 text-[11px] font-medium hover:bg-[color:var(--muted)] disabled:opacity-50"
-            >
-              {ifcBusy ? 'Exporting…' : 'Download .ifc'}
-            </button>
+            <div className="flex flex-wrap gap-1">
+              <button
+                type="button"
+                disabled={ifcBusy}
+                onClick={() => void downloadIfc()}
+                className="rounded border border-[color:var(--border)] bg-[color:var(--card)] px-2 py-1 text-[11px] font-medium hover:bg-[color:var(--muted)] disabled:opacity-50"
+              >
+                {ifcBusy ? 'Exporting…' : 'Download .ifc'}
+              </button>
+              <button
+                type="button"
+                disabled={glbBusy}
+                onClick={() => void downloadLiveGlb()}
+                className="rounded border border-[color:var(--border)] bg-[color:var(--card)] px-2 py-1 text-[11px] font-medium hover:bg-[color:var(--muted)] disabled:opacity-50"
+              >
+                {glbBusy ? 'Building…' : 'Live .glb (no bake)'}
+              </button>
+            </div>
           }
         />
         <HubCard
@@ -451,7 +886,7 @@ export function OutputsHubPanel() {
             <p className="text-[11px] text-[color:var(--muted-foreground)]">
               Handoff pending: pinned r{pendingPd.pinnedRevision}
               {pendingPd.liveRevision != null ? ` · live r${pendingPd.liveRevision}` : ''}
-              {pendingPd.drift ? ' · drift detected' : ''}.
+              {handoffDrift ? ' · drift detected' : ''}.
             </p>
             <button
               type="button"
@@ -485,11 +920,17 @@ export function OutputsHubPanel() {
           </>
         ) : (
           <p className="text-[11px] text-[color:var(--muted-foreground)]">
-            No pending handoff for this design. Use <strong>Publish draft</strong> below, then verify in{' '}
-            <Link to="/production" className="underline">
-              Production
-            </Link>
-            .
+            {wosForDesign.length > 0 ? (
+              'No pending handoff. Shop already has a work order — republish below if the live cutlist is clear.'
+            ) : (
+              <>
+                No pending handoff for this design. Use Publish to factory below, then verify in{' '}
+                <Link to="/production" className="underline">
+                  Production
+                </Link>
+                .
+              </>
+            )}
           </p>
         )}
         {lastVerify && (
@@ -540,7 +981,7 @@ export function OutputsHubPanel() {
           <dt className="text-[color:var(--muted-foreground)]">Handoff drift</dt>
           <dd>
             {canProduction && pendingPd
-              ? pendingPd.drift
+              ? handoffDrift
                 ? 'Yes — live revision moved past the pinned snapshot'
                 : 'No — pending pin matches live'
               : canProduction
@@ -568,7 +1009,12 @@ export function OutputsHubPanel() {
         <button
           type="button"
           data-testid="publish-to-factory"
-          disabled={!designId || publishToFactory.isPending || cutlistHealth.publishBlocked > 0}
+          disabled={
+            !designId ||
+            publishToFactory.isPending ||
+            cutlistHealth.publishBlocked > 0 ||
+            releaseDisabled
+          }
           onClick={() => {
             if (!designId) return;
             void (async () => {
@@ -592,8 +1038,63 @@ export function OutputsHubPanel() {
           }}
           className="rounded border border-[color:var(--border)] bg-[color:var(--card)] px-2 py-1 text-[11px] font-medium hover:bg-[color:var(--muted)] disabled:opacity-50"
         >
-          {publishToFactory.isPending ? 'Publishing…' : 'Publish to factory'}
+          {publishToFactory.isPending
+            ? 'Publishing…'
+            : wosForDesign.length > 0
+              ? 'Republish to factory'
+              : 'Publish to factory'}
         </button>
+        {canProduction && (
+          <div className="mt-2 space-y-1.5 rounded border border-[color:var(--border)] bg-[color:var(--muted)]/20 p-2" data-testid="raise-factory-blocker">
+            <p className="text-[10px] font-semibold text-[color:var(--muted-foreground)]">Raise station blocker</p>
+            <div className="flex flex-wrap gap-1">
+              <input
+                value={blockerStation}
+                onChange={(e) => setBlockerStation(e.target.value)}
+                placeholder="Station"
+                className="ws-input h-7 text-[10px] w-28"
+              />
+              <input
+                value={blockerPanel}
+                onChange={(e) => setBlockerPanel(e.target.value)}
+                placeholder="Panel ID"
+                className="ws-input h-7 text-[10px] w-28 font-mono"
+              />
+            </div>
+            <textarea
+              value={blockerMessage}
+              onChange={(e) => setBlockerMessage(e.target.value)}
+              placeholder="What needs designer action?"
+              rows={2}
+              className="ws-input text-[10px] w-full"
+            />
+            <button
+              type="button"
+              disabled={blockerBusy || !blockerMessage.trim() || !designId}
+              onClick={() => {
+                if (!designId) return;
+                setBlockerBusy(true);
+                void designApi
+                  .post(`/designs/${designId}/factory-blocker`, {
+                    station: blockerStation.trim() || 'Station',
+                    panelIdentifier: blockerPanel.trim() || undefined,
+                    message: blockerMessage.trim(),
+                  })
+                  .then((res) => {
+                    toast.success(`Blocker sent — ${res.data.notified ?? 0} designer(s) notified`);
+                    setBlockerMessage('');
+                  })
+                  .catch((err) => {
+                    toast.error(formatUserFacingError(err, 'Could not raise blocker'));
+                  })
+                  .finally(() => setBlockerBusy(false));
+              }}
+              className="rounded border border-[color:var(--border)] bg-[color:var(--card)] px-2 py-1 text-[10px] font-medium hover:bg-[color:var(--muted)] disabled:opacity-50"
+            >
+              {blockerBusy ? 'Sending…' : 'Notify designers'}
+            </button>
+          </div>
+        )}
         {verifiedPd && (
           <p className="text-[11px] text-[color:var(--muted-foreground)]">
             Last verified handoff linked to WO {verifiedPd.workOrderId?.slice(-8) ?? '—'}.{' '}

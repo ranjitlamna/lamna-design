@@ -27,6 +27,9 @@ services:
       DATABASE_URL: postgresql://lamna:${POSTGRES_PASSWORD:-lamna}@postgres:5432/lamna
       REDIS_URL: redis://redis:6379
       JWT_SECRET: ${JWT_SECRET:-dev-change-me}
+      LAMNAPLUS_API_URL: ${LAMNAPLUS_API_URL:-http://host.docker.internal:5000/api}
+      LAMNAPLUS_WEBHOOK_SECRET: ${LAMNAPLUS_WEBHOOK_SECRET:-}
+      BLENDER_PATH: ${BLENDER_PATH:-/usr/bin/blender}
     ports:
       - '4000:4000'
 
@@ -38,6 +41,18 @@ services:
       VITE_API_URL: http://server:4000
     ports:
       - '8080:80'
+
+  render-worker:
+    image: ${LAMNA_SERVER_IMAGE:-lamna-server:local}
+    depends_on:
+      - redis
+      - postgres
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://lamna:${POSTGRES_PASSWORD:-lamna}@postgres:5432/lamna
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-dev-change-me}
+    command: ['npm', 'run', 'render:worker']
 
 volumes:
   pgdata: {}

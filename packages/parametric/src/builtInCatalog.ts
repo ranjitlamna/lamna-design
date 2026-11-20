@@ -2,6 +2,9 @@ import type { CatalogItem, ModuleType } from '@lamna/types';
 import { catalogThumbWebPath } from './catalogThumbSlug.js';
 import { defaultCabinetLibrary, type DefaultCabinetItem } from './defaultCabinetLibrary.js';
 import { DECOR_SEED } from './decorCatalog.js';
+import { BUILTIN_SUPPLY_CATALOG } from './builtInSupplyCatalog.js';
+
+export { BUILTIN_SUPPLY_CATALOG, SHUTTER_SYSTEM_SKUS } from './builtInSupplyCatalog.js';
 
 /**
  * Unified built-in catalog used by the in-app catalog browser before any
@@ -77,6 +80,7 @@ function cabToCatalogItem(it: DefaultCabinetItem): CatalogItem {
 export const BUILTIN_CATALOG: CatalogItem[] = [
   ...defaultCabinetLibrary().map(cabToCatalogItem),
   ...DECOR_SEED,
+  ...BUILTIN_SUPPLY_CATALOG,
 ];
 
 /** Optional 5th-level group under a category leaf (Infurnia-style SKU group). */
@@ -180,6 +184,12 @@ export const BUILTIN_CATALOG_TAXONOMY: CatalogGroup[] = [
         label: 'Utility & Entry',
         icon: 'HomeModernIcon',
         categories: [{ slug: 'entry-storage', label: 'Shoe & console' }],
+      },
+      {
+        slug: 'interior-works',
+        label: 'Interior works',
+        icon: 'Square2StackIcon',
+        categories: [{ slug: 'partition', label: 'Partition work' }],
       },
     ],
   },

@@ -54,9 +54,9 @@ export function DockManager({ center, leftRail, rightRail, topBar, bottomBar }: 
   }, [sizes.bottom, showBottom]);
 
   return (
-    <div className="h-screen flex flex-col bg-[color:var(--background)] text-[color:var(--foreground)]">
+    <div className="flex h-screen w-full min-w-0 flex-col overflow-hidden bg-[color:var(--background)] text-[color:var(--foreground)]">
       {topBar}
-      <div className="flex-1 flex min-h-0">
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         {leftRail}
         <PanelGroupWrapper rightRail={rightRail}>
         <Group

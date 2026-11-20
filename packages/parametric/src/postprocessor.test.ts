@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { CutlistRow } from '@lamna/types';
-import { rowToBiesseCix, rowToHomagMpr, exportCutlist, POSTPROCESSORS } from './postprocessor.js';
+import { rowToBiesseCix, rowToHomagMpr, rowToKdtBan, rowToFelderTcn, exportCutlist, POSTPROCESSORS } from './postprocessor.js';
 
 const baseRow: CutlistRow = {
   panel: 'side-L',
@@ -44,15 +44,36 @@ describe('postprocessor — machining ops', () => {
     expect(contents.endsWith('[ENDE]')).toBe(true);
   });
 
-  it('POSTPROCESSORS registry covers homag + biesse + scm + felder + pgmx + gcode', () => {
+  it('POSTPROCESSORS registry covers homag + biesse + scm + felder + pgmx + gcode + kdt + tpa', () => {
     expect(Object.keys(POSTPROCESSORS).sort()).toEqual(
-      ['biesse', 'felder', 'gcode', 'homag', 'pgmx', 'scm'].sort()
+      ['biesse', 'felder', 'gcode', 'homag', 'kdt', 'pgmx', 'scm', 'tpa'].sort()
     );
+  });
+
+  it('rowToKdtBan emits .ban stock + drills', () => {
+    const { filename, contents } = rowToKdtBan(baseRow, 1, { project: 'p1' });
+    expect(filename).toMatch(/p1-0001-side-L\.ban$/);
+    expect(contents).toContain('[BAN]');
+    expect(contents).toContain('L=720.00');
+    expect(contents).toContain('W=580.00');
+    expect(contents).toContain('T=18.00');
+    expect(contents).toContain('DRILL FACE=F X=32.00 Y=37.00');
+    expect(contents).toContain('[END]');
+  });
+
+  it('rowToFelderTcn emits .tcn XML stock + drills', () => {
+    const { filename, contents } = rowToFelderTcn(baseRow, 2, { project: 'p1' });
+    expect(filename).toMatch(/p1-0002-side-L\.tcn$/);
+    expect(contents).toContain('<TPA');
+    expect(contents).toContain('L="720.00"');
+    expect(contents).toContain('H="580.00"');
+    expect(contents).toContain('S="18.00"');
+    expect(contents).toContain('x="32.00" y="37.00"');
   });
 
   it('exportCutlist returns one file per row for each vendor', () => {
     const rows = [baseRow, { ...baseRow, panel: 'side-R' }];
-    for (const v of ['biesse', 'homag', 'pgmx', 'scm', 'felder', 'gcode'] as const) {
+    for (const v of ['biesse', 'homag', 'pgmx', 'scm', 'felder', 'gcode', 'kdt', 'tpa'] as const) {
       const out = exportCutlist(rows, v, { project: 'p1' });
       expect(out).toHaveLength(2);
       expect(out[0]!.filename).toContain(POSTPROCESSORS[v].fileExt);

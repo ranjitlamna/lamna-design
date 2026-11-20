@@ -1,4 +1,5 @@
 import type { Module, Point2D, SectionPlane, Wall } from '@lamna/types';
+import { isArcWall, sampleWall } from './arcs.js';
 
 /**
  * Compute the geometry that intersects a vertical section plane.
@@ -37,7 +38,7 @@ export function computeSection(
 ): SectionGeometry {
   const wallSegments: SectionGeometry['wallSegments'] = [];
   for (const w of walls) {
-    const hit = segmentSegmentHit(plane.start, plane.end, w.start, w.end);
+    const hit = isArcWall(w) ? arcSectionHit(plane, w) : segmentSegmentHit(plane.start, plane.end, w.start, w.end);
     if (!hit) continue;
     const partial = w.partialHeight;
     wallSegments.push({
@@ -112,6 +113,24 @@ function moduleCorners(m: Module): Point2D[] {
     x: m.x + p.x * cos - p.y * sin,
     y: m.y + p.x * sin + p.y * cos,
   }));
+}
+
+function arcSectionHit(plane: SectionPlane, w: Wall): Point2D | null {
+  const pts = sampleWall(w, 64);
+  let best: Point2D | null = null;
+  let bestD = Infinity;
+  const mx = (plane.start.x + plane.end.x) / 2;
+  const my = (plane.start.y + plane.end.y) / 2;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const hit = segmentSegmentHit(plane.start, plane.end, pts[i]!, pts[i + 1]!);
+    if (!hit) continue;
+    const d = Math.hypot(hit.x - mx, hit.y - my);
+    if (d < bestD) {
+      best = hit;
+      bestD = d;
+    }
+  }
+  return best;
 }
 
 function segmentSegmentHit(p1: Point2D, p2: Point2D, p3: Point2D, p4: Point2D): Point2D | null {

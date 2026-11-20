@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
-import { buildSchedule } from '@lamna/parametric';
+import { buildSchedule, generateCutlist } from '@lamna/parametric';
 import type { Sheet, SheetViewport, Space } from '@lamna/types';
+import { pickElevationWall, projectElevationScene, wallLen } from './elevationProjection';
 
 const PAPER_SIZES_MM: Record<Sheet['paper'], [number, number]> = {
   A4: [297, 210],
@@ -152,6 +153,51 @@ function paintSheetSymbols(doc: jsPDF, sheet: Sheet, pw: number, ph: number) {
     } else if (sym.kind === 'door-swing') {
       doc.circle(x, y, 4 * s);
       doc.line(x, y, x + 4 * s, y);
+    } else if (sym.kind === 'window-tag') {
+      doc.rect(x - 3 * s, y - 2 * s, 6 * s, 4 * s);
+      doc.line(x - 3 * s, y, x + 3 * s, y);
+    } else if (sym.kind === 'furniture-block') {
+      doc.rect(x - 4 * s, y - 3 * s, 8 * s, 6 * s);
+    } else if (sym.kind === 'dim-leader') {
+      const ex = sym.endX ?? x + 12 * s;
+      const ey = sym.endY ?? y - 4 * s;
+      doc.line(x, y, ex, ey);
+      doc.line(ex, ey, ex, ey - 2 * s);
+      if (sym.labelMm) {
+        doc.setFontSize(5);
+        doc.text(`${Math.round(sym.labelMm)}`, (x + ex) / 2, (y + ey) / 2 - 2);
+      }
+    } else if (sym.kind === 'grid-north') {
+      doc.line(x, y, x, y - 6 * s);
+      doc.line(x - 2 * s, y - 6 * s, x + 2 * s, y - 6 * s);
+      doc.text('N', x - 1.5, y - 7 * s);
+    } else if (sym.kind === 'section-cut') {
+      doc.line(x, y, x, y - 10 * s);
+      doc.line(x - 3 * s, y - 10 * s, x + 3 * s, y - 10 * s);
+    } else if (sym.kind === 'appliance-tag') {
+      doc.rect(x - 5 * s, y - 4 * s, 10 * s, 8 * s);
+      doc.text('A', x - 1, y + 1);
+    } else if (sym.kind === 'light-fixture') {
+      doc.circle(x, y, 3 * s);
+      doc.line(x - 4 * s, y, x + 4 * s, y);
+    } else if (sym.kind === 'detail-callout') {
+      doc.circle(x, y, 2 * s);
+      doc.line(x, y, x + 8 * s, y - 6 * s);
+    } else if (sym.kind === 'room-tag') {
+      doc.rect(x - 6 * s, y - 3 * s, 12 * s, 6 * s);
+      doc.text('R', x - 1.5, y + 1);
+    } else if (sym.kind === 'grid-bubble') {
+      doc.circle(x, y, 4 * s);
+      doc.text('1', x - 1, y + 1);
+    } else if (sym.kind === 'revision-delta') {
+      doc.text('Δ', x - 1.5, y);
+    } else if (sym.kind === 'cabinet-tag') {
+      doc.rect(x - 4 * s, y - 3 * s, 8 * s, 6 * s);
+      doc.line(x - 4 * s, y, x + 4 * s, y);
+    } else if (sym.kind === 'worktop-tag') {
+      doc.line(x - 6 * s, y, x + 6 * s, y);
+      doc.line(x - 6 * s, y - 1, x - 6 * s, y + 1);
+      doc.line(x + 6 * s, y - 1, x + 6 * s, y + 1);
     } else {
       doc.line(x, y, x, y - 10 * s);
       doc.line(x - 3 * s, y - 10 * s, x + 3 * s, y - 10 * s);
@@ -243,7 +289,7 @@ function paintViewport(doc: jsPDF, rooms: Space[], v: SheetViewport) {
         y,
         v.width,
         v.height,
-        sk as 'door' | 'window' | 'light' | 'module' | 'filler' | 'worktop' | 'hardware' | 'appliance'
+        sk as 'door' | 'window' | 'light' | 'module' | 'filler' | 'worktop' | 'hardware' | 'appliance' | 'boq' | 'unified-boq'
       );
     } else {
       doc.setFontSize(6);
@@ -264,7 +310,7 @@ function drawScheduleViewport(
   y: number,
   w: number,
   h: number,
-  scheduleKind: 'door' | 'window' | 'light' | 'module' | 'filler' | 'worktop' | 'hardware' | 'appliance'
+  scheduleKind: 'door' | 'window' | 'light' | 'module' | 'filler' | 'worktop' | 'hardware' | 'appliance' | 'boq' | 'unified-boq'
 ) {
   const rows = buildSchedule({ kind: scheduleKind, rooms });
   doc.setFontSize(5.5);
@@ -359,6 +405,11 @@ function drawPlanViewport(
   for (const m of room.modules) {
     doc.rect(tx(m.x), ty(m.y), m.width * fit, m.depth * fit);
   }
+  if (_scale > 0) {
+    doc.setFontSize(5);
+    doc.setTextColor(90);
+    doc.text(`SCALE 1:${_scale}`, x + w - 22, y + h - 2);
+  }
   // Room dimensions (Phase 1.4 — LayOut-style annotation on plan sheets).
   const dims = room.dimensions ?? [];
   if (dims.length > 0) {
@@ -415,9 +466,8 @@ function drawElevationViewport(
   h: number,
   wallId?: string
 ) {
-  if (room.walls.length === 0) return;
-  const wall = (wallId && room.walls.find((w) => w.id === wallId)) ||
-    [...room.walls].sort((a, b) => wallLen(b) - wallLen(a))[0]!;
+  const wall = pickElevationWall(room, wallId);
+  if (!wall) return;
   const wallL = wallLen(wall);
   const wallH = wall.height || 2700;
   const pad = 6;
@@ -428,24 +478,45 @@ function drawElevationViewport(
   doc.setLineWidth(0.4);
   doc.setDrawColor(20);
   doc.rect(cx, baseY - wallH * fit, wallL * fit, wallH * fit);
-  // Doors.
-  doc.setFillColor(245, 222, 179);
-  for (const d of (room.doors ?? []).filter((d) => d.wallId === wall.id)) {
-    doc.rect(cx + d.position * fit, baseY - d.height * fit, d.width * fit, d.height * fit, 'FD');
-  }
-  // Windows.
-  doc.setFillColor(186, 230, 253);
-  for (const wi of (room.windows ?? []).filter((wi) => wi.wallId === wall.id)) {
-    const sill = wi.sillHeight ?? 900;
-    doc.rect(cx + wi.position * fit, baseY - (sill + wi.height) * fit, wi.width * fit, wi.height * fit, 'FD');
-  }
-  // Cabinets stacked along the wall — projected as front-facing rects.
-  doc.setFillColor(255, 247, 237);
+  const { features, dims } = projectElevationScene(room, wall);
   doc.setLineWidth(0.15);
-  for (const m of room.modules) {
-    const proj = projectModuleToWall(m, wall);
-    if (!proj) continue;
-    doc.rect(cx + proj.x * fit, baseY - (proj.z + m.height) * fit, proj.w * fit, m.height * fit, 'FD');
+  for (const f of features) {
+    const fill = f.fill ?? 'rgba(226,232,240,0.9)';
+    const rgb = fill.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+    if (f.kind === 'jaali') {
+      doc.setFillColor(30, 41, 59);
+      doc.setDrawColor(15, 23, 42);
+    } else if (rgb) {
+      doc.setFillColor(Number(rgb[1]), Number(rgb[2]), Number(rgb[3]));
+      doc.setDrawColor(31, 41, 55);
+    } else {
+      doc.setFillColor(226, 232, 240);
+      doc.setDrawColor(31, 41, 55);
+    }
+    doc.rect(cx + f.x * fit, baseY - (f.z + f.h) * fit, Math.max(f.w, 1) * fit, Math.max(f.h, 1) * fit, 'FD');
+  }
+  doc.setDrawColor(80);
+  doc.setTextColor(70);
+  doc.setFontSize(3);
+  doc.setLineWidth(0.08);
+  for (const dim of dims) {
+    if (dim.axis === 'x') {
+      const y = baseY - dim.at * fit;
+      const x0 = cx + dim.start * fit;
+      const x1 = cx + dim.end * fit;
+      doc.line(x0, y, x1, y);
+      doc.line(x0, y - 0.6, x0, y + 0.6);
+      doc.line(x1, y - 0.6, x1, y + 0.6);
+      const mid = (x0 + x1) / 2;
+      doc.text(String(Math.round(dim.end - dim.start)), mid, y - 0.4, { align: 'center' });
+    } else {
+      const x = cx + dim.at * fit;
+      const y0 = baseY - dim.start * fit;
+      const y1 = baseY - dim.end * fit;
+      doc.line(x, y0, x, y1);
+      doc.line(x - 0.6, y0, x + 0.6, y0);
+      doc.line(x - 0.6, y1, x + 0.6, y1);
+    }
   }
 }
 
@@ -500,37 +571,6 @@ function drawSectionViewport(
     const widthMm = Math.max(wall.thickness, wxe - wxs);
     doc.rect(cx + (wxs - minX) * fit, baseY - wall.height * fit, widthMm * fit, wall.height * fit, 'FD');
   }
-}
-
-function wallLen(w: { start: { x: number; y: number }; end: { x: number; y: number } }) {
-  return Math.hypot(w.end.x - w.start.x, w.end.y - w.start.y);
-}
-
-/**
- * Project a module (in plan coords) onto a wall axis. Returns the local
- * X position along the wall + the projected width, or `null` if the
- * module's centre is more than ~1.5m away from the wall (so we don't
- * paint cabinets that sit against an unrelated wall).
- */
-function projectModuleToWall(
-  m: { x: number; y: number; width: number; depth: number; type?: string },
-  wall: { start: { x: number; y: number }; end: { x: number; y: number } }
-): { x: number; w: number; z: number } | null {
-  const dx = wall.end.x - wall.start.x;
-  const dy = wall.end.y - wall.start.y;
-  const len = Math.hypot(dx, dy);
-  if (len === 0) return null;
-  const ux = dx / len;
-  const uy = dy / len;
-  const cx = m.x + m.width / 2 - wall.start.x;
-  const cy = m.y + m.depth / 2 - wall.start.y;
-  const along = cx * ux + cy * uy;
-  const perp = Math.abs(-cx * uy + cy * ux);
-  if (perp > 1500) return null;
-  if (along < -m.width || along > len + m.width) return null;
-  // Wall cabinets render at +1400, base / tall at slab.
-  const z = m.type === 'wall' ? 1400 : 0;
-  return { x: along - m.width / 2, w: m.width, z };
 }
 
 function drawTitleBlock(doc: jsPDF, sheet: Sheet, pw: number, ph: number) {
@@ -599,4 +639,65 @@ function drawTitleBlock(doc: jsPDF, sheet: Sheet, pw: number, ph: number) {
 
 function truncate(s: string, n: number): string {
   return s.length > n ? `${s.slice(0, n - 1)}…` : s;
+}
+
+/** One-page module schedule PDF for shop package tail merge (rev 10 P2). */
+export function buildModuleSchedulePdf(rooms: Space[], title: string): Blob {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.text(title, 10, 12);
+  drawScheduleViewport(doc, rooms, 8, 16, 281, 180, 'module');
+  return doc.output('blob');
+}
+
+export function buildHardwareSchedulePdf(rooms: Space[], title: string): Blob {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.text(title, 10, 12);
+  drawScheduleViewport(doc, rooms, 8, 16, 281, 180, 'hardware');
+  return doc.output('blob');
+}
+
+/** Cutlist-derived BOQ schedule for shop package (rev 11 P2). */
+export function buildBoqSchedulePdf(rows: import('@lamna/types').CutlistRow[], title: string): Blob {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.text(title, 10, 12);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6);
+  let y = 18;
+  const headers = ['Part', 'Material', 'T', 'L', 'W', 'Qty'];
+  headers.forEach((h, i) => doc.text(h, 10 + i * 45, y));
+  y += 4;
+  for (const r of rows.slice(0, 40)) {
+    const cells = [
+      String(r.panel ?? '').slice(0, 24),
+      String(r.material ?? '').slice(0, 16),
+      String(r.thick ?? ''),
+      String(r.length ?? ''),
+      String(r.width ?? ''),
+      String(r.copies ?? 1),
+    ];
+    cells.forEach((c, i) => doc.text(c, 10 + i * 45, y));
+    y += 3.5;
+    if (y > 190) break;
+  }
+  if (rows.length > 40) {
+    doc.setTextColor(100);
+    doc.text(`+${rows.length - 40} more rows`, 10, y + 2);
+  }
+  return doc.output('blob');
+}
+
+/** Panels + hardware + appliances in one sheet (K6). */
+export function buildUnifiedBoqSchedulePdf(rooms: Space[], title: string): Blob {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.text(title, 10, 12);
+  drawScheduleViewport(doc, rooms, 8, 16, 281, 180, 'unified-boq');
+  return doc.output('blob');
 }

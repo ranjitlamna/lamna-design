@@ -1,12 +1,22 @@
 # Contributing
 
+## Planning (same as LamnaPlus)
+
+| File | Role |
+|------|------|
+| [`docs/CAPABILITIES.md`](docs/CAPABILITIES.md) | What ships today |
+| [`docs/BACKLOG.md`](docs/BACKLOG.md) | Open tickets only |
+| [`docs/TRACKER.md`](docs/TRACKER.md) | Done + session log |
+
+Do not add a new `tasklist/` or `comparison/*-tracker.md`. Tick BACKLOG and log TRACKER when a ticket closes.
+
 ## Before you open a PR
 
 1. **Typecheck** — `npm run typecheck` must pass (web + server + packages).
 2. **Tests** — `npm test` at the repo root, or workspace-scoped runs:
    - `npm -w @lamna/parametric test`
    - `npm -w web test`
-   - `TEST_DATABASE_URL=postgresql://lamna:lamna@localhost:5432/lamna_test?schema=public npm -w server test`
+   - `npm run test:db:up` then `npm -w server test` (Postgres on localhost:**5433** via `docker-compose.test.yml`)
 3. **Build** — `npm run build:web` and `npm run build:server` when you touch UI or API routes.
 4. **Lint** — `npm run lint` for web changes (`eslint src --max-warnings 0`; TypeScript + React Hooks + React Refresh).
 
@@ -14,6 +24,7 @@ Start Postgres for server tests:
 
 ```bash
 docker compose -f docker-compose.test.yml up -d
+# Maps container 5432 → host 5433 (native Windows Postgres often owns 5432).
 ```
 
 ## Commit hygiene

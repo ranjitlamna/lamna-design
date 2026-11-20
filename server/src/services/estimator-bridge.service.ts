@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { DesignState, Module, Point2D, Space, Wall } from '@lamna/types';
+import type { DesignState, Door, Module, Point2D, Space, Wall, WindowOpening } from '@lamna/types';
 import { DEFAULT_LAYERS, DesignStateSchema } from '@lamna/types';
 import { smartPlace } from '@lamna/parametric';
 
@@ -29,7 +29,9 @@ export interface CabinetLineInput {
 
 export type DesignAiPatch =
   | { op: 'addModule'; roomId: string; module: Module }
-  | { op: 'addWall'; roomId: string; wall: Wall };
+  | { op: 'addWall'; roomId: string; wall: Wall }
+  | { op: 'addDoor'; roomId: string; door: Door }
+  | { op: 'addWindow'; roomId: string; window: WindowOpening };
 
 const KITCHEN_LINES: CabinetLineInput[] = [
   { moduleName: 'Kitchen base (std)', quantity: 4 },

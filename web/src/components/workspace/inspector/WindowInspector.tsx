@@ -37,10 +37,10 @@ export function WindowInspector({ windowId }: { windowId: string }) {
       </header>
 
       <SectionHeader title="Geometry" />
-      <NumberField label="Position" value={win.position} onChange={(position) => updateWindow(roomId, windowId, { position })} min={0} step={50} />
-      <NumberField label="Sill height" value={win.sillHeight ?? 900} onChange={(sillHeight) => updateWindow(roomId, windowId, { sillHeight })} min={0} max={2500} step={50} />
-      <NumberField label="Width" value={win.width} onChange={(width) => updateWindow(roomId, windowId, { width })} min={300} max={5000} step={50} />
-      <NumberField label="Height" value={win.height} onChange={(height) => updateWindow(roomId, windowId, { height })} min={300} max={3000} step={50} />
+      <NumberField label="Position" value={win.position} onChange={(position) => updateWindow(roomId, windowId, { position })} min={0} step={50} precision={0} />
+      <NumberField label="Sill height" value={win.sillHeight ?? 900} onChange={(sillHeight) => updateWindow(roomId, windowId, { sillHeight })} min={0} max={2500} step={50} precision={0} />
+      <NumberField label="Width" value={win.width} onChange={(width) => updateWindow(roomId, windowId, { width })} min={300} max={5000} step={50} precision={0} />
+      <NumberField label="Height" value={win.height} onChange={(height) => updateWindow(roomId, windowId, { height })} min={300} max={3000} step={50} precision={0} />
     </div>
   );
 }

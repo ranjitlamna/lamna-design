@@ -1,6 +1,14 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryOptions } from '@tanstack/react-query';
 import { designApi } from '../lib/api';
 
+export interface ProductionDesignWorkOrderItem {
+  id: string;
+  state: string;
+  notes: string | null;
+  scopeId: string | null;
+  scopeName: string | null;
+}
+
 export interface ProductionDesignRow {
   id: string;
   designId: string;
@@ -12,8 +20,20 @@ export interface ProductionDesignRow {
   drift: boolean;
   workOrderId: string | null;
   workOrderState: string | null;
+  workOrders?: ProductionDesignWorkOrderItem[];
+  cutlistHash?: string | null;
+  nestUtilizationPct?: number | null;
   createdAt: string;
   verifiedAt: string | null;
+}
+
+export function productionDesignLinksWorkOrder(
+  pd: Pick<ProductionDesignRow, 'workOrderId' | 'workOrders'>,
+  workOrderId: string | null
+): boolean {
+  if (!workOrderId) return false;
+  if (pd.workOrderId === workOrderId) return true;
+  return Boolean(pd.workOrders?.some((w) => w.id === workOrderId));
 }
 
 export function useProductionDesigns(
@@ -35,14 +55,18 @@ export function useProductionDesigns(
 export function useVerifyPublishProductionDesign() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (input: { id: string; force?: boolean }) => {
+    mutationFn: async (input: { id: string; force?: boolean; workOrderId?: string }) => {
       const res = await designApi.post<{
         workOrder: { id: string; designId: string; state: string; pinnedDesignRevision: number | null };
         coverage: Record<string, number>;
         flaggedCount: number;
         publishBlockedCount: number;
         productionDesignId: string;
-      }>(`/production-designs/${input.id}/verify-publish`, { force: input.force });
+        republished?: boolean;
+      }>(`/production-designs/${input.id}/verify-publish`, {
+        force: input.force,
+        workOrderId: input.workOrderId,
+      });
       return res.data;
     },
     onSuccess: () => {

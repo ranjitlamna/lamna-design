@@ -1,6 +1,9 @@
 import { useMemo, useState } from 'react';
 import { WrenchScrewdriverIcon, MagnifyingGlassIcon, LinkIcon } from '@heroicons/react/24/outline';
+import { toast } from 'sonner';
+import { BUILTIN_SUPPLY_CATALOG, buildHardwareSchedule } from '@lamna/parametric';
 import { useOptionalDesignId } from '../dock/DesignContext';
+import { useDesignStore } from '../../../stores/design.store';
 import { useLpDesignLinks, useLpHardware, type LpHardware } from '../../../hooks/useLamnaPlus';
 
 /**
@@ -51,15 +54,7 @@ function HardwarePanelInner({ designId }: { designId: string }) {
   }, [hwQ.data, filter]);
 
   if (!lpProjectId) {
-    return (
-      <div className="p-4 text-xs text-[color:var(--muted-foreground)] flex items-start gap-2">
-        <LinkIcon className="size-4 shrink-0 mt-0.5" />
-        <p>
-          Link this design to a LamnaPlus project to browse its hardware
-          catalog. Use the LamnaPlus panel to pick a project.
-        </p>
-      </div>
-    );
+    return <BuiltInHardwareBrowser />;
   }
 
   return (
@@ -120,6 +115,109 @@ function HardwarePanelInner({ designId }: { designId: string }) {
           ))
         )}
       </div>
+    </div>
+  );
+}
+
+/** Seed hardware library when design is not linked to LamnaPlus (rev 12 P1). */
+function BuiltInHardwareBrowser() {
+  const [filter, setFilter] = useState('');
+  const selectedModuleId = useDesignStore((s) => s.selectedModuleId);
+  const selectedRoomId = useDesignStore((s) => s.selectedRoomId);
+  const updateModule = useDesignStore((s) => s.updateModule);
+  const rooms = useDesignStore((s) => s.state.rooms);
+
+  const cutlistHardwareRows = useMemo(() => buildHardwareSchedule(rooms).length, [rooms]);
+
+  const items = useMemo(() => {
+    const f = filter.trim().toLowerCase();
+    return BUILTIN_SUPPLY_CATALOG.filter((i) => i.domain === 'hardware').filter(
+      (i) =>
+        !f ||
+        i.name.toLowerCase().includes(f) ||
+        (i.category ?? '').toLowerCase().includes(f) ||
+        (i.skuCode ?? '').toLowerCase().includes(f)
+    );
+  }, [filter]);
+
+  const grouped = useMemo(() => {
+    const map = new Map<string, typeof items>();
+    for (const item of items) {
+      const key = item.category ?? 'General';
+      if (!map.has(key)) map.set(key, []);
+      map.get(key)!.push(item);
+    }
+    return [...map.entries()].sort(([a], [b]) => a.localeCompare(b));
+  }, [items]);
+
+  const attachSku = (skuId: string, name: string) => {
+    if (!selectedRoomId || !selectedModuleId) {
+      toast.error('Select a module on the plan first');
+      return;
+    }
+    const room = useDesignStore.getState().state.rooms.find((r) => r.id === selectedRoomId);
+    const mod = room?.modules.find((m) => m.id === selectedModuleId);
+    if (!mod) return;
+    const refs = mod.catalogAccessoryRefs ?? [];
+    if (refs.some((r) => r.catalogItemId === skuId)) {
+      toast.message('SKU already attached');
+      return;
+    }
+    updateModule(selectedRoomId, selectedModuleId, {
+      catalogAccessoryRefs: [...refs, { catalogItemId: skuId, qty: 1 }],
+    });
+    toast.success(`Attached ${name}`);
+  };
+
+  return (
+    <div className="h-full flex flex-col text-xs" data-testid="hardware-unlinked-library">
+      <div className="border-b border-[color:var(--border)] px-3 py-2 flex items-center gap-2">
+        <WrenchScrewdriverIcon className="size-3.5 text-[color:var(--muted-foreground)]" />
+        <span className="font-semibold">Hardware library</span>
+        <span className="text-[10px] text-[color:var(--muted-foreground)] ml-auto">{items.length} seeds</span>
+      </div>
+      <p className="px-3 py-1.5 text-[10px] text-[color:var(--muted-foreground)] flex items-start gap-1.5">
+        <LinkIcon className="size-3.5 shrink-0 mt-0.5" />
+        Link LamnaPlus for live stock · attach seeds to selected module · cutlist has {cutlistHardwareRows} hardware
+        row(s) from model
+      </p>
+      <div className="border-b border-[color:var(--border)] px-2 py-1.5">
+        <input
+          type="text"
+          placeholder="Search SKU / hinge / runner…"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          className="ws-input h-7 text-xs w-full"
+          data-testid="hardware-seed-search"
+        />
+      </div>
+      <ul className="flex-1 overflow-auto divide-y divide-[color:var(--border)]/30">
+        {grouped.map(([category, catItems]) => (
+          <li key={category}>
+            <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--muted-foreground)] bg-[color:var(--muted)]/40">
+              {category} · {catItems.length}
+            </div>
+            <ul>
+              {catItems.map((h) => (
+                <li key={h.id} className="px-3 py-1.5 flex items-center gap-2 border-b border-[color:var(--border)]/20">
+                  <div className="flex-1 min-w-0">
+                    <div className="font-medium truncate">{h.name}</div>
+                    <div className="text-[10px] text-[color:var(--muted-foreground)]">{h.skuCode ?? h.category}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => attachSku(h.id!, h.name)}
+                    className="shrink-0 rounded border border-[color:var(--border)] px-1.5 py-0.5 text-[10px] hover:bg-[color:var(--muted)]"
+                    data-testid="hardware-attach-sku"
+                  >
+                    Attach
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

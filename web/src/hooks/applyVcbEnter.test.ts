@@ -3,6 +3,7 @@ import { useDesignStore, type DesignStore } from '../stores/design.store';
 import { useWorkspaceStore } from '../stores/workspace.store';
 import { applyVcbEnter } from './useKeyboardShortcuts';
 import { resetWallTool, wallTool } from '../components/floor-plan/tools/WallTool';
+import { resetArcWallTool, arcWallTool } from '../components/floor-plan/tools/ArcWallTool';
 import { resetMoveTool, moveTool } from '../components/floor-plan/tools/MoveTool';
 import { resetRotateTool, rotateTool, applyRotateDegrees } from '../components/floor-plan/tools/RotateTool';
 import type { ToolContext } from '../components/floor-plan/tools/types';
@@ -16,6 +17,7 @@ const toolCtx = {
 describe('applyVcbEnter (VCB commit path used by MeasurementHUD input)', () => {
   beforeEach(() => {
     resetWallTool();
+    resetArcWallTool();
     resetMoveTool();
     resetRotateTool();
     useDesignStore.setState({
@@ -39,6 +41,20 @@ describe('applyVcbEnter (VCB commit path used by MeasurementHUD input)', () => {
     expect(walls).toHaveLength(1);
     const len = Math.hypot(walls[0].end.x - walls[0].start.x, walls[0].end.y - walls[0].start.y);
     expect(Math.round(len)).toBe(3000);
+    expect(useWorkspaceStore.getState().vcbDraft).toBe('');
+  });
+
+  it('commits arc-wall VCB radius after chord (D5)', () => {
+    useWorkspaceStore.setState({ activeTool: 'arc-wall', vcbDraft: '' });
+    arcWallTool.onPointerDown!({ x: 0, y: 0 }, toolCtx);
+    arcWallTool.onPointerDown!({ x: 2000, y: 0 }, toolCtx);
+    arcWallTool.onPointerMove!({ x: 1000, y: 200 }, toolCtx);
+    useWorkspaceStore.getState().setVcbDraft('1450');
+    applyVcbEnter();
+    const walls = useDesignStore.getState().state.rooms[0]!.walls;
+    expect(walls).toHaveLength(1);
+    expect(walls[0]!.shape).toBe('arc');
+    expect(walls[0]!.arc?.bulge).toBeCloseTo(400, 0);
     expect(useWorkspaceStore.getState().vcbDraft).toBe('');
   });
 

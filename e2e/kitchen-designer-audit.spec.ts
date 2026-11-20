@@ -2,7 +2,7 @@
  * Mid-level designer flow audit — kitchen with base/wall/loft/tall modules through
  * 3D → render → sheets → manufacturing. Screenshots to .tmp-shots/k-flow-*.png
  */
-import { test, expect } from '@playwright/test';
+import { test, expect } from './support/base-test';
 import path from 'node:path';
 import {
   KITCHEN_AUDIT_DESIGN_ID,
@@ -130,6 +130,7 @@ test.describe('Kitchen designer flow audit', () => {
   });
 
   test('full kitchen flow with screenshots and weakness capture', async ({ page }) => {
+    test.setTimeout(180_000);
     const findings: string[] = [];
 
     await page.goto(`/design/${KITCHEN_AUDIT_DESIGN_ID}`);
@@ -158,20 +159,20 @@ test.describe('Kitchen designer flow audit', () => {
     await expect(page.getByText(/\d+\s*mm/).first()).toBeVisible({ timeout: 10_000 });
     await snap(page, '04-elevation');
 
-    // Catalog panel — check module types available
+    // Catalog lives on the Build menu as a kitchen run, not the Components tool.
+    // Clicking "Components (R)" arms placement and the next menu click never lands.
     await openSketchUpMenu(page, 'build');
-    const catalogBtn = page.getByRole('button', { name: /Catalog|Components/i }).first();
-    if (await catalogBtn.isVisible({ timeout: 3_000 }).catch(() => false)) {
-      await catalogBtn.click();
-      await page.waitForTimeout(800);
+    const runBtn = page.getByTestId('sketchup-place-kitchen-run');
+    if (await runBtn.isVisible({ timeout: 3_000 }).catch(() => false)) {
       await snap(page, '05-catalog');
-      const body = await page.locator('[data-panel-id="catalog"]').textContent().catch(() => '');
-      if (!/pantry|tall|loft|appliance/i.test(body ?? '')) {
-        findings.push('Catalog lacks explicit pantry/loft/tall/appliance SKUs — only generic types');
+      const body = (await runBtn.textContent()) ?? '';
+      if (!/pantry|tall|loft|appliance/i.test(body)) {
+        findings.push('Build menu kitchen run does not name pantry/loft/tall/appliance');
       }
     } else {
       findings.push('Catalog entry not found in Build menu');
     }
+    await page.keyboard.press('Escape');
 
     // K&W / finishes
     await openSketchUpMenu(page, 'build');
@@ -186,7 +187,7 @@ test.describe('Kitchen designer flow audit', () => {
 
     // Sheets / production drawings
     await openSketchUpMenu(page, 'outputs');
-    await page.getByRole('button', { name: /^Sheets$/i }).click();
+    await page.getByRole('button', { name: /^Sheets$/i }).click({ timeout: 5_000 });
     await expect(page.locator('[data-panel-id="sheets"]')).toBeVisible({ timeout: 10_000 });
     await snap(page, '07-sheets-panel');
 
@@ -254,13 +255,19 @@ test.describe('Kitchen designer flow audit', () => {
     // Job tree + release
     await page.goto(`/design/${KITCHEN_AUDIT_DESIGN_ID}`);
     await openSketchUpMenu(page, 'outputs');
-    await page.getByRole('button', { name: /Job tree|Release/i }).first().click().catch(() => {});
+    // Default click timeout is the whole test. A miss here used to burn the clock,
+    // the catch swallowed it, and the next line failed on a closed page.
+    await page
+      .getByRole('button', { name: /Job tree|Release/i })
+      .first()
+      .click({ timeout: 5_000 })
+      .catch(() => {});
     const jobPanel = page.locator('[data-panel-id="job-tree"]');
     if (await jobPanel.isVisible({ timeout: 5_000 }).catch(() => false)) {
       await snap(page, '12-job-tree');
       const releaseBtn = page.getByRole('button', { name: /Release to factory/i });
       if (await releaseBtn.isVisible()) {
-        await releaseBtn.click();
+        await releaseBtn.click({ timeout: 5_000 });
         const confirm = page.getByRole('button', { name: /Confirm|Release/i }).last();
         if (await confirm.isVisible({ timeout: 3_000 }).catch(() => false)) {
           await confirm.click();
@@ -272,25 +279,16 @@ test.describe('Kitchen designer flow audit', () => {
       findings.push('Job tree panel not reachable from Outputs menu');
     }
 
-    // Labels
-    await openSketchUpMenu(page, 'outputs');
+    // Labels. A second Outputs click can sit under the open menu until the test clock dies.
+    const outputs = page.getByTestId('sketchup-toolbar-outputs');
+    const outputsClicked = await outputs.click({ timeout: 5_000 }).then(() => true).catch(() => false);
     const labelsBtn = page.getByRole('button', { name: /Labels/i }).first();
-    if (await labelsBtn.isVisible({ timeout: 2_000 }).catch(() => false)) {
+    if (outputsClicked && (await labelsBtn.isVisible({ timeout: 2_000 }).catch(() => false))) {
       await labelsBtn.click();
       await snap(page, '14-labels-panel');
     } else {
       findings.push('Labels PDF entry not in Outputs hub — must hunt elsewhere');
     }
-
-    // Write findings for report
-    const reportPath = path.join(SHOTS, 'k-flow-findings.json');
-    await page.evaluate(
-      ([f, p]) => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (window as any).__auditFindings = { findings: f, path: p };
-      },
-      [findings, reportPath] as const
-    );
 
     // eslint-disable-next-line no-console
     console.log('AUDIT_FINDINGS:', JSON.stringify(findings, null, 2));

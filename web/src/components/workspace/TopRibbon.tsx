@@ -26,8 +26,12 @@ import { PresenceBadge } from './PresenceBadge';
 import { SyncStatusPill } from './SyncStatusPill';
 import { NotificationBell } from './NotificationBell';
 import { DesignLockBadge } from './DesignLockBadge';
+import { WorkflowLockButton } from './WorkflowLockButton';
+import { applyWorkflowLockBlock } from '../../lib/applyWorkflowLock';
+import { downloadShortcutGuide } from '../../lib/shortcutGuide';
 import { useAutoDesignLock } from '../../hooks/useAutoDesignLock';
 import { newId } from '../../lib/ids';
+import { commitActiveDrafts } from '../../lib/commitDrafts';
 
 interface TopRibbonProps {
   designId: string;
@@ -41,7 +45,6 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
   const pastStates = useTemporal((t) => t.pastStates);
   const futureStates = useTemporal((t) => t.futureStates);
   const state = useDesignStore((s) => s.state);
-  const serverRevision = useDesignStore((s) => s.serverRevision);
   const hasUnsaved = useDesignStore((s) => s.revision !== s.lastSavedRevision);
   const markSaved = useDesignStore((s) => s.markSaved);
   const updateDesign = useUpdateDesign();
@@ -52,6 +55,7 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
   const editorLayout = useWorkspaceStore((s) => s.editorLayout);
   const setEditorLayout = useWorkspaceStore((s) => s.setEditorLayout);
   const { takeOver } = useAutoDesignLock(designId);
+  const workflowLocked = useDesignStore((s) => s.workflowLocked);
   const canDesigner = useAuthStore((s) => s.hasRole('designer'));
   const publishToFactory = usePublishToFactory(designId);
   const selectedRoomId = useDesignStore((s) => s.selectedRoomId);
@@ -92,18 +96,22 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
   }, [openMenu]);
 
   const onSave = async () => {
+    commitActiveDrafts();
+    const snap = useDesignStore.getState();
     try {
       const updated = await updateDesign.mutateAsync({
         id: designId,
-        state,
-        expectedRevision: serverRevision,
+        state: snap.state,
+        expectedRevision: snap.serverRevision,
       });
       markSaved(updated.currentRevision);
       toast.success('Saved');
     } catch (err) {
        
       const status = (err as any)?.response?.status;
-      if (status === 412) {
+      if (status === 423) {
+        await applyWorkflowLockBlock(designId);
+      } else if (status === 412) {
         toast.error('Conflict: someone else updated this design. Refresh first.');
       } else {
         toast.error('Save failed');
@@ -139,11 +147,13 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
       toast.error('Enter a version name');
       return;
     }
+    commitActiveDrafts();
+    const snap = useDesignStore.getState();
     try {
       const updated = await updateDesign.mutateAsync({
         id: designId,
-        state,
-        expectedRevision: serverRevision,
+        state: snap.state,
+        expectedRevision: snap.serverRevision,
         versionLabel: label,
         message: versionNote.trim() || undefined,
       });
@@ -155,7 +165,9 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
     } catch (err) {
        
       const status = (err as any)?.response?.status;
-      if (status === 412) {
+      if (status === 423) {
+        await applyWorkflowLockBlock(designId);
+      } else if (status === 412) {
         toast.error('Conflict: refresh before saving a named version.');
       } else {
         toast.error('Save version failed');
@@ -165,7 +177,7 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
 
   return (
     <>
-      <div className="flex min-h-10 flex-wrap items-center gap-2 border-b border-[color:var(--border)] bg-[color:var(--card)] px-3 py-1 shadow-[var(--ws-shadow-soft)]">
+      <div className="flex min-h-10 w-full min-w-0 flex-wrap items-center gap-2 border-b border-[color:var(--border)] bg-[color:var(--card)] px-3 py-1 shadow-[var(--ws-shadow-soft)]">
         <div className="flex min-w-0 shrink items-center gap-2">
           <PortalSwitcher compact tone="workspace" />
           <button
@@ -191,11 +203,12 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
                 </span>
               )}
               <DesignLockBadge designId={designId} onTakeOver={takeOver} />
+              <WorkflowLockButton designId={designId} />
             </div>
           </div>
         </div>
 
-        <div className="flex flex-1 items-center justify-end gap-1.5" ref={menuRef}>
+        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1.5" ref={menuRef}>
           <SyncStatusPill designId={designId} />
           <PresenceBadge designId={designId} />
           <NotificationBell />
@@ -224,14 +237,14 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
                   icon={<ArrowUturnLeftIcon className="size-4" />}
                   label="Undo"
                   hint="Ctrl+Z"
-                  disabled={pastStates.length === 0}
+                  disabled={workflowLocked || pastStates.length === 0}
                   onClick={() => undo()}
                 />
                 <MenuAction
                   icon={<ArrowUturnRightIcon className="size-4" />}
                   label="Redo"
                   hint="Ctrl+Shift+Z"
-                  disabled={futureStates.length === 0}
+                  disabled={workflowLocked || futureStates.length === 0}
                   onClick={() => redo()}
                 />
                 <MenuAction
@@ -296,6 +309,14 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
                   label={`Keymap: ${keymap === 'sketchup' ? 'SketchUp keys' : 'Lamna keys'}`}
                   hint="switch"
                   onClick={() => setKeymap(keymap === 'sketchup' ? 'lamna' : 'sketchup')}
+                />
+                <MenuAction
+                  label="Download keyboard shortcuts"
+                  hint="PDF"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    downloadShortcutGuide();
+                  }}
                 />
                 <MenuAction
                   label={`Layout: ${editorLayout === 'sketchup' ? 'SketchUp' : 'Staged'}`}

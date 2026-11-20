@@ -48,8 +48,8 @@ function resolveStatus(
   hasWo: boolean
 ): JobNodeStatus {
   if (!hasWo) return 'draft';
-  if (woState === 'shipped' || woState === 'assembly') return 'assembled';
-  if (woState === 'edging' || cutRatio >= 1) return 'cut';
+  if (woState === 'shipped' || woState === 'dispatch' || woState === 'qc' || woState === 'assembly') return 'assembled';
+  if (woState === 'edging' || woState === 'drilling' || cutRatio >= 1) return 'cut';
   if (cutRatio > 0) return 'cut';
   if (woState === 'cutting' || woState === 'draft') return 'pushed';
   return 'pushed';

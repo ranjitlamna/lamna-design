@@ -1,0 +1,359 @@
+id: multi-boring-3head
+title:
+  en: 3-Head Multi Boring Machine
+  hi: 3-Head मल्टी बoring
+  kn: 3-Head Multi Boring
+  or: 3-Head Multi Boring
+photos:
+  - path: assets/machines/multi-boring-front.svg
+    caption:
+      en: Line boring — 32 mm system
+      hi: 32 mm line boring
+      kn: 32 mm line boring
+      or: 32 mm line boring
+    callouts: []
+  - path: assets/machines/multi-boring-heads.svg
+    caption:
+      en: Three drill heads — spacing bars
+      hi: तीन drill heads
+      kn: ಮೂರು drill heads
+      or: ତିନି drill heads
+    callouts:
+      - x: 35
+        "y": 45
+        label:
+          en: Head 1
+          hi: head 1
+          kn: head 1
+          or: head 1
+      - x: 65
+        "y": 45
+        label:
+          en: Head 3
+          hi: head 3
+          kn: head 3
+          or: head 3
+specs:
+  System: 32 mm
+  Heads: 3 vertical
+  Max panel: 2440 × 1220 mm
+  Spindle: 3000 rpm
+  Air: 6 bar
+sections:
+  purpose:
+    en: Drill shelf pin, hinge, and dowel holes per CNC/boring program for carcass sides.
+    hi: carcass sides के लिए shelf pin/hinge/dowel holes drill.
+    kn: carcass sides shelf pin hinge dowel drill.
+    or: carcass sides shelf pin hinge dowel drill.
+  ppe:
+    en:
+      - Safety shoes
+      - Safety glasses
+      - Hearing protection
+      - No loose clothing/jewelry
+    hi:
+      - सुरक्षा जूते
+      - सुरक्षा चश्मा
+      - श्रवण सुरक्षा
+      - ढीले कपड़े/गहने नहीं
+    kn:
+      - ಸುರಕ್ಷತಾ shoes
+      - ಸುರಕ್ಷತಾ glasses
+      - ಶ್ರವಣ ಸುರಕ್ಷತೆ
+      - ಸಡಿಗಾದ ಬಟ್ಟೆ/ಆಭರಣ ಬೇಡ
+    or:
+      - ସୁରକ୍ଷା shoes
+      - ସୁରକ୍ଷା glasses
+      - ଶ୍ରବଣ ସୁରକ୍ଷା
+      - ଢିଲା ପୋଷାକ/ଗହଣା ନୁହେଁ
+  safetyZones:
+    en:
+      - Drill zone — hands outside fence during cycle
+      - Pneumatic clamp pinch points
+      - Overhead head travel zone
+    hi:
+      - drill zone hands outside
+      - clamp pinch points
+      - head travel zone
+    kn:
+      - drill zone clear
+      - clamp pinch
+      - head travel
+    or:
+      - drill zone clear
+      - clamp pinch
+      - head travel
+  startupChecklist:
+    en:
+      - Verify drill bits sharp and seated
+      - Check 32 mm spacing bar calibration
+      - Test clamps and vacuum hold
+      - Confirm program matches panel label
+      - Air pressure ≥6 bar
+      - Emergency stop test
+    hi:
+      - bits sharp seated
+      - 32 mm bar cal
+      - clamps vacuum test
+      - program label match
+      - air ≥6 bar
+      - E-stop test
+    kn:
+      - bits sharp
+      - 32 mm cal
+      - clamps vacuum
+      - program match
+      - air ≥6 bar
+      - E-stop test
+    or:
+      - bits sharp
+      - 32 mm cal
+      - clamps vacuum
+      - program match
+      - air ≥6 bar
+      - E-stop test
+  shutdownChecklist:
+    en:
+      - Complete queued panels
+      - Return heads to home
+      - Vacuum table chips
+      - Lock out for bit change
+      - Log bit changes in book
+    hi:
+      - queue complete
+      - heads home
+      - vacuum chips
+      - LOTO bit change
+      - bit change log
+    kn:
+      - queue complete
+      - heads home
+      - vacuum chips
+      - LOTO bit change
+      - bit log
+    or:
+      - queue complete
+      - heads home
+      - vacuum chips
+      - LOTO bit change
+      - bit log
+  dailyInspection:
+    en:
+      - Inspect vacuum cups for wear
+      - Check depth stop settings on sample
+      - Verify dust hood airflow
+      - Confirm waste bin not overfull
+    hi:
+      - vacuum cups wear
+      - depth stop sample
+      - dust hood airflow
+      - waste bin level
+    kn:
+      - vacuum cups
+      - depth stop sample
+      - dust airflow
+      - waste bin
+    or:
+      - vacuum cups
+      - depth stop sample
+      - dust airflow
+      - waste bin
+  operationSteps:
+    en:
+      - Scan panel QR; load program by job ID
+      - Place panel against fence and datum pins
+      - Confirm face orientation vs program
+      - Activate vacuum/clamps; verify hold OK
+      - Dry cycle if available or single-hole test on waste
+      - Run full cycle; stand clear of drill zone
+      - Blow off chips; inspect hole depth on first-off
+      - Stack panel on bore cart; mark complete on traveler
+    hi:
+      - QR scan; program load
+      - panel fence datum
+      - face orientation verify
+      - vacuum/clamps hold OK
+      - dry cycle/waste test
+      - full cycle clear zone
+      - chips blow; first-off depth
+      - cart stack; traveler complete
+    kn:
+      - QR scan; program load
+      - fence datum
+      - face verify
+      - clamps hold
+      - dry cycle test
+      - full cycle clear
+      - first-off depth
+      - cart stack traveler
+    or:
+      - QR scan; program load
+      - fence datum
+      - face verify
+      - clamps hold
+      - dry cycle test
+      - full cycle clear
+      - first-off depth
+      - cart stack traveler
+  commonMistakes:
+    en:
+      - Hand inside clamp during cycle
+      - Run program without label match
+      - Bore on wrong face orientation
+      - Leave dull bits in service
+    hi:
+      - hand in clamp cycle
+      - no label match program
+      - wrong face orientation
+      - dull bits left
+    kn:
+      - hand in clamp
+      - no label match
+      - wrong face
+      - dull bits
+    or:
+      - hand in clamp
+      - no label match
+      - wrong face
+      - dull bits
+  correctPractice:
+    en:
+      - Hands clear before cycle start
+      - Label-program match mandatory
+      - Mark face with shop standard arrow
+      - Change bits at scheduled interval
+    hi:
+      - hands clear start
+      - label-program match
+      - face arrow mark
+      - bit change interval
+    kn:
+      - hands clear
+      - label match
+      - face arrow
+      - bit interval
+    or:
+      - hands clear
+      - label match
+      - face arrow
+      - bit interval
+  qualityCheckpoints:
+    en:
+      - Hole depth ±0.2 mm on gauge check
+      - Spacing 32 mm ±0.1 mm
+      - No blow-out on back face
+      - Program ID on traveler signed
+    hi:
+      - depth ±0.2 mm
+      - spacing 32 mm ±0.1 mm
+      - no back blow-out
+      - program ID signed
+    kn:
+      - depth ±0.2 mm
+      - spacing ±0.1 mm
+      - no blow-out
+      - program signed
+    or:
+      - depth ±0.2 mm
+      - spacing ±0.1 mm
+      - no blow-out
+      - program signed
+  troubleshooting:
+    en:
+      - symptom: Blow-out on back face
+        cause: Dull bit or feed too fast
+        action: Replace bit; reduce feed
+      - symptom: Panel moves during cycle
+        cause: Low vacuum or worn cups
+        action: Clean cups; replace worn pads
+      - symptom: Wrong hole spacing
+        cause: Spacing bar loose
+        action: Re-calibrate bar; verify program
+      - symptom: Shallow holes
+        cause: Depth stop slipped
+        action: Reset depth stop; test sample
+      - symptom: Program not found
+        cause: Wrong barcode scan
+        action: Re-scan; verify job open in CAM
+      - symptom: Head collision alarm
+        cause: Panel thickness mismatch
+        action: Verify thickness input; remeasure panel
+    hi:
+      - symptom: back blow-out
+        cause: dull bit/fast feed
+        action: replace bit; reduce feed
+      - symptom: panel moves
+        cause: low vacuum/worn cups
+        action: clean cups; replace pads
+      - symptom: wrong spacing
+        cause: bar loose
+        action: re-calibrate bar
+      - symptom: shallow holes
+        cause: depth stop slipped
+        action: reset depth stop
+      - symptom: program not found
+        cause: wrong scan
+        action: re-scan; verify CAM
+      - symptom: head collision
+        cause: thickness mismatch
+        action: verify thickness; remeasure
+    kn:
+      - symptom: back blow-out
+        cause: dull bit
+        action: replace bit
+      - symptom: panel moves
+        cause: low vacuum
+        action: clean cups
+      - symptom: wrong spacing
+        cause: bar loose
+        action: re-calibrate
+      - symptom: shallow holes
+        cause: depth slipped
+        action: reset depth
+      - symptom: program not found
+        cause: wrong scan
+        action: re-scan CAM
+      - symptom: collision alarm
+        cause: thickness mismatch
+        action: verify thickness
+    or:
+      - symptom: back blow-out
+        cause: dull bit
+        action: replace bit
+      - symptom: panel moves
+        cause: low vacuum
+        action: clean cups
+      - symptom: wrong spacing
+        cause: bar loose
+        action: re-calibrate
+      - symptom: shallow holes
+        cause: depth slipped
+        action: reset depth
+      - symptom: program not found
+        cause: wrong scan
+        action: re-scan CAM
+      - symptom: collision alarm
+        cause: thickness mismatch
+        action: verify thickness
+  emergency:
+    en:
+      - Hit nearest E-stop; call supervisor
+      - Do not restart until area is safe and inspected
+      - Use fire extinguisher only if trained and fire is small
+    hi:
+      - निकटतम E-stop दबाएँ; supervisor को call करें
+      - क्षेत्र safe और inspected होने तक restart न करें
+      - प्रशिक्षित हों और आग छोटी हो तभी extinguisher use करें
+    kn:
+      - ಹತ್ತಿರದ E-stop; supervisor call
+      - ಪ್ರದೇಶ safe inspected ವರೆ restart ಬೇಡ
+      - trained ಆಗಿದ್ದರೆ small fire extinguisher use
+    or:
+      - ନିକଟତମ E-stop; supervisor call
+      - ଅଞ୍ଚଳ safe inspected ପର୍ଯ୍ୟନ୍ତ restart ନୁହେଁ
+      - trained ଏବଂ small fire extinguisher use
+  signoff:
+    en: Multi boring machine authorization confirmed.
+    hi: Multi boring authorization confirm.
+    kn: Multi boring authorization confirmed.
+    or: Multi boring authorization confirmed.

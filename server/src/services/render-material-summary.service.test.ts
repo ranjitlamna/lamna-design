@@ -26,9 +26,16 @@ describe('summarizeMaterialsFromStateJson', () => {
 });
 
 describe('composeEnhancePrompt', () => {
-  it('appends material suffix when present', () => {
+  it('appends material suffix and default style', () => {
     const p = composeEnhancePrompt('Use these project materials accurately: mdf-18.');
     expect(p).toContain('mdf-18');
     expect(p).toContain('Preserve exact geometry');
+    expect(p).toContain('Warm natural daylight');
+  });
+
+  it('appends custom style and scene label', () => {
+    const p = composeEnhancePrompt('', 'warm Scandinavian kitchen', 'Kitchen');
+    expect(p).toContain('Style direction: warm Scandinavian kitchen');
+    expect(p).toContain('Scene: Kitchen interior');
   });
 });

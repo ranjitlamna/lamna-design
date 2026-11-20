@@ -1,4 +1,10 @@
 import type { Door, LightFixture, Module, Space, WindowOpening } from '@lamna/types';
+import { generateCutlist } from './engine.js';
+import {
+  FALLBACK_BOARD_SIZE,
+  estimateSheetCount,
+  type BoardCatalogEntry,
+} from './boardStock.js';
 
 /**
  * Pure data extractors for door, window, light, module, hardware, and appliance schedules.
@@ -212,6 +218,11 @@ export function buildHardwareSchedule(rooms: Space[]): HardwareScheduleTypedRow[
         for (const side of ['top', 'bottom', 'left', 'right'] as const) {
           const sku = byS[side];
           if (sku) bump(sku, `handle-${side}`, 1, r.name, st.moduleId, r.id);
+        }
+      }
+      for (const leaf of st.leaves ?? []) {
+        if (leaf.shutterSystemSku) {
+          bump(leaf.shutterSystemSku, 'shutter-system', 1, r.name, st.moduleId, r.id);
         }
       }
     }
@@ -429,6 +440,95 @@ export function worktopSchedule(rooms: Space[]): ScheduleRow[] {
   return rows;
 }
 
+function withSection(section: string, rows: ScheduleRow[]): ScheduleRow[] {
+  return rows.map((r) => ({
+    ...r,
+    cells: [{ key: 'Section', value: section }, ...r.cells],
+  }));
+}
+
+export interface UnifiedBoqOpts {
+  catalog?: BoardCatalogEntry[];
+}
+
+export interface BoqMaterialLine {
+  material: string;
+  thick: number;
+  areaM2: number;
+  sheets: number;
+  boardLength: number;
+  boardWidth: number;
+}
+
+/** Panel area + estimated sheets per material|thickness (E7). */
+export function unifiedBoqMaterials(rooms: Space[], opts: UnifiedBoqOpts = {}): BoqMaterialLine[] {
+  const modules = rooms.flatMap((r) => r.modules ?? []);
+  if (modules.length === 0) return [];
+  const cut = generateCutlist(modules);
+  const grouped = new Map<string, { material: string; thick: number; areaMm2: number }>();
+  for (const row of cut) {
+    const k = `${row.material}|${row.thick}`;
+    const cur = grouped.get(k) ?? { material: row.material, thick: row.thick, areaMm2: 0 };
+    cur.areaMm2 += row.length * row.width * (row.copies ?? 1) * (row.qty ?? 1);
+    grouped.set(k, cur);
+  }
+  const out: BoqMaterialLine[] = [];
+  for (const g of grouped.values()) {
+    const sizes = opts.catalog?.find((c) => c.name.trim().toLowerCase() === g.material.trim().toLowerCase())
+      ?.boardSizes;
+    const board = sizes?.[0] ?? { length: FALLBACK_BOARD_SIZE.length, width: FALLBACK_BOARD_SIZE.width };
+    out.push({
+      material: g.material,
+      thick: g.thick,
+      areaM2: g.areaMm2 / 1_000_000,
+      sheets: estimateSheetCount(g.areaMm2, board),
+      boardLength: board.length,
+      boardWidth: board.width,
+    });
+  }
+  return out.sort((a, b) => a.material.localeCompare(b.material) || a.thick - b.thick);
+}
+
+export function materialsBoqSchedule(rooms: Space[], opts: UnifiedBoqOpts = {}): ScheduleRow[] {
+  return unifiedBoqMaterials(rooms, opts).map((m, i) => ({
+    tag: `M-${pad(i + 1)}`,
+    cells: [
+      { key: 'Material', value: m.material },
+      { key: 'Thk', value: m.thick },
+      { key: 'Area m²', value: Number(m.areaM2.toFixed(3)) },
+      { key: 'Sheets', value: m.sheets },
+      { key: 'Board', value: `${m.boardLength}×${m.boardWidth}` },
+    ],
+  }));
+}
+
+/** One BOQ document: panels + hardware + appliances + materials (K6 / E7). */
+export function unifiedBoqSchedule(rooms: Space[], opts: UnifiedBoqOpts = {}): ScheduleRow[] {
+  return [
+    ...withSection('Panel', boqSchedule(rooms)),
+    ...withSection('Hardware', hardwareSchedule(rooms)),
+    ...withSection('Appliance', applianceSchedule(rooms)),
+    ...withSection('Material', materialsBoqSchedule(rooms, opts)),
+  ];
+}
+
+export function boqSchedule(rooms: Space[]): ScheduleRow[] {
+  const modules = rooms.flatMap((r) => r.modules);
+  if (modules.length === 0) return [];
+  const rows = generateCutlist(modules);
+  return rows.slice(0, 40).map((row, i) => ({
+    tag: `P-${pad(i + 1)}`,
+    cells: [
+      { key: 'Panel', value: row.panel },
+      { key: 'Material', value: row.material },
+      { key: 'L', value: row.length },
+      { key: 'W', value: row.width },
+      { key: 'Thk', value: row.thick },
+      { key: 'Qty', value: row.copies },
+    ],
+  }));
+}
+
 export interface ScheduleRequest {
   kind:
     | 'door'
@@ -438,7 +538,9 @@ export interface ScheduleRequest {
     | 'filler'
     | 'worktop'
     | 'hardware'
-    | 'appliance';
+    | 'appliance'
+    | 'boq'
+    | 'unified-boq';
   rooms: Space[];
 }
 
@@ -460,6 +562,10 @@ export function buildSchedule(req: ScheduleRequest): ScheduleRow[] {
       return hardwareSchedule(req.rooms);
     case 'appliance':
       return applianceSchedule(req.rooms);
+    case 'boq':
+      return boqSchedule(req.rooms);
+    case 'unified-boq':
+      return unifiedBoqSchedule(req.rooms);
   }
 }
 

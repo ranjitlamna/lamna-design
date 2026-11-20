@@ -59,10 +59,23 @@ export async function buildRenderMaterialPromptSuffix(
 }
 
 export const RENDER_ENHANCE_BASE_PROMPT =
-  'Photorealistic interior design render with improved lighting, materials, and color grading. Preserve exact geometry and camera.';
+  'Photorealistic interior design render. Preserve exact geometry, proportions, and camera angle from the input image. Add realistic materials, natural daylight, soft shadows, and subtle lifestyle staging.';
 
-export function composeEnhancePrompt(materialSuffix: string): string {
-  const trimmed = materialSuffix.trim();
-  if (!trimmed) return RENDER_ENHANCE_BASE_PROMPT;
-  return `${RENDER_ENHANCE_BASE_PROMPT} ${trimmed}`;
+/** Default when user does not supply a style prompt (SketchUp AI Render parity, rev 18). */
+export const AI_VIEWPORT_DEFAULT_STYLE_PROMPT =
+  'Warm natural daylight, realistic kitchen cabinet materials, marble or wood worktop, soft contact shadows, clean modern interior photography, no people.';
+
+export function composeEnhancePrompt(
+  materialSuffix: string,
+  stylePrompt?: string,
+  sceneLabel?: string
+): string {
+  const parts = [RENDER_ENHANCE_BASE_PROMPT];
+  const scene = sceneLabel?.trim();
+  if (scene) parts.push(`Scene: ${scene} interior.`);
+  const mat = materialSuffix.trim();
+  if (mat) parts.push(mat);
+  const style = stylePrompt?.trim() || AI_VIEWPORT_DEFAULT_STYLE_PROMPT;
+  parts.push(`Style direction: ${style}`);
+  return parts.join(' ');
 }

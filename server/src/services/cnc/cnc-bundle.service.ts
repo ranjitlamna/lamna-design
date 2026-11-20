@@ -18,6 +18,8 @@ const FORMAT_TO_VENDOR: Record<Exclude<CncBundleFormat, 'csv'>, CncVendor> = {
   xxl: 'scm',
   felder: 'felder',
   gcode: 'gcode',
+  ban: 'kdt',
+  tcn: 'tpa',
 };
 
 /**
@@ -76,10 +78,14 @@ export function buildCncBundleText(
   };
   const parts: string[] = [];
   if (opts.designId != null || opts.designRevision != null || opts.designVersionId != null) {
+    const rotations = [
+      ...new Set(rows.flatMap((r) => (r.cncRotation == null ? [] : [r.cncRotation]))),
+    ];
     const bits = [
       opts.designId ? `designId=${opts.designId}` : null,
       opts.designRevision != null ? `clientRevision=${opts.designRevision}` : null,
       opts.designVersionId ? `versionId=${opts.designVersionId}` : null,
+      rotations.length ? `cncRotation=${rotations.join(',')}` : null,
     ].filter(Boolean);
     parts.push('--- LAMNA-META ---', bits.join(' '), '');
   }
@@ -123,5 +129,5 @@ export function buildSawLayoutAppendix(rows: CutlistRow[]): string {
   }));
   const nest = nestPanelsGuillotine(rows, boards, { machine: 'beam-saw' });
   const lines = guillotineCutListText(nest).split('\n');
-  return ['--- LAMNA-SAW-LAYOUT (beam-saw guillotine-strip@1) ---', ...lines, ''].join('\n');
+  return [`--- LAMNA-SAW-LAYOUT (${nest.machine} ${nest.algorithm}) ---`, ...lines, ''].join('\n');
 }

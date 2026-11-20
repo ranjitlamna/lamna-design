@@ -22,7 +22,7 @@ export function DesignLockBadge({ designId, onTakeOver }: Props) {
     return (
       <span
         className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-700"
-        title="You hold the edit lock — others see this design read-only."
+        title="You are the primary saver. Co-editors still sync live."
       >
         <LockClosedIcon className="size-3" />
         Editing

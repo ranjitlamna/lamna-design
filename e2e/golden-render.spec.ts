@@ -1,4 +1,6 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './support/base-test';
+import { allowInTest } from './support/monitor';
+import { setupDesignApiFallback } from './helpers/mock-api';
 
 /**
  * WS-P1-09 / X-33 — golden render gate.
@@ -18,7 +20,10 @@ const DESIGN_ID = process.env.GOLDEN_RENDER_DESIGN_ID;
 const AUTH = process.env.GOLDEN_RENDER_AUTH;
 
 test.describe('golden render', () => {
-  test('homepage smoke (always runs)', async ({ page }) => {
+  test('homepage smoke (always runs)', async ({ page, monitorLog }) => {
+    // Anonymous visitor: session refresh is expected to be rejected.
+    allowInTest(monitorLog, { network: ['/auth/refresh'] });
+    await setupDesignApiFallback(page);
     await page.goto('/');
     await expect(page).toHaveTitle(/Lamna/);
   });

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
   PlusIcon,
@@ -12,9 +12,10 @@ import {
   buildCarcassParamEnv,
   buildStandardCarcass,
   carcassStats,
-  extrudeFootprintToCustomModule,
   resolveAllPanels,
 } from '@lamna/parametric';
+import { ComponentDesignerPreview3D } from '../ComponentDesignerPreview3D';
+import { draftToCustomModule, solidIdToDraftIndex } from '../../../lib/componentDesignerDraft';
 import { useDesignStore } from '../../../stores/design.store';
 import type { CustomModule, CustomModuleParameter, PanelDefinition, PanelType } from '@lamna/types';
 import {
@@ -65,17 +66,14 @@ const DEFAULT_DRAFT: DraftState = {
   thick: 18,
   shelves: 1,
   drawers: 0,
-  drawerHeight: 150,
+  drawerHeight: 85,
   material: 'MDF18',
   panels: [],
   parameters: [],
 };
 
 /**
- * Component Designer — author custom cabinets / modules from a structured
- * panel list. Mirrors Infurnia's "Component Editor" without a 3D scene
- * editor: a parametric carcass generator + a flat panel table is enough
- * coverage for >90% of real cabinet authoring jobs.
+ * Component Designer — author custom cabinets from a panel list + live A1 solids.
  */
 export function ComponentDesignerPanel() {
   const customModulesQ = useCustomModules();
@@ -86,6 +84,8 @@ export function ComponentDesignerPanel() {
   const [autoBuilt, setAutoBuilt] = useState(true);
   /** Live slider values for custom {@link CustomModuleParameter}s (T-W4a). */
   const [paramOverrides, setParamOverrides] = useState<Record<string, number>>({});
+  const [selectedSolidId, setSelectedSolidId] = useState<string | null>(null);
+  const widthExprRef = useRef<HTMLInputElement | null>(null);
 
   // Auto-rebuild the panel list whenever carcass dims change AND the user
   // hasn't manually edited the panels (autoBuilt flag).
@@ -141,6 +141,17 @@ export function ComponentDesignerPanel() {
   );
 
   const stats = useMemo(() => carcassStats(resolvedPanels), [resolvedPanels]);
+
+  const previewModule = useMemo(
+    () => draftToCustomModule(draft, paramOverrides, 'cd-preview'),
+    [draft, paramOverrides]
+  );
+  const selectedPanelIndex = selectedSolidId ? solidIdToDraftIndex(selectedSolidId, draft.panels) : -1;
+
+  useEffect(() => {
+    if (selectedPanelIndex < 0) return;
+    widthExprRef.current?.focus();
+  }, [selectedPanelIndex, selectedSolidId]);
 
   const updatePanel = (idx: number, patch: Partial<PanelDefinition>) => {
     setAutoBuilt(false);
@@ -250,18 +261,13 @@ export function ComponentDesignerPanel() {
       toast.error('No active room — create a room first');
       return;
     }
+    if (draft.panels.length === 0) {
+      toast.error('At least one panel required');
+      return;
+    }
     try {
-      const mod = extrudeFootprintToCustomModule({
-        id: newId('mod'),
-        x: 0,
-        y: 0,
-        width: draft.width,
-        depth: draft.depth,
-        height: draft.height,
-        thick: draft.thick,
-        material: draft.material,
-      });
-      ds.addModule(roomId, mod as never);
+      const mod = draftToCustomModule(draft, paramOverrides, newId('mod'));
+      ds.addModule(roomId, mod);
       toast.success(`Dropped “${draft.name}” on the active room`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Push/pull failed');
@@ -280,7 +286,7 @@ export function ComponentDesignerPanel() {
         .filter((p) => p.type === 'shelf' || p.type === 'shelf_fixed' || p.type === 'shelf_adjustable')
         .reduce((n, p) => n + (p.copies ?? 1), 0),
       drawers: m.panels.find((p) => p.type === 'drawer_front')?.copies ?? 0,
-      drawerHeight: m.panels.find((p) => p.type === 'drawer_front')?.length ?? 150,
+      drawerHeight: m.panels.find((p) => p.type === 'drawer_front')?.length ?? 85,
       material: m.panels[0]?.material ?? 'MDF18',
       panels: m.panels.map((p) => ({ ...p, id: p.id || newId('p') })),
       parameters: m.parameters ?? [],
@@ -398,15 +404,14 @@ export function ComponentDesignerPanel() {
         </button>
       </fieldset>
 
-      {/* ---- Live wireframe preview ----------------------------------- */}
-      <CarcassPreview
-        width={draft.width}
-        height={draft.height}
-        depth={draft.depth}
-        shelves={draft.shelves}
-        drawers={draft.drawers}
-        drawerHeight={draft.drawerHeight}
+      <ComponentDesignerPreview3D
+        module={previewModule}
+        selectedSolidId={selectedSolidId}
+        onSelectSolid={(id) => setSelectedSolidId(id || null)}
       />
+      <p className="text-[10px] text-[color:var(--muted-foreground)]">
+        Click a solid to edit its width expression. Same panels as cutlist — no GLB bake-off.
+      </p>
 
       {/* ---- Panel table --------------------------------------------- */}
       <div className="space-y-1">
@@ -439,7 +444,14 @@ export function ComponentDesignerPanel() {
             <tbody>
               {draft.panels.map((p, i) => (
                 <Fragment key={p.id}>
-                <tr className="border-t border-[color:var(--border)]">
+                <tr
+                  className={
+                    i === selectedPanelIndex
+                      ? 'border-t border-amber-400 bg-amber-50/70 dark:bg-amber-950/30'
+                      : 'border-t border-[color:var(--border)]'
+                  }
+                  data-selected={i === selectedPanelIndex ? 'true' : undefined}
+                >
                   <td className="px-1 py-0.5">
                     <select
                       value={p.type}
@@ -473,6 +485,8 @@ export function ComponentDesignerPanel() {
                     <input
                       type="text"
                       placeholder="expr"
+                      data-testid={`cd-panel-wexpr-${i}`}
+                      ref={i === selectedPanelIndex ? widthExprRef : undefined}
                       value={p.widthExpr ?? ''}
                       onChange={(e) => updatePanel(i, { widthExpr: e.target.value || undefined })}
                       className="w-16 bg-transparent text-[9px]"
@@ -676,94 +690,3 @@ function NumField({
   );
 }
 
-/**
- * Tiny SVG wireframe of the carcass: front view (left) + plan view (right).
- * Pure presentation — no Konva / Three.js dependency, so it stays cheap.
- */
-function CarcassPreview({
-  width,
-  height,
-  depth,
-  shelves,
-  drawers,
-  drawerHeight,
-}: {
-  width: number;
-  height: number;
-  depth: number;
-  shelves: number;
-  drawers: number;
-  drawerHeight: number;
-}) {
-  const PAD = 8;
-  const VIEW_H = 110;
-  const totalWmm = width + depth + 80; // 80 mm visual gap between views
-  const scale = Math.min((220 - 2 * PAD) / totalWmm, (VIEW_H - 2 * PAD) / Math.max(height, depth));
-  const fw = width * scale;
-  const fh = height * scale;
-  const pw = width * scale;
-  const pd = depth * scale;
-  const gap = 12;
-  const x0 = PAD;
-  const y0 = PAD + (VIEW_H - 2 * PAD - fh);
-
-  const interiorTop = y0 + fh - 2; // a touch inside
-  const interiorBottom = y0 + 2;
-  const interiorH = interiorTop - interiorBottom;
-  const drawerStackH = drawers * drawerHeight * scale;
-  const shelfZone = interiorH - drawerStackH;
-  const shelfStep = shelves > 0 ? shelfZone / (shelves + 1) : 0;
-
-  return (
-    <svg
-      viewBox={`0 0 ${220} ${VIEW_H}`}
-      className="w-full rounded-md border border-[color:var(--border)] bg-[color:var(--muted)]"
-    >
-      {/* Front view */}
-      <g>
-        <rect x={x0} y={y0} width={fw} height={fh} fill="none" stroke="currentColor" strokeWidth={1} />
-        {Array.from({ length: shelves }).map((_, i) => {
-          const yShelf = interiorTop - drawerStackH - shelfStep * (i + 1);
-          return (
-            <line
-              key={`s${i}`}
-              x1={x0 + 1}
-              x2={x0 + fw - 1}
-              y1={yShelf}
-              y2={yShelf}
-              stroke="currentColor"
-              strokeOpacity={0.5}
-              strokeDasharray="2 2"
-            />
-          );
-        })}
-        {Array.from({ length: drawers }).map((_, i) => {
-          const yTop = interiorTop - (i + 1) * drawerHeight * scale;
-          return (
-            <rect
-              key={`d${i}`}
-              x={x0 + 1}
-              y={yTop}
-              width={fw - 2}
-              height={drawerHeight * scale}
-              fill="currentColor"
-              fillOpacity={0.06}
-              stroke="currentColor"
-              strokeOpacity={0.5}
-            />
-          );
-        })}
-        <text x={x0} y={VIEW_H - 1} fontSize={7} fill="currentColor" opacity={0.6}>
-          front
-        </text>
-      </g>
-      {/* Plan view */}
-      <g transform={`translate(${x0 + fw + gap}, 0)`}>
-        <rect x={0} y={PAD} width={pw} height={pd} fill="none" stroke="currentColor" strokeWidth={1} />
-        <text x={0} y={VIEW_H - 1} fontSize={7} fill="currentColor" opacity={0.6}>
-          plan
-        </text>
-      </g>
-    </svg>
-  );
-}

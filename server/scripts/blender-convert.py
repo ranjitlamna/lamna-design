@@ -45,7 +45,7 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument(
         "--mode",
         required=True,
-        choices=["import_blend", "import_skp", "import_ifc", "export_blend"],
+        choices=["import_blend", "import_skp", "import_ifc", "import_obj", "import_fbx", "export_blend"],
     )
     p.add_argument("--input", required=True, type=Path)
     p.add_argument("--output", required=True, type=Path)
@@ -218,6 +218,36 @@ def export_blend(bpy, source: Path, output: Path) -> None:
     bpy.ops.wm.save_as_mainfile(filepath=str(output), compress=True)
 
 
+def import_obj(bpy, source: Path, output: Path) -> None:
+    _reset_scene(bpy)
+    imported = False
+    try:
+        bpy.ops.wm.obj_import(filepath=str(source))
+        imported = True
+    except Exception:
+        pass
+    if not imported:
+        try:
+            bpy.ops.import_scene.obj(filepath=str(source))
+            imported = True
+        except Exception as exc:
+            raise RuntimeError(f"OBJ import failed: {exc}") from exc
+    _ensure_units_metres(bpy)
+    _join_under_parent(bpy)
+    _export_glb(bpy, output)
+
+
+def import_fbx(bpy, source: Path, output: Path) -> None:
+    _reset_scene(bpy)
+    try:
+        bpy.ops.import_scene.fbx(filepath=str(source))
+    except Exception as exc:
+        raise RuntimeError(f"FBX import failed: {exc}") from exc
+    _ensure_units_metres(bpy)
+    _join_under_parent(bpy)
+    _export_glb(bpy, output)
+
+
 def main() -> int:
     args = _parse_args()
     if not args.input.exists():
@@ -232,6 +262,10 @@ def main() -> int:
         import_skp(bpy, args.input, args.output)
     elif args.mode == "import_ifc":
         import_ifc(bpy, args.input, args.output)
+    elif args.mode == "import_obj":
+        import_obj(bpy, args.input, args.output)
+    elif args.mode == "import_fbx":
+        import_fbx(bpy, args.input, args.output)
     elif args.mode == "export_blend":
         export_blend(bpy, args.input, args.output)
     else:

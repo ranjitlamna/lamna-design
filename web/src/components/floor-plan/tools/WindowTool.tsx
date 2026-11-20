@@ -3,7 +3,7 @@ import { Rect } from 'react-konva';
 import { useDesignStore } from '../../../stores/design.store';
 import { newId } from '../../../lib/ids';
 import type { ToolHandler, WorldPoint } from './types';
-import { snapToWalls } from './geometry';
+import { snapToWalls, openingPositionFromWorld } from './geometry';
 
 interface WinPreview {
   wallId: string;
@@ -38,7 +38,7 @@ export const windowTool: ToolHandler = {
     const hit = snapToWalls(world, room.walls, SNAP_TOLERANCE);
     if (hit) {
       const w = hit.wall;
-      const angle = (Math.atan2(w.end.y - w.start.y, w.end.x - w.start.x) * 180) / Math.PI;
+      const angle = (hit.tangent * 180) / Math.PI;
       preview = { wallId: w.id, point: hit.point, angle, width: WIN_WIDTH, thickness: WIN_THICK };
       ctx.setHud({ length: hit.offsetAlong, angle, snap: 'wall' });
     } else {
@@ -54,9 +54,7 @@ export const windowTool: ToolHandler = {
     if (!room) return;
     const wall = room.walls.find((w) => w.id === preview!.wallId);
     if (!wall) return;
-    const lenWall = Math.hypot(wall.end.x - wall.start.x, wall.end.y - wall.start.y);
-    const t = Math.hypot(preview.point.x - wall.start.x, preview.point.y - wall.start.y);
-    const position = Math.max(0, Math.min(lenWall - WIN_WIDTH, t - WIN_WIDTH / 2));
+    const position = openingPositionFromWorld(wall, WIN_WIDTH, preview.point);
     ds.addWindow(ctx.roomId, {
       id: newId('win'),
       wallId: wall.id,

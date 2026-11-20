@@ -1,0 +1,363 @@
+id: cnc-router
+title:
+  en: CNC Router — 3-Axis Vacuum Table
+  hi: CNC Router — 3-axis vacuum
+  kn: CNC Router — 3-axis vacuum
+  or: CNC Router — 3-axis vacuum
+photos:
+  - path: assets/machines/cnc-router-front.svg
+    caption:
+      en: Vacuum table CNC — gantry and pods
+      hi: vacuum table CNC gantry
+      kn: vacuum table CNC gantry
+      or: vacuum table CNC gantry
+    callouts: []
+  - path: assets/machines/cnc-router-spindle.svg
+    caption:
+      en: Spindle, collet, and tool length sensor
+      hi: spindle collet tool sensor
+      kn: spindle collet tool sensor
+      or: spindle collet tool sensor
+    callouts:
+      - x: 55
+        "y": 40
+        label:
+          en: Spindle
+          hi: spindle
+          kn: spindle
+          or: spindle
+      - x: 30
+        "y": 65
+        label:
+          en: Tool setter
+          hi: tool setter
+          kn: tool setter
+          or: tool setter
+specs:
+  Table: 3660 × 2140 mm
+  Spindle: 9 kW HSD
+  Tool changer: 8 positions
+  Vacuum: Multi-zone
+  Control: Alphacam / NC Studio
+sections:
+  purpose:
+    en: Nest and machine panel profiles, dados, and hardware pockets from approved CAM programs.
+    hi: approved CAM programs से panel profiles/dados/pockets machine.
+    kn: approved CAM programs panel profiles dados pockets.
+    or: approved CAM programs panel profiles dados pockets.
+  ppe:
+    en:
+      - Safety shoes
+      - Safety glasses
+      - Hearing protection
+      - No loose clothing/jewelry
+    hi:
+      - सुरक्षा जूते
+      - सुरक्षा चश्मा
+      - श्रवण सुरक्षा
+      - ढीले कपड़े/गहने नहीं
+    kn:
+      - ಸುರಕ್ಷತಾ shoes
+      - ಸುರಕ್ಷತಾ glasses
+      - ಶ್ರವಣ ಸುರಕ್ಷತೆ
+      - ಸಡಿಗಾದ ಬಟ್ಟೆ/ಆಭರಣ ಬೇಡ
+    or:
+      - ସୁରକ୍ଷା shoes
+      - ସୁରକ୍ଷା glasses
+      - ଶ୍ରବଣ ସୁରକ୍ଷା
+      - ଢିଲା ପୋଷାକ/ଗହଣା ନୁହେଁ
+  safetyZones:
+    en:
+      - Machine enclosure closed during auto run
+      - Tool change zone interlocked
+      - Vacuum loss — panel can shift unexpectedly
+    hi:
+      - enclosure closed auto run
+      - tool change interlocked
+      - vacuum loss panel shift
+    kn:
+      - enclosure closed
+      - tool change interlock
+      - vacuum loss shift
+    or:
+      - enclosure closed
+      - tool change interlock
+      - vacuum loss shift
+  startupChecklist:
+    en:
+      - Verify vacuum pump oil and filter
+      - Home all axes; check spindle warm-up
+      - Confirm correct program loaded by job ID
+      - Inspect spoilboard surface — fly cut if needed
+      - Tool lengths measured at setter
+      - Dust collector on; damper open
+    hi:
+      - vacuum pump oil/filter
+      - axes home spindle warm-up
+      - program job ID loaded
+      - spoilboard inspect
+      - tool lengths setter
+      - dust collector damper open
+    kn:
+      - vacuum pump check
+      - axes home warm-up
+      - program loaded
+      - spoilboard inspect
+      - tool lengths
+      - dust damper open
+    or:
+      - vacuum pump check
+      - axes home warm-up
+      - program loaded
+      - spoilboard inspect
+      - tool lengths
+      - dust damper open
+  shutdownChecklist:
+    en:
+      - Finish current sheet if safe
+      - Return spindle to tool change position
+      - Release vacuum; remove sheet
+      - Run table clean cycle
+      - Log tool life if limit reached
+      - Power down per weekend schedule if applicable
+    hi:
+      - sheet finish safe
+      - spindle tool change pos
+      - vacuum release remove sheet
+      - table clean cycle
+      - tool life log
+      - weekend power down
+    kn:
+      - sheet finish
+      - spindle tool change
+      - vacuum release
+      - clean cycle
+      - tool life log
+      - weekend power down
+    or:
+      - sheet finish
+      - spindle tool change
+      - vacuum release
+      - clean cycle
+      - tool life log
+      - weekend power down
+  dailyInspection:
+    en:
+      - Check pod placement vs program sheet
+      - Verify hold-down adequacy on small parts
+      - Listen for vacuum leak hiss
+      - Confirm coolant/air mist if aluminum
+    hi:
+      - pod placement program
+      - hold-down small parts
+      - vacuum leak listen
+      - coolant mist aluminum
+    kn:
+      - pod placement
+      - hold-down small parts
+      - vacuum leak
+      - coolant mist
+    or:
+      - pod placement
+      - hold-down small parts
+      - vacuum leak
+      - coolant mist
+  operationSteps:
+    en:
+      - Load sheet on spoilboard; align to fence pins
+      - Select vacuum zones per nest map
+      - Load CAM file; verify tool list vs setup sheet
+      - Run single-line dry run at Z safe if first setup
+      - Zero tool lengths at setter for each tool used
+      - Start cycle; monitor first tool entry on waste corner
+      - Observe hold on small parts — pause if shift detected
+      - Unload; deburr tabs; stack labeled parts on cart
+    hi:
+      - sheet load align pins
+      - vacuum zones nest map
+      - CAM file tool list verify
+      - dry run Z safe first setup
+      - tool lengths zero setter
+      - cycle start monitor first tool
+      - small parts hold monitor pause if shift
+      - unload deburr tabs cart stack
+    kn:
+      - sheet load pins
+      - vacuum zones map
+      - CAM tool list verify
+      - dry run Z safe
+      - tool zero setter
+      - cycle start monitor
+      - small parts monitor pause
+      - unload deburr cart
+    or:
+      - sheet load pins
+      - vacuum zones map
+      - CAM tool list verify
+      - dry run Z safe
+      - tool zero setter
+      - cycle start monitor
+      - small parts monitor pause
+      - unload deburr cart
+  commonMistakes:
+    en:
+      - Open door during auto cycle
+      - Override vacuum interlock
+      - Run unapproved CAM from USB
+      - Leave spindle warm-up skipped on cold start
+    hi:
+      - door open auto cycle
+      - vacuum interlock override
+      - unapproved CAM USB
+      - skip spindle warm-up
+    kn:
+      - door open cycle
+      - vacuum override
+      - unapproved CAM USB
+      - skip warm-up
+    or:
+      - door open cycle
+      - vacuum override
+      - unapproved CAM USB
+      - skip warm-up
+  correctPractice:
+    en:
+      - Door closed until cycle complete
+      - Report vacuum faults before next sheet
+      - CAM only from released job folder
+      - Full spindle warm-up per manual
+    hi:
+      - door closed complete
+      - vacuum faults report
+      - CAM released folder only
+      - spoilboard warm-up per manual
+    kn:
+      - door closed
+      - vacuum faults report
+      - CAM released only
+      - warm-up per manual
+    or:
+      - door closed
+      - vacuum faults report
+      - CAM released only
+      - warm-up per manual
+  qualityCheckpoints:
+    en:
+      - Profile size ±0.3 mm vs drawing
+      - Clean cuts no uncut tabs left
+      - Small part retained on table
+      - Tool comp recorded on setup sheet
+    hi:
+      - profile ±0.3 mm
+      - clean cuts no tabs
+      - small part retained
+      - tool comp setup sheet
+    kn:
+      - profile ±0.3 mm
+      - clean cuts
+      - small part retained
+      - tool comp recorded
+    or:
+      - profile ±0.3 mm
+      - clean cuts
+      - small part retained
+      - tool comp recorded
+  troubleshooting:
+    en:
+      - symptom: Parts shift during cut
+        cause: Insufficient vacuum/hold-down
+        action: Add pods; tab larger; check pump
+      - symptom: Tool broke mid-program
+        cause: Feed too high or collet loose
+        action: Reduce feed; torque collet; replace tool
+      - symptom: Steps visible on curve
+        cause: Tool path tolerance too loose
+        action: Re-post with finer tolerance
+      - symptom: Spindle overload alarm
+        cause: Dull tool or plunging too fast
+        action: Replace tool; reduce plunge rate
+      - symptom: Wrong depth on dados
+        cause: Tool length not updated
+        action: Re-measure at setter; update offset
+      - symptom: Vacuum pump overheat
+        cause: Filter clogged or long cycle
+        action: Clean filter; allow cool-down interval
+    hi:
+      - symptom: parts shift
+        cause: low vacuum/hold-down
+        action: add pods; tab larger
+      - symptom: tool broke
+        cause: feed high/collet loose
+        action: reduce feed; torque collet
+      - symptom: steps on curve
+        cause: tolerance loose
+        action: re-post finer tolerance
+      - symptom: spindle overload
+        cause: dull tool/fast plunge
+        action: replace tool; reduce plunge
+      - symptom: wrong dado depth
+        cause: tool length not updated
+        action: re-measure setter
+      - symptom: pump overheat
+        cause: filter clogged
+        action: clean filter; cool-down
+    kn:
+      - symptom: parts shift
+        cause: low vacuum
+        action: add pods; tab larger
+      - symptom: tool broke
+        cause: feed/collet
+        action: reduce feed; torque
+      - symptom: steps curve
+        cause: tolerance loose
+        action: re-post finer
+      - symptom: spindle overload
+        cause: dull/fast plunge
+        action: replace tool
+      - symptom: wrong depth
+        cause: tool length stale
+        action: re-measure setter
+      - symptom: pump overheat
+        cause: filter clogged
+        action: clean filter; cool-down
+    or:
+      - symptom: parts shift
+        cause: low vacuum
+        action: add pods; tab larger
+      - symptom: tool broke
+        cause: feed/collet
+        action: reduce feed; torque
+      - symptom: steps curve
+        cause: tolerance loose
+        action: re-post finer
+      - symptom: spindle overload
+        cause: dull/fast plunge
+        action: replace tool
+      - symptom: wrong depth
+        cause: tool length stale
+        action: re-measure setter
+      - symptom: pump overheat
+        cause: filter clogged
+        action: clean filter; cool-down
+  emergency:
+    en:
+      - Hit nearest E-stop; call supervisor
+      - Do not restart until area is safe and inspected
+      - Use fire extinguisher only if trained and fire is small
+    hi:
+      - निकटतम E-stop दबाएँ; supervisor को call करें
+      - क्षेत्र safe और inspected होने तक restart न करें
+      - प्रशिक्षित हों और आग छोटी हो तभी extinguisher use करें
+    kn:
+      - ಹತ್ತಿರದ E-stop; supervisor call
+      - ಪ್ರದೇಶ safe inspected ವರೆ restart ಬೇಡ
+      - trained ಆಗಿದ್ದರೆ small fire extinguisher use
+    or:
+      - ନିକଟତମ E-stop; supervisor call
+      - ଅଞ୍ଚଳ safe inspected ପର୍ଯ୍ୟନ୍ତ restart ନୁହେଁ
+      - trained ଏବଂ small fire extinguisher use
+  signoff:
+    en: CNC router authorization confirmed.
+    hi: CNC router authorization confirm.
+    kn: CNC router authorization confirmed.
+    or: CNC router authorization confirmed.

@@ -5,6 +5,7 @@ import {
   offsetSegment,
   sampleSpline,
   trimSegment,
+  extendSegment,
   type Segment,
 } from '@lamna/parametric';
 import { useDesignStore } from '../../../stores/design.store';
@@ -35,6 +36,13 @@ const filletState: { first: { kind: 'wall' | 'draft'; id: string; seg: Segment }
   first: null,
 };
 const trimState: { cutter: { id: string; seg: Segment } | null } = { cutter: null };
+const extendState: { boundary: { id: string; seg: Segment } | null } = { boundary: null };
+const arcState: { center: WorldPoint | null; start: WorldPoint | null; cursor: WorldPoint | null } = {
+  center: null,
+  start: null,
+  cursor: null,
+};
+const leaderState: { anchor: WorldPoint | null; cursor: WorldPoint | null } = { anchor: null, cursor: null };
 
 const listeners = new Set<() => void>();
 function emit() {
@@ -442,6 +450,152 @@ export function resetTrimTool() {
   emit();
 }
 
+function angleDeg(c: WorldPoint, p: WorldPoint): number {
+  return (Math.atan2(p.y - c.y, p.x - c.x) * 180) / Math.PI;
+}
+
+// ---------------------------------------------------------------------------
+// Extend — pick a boundary, then click the segment end to grow onto it
+// ---------------------------------------------------------------------------
+
+export const extendTool: ToolHandler = {
+  cursor: 'crosshair',
+  onPointerDown: (world, ctx) => {
+    const pick = pickSegment(world);
+    if (!pick) return;
+    if (!extendState.boundary) {
+      extendState.boundary = { id: pick.id, seg: pick.seg };
+      ctx.setHud({ length: null, angle: null, snap: 'pick target' });
+      emit();
+      return;
+    }
+    if (extendState.boundary.id === pick.id) {
+      extendState.boundary = null;
+      emit();
+      return;
+    }
+    const next = extendSegment(pick.seg, extendState.boundary.seg, world);
+    commitSegment(pick.kind, pick.id, ctx.roomId, next);
+    extendState.boundary = null;
+    ctx.setHud({ length: null, angle: null, snap: null });
+    emit();
+  },
+  renderOverlay: () => <TrimOverlay />,
+};
+
+export function resetExtendTool() {
+  extendState.boundary = null;
+  emit();
+}
+
+// ---------------------------------------------------------------------------
+// Draft Arc — center → start (radius) → end angle
+// ---------------------------------------------------------------------------
+
+export const draftArcTool: ToolHandler = {
+  cursor: 'crosshair',
+  onPointerDown: (world, ctx) => {
+    const ds = useDesignStore.getState();
+    if (!arcState.center) {
+      arcState.center = world;
+      arcState.cursor = world;
+      emit();
+      return;
+    }
+    if (!arcState.start) {
+      arcState.start = world;
+      arcState.cursor = world;
+      ctx.setHud({ length: distance(arcState.center, world), angle: null, snap: 'arc' });
+      emit();
+      return;
+    }
+    const radius = distance(arcState.center, arcState.start);
+    if (radius < 5) {
+      resetDraftArcTool();
+      return;
+    }
+    ds.addDraft(ctx.roomId, {
+      kind: 'arc',
+      id: newId('arc'),
+      center: arcState.center,
+      radius,
+      startAngle: angleDeg(arcState.center, arcState.start),
+      endAngle: angleDeg(arcState.center, world),
+      color: '#f59e0b',
+    });
+    resetDraftArcTool();
+    ctx.setHud({ length: null, angle: null, snap: null });
+  },
+  onPointerMove: (world) => {
+    arcState.cursor = world;
+    emit();
+  },
+  renderOverlay: () => <DraftArcOverlay />,
+};
+
+export function resetDraftArcTool() {
+  arcState.center = null;
+  arcState.start = null;
+  arcState.cursor = null;
+  emit();
+}
+
+// ---------------------------------------------------------------------------
+// Leader note — anchor then text position
+// ---------------------------------------------------------------------------
+
+export const leaderTool: ToolHandler = {
+  cursor: 'crosshair',
+  onPointerDown: (world, ctx) => {
+    const ds = useDesignStore.getState();
+    if (!leaderState.anchor) {
+      leaderState.anchor = world;
+      leaderState.cursor = world;
+      emit();
+      return;
+    }
+    ds.addLeader(ctx.roomId, {
+      id: newId('ldr'),
+      anchor: leaderState.anchor,
+      textPos: world,
+      text: 'Note',
+    });
+    resetLeaderTool();
+    ctx.setHud({ length: null, angle: null, snap: null });
+  },
+  onPointerMove: (world) => {
+    leaderState.cursor = world;
+    emit();
+  },
+  renderOverlay: () => <LeaderOverlay />,
+};
+
+export function resetLeaderTool() {
+  leaderState.anchor = null;
+  leaderState.cursor = null;
+  emit();
+}
+
+// ---------------------------------------------------------------------------
+// Area tag — one click
+// ---------------------------------------------------------------------------
+
+export const areaTagTool: ToolHandler = {
+  cursor: 'crosshair',
+  onPointerDown: (world, ctx) => {
+    useDesignStore.getState().addAreaTag(ctx.roomId, {
+      id: newId('area'),
+      position: world,
+      name: 'Area',
+    });
+    ctx.setHud({ length: null, angle: null, snap: null });
+  },
+};
+
+export function resetAreaTagTool() {
+  /* stateless */
+}
+
 // ---------------------------------------------------------------------------
 // Konva overlays
 // ---------------------------------------------------------------------------
@@ -530,8 +684,9 @@ function FilletOverlay() {
 
 function TrimOverlay() {
   useTick();
-  if (!trimState.cutter) return null;
-  const seg = trimState.cutter.seg;
+  if (!trimState.cutter && !extendState.boundary) return null;
+  const seg = trimState.cutter?.seg ?? extendState.boundary?.seg;
+  if (!seg) return null;
   return (
     <Line
       points={[seg.start.x, seg.start.y, seg.end.x, seg.end.y]}
@@ -539,6 +694,46 @@ function TrimOverlay() {
       strokeWidth={6}
       opacity={0.6}
       dash={[24, 8]}
+      listening={false}
+    />
+  );
+}
+
+function DraftArcOverlay() {
+  useTick();
+  if (!arcState.center) return null;
+  const cursor = arcState.cursor ?? arcState.start;
+  if (!cursor) {
+    return <Circle x={arcState.center.x} y={arcState.center.y} radius={14} fill="#f59e0b" listening={false} />;
+  }
+  const r = distance(arcState.center, arcState.start ?? cursor);
+  return (
+    <>
+      <Circle x={arcState.center.x} y={arcState.center.y} radius={14} fill="#f59e0b" listening={false} />
+      {r > 1 ? (
+        <Circle
+          x={arcState.center.x}
+          y={arcState.center.y}
+          radius={r}
+          stroke="#f59e0b"
+          strokeWidth={4}
+          dash={[16, 10]}
+          listening={false}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function LeaderOverlay() {
+  useTick();
+  if (!leaderState.anchor || !leaderState.cursor) return null;
+  return (
+    <Line
+      points={[leaderState.anchor.x, leaderState.anchor.y, leaderState.cursor.x, leaderState.cursor.y]}
+      stroke="#0f172a"
+      strokeWidth={3}
+      dash={[12, 8]}
       listening={false}
     />
   );

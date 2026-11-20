@@ -5,6 +5,7 @@
 import { newId } from '@lamna/parametric';
 import { prisma } from '../db.js';
 import * as designs from '../services/design.service.js';
+import { assertOrgRenderCapacity } from '../services/render-queue.service.js';
 
 function getPrismaRenderJob(): {
   create: (args: {
@@ -29,6 +30,7 @@ export async function createBakeViewJob(input: {
   designId: string;
   roomId: string;
 }): Promise<{ id: string; status: string; createdAt: Date }> {
+  await assertOrgRenderCapacity(input.orgId);
   return getPrismaRenderJob().create({
     data: {
       id: newId('bake'),

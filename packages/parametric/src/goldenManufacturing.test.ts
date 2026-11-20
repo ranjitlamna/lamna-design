@@ -22,18 +22,30 @@ const goldenCorner: Module = loadFixture('golden-corner-module.json');
 
 describe('golden manufacturing snapshots (X1)', () => {
   it('matches expected cutlist panel labels for the golden base module', () => {
-    expect(generateCutlist([goldenModule]).map((r) => r.panel)).toMatchInlineSnapshot(`
-      [
-        "Left Panel",
-        "Right Panel",
-        "Top Panel",
-        "Bottom Panel",
-        "Back Panel",
-        "Shelf 1",
-        "Drawer Front 1",
-        "Drawer Front 2",
-      ]
-    `);
+    expect(generateCutlist([goldenModule]).map((r) => r.panel)).toEqual([
+      'Left Panel',
+      'Right Panel',
+      'Top Panel',
+      'Bottom Panel',
+      'Back Panel',
+      'Shelf 1',
+      'Drawer Front 1',
+      'Drawer 1 Left Side',
+      'Drawer 1 Right Side',
+      'Drawer 1 Box Front',
+      'Drawer 1 Back',
+      'Drawer 1 Bottom',
+      'Drawer Front 2',
+      'Drawer 2 Left Side',
+      'Drawer 2 Right Side',
+      'Drawer 2 Box Front',
+      'Drawer 2 Back',
+      'Drawer 2 Bottom',
+      'Front Skirting',
+      'Left Skirting',
+      'Right Skirting',
+      'Back Skirting',
+    ]);
   });
 
   it('wall module has no drawers and N shelf rows', () => {
@@ -46,6 +58,7 @@ describe('golden manufacturing snapshots (X1)', () => {
       'Back Panel',
       'Shelf 1',
       'Shelf 2',
+      'Shutter',
     ]);
     expect(rows.every((r) => r.material === 'BWR Ply')).toBe(true);
   });

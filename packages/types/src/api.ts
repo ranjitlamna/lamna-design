@@ -31,6 +31,7 @@ export const ProjectSchema = z.object({
   orgId: z.string(),
   name: z.string().min(1).max(200),
   salesChannelId: z.string().nullable().optional(),
+  businessUnitId: z.string().nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string().optional(),
 });
@@ -104,6 +105,9 @@ export const DesignWipItemSchema = z.object({
   lastEditedAt: z.string(),
   /** One bucket per day (oldest → newest) for the requested window. */
   activityHeatmap: z.array(z.number().int().nonnegative()),
+  /** Set on admin org-wide WIP (P6). */
+  actorId: z.string().optional(),
+  actorName: z.string().optional(),
 });
 export type DesignWipItem = z.infer<typeof DesignWipItemSchema>;
 
@@ -155,3 +159,23 @@ export const ListMaterialsResponseSchema = z.object({
 
 // Re-export commonly used child schemas (so server validators can reach them)
 export { SpaceSchema };
+
+/** BI-INF-X1 — integrator API keys (plaintext only on create). */
+export const ApiKeyPublicSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  prefix: z.string(),
+  scopes: z.array(z.string()),
+  lastUsedAt: z.string().nullable(),
+  revokedAt: z.string().nullable(),
+  createdAt: z.string(),
+  createdById: z.string(),
+  key: z.string().optional(),
+});
+export type ApiKeyPublic = z.infer<typeof ApiKeyPublicSchema>;
+
+export const ListApiKeysResponseSchema = z.object({
+  items: z.array(ApiKeyPublicSchema),
+});
+export type ListApiKeysResponse = z.infer<typeof ListApiKeysResponseSchema>;
+

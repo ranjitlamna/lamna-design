@@ -11,11 +11,33 @@ import {
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
 import { newId } from '../../../lib/ids';
-import type { MfgEffect, MfgRule } from '@lamna/types';
+import type { MachineProfile, MfgEffect, MfgRule } from '@lamna/types';
 import { PredicateEditor } from '../mfg/MfgPredicateEditor';
+import { designApi } from '../../../lib/api';
+import { toast } from 'sonner';
+import type { MfgRuleContext } from '@lamna/parametric';
+
+const EMPTY_PROFILES: MachineProfile[] = [];
 
 const EDGES: Array<'front' | 'back' | 'left' | 'right'> = ['front', 'back', 'left', 'right'];
 const EMPTY_RULES: MfgRule[] = [];
+
+const SANDBOX_CTX: MfgRuleContext = {
+  componentType: 'cabinet',
+  subUnit: 'carcass',
+  materialTags: [],
+  width: 600,
+  height: 720,
+  depth: 580,
+  thickness: 18,
+  shelves: 0,
+  drawers: 0,
+  edgeFront: '',
+  edgeBack: '',
+  edgeLeft: '',
+  edgeRight: '',
+  placementWarnings: [],
+};
 
 /**
  * Manufacturing rules editor. Rules are evaluated top-down by
@@ -29,6 +51,8 @@ export function MfgRulesPanel() {
   const updateRule = useDesignStore((s) => s.updateMfgRule);
   const removeRule = useDesignStore((s) => s.removeMfgRule);
   const reorder = useDesignStore((s) => s.reorderMfgRule);
+  const setMachineProfiles = useDesignStore((s) => s.setMachineProfiles);
+  const machineProfiles = useDesignStore((s) => s.state.machineProfiles ?? EMPTY_PROFILES);
   const highlightRuleId = useWorkspaceStore((s) => s.mfgRulesHighlightRuleId);
   const setHighlightRuleId = useWorkspaceStore((s) => s.setMfgRulesHighlightRuleId);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -68,6 +92,45 @@ export function MfgRulesPanel() {
         <span className="text-[10px] text-[color:var(--muted-foreground)]">
           {rules.length} rule{rules.length === 1 ? '' : 's'}
         </span>
+        <button
+          type="button"
+          onClick={() => {
+            const id = newId('mfgrule');
+            addRule({
+              id,
+              name: 'Shop width gate',
+              enabled: true,
+              when: { field: 'width', op: 'gt', value: 1220 },
+              then: { blockPublish: 'Panel width exceeds shop limit — adjust or override rule' },
+            });
+            setExpanded((s) => new Set(s).add(id));
+          }}
+          className="inline-flex items-center gap-1 rounded-md border border-red-500/40 px-1.5 py-0.5 text-[10px] text-red-900 dark:text-red-100 hover:bg-red-500/10"
+          title="Blocks publish on cutlist rows wider than 1220 mm (8×4 sheet short side)"
+          data-testid="mfg-rule-shop-width-gate"
+        >
+          + Shop width gate
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            setMachineProfiles([
+              {
+                id: 'scm-clamp',
+                vendor: 'scm',
+                bedX: 3200,
+                bedY: 1600,
+                maxY: 1600,
+                keepOuts: [{ x: 0.7, y: 0, w: 0.3, h: 100, xUnit: 'fraction', yUnit: 'mm' }],
+              },
+            ])
+          }
+          className="inline-flex items-center gap-1 rounded-md border border-[color:var(--border)] px-1.5 py-0.5 text-[10px] hover:bg-[color:var(--muted)]"
+          title="Rotate CNC ops off the right-clamp keep-out (0.7L–1.0L × 0–100 mm)"
+          data-testid="mfg-machine-keepout"
+        >
+          {machineProfiles.length ? 'Clamp keep-out on' : '+ Clamp keep-out'}
+        </button>
         <button
           type="button"
           onClick={() => {
@@ -179,6 +242,38 @@ export function MfgRulesPanel() {
                     rows={2}
                     className="ws-input text-[11px] w-full"
                   />
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wide text-[color:var(--muted-foreground)] mb-1">
+                      Script (optional)
+                    </div>
+                    <textarea
+                      data-testid="mfg-rule-script"
+                      placeholder="return { premillMm: ctx.thickness > 16 ? 0.5 : 0 };"
+                      value={rule.script ?? ''}
+                      onChange={(e) => updateRule(rule.id, { script: e.currentTarget.value || undefined })}
+                      rows={4}
+                      className="ws-input font-mono text-[10px] w-full"
+                    />
+                    <button
+                      type="button"
+                      className="mt-1 rounded border border-[color:var(--border)] px-2 py-0.5 text-[10px]"
+                      onClick={() => {
+                        void (async () => {
+                          try {
+                            const res = await designApi.post<{ patch: unknown }>('/mfg-rules/sandbox', {
+                              script: rule.script ?? '',
+                              ctx: SANDBOX_CTX,
+                            });
+                            toast.success(`Sandbox: ${JSON.stringify(res.data.patch)}`);
+                          } catch (err) {
+                            toast.error(err instanceof Error ? err.message : 'Sandbox failed');
+                          }
+                        })();
+                      }}
+                    >
+                      Run sandbox
+                    </button>
+                  </div>
                   <div>
                     <div className="text-[10px] uppercase tracking-wide text-[color:var(--muted-foreground)] mb-1">
                       When

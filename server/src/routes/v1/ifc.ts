@@ -165,6 +165,12 @@ const ifcUpload = multer({
   limits: { fileSize: 50 * 1024 * 1024 },
 });
 
+function parseIfMatch(header: string | undefined): number | undefined {
+  if (!header) return undefined;
+  const m = header.match(/(?:W\/)?"?(\d+)"?/);
+  return m && m[1] ? Number(m[1]) : undefined;
+}
+
 router.post(
   '/:id/ifc-import',
   validateParams(IdParam),
@@ -193,6 +199,8 @@ router.post(
       return;
     }
     const detail = await designs.getDetail(user.orgId, req.params.id!);
+    const ifMatch = req.header('if-match');
+    const expectedRevision = parseIfMatch(ifMatch) ?? detail.currentRevision;
     const state = detail.state as {
       floors?: Array<{
         rooms?: Array<{
@@ -211,11 +219,15 @@ router.post(
     room.doors = [...(room.doors ?? []), ...mapped.doors];
     room.windows = [...(room.windows ?? []), ...mapped.windows];
     room.modules = [...(room.modules ?? []), ...mapped.modules];
-    await designs.update(user.orgId, user.id, detail.id, {
+    const updated = await designs.update(user.orgId, user.id, detail.id, {
       state: state as never,
+      expectedRevision,
       message: 'ifc-import',
     });
-    res.status(201).json({ ok: true, summary });
+    res
+      .setHeader('ETag', `W/"${updated.currentRevision}"`)
+      .status(201)
+      .json({ ok: true, summary, design: updated });
   })
 );
 

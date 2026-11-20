@@ -12,6 +12,10 @@ import { useWorkspaceStore } from '../../stores/workspace.store';
 import { RoomScene } from './Preview3D';
 import { totalJaaliHolesInRoom } from '../../lib/jaaliGlyphs';
 import type { Wall } from '@lamna/types';
+import { projectElevationScene } from '../../lib/elevationProjection';
+import { wallLength } from '@lamna/parametric';
+import { toast } from 'sonner';
+import { QaSceneProbe } from '../../qa/QaSceneProbe';
 
 const M = 0.001; // mm -> m
 const FACINGS: Facing[] = ['front', 'right', 'back', 'left'];
@@ -96,6 +100,20 @@ export function ElevationView({
     <div className="relative h-full w-full" style={{ background: 'var(--ws-canvas-3d, #0f172a)' }}>
       {/* Facing picker */}
       <div className="absolute top-2 left-2 z-10 flex gap-1 rounded-md bg-black/50 backdrop-blur-sm p-0.5">
+        {wall ? (
+          <button
+            type="button"
+            data-testid="elev-auto-dim"
+            onClick={() => {
+              const { dims } = projectElevationScene(room, wall);
+              useDesignStore.getState().replaceWallElevationDimensions(room.id, wall.id, dims);
+              toast.success(`Auto-dimensioned ${dims.length} elevation chains`);
+            }}
+            className="px-2 py-0.5 text-[10px] uppercase tracking-wider rounded text-white/80 hover:text-white hover:bg-white/10"
+          >
+            Auto-dim
+          </button>
+        ) : null}
         {FACINGS.map((f) => (
           <button
             key={f}
@@ -157,12 +175,15 @@ export function ElevationView({
               <Environment preset="apartment" />
               <RoomScene room={room} />
             </Suspense>
+            {import.meta.env.VITE_QA_INSPECTOR === '1' ? <QaSceneProbe canvasId="elevation" /> : null}
           </Canvas>
 
           <DimensionOverlay
             roomHeightMm={roomHeightMm}
             wallLengthMm={view.wallLengthMm}
             facing={facing}
+            dimCount={wall?.elevationDimensions?.length ?? 0}
+            hardwareCount={wall?.elevationDimensions?.filter((d) => d.kind === 'hardware').length ?? 0}
           />
         </>
       )}
@@ -229,8 +250,9 @@ function ElevationCamera({ view }: { view: ViewSetup }) {
 function buildElevationView(wall: Wall, roomHeightMm: number, roomWalls: Wall[]): ViewSetup {
   const dx = wall.end.x - wall.start.x;
   const dy = wall.end.y - wall.start.y;
-  const len = Math.hypot(dx, dy);
-  if (len === 0) {
+  const chord = Math.hypot(dx, dy);
+  const len = wallLength(wall);
+  if (chord === 0 || len === 0) {
     return {
       cameraPos: [0, 0, 5],
       lookAt: new THREE.Vector3(),
@@ -248,9 +270,10 @@ function buildElevationView(wall: Wall, roomHeightMm: number, roomWalls: Wall[])
 
   // Outward normal of the wall (points away from room interior).
   // In FloorPlan space y grows down; Three uses z = +y from the floorplan,
-  // so the normal in 3D is (dy/len, 0, -dx/len).
-  const nx = dy / len;
-  const nz = -dx / len;
+  // so the normal in 3D is (dy/chord, 0, -dx/chord). Frustum width unrolls
+  // the arc (`len`) so openings sit at arc-length X.
+  const nx = dy / chord;
+  const nz = -dx / chord;
 
   // Room depth along the interior direction (-normal): how far the room
   // extends away from this wall. Walk every wall endpoint.
@@ -295,10 +318,14 @@ function DimensionOverlay({
   roomHeightMm,
   wallLengthMm,
   facing,
+  dimCount,
+  hardwareCount,
 }: {
   roomHeightMm: number;
   wallLengthMm: number;
   facing: Facing;
+  dimCount: number;
+  hardwareCount: number;
 }) {
   return (
     <div className="pointer-events-none absolute inset-0">
@@ -309,6 +336,13 @@ function DimensionOverlay({
         <span>↕ {Math.round(roomHeightMm)} mm</span>
         <span className="text-white/40">·</span>
         <span className="uppercase tracking-wider text-white/55">{facing}</span>
+        {dimCount > 0 ? (
+          <>
+            <span className="text-white/40">·</span>
+            <span data-testid="elev-dim-count">{dimCount} dims</span>
+            {hardwareCount > 0 ? <span>{hardwareCount} hw</span> : null}
+          </>
+        ) : null}
       </div>
     </div>
   );

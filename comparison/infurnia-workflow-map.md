@@ -1,7 +1,7 @@
 # Infurnia Workflow Map (Designer → Production)
 
 > Built from `comparison/infurnia-video-inventory.md` (330 public videos), Infurnia public help/marketing pages, and end-to-end webinar viewing notes.
-> Purpose: capture *how* Infurnia teaches the workflow, not *what* features it has. The Lamna gap matrix (`lamna-ux-gap-matrix.md`) is built directly on this map.
+> Purpose: capture *how* Infurnia teaches the workflow, not *what* features it has. Live product: [`docs/CAPABILITIES.md`](../docs/CAPABILITIES.md). Open gaps: [`docs/BACKLOG.md`](../docs/BACKLOG.md).
 
 ## Master Flow
 

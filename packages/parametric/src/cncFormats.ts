@@ -15,12 +15,14 @@ export type CncFormatOpts = {
 // stability.
 import {
   parseMachiningOps,
+  parsedMachiningToOps,
+  machiningOpsToInfo,
   type PanelBore,
   type PanelDado,
   type PanelSystem32,
   type ParsedMachining,
 } from '@lamna/cutlist-engine';
-export { parseMachiningOps };
+export { parseMachiningOps, parsedMachiningToOps, machiningOpsToInfo };
 export type { PanelBore, PanelDado, PanelSystem32, ParsedMachining };
 
 /** Formats supported by `POST /cnc/bundle` (server) and listed for operators. */
@@ -32,6 +34,8 @@ export const CNC_BUNDLE_FORMATS = [
   'xxl',
   'felder',
   'gcode',
+  'ban',
+  'tcn',
 ] as const;
 export type CncBundleFormat = (typeof CNC_BUNDLE_FORMATS)[number];
 
@@ -71,7 +75,7 @@ export function rowToPgmx(
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<PGMX xmlns="urn:lamna:pgmx:v1" version="1.0">`,
     `  <Meta project="${escXml(project)}" author="${escXml((opts.author ?? 'lamna').slice(0, 40))}" />`,
-    `  <Panel code="${escXml(safePanel)}" material="${escXml(row.material)}" copies="${row.copies}">`,
+    `  <Panel code="${escXml(safePanel)}" material="${escXml(row.material)}" copies="${row.copies}" cncRotation="${row.cncRotation ?? 0}">`,
     `    <Stock L="${L.toFixed(3)}" W="${W.toFixed(3)}" T="${T.toFixed(3)}" />`,
     `    <Edges F="${escXml(row.f)}" B="${escXml(row.b)}" L="${escXml(row.l)}" R="${escXml(row.r)}" />`,
     `    <Note>${escXml((row.info || '').slice(0, 500))}</Note>`,
@@ -119,18 +123,7 @@ export function rowToPgmx(
       lines.push(`      </InnerContour>`);
     }
 
-    const inset = Math.min(32, L / 4, W / 4);
-    // Default 4-corner connector dowels (legacy demo behaviour) when info had no explicit bores.
-    if (ops.bores.length === 0) {
-      lines.push(
-        `      <Drills face="F" depth="${T.toFixed(3)}">`,
-        `        <Hole x="${inset.toFixed(3)}" y="${inset.toFixed(3)}" dia="5"/>`,
-        `        <Hole x="${(L - inset).toFixed(3)}" y="${inset.toFixed(3)}" dia="5"/>`,
-        `        <Hole x="${(L - inset).toFixed(3)}" y="${(W - inset).toFixed(3)}" dia="5"/>`,
-        `        <Hole x="${inset.toFixed(3)}" y="${(W - inset).toFixed(3)}" dia="5"/>`,
-        `      </Drills>`
-      );
-    } else {
+    if (ops.bores.length > 0) {
       // Group bores by (face, depth, diameter) so the postprocessor can emit
       // one tool change per group instead of one per hole.
       const key = (b: PanelBore) => `${b.face}|${b.depth.toFixed(3)}|${b.diameter.toFixed(3)}`;

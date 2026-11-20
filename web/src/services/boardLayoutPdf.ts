@@ -3,6 +3,7 @@ import type { GuillotineBoardLayout } from '@lamna/parametric';
 import {
   guillotineCutListForBoard,
   renderGuillotineBoardSvg,
+  nestBoardId,
 } from '@lamna/parametric';
 
 const A4 = { w: 595.28, h: 841.89 };
@@ -89,10 +90,12 @@ export async function buildBoardLayoutPdf(
     const page = pdf.addPage([A4.w, A4.h]);
     let y = A4.h - MARGIN;
 
+    // Installed cutlist-engine typings predate optional `boardId`; the field is stamped at runtime.
+    const boardCode = (layout as { boardId?: string }).boardId?.trim() || nestBoardId(i);
     const header =
       options.designName != null
-        ? `${options.designName} — Board ${i + 1}`
-        : `Board ${i + 1}`;
+        ? `${options.designName} — ${boardCode}`
+        : boardCode;
     page.drawText(header, {
       x: MARGIN,
       y: y,

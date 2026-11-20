@@ -2,18 +2,25 @@ import type { Module, CutlistRow, DesignState } from '@lamna/types';
 import { prisma } from '../db.js';
 import { BadRequest, NotFound } from '../errors.js';
 import {
-  createCutlist,
+  replaceCutlistPreservingOverrides,
+  listCutlistRowsForSpace,
+  parseLpCutlistIds,
   type LpLabelBatchPanelInput,
   type LpPanelInput,
 } from './lamnaplus-cutlist.service.js';
 import * as audit from './audit.service.js';
 import { ensureMaterialsForCutlist } from './lp-material-sync.service.js';
-import { cutlistRowsToLpPanels } from './lp-panel-mapper.service.js';
+import { cutlistRowsToLpPanels, type LpPanelProvenance } from './lp-panel-mapper.service.js';
 import {
   buildModuleProductionRows,
-  buildProductionRows,
-  buildProductionRowsFromState,
+  buildProductionPackage,
+  buildProductionPackageFromState,
 } from './production-cutlist.service.js';
+import {
+  boardIdsForCutlistRows,
+  boardSpecsFromCatalog,
+  nestPanels,
+} from '@lamna/parametric';
 
 /**
  * Result envelope. We always return the full picture so the UI can reconcile
@@ -54,20 +61,25 @@ async function resolvePanelsForRows(
   token: string,
   lpProjectId: number,
   rows: CutlistRow[],
-  opts: { dryRun?: boolean; autoEnsureMaterials?: boolean }
+  opts: {
+    dryRun?: boolean;
+    autoEnsureMaterials?: boolean;
+    provenance?: LpPanelProvenance;
+  }
 ): Promise<{ panels: LpPanelInput[]; unmapped: string[]; materialsCreated: string[] }> {
   const unmapped = new Set<string>();
   const autoEnsure = opts.autoEnsureMaterials !== false;
+  const mapOpts = { missing: unmapped, provenance: opts.provenance };
   if (autoEnsure && !opts.dryRun) {
     const ensured = await ensureMaterialsForCutlist(token, lpProjectId, rows);
-    const panels = cutlistRowsToLpPanels(rows, ensured.index, { missing: unmapped });
+    const panels = cutlistRowsToLpPanels(rows, ensured.index, mapOpts);
     return { panels, unmapped: [...unmapped, ...ensured.stillMissing], materialsCreated: ensured.created };
   }
   const { buildMaterialIndex } = await import('./lp-material-sync.service.js');
   const { listMaterialsForProject } = await import('./lamnaplus-cutlist.service.js');
   const existing = await listMaterialsForProject(token, lpProjectId);
   const index = buildMaterialIndex(existing);
-  const panels = cutlistRowsToLpPanels(rows, index, { missing: unmapped });
+  const panels = cutlistRowsToLpPanels(rows, index, mapOpts);
   return { panels, unmapped: [...unmapped], materialsCreated: [] };
 }
 
@@ -126,13 +138,26 @@ export async function pushDesignCutlist(
     };
   }
   const state = JSON.parse(design.currentVersion.state) as DesignState;
-  const rows = buildProductionRowsFromState(state);
+  const pkg = buildProductionPackageFromState(state);
+  const rows = pkg.rows;
+  const provenance: LpPanelProvenance = {
+    designId,
+    moduleId: moduleIdNum ? String(moduleIdNum) : undefined,
+    revision: design.currentVersion.revision,
+    importGroupId: `lamna-design:${designId}`,
+    hardware: pkg.hardwarePickList.map((h) => ({
+      sku: h.sku,
+      qty: h.qty,
+      panel: h.panel,
+      ...(h.category ? { category: h.category } : {}),
+    })),
+  };
 
   const { panels, unmapped, materialsCreated } = await resolvePanelsForRows(
     user.token,
     Number(lpProjectId),
     rows,
-    { dryRun: opts.dryRun, autoEnsureMaterials: opts.autoEnsureMaterials }
+    { dryRun: opts.dryRun, autoEnsureMaterials: opts.autoEnsureMaterials, provenance }
   );
 
   if (opts.dryRun || unmapped.length > 0 || panels.length === 0) {
@@ -148,15 +173,17 @@ export async function pushDesignCutlist(
     };
   }
 
-  // 4. Push to LamnaPlus.
-  const created = await createCutlist(user.token, {
-    project_id: Number(lpProjectId),
-    entity_type: 'project',
-    space_id: spaceIdNum,
-    ...(moduleIdNum ? { module_id: moduleIdNum } : {}),
+  // 4. Push to LamnaPlus (replace Design-origin rows; keep Plus overrides).
+  const priorIds = parseLpCutlistIds(design.lamnaPlusCutlistIds);
+  const replacedIds = await replaceCutlistPreservingOverrides(user.token, {
+    projectId: Number(lpProjectId),
+    spaceId: spaceIdNum,
+    moduleId: moduleIdNum,
     panels,
+    priorIds,
+    hardwarePickList: pkg.hardwarePickList,
   });
-  const ids = created.map((c) => String(c.id));
+  const ids = await trackLamnaDesignCutlistIds(user.token, Number(lpProjectId), spaceIdNum, replacedIds.map(String));
 
   // 5. Persist link metadata back on the design.
   const now = new Date();
@@ -197,6 +224,29 @@ export async function pushDesignCutlist(
     lamnaPlusModuleId: moduleIdNum ? String(moduleIdNum) : null,
     lamnaPlusLastPushAt: now.toISOString(),
   };
+}
+
+/** Include rows a lost response already wrote so a retry does not leave them untracked. */
+async function trackLamnaDesignCutlistIds(
+  token: string,
+  projectId: number,
+  spaceId: number,
+  known: string[]
+): Promise<string[]> {
+  try {
+    const rows = await listCutlistRowsForSpace(token, projectId, spaceId);
+    const ours = rows
+      .filter((r) => {
+        const intent = r.importIntent;
+        const source =
+          intent && typeof intent === 'object' ? (intent as { source?: unknown }).source : undefined;
+        return source === 'lamna-design' || (r.importGroupId ?? '').startsWith('lamna-design:');
+      })
+      .map((r) => String(r.id));
+    return [...new Set([...known, ...ours])];
+  } catch {
+    return known;
+  }
 }
 
 interface ModulePlacement {
@@ -269,7 +319,8 @@ export async function pushFullJobTreeCutlist(
 
   const linkByModule = new Map(moduleLinks.map((l) => [l.moduleId, l]));
 
-  const allRows = buildProductionRowsFromState(state);
+  const allRowsPkg = buildProductionPackageFromState(state);
+  const allRows = allRowsPkg.rows;
   const ensured = await ensureMaterialsForCutlist(user.token, Number(lpProjectId), allRows, {
     dryRun: opts.dryRun,
   });
@@ -280,15 +331,37 @@ export async function pushFullJobTreeCutlist(
   let totalRows = 0;
   let totalPanels = 0;
   let modulePushCount = 0;
+  const revision = design.currentVersion.revision;
 
-  const rowsToPanels = (rows: CutlistRow[]): LpPanelInput[] =>
-    cutlistRowsToLpPanels(rows, matIndex, { missing: unmapped });
+  const rowsToPanels = (rows: CutlistRow[], moduleId?: string): LpPanelInput[] =>
+    cutlistRowsToLpPanels(rows, matIndex, {
+      missing: unmapped,
+      provenance: {
+        designId,
+        moduleId,
+        revision,
+        importGroupId: `lamna-design:${designId}${moduleId ? `:${moduleId}` : ''}`,
+        hardware: allRowsPkg.hardwarePickList.map((h) => ({
+          sku: h.sku,
+          qty: h.qty,
+          panel: h.panel,
+          ...(h.category ? { category: h.category } : {}),
+        })),
+      },
+    });
 
   const defaultSpaceId =
     opts.spaceId ??
     (design.lamnaPlusSpaceId ? Number(design.lamnaPlusSpaceId) : null);
 
   const unlinkedModules: Module[] = [];
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const cutlistLinks = (await (prisma as any).lamnaPlusCutlistLink.findMany({
+    where: { designId: design.id, orgId: user.orgId },
+    select: { moduleId: true, lpCutlistIds: true },
+  })) as Array<{ moduleId: string; lpCutlistIds: string | null }>;
+  const cutlistIdsByModule = new Map(cutlistLinks.map((l) => [l.moduleId, parseLpCutlistIds(l.lpCutlistIds)]));
 
   for (const { module } of placements) {
     const link = linkByModule.get(module.id);
@@ -298,34 +371,53 @@ export async function pushFullJobTreeCutlist(
       unlinkedModules.push(module);
       continue;
     }
-    const panels = rowsToPanels(modRows);
+    const panels = rowsToPanels(modRows, module.id);
     totalPanels += panels.length;
     if (opts.dryRun || unmapped.size > 0 || panels.length === 0) continue;
 
-    const created = await createCutlist(user.token, {
-      project_id: Number(lpProjectId),
-      entity_type: 'project',
-      space_id: Number(link.lpSpaceId),
-      module_id: Number(link.lpSpaceItemId),
+    const nextIds = await replaceCutlistPreservingOverrides(user.token, {
+      projectId: Number(lpProjectId),
+      spaceId: Number(link.lpSpaceId),
+      moduleId: Number(link.lpSpaceItemId),
       panels,
+      priorIds: cutlistIdsByModule.get(module.id) ?? [],
+      hardwarePickList: allRowsPkg.hardwarePickList,
     });
-    allIds.push(...created.map((c) => String(c.id)));
+    allIds.push(...nextIds.map(String));
     modulePushCount += 1;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (prisma as any).lamnaPlusCutlistLink.upsert({
+      where: { designId_moduleId: { designId: design.id, moduleId: module.id } },
+        update: {
+          lpSpaceItemId: String(link.lpSpaceItemId),
+          contentHash: 'factory-push',
+          lpCutlistIds: JSON.stringify(nextIds),
+          syncedAt: new Date(),
+        },
+        create: {
+          orgId: user.orgId,
+          designId: design.id,
+          moduleId: module.id,
+          lpSpaceItemId: String(link.lpSpaceItemId),
+          contentHash: 'factory-push',
+          lpCutlistIds: JSON.stringify(nextIds),
+        },
+    });
   }
 
   if (unlinkedModules.length > 0 && defaultSpaceId) {
-    const rows = buildProductionRows(unlinkedModules, state, sweeps);
-    totalRows += 0; // already counted per-module above for linked; unlinked batch uses aggregate rows
-    const panels = rowsToPanels(rows);
+    const pkg = buildProductionPackage(unlinkedModules, state, sweeps);
+    const panels = rowsToPanels(pkg.rows);
     totalPanels += panels.length;
     if (!opts.dryRun && unmapped.size === 0 && panels.length > 0) {
-      const created = await createCutlist(user.token, {
-        project_id: Number(lpProjectId),
-        entity_type: 'project',
-        space_id: defaultSpaceId,
+      const nextIds = await replaceCutlistPreservingOverrides(user.token, {
+        projectId: Number(lpProjectId),
+        spaceId: defaultSpaceId,
         panels,
+        priorIds: parseLpCutlistIds(design.lamnaPlusCutlistIds),
+        hardwarePickList: allRowsPkg.hardwarePickList,
       });
-      allIds.push(...created.map((c) => String(c.id)));
+      allIds.push(...nextIds.map(String));
       modulePushCount += 1;
     }
   } else if (moduleLinks.length === 0 && defaultSpaceId) {
@@ -350,11 +442,14 @@ export async function pushFullJobTreeCutlist(
   }
 
   const now = new Date();
+  const trackedIds = defaultSpaceId
+    ? await trackLamnaDesignCutlistIds(user.token!, Number(lpProjectId), defaultSpaceId, allIds)
+    : allIds;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   await (prisma as any).design.update({
     where: { id: design.id },
     data: {
-      lamnaPlusCutlistIds: JSON.stringify(allIds),
+      lamnaPlusCutlistIds: JSON.stringify(trackedIds),
       lamnaPlusLastPushAt: now,
     },
   });
@@ -369,7 +464,7 @@ export async function pushFullJobTreeCutlist(
       lamnaPlusProjectId: lpProjectId,
       modulePushCount,
       panelCount: totalPanels,
-      cutlistRowIds: allIds,
+      cutlistRowIds: trackedIds,
     },
   });
 
@@ -378,7 +473,7 @@ export async function pushFullJobTreeCutlist(
     rowCount: totalRows,
     panelCount: totalPanels,
     unmappedMaterials: [],
-    lamnaPlusCutlistIds: allIds,
+    lamnaPlusCutlistIds: trackedIds,
     lamnaPlusSpaceId: defaultSpaceId ? String(defaultSpaceId) : null,
     lamnaPlusModuleId: null,
     lamnaPlusLastPushAt: now.toISOString(),
@@ -387,11 +482,27 @@ export async function pushFullJobTreeCutlist(
 }
 
 export function cutlistRowsToLabelPanels(rows: CutlistRow[]): LpLabelBatchPanelInput[] {
+  const expanded = rows.map((r) => ({
+    ...r,
+    copies: r.copies * (r.qty ?? 1),
+    qty: 1,
+  }));
+  let nestIds: Array<string | undefined> = [];
+  try {
+    const specs = boardSpecsFromCatalog(expanded);
+    if (specs.length > 0 && expanded.length > 0) {
+      nestIds = boardIdsForCutlistRows(expanded, nestPanels(expanded, specs).boards);
+    }
+  } catch {
+    nestIds = [];
+  }
   const panels: LpLabelBatchPanelInput[] = [];
   let j = 0;
   for (const r of rows) {
-    for (let c = 1; c <= r.copies; c++) {
+    const copies = r.copies * (r.qty ?? 1);
+    for (let c = 1; c <= copies; c++) {
       j += 1;
+      const boardId = nestIds[j - 1];
       panels.push({
         panel: r.panel,
         copyIndex: j,
@@ -399,6 +510,8 @@ export function cutlistRowsToLabelPanels(rows: CutlistRow[]): LpLabelBatchPanelI
         widthMm: r.width,
         thickMm: r.thick,
         material: r.material,
+        info: r.cncRotation != null ? `cncRotation=${r.cncRotation}` : r.info || undefined,
+        ...(boardId ? { boardId } : {}),
       });
     }
   }

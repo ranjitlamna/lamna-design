@@ -5,6 +5,7 @@ import { Grid } from './Grid';
 import { useFloorPlanCamera } from './hooks';
 import { isPlanMiddlePanPointer, shouldPreventMiddleClickDefault } from '../../lib/sketchupMouse';
 import { useDesignStore } from '../../stores/design.store';
+import { qaPlanNodeName } from '../../qa/planNodeName';
 import {
   useWorkspaceStore,
   useWorkspace,
@@ -31,7 +32,7 @@ import type { ToolContext } from './tools/types';
 import { SnapGuides } from './overlays/SnapGuides';
 import { PlanSnapChip } from './SnapBadge';
 import { AutoDimensions } from './overlays/AutoDimensions';
-import { FloorTilingShape, WallTreatmentShape } from './Decorations';
+import { FloorTilingShape, WallTreatmentShape, FalseCeilingShape } from './Decorations';
 import { DraftLayer } from './DraftLayer';
 import { ModuleJaaliPlanGlyphs } from './ModuleJaaliPlanGlyphs';
 import { totalJaaliHolesInRoom } from '../../lib/jaaliGlyphs';
@@ -57,6 +58,10 @@ import {
   getKwPrefs,
   isArcWall,
   snap as snapEngine,
+  lCornerExtents,
+  lCornerPlanPoints,
+  placementDepthMm,
+  wallPointAtDistance,
   type SnapKind,
 } from '@lamna/parametric';
 import type { Point2D } from '@lamna/types';
@@ -270,6 +275,8 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
   const viewerTool: typeof activeTool =
     publicViewerMode && !['pan', 'measure', 'select'].includes(activeTool) ? 'pan' : activeTool;
   const zoomFitRequestId = useWorkspace((s) => s.zoomFitRequestId);
+  const userFramedRef = useRef(false);
+  const framedRoomIdRef = useRef<string | null>(null);
   const zoomWindowActive = useWorkspace((s) => s.zoomWindowActive);
   const setZoomWindowActive = useWorkspaceStore((s) => s.setZoomWindowActive);
   const middlePanRef = useRef<{ x: number; y: number } | null>(null);
@@ -377,6 +384,24 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
     });
   }, [room, camera, width, height, screenToWorld, setPlanViewport]);
 
+  // Frame the room into the current pane until the user pans or zooms.
+  // A dock or split that shrinks the canvas would otherwise leave walls
+  // outside the visible plan (the default scale is 0.2, about 800 px for 4 m).
+  useEffect(() => {
+    const roomId = room?.id;
+    if (!roomId || width < 40 || height < 40) return;
+    if (framedRoomIdRef.current !== roomId) {
+      userFramedRef.current = false;
+      framedRoomIdRef.current = roomId;
+    }
+    if (userFramedRef.current) return;
+    const cur = useDesignStore.getState().state.rooms.find((r) => r.id === roomId);
+    if (!cur) return;
+    const b = boundsForRoom(cur);
+    if (!b) return;
+    setCameraState(cameraForBounds(b, { width, height }));
+  }, [room?.id, width, height, setCameraState]);
+
   // Only re-frame when the user explicitly requests zoom extents — room is
   // read imperatively so design edits don't keep re-firing the fit.
   useEffect(() => {
@@ -409,6 +434,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
   const onWheel = useCallback(
     (e: Konva.KonvaEventObject<WheelEvent>) => {
       e.evt.preventDefault();
+      userFramedRef.current = true;
       const stage = stageRef.current;
       if (!stage) return;
       const pointer = stage.getPointerPosition();
@@ -638,6 +664,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
         const stage = stageRef.current;
         const pos = stage?.getPointerPosition();
         if (pos) {
+          userFramedRef.current = true;
           pan(pos.x - middlePanRef.current.x, pos.y - middlePanRef.current.y);
           middlePanRef.current = { x: pos.x, y: pos.y };
         }
@@ -737,10 +764,11 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
         // identically to the click-to-place path.
         const usePublishedCutlist =
           item.publishedCustomCutlist && item.publishedCustomCutlist.length > 0;
+        const placeDepth = placementDepthMm(item);
         const placed = placeModule({
           desired: snapped,
           width: item.defaultWidth,
-          depth: item.defaultDepth,
+          depth: placeDepth,
           orientation: 0,
           room,
           gapMm: 0,
@@ -757,7 +785,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
           y: placed.y,
           width: item.defaultWidth,
           height: item.defaultHeight,
-          depth: item.defaultDepth,
+          depth: placeDepth,
           thick: item.defaultThick,
           shelves: item.defaultShelves,
           drawers: item.defaultDrawers,
@@ -836,6 +864,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
       draggable={isPanTool}
       onDragEnd={(e) => {
         if (isPanTool) {
+          userFramedRef.current = true;
           const node = e.target as Konva.Stage;
           pan(node.x() - camera.offsetX, node.y() - camera.offsetY);
         }
@@ -883,6 +912,17 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
             if (!wall || wall.hidden) return null;
             return <WallTreatmentShape key={t.wallId} wall={wall} treatment={t} />;
           })}
+        {room.falseCeiling?.enabled && (
+          <FalseCeilingShape
+            polygon={
+              room.falseCeiling.polygon && room.falseCeiling.polygon.length >= 3
+                ? room.falseCeiling.polygon
+                : polygon
+            }
+            color={room.falseCeiling.color}
+            cove={(room.falseCeiling.coveHeightMm ?? 0) > 0}
+          />
+        )}
         {showAuto && <AutoDimensions />}
       </Layer>
 
@@ -1538,6 +1578,7 @@ function WallShape({
   // post-camera, so 220mm at world scale is plenty without being grabby.
   return (
     <Line
+      name={qaPlanNodeName('wall', wall.id)}
       points={[wall.start.x, wall.start.y, wall.end.x, wall.end.y]}
       stroke={isSelected ? '#2563eb' : '#1f2937'}
       strokeWidth={baseWidth}
@@ -1578,19 +1619,14 @@ function DoorShape({
   onSelect: (shiftKey: boolean) => void;
 }) {
   if (!wall) return null;
-  const dx = wall.end.x - wall.start.x;
-  const dy = wall.end.y - wall.start.y;
-  const len = Math.hypot(dx, dy);
-  if (len === 0) return null;
-  const nx = dx / len;
-  const ny = dy / len;
-  // Door center along the wall
-  const cx = wall.start.x + nx * (door.position + door.width / 2);
-  const cy = wall.start.y + ny * (door.position + door.width / 2);
-  const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+  const mid = wallPointAtDistance(wall, door.position + door.width / 2);
+  const cx = mid.x;
+  const cy = mid.y;
+  const angle = (mid.tangent * 180) / Math.PI;
   const thickness = (door.thickness ?? 40) + 60;
   return (
     <Group
+      name={qaPlanNodeName('door', door.id)}
       x={cx}
       y={cy}
       rotation={angle}
@@ -1633,17 +1669,13 @@ function WindowShape({
   onSelect: (shiftKey: boolean) => void;
 }) {
   if (!wall) return null;
-  const dx = wall.end.x - wall.start.x;
-  const dy = wall.end.y - wall.start.y;
-  const len = Math.hypot(dx, dy);
-  if (len === 0) return null;
-  const nx = dx / len;
-  const ny = dy / len;
-  const cx = wall.start.x + nx * (opening.position + opening.width / 2);
-  const cy = wall.start.y + ny * (opening.position + opening.width / 2);
-  const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+  const mid = wallPointAtDistance(wall, opening.position + opening.width / 2);
+  const cx = mid.x;
+  const cy = mid.y;
+  const angle = (mid.tangent * 180) / Math.PI;
   return (
     <Group
+      name={qaPlanNodeName('window', opening.id)}
       x={cx}
       y={cy}
       rotation={angle}
@@ -1702,6 +1734,7 @@ function DimensionShape({
   const swMain = isSelected ? 18 : 8;
   return (
     <Group
+      name={qaPlanNodeName('dimension', dim.id)}
       onClick={(e) => {
         e.cancelBubble = true;
         onSelect(Boolean(e.evt.shiftKey));
@@ -1818,8 +1851,11 @@ function ModuleShape({
 }) {
   const upperBand = planElevationBand(mod.type) === 'upper';
   const inset = upperBand ? UPPER_BAND_PLAN_INSET_MM : 0;
+  const lExt = lCornerExtents(mod);
+  const lPoints = lExt ? lCornerPlanPoints(mod) : null;
   return (
     <Group
+      name={qaPlanNodeName('module', mod.id)}
       x={mod.x}
       y={mod.y}
       rotation={mod.orientation ?? 0}
@@ -1837,18 +1873,28 @@ function ModuleShape({
         onDragEnd({ x: node.x(), y: node.y() });
       }}
     >
-      <Rect
-        x={inset}
-        y={inset}
-        width={Math.max(0, mod.width - inset * 2)}
-        height={Math.max(0, mod.depth - inset * 2)}
-        fill={isSelected ? 'rgba(0,143,163,0.18)' : upperBand ? 'rgba(255,247,237,0.55)' : '#fff7ed'}
-        stroke={isSelected ? '#008fa3' : upperBand ? '#6366f1' : '#9a8866'}
-        strokeWidth={isSelected ? 30 : 15}
-        dash={upperBand ? [50, 35] : undefined}
-        cornerRadius={20}
-      />
-      {style?.toeKick && style.toeKick.enabled !== false && (
+      {lPoints ? (
+        <Line
+          points={lPoints}
+          closed
+          fill={isSelected ? 'rgba(0,143,163,0.18)' : '#fff7ed'}
+          stroke={isSelected ? '#008fa3' : '#9a8866'}
+          strokeWidth={isSelected ? 30 : 15}
+        />
+      ) : (
+        <Rect
+          x={inset}
+          y={inset}
+          width={Math.max(0, mod.width - inset * 2)}
+          height={Math.max(0, mod.depth - inset * 2)}
+          fill={isSelected ? 'rgba(0,143,163,0.18)' : upperBand ? 'rgba(255,247,237,0.55)' : '#fff7ed'}
+          stroke={isSelected ? '#008fa3' : upperBand ? '#6366f1' : '#9a8866'}
+          strokeWidth={isSelected ? 30 : 15}
+          dash={upperBand ? [50, 35] : undefined}
+          cornerRadius={20}
+        />
+      )}
+      {style?.toeKick && style.toeKick.enabled !== false && !lPoints && (
         <Line
           points={[
             0,
@@ -1862,12 +1908,12 @@ function ModuleShape({
           listening={false}
         />
       )}
-      {style && <ModuleDoorSwings width={mod.width} depth={mod.depth} style={style} />}
+      {style && !lPoints && <ModuleDoorSwings width={mod.width} depth={mod.depth} style={style} />}
       <ModuleJaaliPlanGlyphs mod={mod} room={room} />
       <Text
         x={40}
         y={40}
-        text={`${mod.type} ${mod.width}×${mod.depth}${upperBand ? ' ↑1400' : ''}`}
+        text={`${lExt ? 'L' : mod.type} ${lExt ? lExt.spanX : mod.width}×${lExt ? lExt.spanY : mod.depth}${upperBand ? ' ↑1400' : ''}`}
         fontSize={90}
         fill="#1f2937"
         listening={false}

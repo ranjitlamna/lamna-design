@@ -1,6 +1,6 @@
 # LayOut benchmark — June 2026
 
-Production-drawing credibility check for **Track 5** (`tasklist/lamna-lag-closure.md`).
+Production-drawing credibility check (June 2026 LayOut-class sample).
 
 ## Artifact
 

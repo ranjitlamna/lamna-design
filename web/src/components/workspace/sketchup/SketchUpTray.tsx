@@ -79,8 +79,9 @@ export function SceneTabs() {
               setMenu({ id: b.id, x: e.clientX - (rect?.left ?? 0) });
             }}
             className="shrink-0 rounded border border-[color:var(--border)] px-2 py-0.5 text-[11px] hover:bg-[color:var(--muted)]"
-            title={`Click: restore · Double-click: rename · Right-click: menu${i + 1 <= 9 ? '' : ''}`}
+            title={`Click: restore · Double-click: rename · Right-click: menu${b.renderCompareUrl ? ' · render overlay' : ''}`}
           >
+            {b.renderCompareUrl ? '🎨 ' : ''}
             {b.name}
           </button>
         )
@@ -223,6 +224,7 @@ export function SketchUpTray() {
               <section key={t.id} className="border-b border-[color:var(--border)]">
                 <button
                   type="button"
+                  data-testid={`sketchup-tray-${t.id}`}
                   onClick={() => toggleSection(t.id)}
                   className="flex w-full items-center gap-1.5 bg-[color:var(--muted)]/60 px-2 py-1.5 text-left text-[11px] font-semibold hover:bg-[color:var(--muted)]"
                   aria-expanded={isOpen}

@@ -17,6 +17,8 @@ export function BuildingsPanel() {
   const removeBuilding = useDesignStore((s) => s.removeBuilding);
   const renameBuilding = useDesignStore((s) => s.renameBuilding);
   const setActive = useDesignStore((s) => s.setActiveBuilding);
+  const updateBuilding = useDesignStore((s) => s.updateBuilding);
+  const cloneBuilding = useDesignStore((s) => s.cloneBuilding);
   const [editing, setEditing] = useState<string | null>(null);
 
   const onAdd = () => {
@@ -128,6 +130,84 @@ export function BuildingsPanel() {
           );
         })}
       </ul>
+      {activeId && (
+        <BuildingPose
+          buildingId={activeId}
+          originX={buildings.find((b) => b.id === activeId)?.origin?.x ?? 0}
+          originY={buildings.find((b) => b.id === activeId)?.origin?.y ?? 0}
+          rotationDeg={buildings.find((b) => b.id === activeId)?.rotationDeg ?? 0}
+          onPatch={(patch) => updateBuilding(activeId, patch)}
+          onClone={() => cloneBuilding(activeId)}
+        />
+      )}
+    </div>
+  );
+}
+
+function BuildingPose({
+  buildingId,
+  originX,
+  originY,
+  rotationDeg,
+  onPatch,
+  onClone,
+}: {
+  buildingId: string;
+  originX: number;
+  originY: number;
+  rotationDeg: number;
+  onPatch: (patch: { origin?: { x: number; y: number }; rotationDeg?: number }) => void;
+  onClone: () => void;
+}) {
+  return (
+    <div className="px-3 py-2 border-t border-[color:var(--border)] space-y-1.5" data-testid="building-settings">
+      <div className="text-[10px] font-semibold uppercase tracking-wide text-[color:var(--muted-foreground)]">
+        Move / rotate
+      </div>
+      <label className="flex items-center justify-between gap-2 text-[11px]">
+        <span>Origin X</span>
+        <input
+          data-testid="building-origin-x"
+          type="number"
+          step={100}
+          value={originX}
+          onChange={(e) => onPatch({ origin: { x: Number(e.target.value) || 0, y: originY } })}
+          className="ws-input h-6 w-24 text-right tabular-nums"
+        />
+      </label>
+      <label className="flex items-center justify-between gap-2 text-[11px]">
+        <span>Origin Y</span>
+        <input
+          data-testid="building-origin-y"
+          type="number"
+          step={100}
+          value={originY}
+          onChange={(e) => onPatch({ origin: { x: originX, y: Number(e.target.value) || 0 } })}
+          className="ws-input h-6 w-24 text-right tabular-nums"
+        />
+      </label>
+      <label className="flex items-center justify-between gap-2 text-[11px]">
+        <span>Rotation °</span>
+        <input
+          data-testid="building-rotation"
+          type="number"
+          min={-180}
+          max={180}
+          step={1}
+          value={rotationDeg}
+          onChange={(e) => onPatch({ rotationDeg: Number(e.target.value) || 0 })}
+          className="ws-input h-6 w-24 text-right tabular-nums"
+        />
+      </label>
+      <button
+        type="button"
+        data-testid="building-clone"
+        onClick={onClone}
+        className="inline-flex w-full items-center justify-center gap-1 rounded-md border border-[color:var(--border)] px-2 py-1 text-[11px] font-medium hover:bg-[color:var(--muted)]"
+      >
+        Clone building
+      </button>
+      <span className="sr-only">{buildingId}</span>
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { useDesignMaterials, type DesignMaterial } from '../../../hooks/useMaterials';
+import { useDesignMaterials, useUploadMaterialAlbedo, type DesignMaterial } from '../../../hooks/useMaterials';
 import { useCreateLpMaterial, useLpEdgeBandingMasters } from '../../../hooks/useLamnaPlus';
 import { useDesignStore } from '../../../stores/design.store';
 import { isCabinetFaceKey, useWorkspaceStore } from '../../../stores/workspace.store';
@@ -167,6 +167,7 @@ export function MaterialsPanel() {
                           onSwatchClick(m);
                         }
                       }}
+                      data-testid={`material-swatch-${m.id}`}
                       title={`${m.name}${m.thickness ? ` · ${m.thickness}mm` : ''} — click to edit, drag to plan`}
                       className={`group flex w-full cursor-grab flex-col items-stretch overflow-hidden rounded-md border bg-[color:var(--card)] transition hover:border-[color:var(--primary)] active:cursor-grabbing ${
                         paintActive
@@ -176,7 +177,13 @@ export function MaterialsPanel() {
                           : 'border-[color:var(--border)]'
                       }`}
                     >
-                      <div className="aspect-square w-full" style={{ background: color }}>
+                      <div
+                        className="aspect-square w-full bg-cover bg-center"
+                        style={{
+                          background: m.pbr?.albedo ? undefined : color,
+                          backgroundImage: m.pbr?.albedo ? `url(${m.pbr.albedo})` : undefined,
+                        }}
+                      >
                         {!color && (
                           <div className="flex h-full items-center justify-center text-[color:var(--muted-foreground)]">
                             <SwatchIcon className="size-5" />
@@ -214,6 +221,7 @@ export function MaterialsPanel() {
                 toast.success(`Applied “${focusMaterial.name}”`);
               }}
               onClose={() => setFocusMaterial(null)}
+              onUpdated={setFocusMaterial}
             />
           ) : null}
         </aside>
@@ -247,13 +255,17 @@ function MaterialSideEditor({
   hasSelection,
   onApply,
   onClose,
+  onUpdated,
 }: {
   material: DesignMaterial;
   hasSelection: boolean;
   onApply: () => void;
   onClose: () => void;
+  onUpdated?: (m: DesignMaterial) => void;
 }) {
   const color = colorForMaterialName(material.name);
+  const uploadAlbedo = useUploadMaterialAlbedo();
+  const canUpload = material.source === 'local' && !material.id.startsWith('m-default-');
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
       <div className="flex items-center justify-between gap-1">
@@ -267,14 +279,50 @@ function MaterialSideEditor({
         </button>
       </div>
       <div
-        className="mx-auto aspect-square w-full max-w-[120px] rounded-md border border-[color:var(--border)]"
-        style={{ background: color }}
+        className="mx-auto aspect-square w-full max-w-[120px] rounded-md border border-[color:var(--border)] bg-cover bg-center"
+        style={{
+          background: material.pbr?.albedo ? undefined : color,
+          backgroundImage: material.pbr?.albedo ? `url(${material.pbr.albedo})` : undefined,
+        }}
+        data-testid="material-albedo-preview"
       />
       <p className="text-center text-[11px] font-medium leading-tight text-[color:var(--foreground)]">
         {material.name}
       </p>
       {material.thickness != null && (
         <p className="text-center text-[10px] text-[color:var(--muted-foreground)]">{material.thickness} mm</p>
+      )}
+      {canUpload ? (
+        <label className="block">
+          <span className="text-[9px] text-[color:var(--muted-foreground)]">Albedo JPEG/PNG</span>
+          <input
+            data-testid="material-albedo-upload"
+            type="file"
+            accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+            className="mt-0.5 w-full text-[10px]"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              uploadAlbedo.mutate(
+                { materialId: material.id, file },
+                {
+                  onSuccess: (row) => {
+                    toast.success('Albedo uploaded');
+                    onUpdated?.({
+                      ...material,
+                      pbr: row.pbr,
+                    });
+                  },
+                  onError: () => toast.error('Albedo upload failed'),
+                }
+              );
+            }}
+          />
+        </label>
+      ) : (
+        <p className="text-[10px] text-[color:var(--muted-foreground)]">
+          Texture upload is for local org materials. Link a LamnaPlus project to manage LP finishes there.
+        </p>
       )}
       <button
         type="button"

@@ -18,13 +18,21 @@ import {
 import { useWorkspaceStore } from '../stores/workspace.store';
 import { downloadLabelsPdf, LabelsPlusRequiredError } from '../services/labels';
 import { PortalSwitcher } from '../components/layout/PortalSwitcher';
-import { useProductionDesigns, useVerifyPublishProductionDesign } from '../hooks/useProductionDesigns';
+import {
+  productionDesignLinksWorkOrder,
+  useProductionDesigns,
+  useVerifyPublishProductionDesign,
+} from '../hooks/useProductionDesigns';
+import { CutlistPanel } from '../components/workspace/CutlistPanel';
 
 const STATE_TONE: Record<WorkOrderState, string> = {
   draft: 'bg-slate-100 text-slate-700',
   cutting: 'bg-amber-500/15 text-amber-900',
   edging: 'bg-sky-500/15 text-sky-900',
+  drilling: 'bg-orange-500/15 text-orange-900',
   assembly: 'bg-violet-500/15 text-violet-900',
+  qc: 'bg-fuchsia-500/15 text-fuchsia-900',
+  dispatch: 'bg-teal-500/15 text-teal-900',
   shipped: 'bg-emerald-500/15 text-emerald-900',
 };
 
@@ -40,8 +48,13 @@ export default function ProductionRoute() {
   const woQ = useWorkOrders();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [coverageSearch, setCoverageSearch] = useState('');
+  const [pdTab, setPdTab] = useState<'coverage' | 'nest'>('coverage');
   const woDetail = useWorkOrder(selectedId);
   const coverageQ = useWorkOrderCoverage(selectedId);
+  const nestRows = useMemo(
+    () => (coverageQ.data?.enriched ?? []).map(enrichedRowToCutlist),
+    [coverageQ.data?.enriched]
+  );
   const transition = useTransitionWorkOrder(selectedId ?? '');
 
   const grouped = useMemo(() => {
@@ -49,7 +62,10 @@ export default function ProductionRoute() {
       draft: [],
       cutting: [],
       edging: [],
+      drilling: [],
       assembly: [],
+      qc: [],
+      dispatch: [],
       shipped: [],
     };
     for (const w of woQ.data ?? []) (map[w.state] ??= [])!.push(w);
@@ -165,6 +181,7 @@ export default function ProductionRoute() {
                   <li key={w.id}>
                     <button
                       type="button"
+                      data-testid={`pd-wo-${w.id}`}
                       onClick={() => {
                         setSelectedId(w.id);
                         setCoverageSearch('');
@@ -271,6 +288,39 @@ export default function ProductionRoute() {
 
               <WoPinnedPackActions wo={wo} coverageQ={coverageQ} />
 
+              <div className="flex gap-1" role="tablist" aria-label="Production detail">
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="pd-tab-coverage"
+                  aria-selected={pdTab === 'coverage'}
+                  onClick={() => setPdTab('coverage')}
+                  className={`rounded-md px-2 py-1 text-[10px] ${
+                    pdTab === 'coverage'
+                      ? 'bg-[color:var(--primary)] text-[color:var(--primary-foreground)]'
+                      : 'border border-[color:var(--border)]'
+                  }`}
+                >
+                  Coverage
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="pd-tab-nest"
+                  aria-selected={pdTab === 'nest'}
+                  onClick={() => setPdTab('nest')}
+                  className={`rounded-md px-2 py-1 text-[10px] ${
+                    pdTab === 'nest'
+                      ? 'bg-[color:var(--primary)] text-[color:var(--primary-foreground)]'
+                      : 'border border-[color:var(--border)]'
+                  }`}
+                >
+                  Nest
+                </button>
+              </div>
+
+              {pdTab === 'coverage' ? (
+                <>
               <label className="block space-y-0.5">
                 <span className="text-[10px] uppercase tracking-wide text-[color:var(--muted-foreground)]">
                   Filter coverage
@@ -289,6 +339,17 @@ export default function ProductionRoute() {
                 query={coverageSearch}
                 workOrderId={selectedId}
               />
+                </>
+              ) : (
+                <div data-testid="pd-nest-cutlist" className="min-h-[280px] rounded-md border border-[color:var(--border)]">
+                  <CutlistPanel
+                    readOnly
+                    initialTab="nesting"
+                    designName={wo.design?.name ?? 'pinned'}
+                    rows={nestRows}
+                  />
+                </div>
+              )}
             </>
           )}
         </aside>
@@ -529,6 +590,9 @@ function CoverageView({
   workOrderId: string | null;
 }) {
   const resync = useResyncWorkOrder(workOrderId);
+  const verifiedPds = useProductionDesigns('verified');
+  const verifyPd = useVerifyPublishProductionDesign();
+  const linkedPd = verifiedPds.data?.find((p) => productionDesignLinksWorkOrder(p, workOrderId));
   if (coverageQ.isLoading) {
     return <p className="text-[10px] text-[color:var(--muted-foreground)]">Loading coverage…</p>;
   }
@@ -552,6 +616,11 @@ function CoverageView({
   const hasBlocks = publishBlocked.length > 0;
   return (
     <div className="space-y-2">
+      {linkedPd?.nestUtilizationPct != null && Number.isFinite(linkedPd.nestUtilizationPct) ? (
+        <p data-testid="pd-nest-util" className="text-[11px] text-[color:var(--muted-foreground)]">
+          Nest utilisation {linkedPd.nestUtilizationPct.toFixed(1)}%
+        </p>
+      ) : null}
       {drift && (
         <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-950">
           <strong>Design drift:</strong> coverage table reflects revision{' '}
@@ -581,6 +650,28 @@ function CoverageView({
               >
                 {resync.isPending ? '…' : `Resync WO to rev ${liveRevision}`}
               </button>
+              {linkedPd ? (
+                <button
+                  type="button"
+                  data-testid="pd-republish"
+                  disabled={verifyPd.isPending}
+                  onClick={() =>
+                    void verifyPd
+                      .mutateAsync({ id: linkedPd.id, workOrderId: workOrderId! })
+                      .then((r) =>
+                        toast.success(
+                          r.republished
+                            ? `Republished WO ${r.workOrder.id.slice(-6)} to r${r.workOrder.pinnedDesignRevision}`
+                            : `Work order ${r.workOrder.id.slice(-6)}`
+                        )
+                      )
+                      .catch(() => toast.error('Republish failed'))
+                  }
+                  className="ml-1 text-[10px] px-2 py-0.5 rounded border border-amber-700/40 bg-white/80 hover:bg-white"
+                >
+                  {verifyPd.isPending ? '…' : 'Republish to this WO'}
+                </button>
+              ) : null}
             </div>
           )}
         </div>
@@ -673,6 +764,23 @@ function CoverageView({
         </div>
       )}
 
+      {enriched.some((r) => r.connectorSku) ? (
+        <details className="text-[10px]" open>
+          <summary className="cursor-pointer text-[color:var(--muted-foreground)]">
+            Connectors ({enriched.filter((r) => r.connectorSku).length})
+          </summary>
+          <ul className="mt-1 max-h-[120px] overflow-y-auto space-y-0.5">
+            {enriched
+              .filter((r) => r.connectorSku)
+              .map((r, i) => (
+                <li key={`${r.panel}-${i}`} className="font-mono">
+                  {r.panel} · {r.connectorSku}
+                </li>
+              ))}
+          </ul>
+        </details>
+      ) : null}
+
       <details className="text-[10px]">
         <summary className="cursor-pointer text-[color:var(--muted-foreground)]">
           Enriched rows ({enriched.length})
@@ -683,6 +791,7 @@ function CoverageView({
               <tr className="text-[10px] text-[color:var(--muted-foreground)]">
                 <th className="text-left">Panel</th>
                 <th className="text-right">×</th>
+                <th className="text-left">Finish</th>
                 <th className="text-left">Mfg</th>
               </tr>
             </thead>
@@ -691,6 +800,7 @@ function CoverageView({
                 <tr key={i} className="border-t border-[color:var(--border)]">
                   <td className="py-0.5 truncate max-w-[120px]">{r.panel}</td>
                   <td className="py-0.5 text-right font-mono">{r.copies}</td>
+                  <td className="py-0.5 truncate max-w-[100px]">{r.material}</td>
                   <td className="py-0.5 text-[10px]">
                     {r.premillMm !== undefined && <span className="mr-1">PM:{r.premillMm}</span>}
                     {r.connectorSku && <span className="mr-1">{r.connectorSku}</span>}

@@ -1,5 +1,5 @@
 import type { Dimension, Module, Space } from '@lamna/types';
-import { isArcWall, sampleWall } from '@lamna/parametric';
+import { isArcWall, lCornerExtents, sampleWall } from '@lamna/parametric';
 
 export type WorldRect = { minX: number; minY: number; maxX: number; maxY: number };
 
@@ -57,8 +57,9 @@ export function moduleFootprintAabb(mod: Module): WorldRect {
   const deg = ((mod.orientation ?? 0) * Math.PI) / 180;
   const cos = Math.cos(deg);
   const sin = Math.sin(deg);
-  const w = mod.width;
-  const d = mod.depth;
+  const lExt = lCornerExtents(mod);
+  const w = lExt?.spanX ?? mod.width;
+  const d = lExt?.spanY ?? mod.depth;
   const corners = [
     { x: mod.x, y: mod.y },
     { x: mod.x + w * cos, y: mod.y + w * sin },

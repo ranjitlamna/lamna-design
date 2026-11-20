@@ -18,6 +18,11 @@ import {
   processWebhookDelivery,
   scheduleWebhookDeliveries,
 } from '../../services/webhook-delivery.service.js';
+import * as apiKeys from '../../services/api-key.service.js';
+import * as designs from '../../services/design.service.js';
+import * as businessUnits from '../../services/business-unit.service.js';
+import * as oemPartners from '../../services/oem-partner.service.js';
+import { orgRenderSla } from '../../services/render-queue.service.js';
 
 const router = Router();
 
@@ -61,7 +66,7 @@ router.get(
     // Panels processed = number of work-orders past the cutting stage. Acts as
     // a coarse "throughput" indicator until per-order nesting payloads land.
     const panelsProcessed = await prisma.workOrder.count({
-      where: { orgId: user.orgId, state: { in: ['edging', 'assembly', 'shipped'] } },
+      where: { orgId: user.orgId, state: { in: ['edging', 'drilling', 'assembly', 'qc', 'dispatch', 'shipped'] } },
     });
 
     res.json({
@@ -76,6 +81,65 @@ router.get(
         workOrdersByStatus.map((g) => [g.state, g._count?._all ?? 0])
       ),
     });
+  })
+);
+
+const CreateApiKeyBody = z.object({
+  name: z.string().min(1).max(80),
+  scopes: z.array(z.enum(['*', 'read', 'write'])).max(8).optional(),
+});
+
+router.get(
+  '/api-keys',
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const items = await apiKeys.listApiKeys(user.orgId);
+    res.json({ items });
+  })
+);
+
+router.post(
+  '/api-keys',
+  validateBody(CreateApiKeyBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const body = CreateApiKeyBody.parse(req.body);
+    const created = await apiKeys.createApiKey({
+      orgId: user.orgId,
+      createdById: user.id,
+      name: body.name,
+      scopes: body.scopes,
+    });
+    await audit.record({
+      orgId: user.orgId,
+      actorId: user.id,
+      action: 'api_key.create',
+      subjectType: 'ApiKey',
+      subjectId: created.id,
+      meta: { name: created.name, prefix: created.prefix },
+    });
+    res.status(201).json(created);
+  })
+);
+
+router.post(
+  '/api-keys/:id/revoke',
+  validateParams(z.object({ id: z.string().min(1).max(128) })),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const { id } = req.params as { id: string };
+    const row = await apiKeys.revokeApiKey(user.orgId, id);
+    await audit.record({
+      orgId: user.orgId,
+      actorId: user.id,
+      action: 'api_key.revoke',
+      subjectType: 'ApiKey',
+      subjectId: row.id,
+    });
+    res.json(row);
   })
 );
 
@@ -686,6 +750,22 @@ router.get(
   })
 );
 
+const ProjectHubWipQuery = z.object({
+  days: z.coerce.number().int().min(1).max(30).default(14),
+});
+
+router.get(
+  '/project-hub/wip',
+  validateQuery(ProjectHubWipQuery),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const q = ProjectHubWipQuery.parse(req.query);
+    const result = await designs.listWipForOrg(user.orgId, q.days);
+    res.json(result);
+  })
+);
+
 /** WS-P2-13 — list synced vendor pack versions (most recent first). */
 router.get(
   '/vendor-packs',
@@ -938,5 +1018,90 @@ function safeJsonMatrix(
     return [];
   }
 }
+
+const CreateBusinessUnitBody = z.object({
+  name: z.string().min(1).max(80),
+  slug: z.string().min(1).max(64).optional(),
+});
+
+router.get(
+  '/business-units',
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const items = await businessUnits.listBusinessUnits(user.orgId);
+    res.json({ items });
+  })
+);
+
+router.post(
+  '/business-units',
+  validateBody(CreateBusinessUnitBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const body = CreateBusinessUnitBody.parse(req.body);
+    const row = await businessUnits.createBusinessUnit(user.orgId, body.name, body.slug);
+    await audit.record({
+      orgId: user.orgId,
+      actorId: user.id,
+      action: 'business_unit.create',
+      subjectType: 'BusinessUnit',
+      subjectId: row.id,
+      meta: { name: row.name, slug: row.slug },
+    });
+    res.status(201).json(row);
+  })
+);
+
+const CreateOemPartnerBody = z.object({
+  name: z.string().min(1).max(120),
+  machineSerial: z.string().max(80).optional(),
+  notes: z.string().max(4000).optional(),
+  businessUnitId: z.string().min(1).max(128).optional(),
+});
+
+router.get(
+  '/oem-partners',
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const items = await oemPartners.listOemPartners(user.orgId);
+    res.json({ items });
+  })
+);
+
+router.post(
+  '/oem-partners',
+  validateBody(CreateOemPartnerBody),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const body = CreateOemPartnerBody.parse(req.body);
+    if (body.businessUnitId) {
+      await businessUnits.getBusinessUnitOrThrow(user.orgId, body.businessUnitId);
+    }
+    const row = await oemPartners.createOemPartner(user.orgId, body);
+    await audit.record({
+      orgId: user.orgId,
+      actorId: user.id,
+      action: 'oem_partner.create',
+      subjectType: 'OemPartner',
+      subjectId: row.id,
+      meta: { name: row.name },
+    });
+    res.status(201).json(row);
+  })
+);
+
+router.get(
+  '/render-sla',
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const sla = await orgRenderSla(user.orgId);
+    res.json(sla);
+  })
+);
 
 export default router;

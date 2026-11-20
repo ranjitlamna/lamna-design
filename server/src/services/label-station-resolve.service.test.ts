@@ -1,5 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildLabelQrPayloadV1 } from '@lamna/parametric';
+
+vi.mock('../db.js', () => ({
+  prisma: {
+    workOrder: {
+      findFirst: vi.fn().mockResolvedValue(null),
+    },
+  },
+}));
+
 import { resolveStationFromLabelQr } from './label-station-resolve.service.js';
 
 describe('resolveStationFromLabelQr', () => {

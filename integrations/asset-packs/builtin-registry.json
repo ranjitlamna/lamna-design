@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "description": "Built-in Lamna seed packs (also shipped in @lamna/parametric ASSET_PACKS). Point ASSET_PACK_REGISTRY_URL here for remote registry demos.",
+  "packs": [
+    {
+      "id": "pack:lamna-kitchen-glb-stub",
+      "name": "Lamna · Kitchen bases pack",
+      "vendor": "Lamna",
+      "description": "Factory-ready kitchen base, wall, and tall modules with cutlist defaults.",
+      "category": "kitchen",
+      "itemCount": 15,
+      "approxSizeMb": 2
+    },
+    {
+      "id": "pack:lamna-wardrobe-glb-stub",
+      "name": "Lamna · Wardrobe internals pack",
+      "vendor": "Lamna",
+      "description": "Hinged and sliding wardrobe carcasses with shelf/drawer presets.",
+      "category": "wardrobe",
+      "itemCount": 12,
+      "approxSizeMb": 2
+    },
+    {
+      "id": "pack:lamna-jaali-motifs",
+      "name": "Lamna · Jaali motifs",
+      "vendor": "Lamna",
+      "description": "CNC-ready jaali panels — geometric, floral, and arch patterns.",
+      "category": "misc",
+      "itemCount": 3,
+      "approxSizeMb": 1
+    }
+  ]
+}

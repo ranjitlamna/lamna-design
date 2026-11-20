@@ -1,13 +1,22 @@
 import type { BrowserContext } from '@playwright/test';
+import * as Y from 'yjs';
 
 type WsClient = {
   userId: string;
   ws: import('@playwright/test').WebSocketRoute;
 };
 
-/** Minimal in-memory relay mimicking server presence broadcast for two-tab smokes. */
+function messageText(message: unknown): string {
+  if (typeof message === 'string') return message;
+  if (message instanceof Buffer) return message.toString('utf8');
+  if (message instanceof ArrayBuffer) return Buffer.from(message).toString('utf8');
+  return String(message);
+}
+
+/** Minimal in-memory relay mimicking server presence + Yjs broadcast for two-tab smokes. */
 export async function setupPresenceWsRelay(context: BrowserContext) {
   const rooms = new Map<string, WsClient[]>();
+  const ydocs = new Map<string, Y.Doc>();
   let userCounter = 0;
 
   await context.routeWebSocket(/\/ws\/design\//, (ws) => {
@@ -20,12 +29,16 @@ export async function setupPresenceWsRelay(context: BrowserContext) {
     room.push(client);
     rooms.set(designId, room);
 
+    if (!ydocs.has(designId)) ydocs.set(designId, new Y.Doc());
+    const ydoc = ydocs.get(designId)!;
+    const yjsState = Buffer.from(Y.encodeStateAsUpdate(ydoc)).toString('base64');
+
     ws.send(
       JSON.stringify({
         type: 'hello',
         userId,
         peers: room.filter((c) => c !== client).map((c) => ({ userId: c.userId })),
-        yjsState: '',
+        yjsState,
       })
     );
 
@@ -38,12 +51,19 @@ export async function setupPresenceWsRelay(context: BrowserContext) {
     ws.onMessage((message) => {
       let msg: { type?: string; [k: string]: unknown };
       try {
-        msg = JSON.parse(String(message));
+        msg = JSON.parse(messageText(message));
       } catch {
         return;
       }
       if (!msg.type) return;
-      const relay = ['cursor', 'camera', 'selection', 'selection_clear'];
+      if (msg.type === 'yjs-update' && typeof msg.update === 'string') {
+        try {
+          Y.applyUpdate(ydoc, Buffer.from(msg.update, 'base64'));
+        } catch {
+          /* ignore malformed */
+        }
+      }
+      const relay = ['cursor', 'camera', 'selection', 'selection_clear', 'yjs-update'];
       if (!relay.includes(msg.type)) return;
       for (const other of room) {
         if (other !== client) {

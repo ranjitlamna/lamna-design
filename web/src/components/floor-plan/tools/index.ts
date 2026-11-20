@@ -2,6 +2,7 @@ import type { Tool } from '../../../stores/workspace.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
 import type { ToolHandler } from './types';
 import { wallTool, resetWallTool } from './WallTool';
+import { arcWallTool, resetArcWallTool } from './ArcWallTool';
 import { doorTool } from './DoorTool';
 import { windowTool } from './WindowTool';
 import { measureTool, resetMeasureTool } from './MeasureTool';
@@ -33,7 +34,15 @@ import {
   resetHatchTool,
   resetOffsetTool,
   resetTrimTool,
+  resetExtendTool,
+  resetDraftArcTool,
+  resetLeaderTool,
+  resetAreaTagTool,
   trimTool,
+  extendTool,
+  draftArcTool,
+  leaderTool,
+  areaTagTool,
 } from './DraftTools';
 
 export const TOOL_HANDLERS: Partial<Record<Tool, ToolHandler>> = {
@@ -41,9 +50,12 @@ export const TOOL_HANDLERS: Partial<Record<Tool, ToolHandler>> = {
   rotate: rotateTool,
   scale: scaleTool,
   wall: wallTool,
+  'arc-wall': arcWallTool,
   door: doorTool,
   window: windowTool,
   measure: measureTool,
+  // Toolbar "Dimension" shares the two-click linear dimension handler.
+  dimension: measureTool,
   tile: tileTool,
   sketcher: sketcherTool,
   column: columnTool,
@@ -62,6 +74,10 @@ export const TOOL_HANDLERS: Partial<Record<Tool, ToolHandler>> = {
   offset: offsetTool,
   fillet: filletTool,
   trim: trimTool,
+  extend: extendTool,
+  'draft-arc': draftArcTool,
+  leader: leaderTool,
+  'area-tag': areaTagTool,
 };
 
 /** Reset whichever in-flight state any tool is keeping. Call on Esc / tool switch. */
@@ -69,6 +85,7 @@ export function resetAllTools() {
   useWorkspaceStore.getState().clearSketch3d();
   useWorkspaceStore.getState().setHud({ snap: null, length: null, angle: null, snapBadge: null });
   resetWallTool();
+  resetArcWallTool();
   resetMeasureTool();
   resetTileTool();
   resetSketcherTool();
@@ -84,6 +101,10 @@ export function resetAllTools() {
   resetOffsetTool();
   resetFilletTool();
   resetTrimTool();
+  resetExtendTool();
+  resetDraftArcTool();
+  resetLeaderTool();
+  resetAreaTagTool();
   resetMoveTool();
   resetRotateTool();
   resetScaleTool();

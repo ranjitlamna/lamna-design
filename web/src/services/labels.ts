@@ -1,7 +1,7 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import QRCode from 'qrcode';
-import type { CutlistRow } from '@lamna/types';
-import { sawingCutSequence, type PanelLabel } from '@lamna/parametric';
+import type { CutlistRow, DesignState } from '@lamna/types';
+import { generateCutlistFromState, sawingCutSequence, type PanelLabel } from '@lamna/parametric';
 import type { DisplayLengthUnit } from '../lib/lengthDisplay';
 import { formatLengthMmCompact } from '../lib/lengthDisplay';
 import { env } from '../env';
@@ -21,13 +21,24 @@ export class LabelsPlusRequiredError extends Error {
   }
 }
 
+/** Cutlist for labels — honours `activeWorkscopeId` (E6). */
+export function labelsCutlistFromState(state: DesignState): CutlistRow[] {
+  return generateCutlistFromState(state);
+}
+
 /**
  * ADR-0001 — LamnaPlus is the sole label/QR system. Panel UUIDs and unified
  * v1 QR payloads are minted in Plus (registered for factory scanning).
  */
 async function mintPlusQrPayloads(
   rows: CutlistRow[],
-  options: { project?: string; designId?: string; clientRevision?: number; versionId?: string }
+  options: {
+    project?: string;
+    designId?: string;
+    clientRevision?: number;
+    versionId?: string;
+    panelBoardIds?: Array<string | undefined>;
+  }
 ): Promise<MintedLabel[]> {
   if (!options.designId) {
     throw new LabelsPlusRequiredError(
@@ -41,10 +52,12 @@ async function mintPlusQrPayloads(
     widthMm: number;
     thickMm: number;
     material: string;
+    boardId?: string;
   }> = [];
   let j = 0;
   for (const r of rows) {
     for (let c = 1; c <= r.copies; c++) {
+      const boardId = options.panelBoardIds?.[j];
       j++;
       panels.push({
         panel: r.panel,
@@ -53,6 +66,7 @@ async function mintPlusQrPayloads(
         widthMm: r.width,
         thickMm: r.thick,
         material: r.material,
+        ...(boardId ? { boardId } : {}),
       });
     }
   }
@@ -75,12 +89,17 @@ async function mintPlusQrPayloads(
   return minted;
 }
 
-function labelsFromMinted(rows: CutlistRow[], minted: MintedLabel[]): PanelLabel[] {
+function labelsFromMinted(
+  rows: CutlistRow[],
+  minted: MintedLabel[],
+  panelBoardIds?: Array<string | undefined>
+): PanelLabel[] {
   const out: PanelLabel[] = [];
   let j = 0;
   for (const r of rows) {
     for (let c = 1; c <= r.copies; c++) {
       const m = minted[j]!;
+      const boardId = panelBoardIds?.[j];
       j++;
       out.push({
         panel: r.panel,
@@ -91,6 +110,7 @@ function labelsFromMinted(rows: CutlistRow[], minted: MintedLabel[]): PanelLabel
         material: r.material,
         edges: { f: r.f, b: r.b, l: r.l, r: r.r },
         qrPayload: m.qrPayload,
+        ...(boardId ? { boardId } : {}),
       });
     }
   }
@@ -111,11 +131,12 @@ export async function generateLabelsPdf(
     clientRevision?: number;
     versionId?: string;
     onQrSource?: (source: 'plus') => void;
+    panelBoardIds?: Array<string | undefined>;
   } = {}
 ): Promise<Blob> {
   const minted = await mintPlusQrPayloads(rows, options);
   options.onQrSource?.('plus');
-  const labels = labelsFromMinted(rows, minted);
+  const labels = labelsFromMinted(rows, minted, options.panelBoardIds);
   const displayUnit = options.displayUnit ?? 'mm';
   const publicBase = (import.meta.env.VITE_PUBLIC_BASE_URL ?? window.location.origin).replace(/\/$/, '');
   const pageVerify =
@@ -268,6 +289,17 @@ function drawLabelText(
     font,
     color: rgb(0.45, 0.5, 0.6),
   });
+  y -= 16;
+  if (label.boardId) {
+    page.drawText(label.boardId, {
+      x,
+      y,
+      size: 10,
+      font: fontBold,
+      color: rgb(0.06, 0.09, 0.16),
+    });
+    y -= 16;
+  }
   y -= 18;
   if (displayUnit === 'mm') {
     page.drawText(`${label.length} × ${label.width} × ${label.thick} mm`, {

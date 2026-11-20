@@ -1,0 +1,422 @@
+id: assembly
+title:
+  en: Assembly Area
+  hi: असेंबली क्षेत्र
+  kn: assembly ವಲಯ
+  or: assembly ଅଞ୍ଚଳ
+photos:
+  - path: assets/areas/assembly.svg
+    caption:
+      en: Assembly bay — carcass build station
+      hi: असेंबली बे — carcass बिल्ड स्टेशन
+      kn: Assembly bay — carcass build station
+      or: Assembly bay — carcass build station
+    callouts: []
+  - path: assets/areas/minifix-01-parts.svg
+    caption:
+      en: '3-part minifix set: (1) anchor housing, (2) connector bolt, (3) cam housing'
+      hi: '3-भाग minifix: (1) anchor housing, (2) connector bolt, (3) cam housing'
+      kn: '3-ಭಾಗ minifix: (1) anchor, (2) bolt, (3) cam housing'
+      or: '3-ଭାଗ minifix: (1) anchor, (2) bolt, (3) cam housing'
+    callouts:
+      - x: 18
+        "y": 42
+        label:
+          en: Part 1 — Anchor
+          hi: भाग 1 — Anchor
+          kn: Part 1 — Anchor
+          or: Part 1 — Anchor
+      - x: 52
+        "y": 62
+        label:
+          en: Part 2 — Bolt
+          hi: भाग 2 — Bolt
+          kn: Part 2 — Bolt
+          or: Part 2 — Bolt
+      - x: 58
+        "y": 58
+        label:
+          en: Part 3 — Cam
+          hi: भाग 3 — Cam
+          kn: Part 3 — Cam
+          or: Part 3 — Cam
+  - path: assets/areas/minifix-02-anchor.svg
+    caption:
+      en: Step 1 — Press anchor flush into vertical panel edge bore (15 mm × 12.5 mm)
+      hi: चरण 1 — Anchor को vertical panel edge bore में flush दबाएँ
+      kn: Step 1 — Anchor ನ vertical panel edge bore ಗೆ flush press
+      or: Step 1 — Anchor vertical panel edge bore ରେ flush press
+    callouts:
+      - x: 42
+        "y": 48
+        label:
+          en: Flange flush with edge
+          hi: Flange edge के साथ flush
+          kn: Flange edge flush
+          or: Flange edge flush
+  - path: assets/areas/minifix-03-cam-housing.svg
+    caption:
+      en: Step 2 — Insert cam housing in horizontal panel; slot faces the joint
+      hi: चरण 2 — Horizontal panel में cam housing; slot joint की ओर
+      kn: Step 2 — Horizontal panel cam housing; slot joint face
+      or: Step 2 — Horizontal panel cam housing; slot joint ଆଡ଼
+    callouts:
+      - x: 38
+        "y": 68
+        label:
+          en: Cam slot toward side panel
+          hi: Cam slot side panel की ओर
+          kn: Cam slot side panel side
+          or: Cam slot side panel side
+  - path: assets/areas/minifix-04-connect-lock.svg
+    caption:
+      en: Step 3 — Insert bolt, square box, rotate cam 180° with 4 mm Allen key
+      hi: चरण 3 — Bolt डालें, box square करें, cam 180° घुमाएँ (4 mm Allen)
+      kn: Step 3 — Bolt insert, box square, cam 180° rotate (4 mm Allen)
+      or: Step 3 — Bolt insert, box square, cam 180° rotate (4 mm Allen)
+    callouts:
+      - x: 52
+        "y": 72
+        label:
+          en: 180° lock rotation
+          hi: 180° lock rotation
+          kn: 180° lock rotation
+          or: 180° lock rotation
+  - path: assets/areas/minifix-05-carcass-sequence.svg
+    caption:
+      en: Carcass build order — bottom + sides → top → back panel (minifix at every corner joint)
+      hi: Carcass build order — bottom + sides → top → back (हर corner joint पर minifix)
+      kn: Carcass build order — bottom + sides → top → back (prati corner minifix)
+      or: Carcass build order — bottom + sides → top → back (prati corner minifix)
+    callouts: []
+specs:
+  Stations: 6 bays
+  Minifix set: 3-part Ebco/Hettich 15 mm
+  Anchor bore: 15 mm dia × 12.5 mm deep (vertical edge)
+  Cam bore: 15 mm dia × 13 mm deep (horizontal panel)
+  Lock tool: 4 mm Allen key — 180° rotation
+  Torque driver: 1–4 Nm hinges
+  Lift: 500 kg hoist
+sections:
+  purpose:
+    en: Assemble modular carcass boxes using 3-part minifix connectors (anchor + bolt + cam) at bored joints, then fit back panels and stage for Hettich/Ebco hardware.
+    hi: 3-part minifix (anchor + bolt + cam) से modular carcass boxes assemble करें, फिर back panel और Hettich/Ebco hardware के लिए stage करें।
+    kn: 3-part minifix (anchor + bolt + cam) ಬಳಸಿ modular carcass boxes assemble ಮಾಡಿ, ನಂತರ back panel ಮತ್ತು Hettich/Ebco hardware staging.
+    or: 3-part minifix (anchor + bolt + cam) ଦ୍ୱାରା modular carcass boxes assemble କରନ୍ତୁ, ତାପରେ back panel ଏବଂ Hettich/Ebco hardware staging.
+  ppe:
+    en:
+      - Safety shoes
+      - Safety glasses
+      - Hearing protection
+      - No loose clothing/jewelry
+    hi:
+      - सुरक्षा जूते
+      - सुरक्षा चश्मा
+      - श्रवण सुरक्षा
+      - ढीले कपड़े/गहने नहीं
+    kn:
+      - ಸುರಕ್ಷತಾ shoes
+      - ಸುರಕ್ಷತಾ glasses
+      - ಶ್ರವಣ ಸುರಕ್ಷತೆ
+      - ಸಡಿಗಾದ ಬಟ್ಟೆ/ಆಭರಣ ಬೇಡ
+    or:
+      - ସୁରକ୍ଷା shoes
+      - ସୁରକ୍ଷା glasses
+      - ଶ୍ରବଣ ସୁରକ୍ଷା
+      - ଢିଲା ପୋଷାକ/ଗହଣା ନୁହେଁ
+  safetyZones:
+    en:
+      - Hoist zone — never stand under load
+      - Pneumatic nailer exclusion zone
+      - Sharp edge handling at panel stacks
+    hi:
+      - hoist zone clear under load
+      - nailer exclusion zone
+      - sharp edge stacks
+    kn:
+      - hoist zone clear
+      - nailer exclusion
+      - sharp edges
+    or:
+      - hoist zone clear
+      - nailer exclusion
+      - sharp edges
+  startupChecklist:
+    en:
+      - Verify correct panels staged by label
+      - Check air nailer pressure and oil
+      - Confirm clamp pads clean
+      - Review traveler sequence for job
+      - Torque drivers calibrated sticker current
+      - 5S bay tidy
+    hi:
+      - panels staged label
+      - nailer pressure/oil
+      - clamp pads clean
+      - traveler sequence review
+      - torque cal sticker
+      - 5S tidy
+    kn:
+      - panels staged
+      - nailer pressure
+      - clamp pads
+      - traveler review
+      - torque cal
+      - 5S tidy
+    or:
+      - panels staged
+      - nailer pressure
+      - clamp pads
+      - traveler review
+      - torque cal
+      - 5S tidy
+  shutdownChecklist:
+    en:
+      - Complete in-progress box if safe
+      - Release clamps; store fixtures
+      - Sweep chips and hardware drops
+      - Return unused panels to rack
+      - Log partial jobs on traveler
+    hi:
+      - in-progress box complete
+      - clamps release fixtures store
+      - sweep chips drops
+      - panels return rack
+      - partial jobs log
+    kn:
+      - box complete
+      - clamps release
+      - sweep
+      - panels return
+      - partial log
+    or:
+      - box complete
+      - clamps release
+      - square
+      - panels return
+      - partial log
+  dailyInspection:
+    en:
+      - Inspect dowels and cam holes clean
+      - Check square on last assembled box
+      - Verify glue bottle lot not expired
+      - Confirm adequate lighting at station
+    hi:
+      - dowels cam holes clean
+      - square last box check
+      - glue lot not expired
+      - lighting adequate
+    kn:
+      - dowels cam clean
+      - square check
+      - glue lot
+      - lighting adequate
+    or:
+      - dowels cam clean
+      - square check
+      - glue lot
+      - lighting adequate
+  operationSteps:
+    en:
+      - Stage panels by module QR; verify bore pattern matches multi-boring drawing
+      - Identify 3 parts per joint — anchor (vertical edge), cam housing (horizontal), connector bolt
+      - Step 1 — Press anchor into side-panel edge bore until flange is flush (see diagram 2)
+      - Step 2 — Insert cam housing in bottom/top panel bore; cam slot faces the joint (diagram 3)
+      - Dry-fit bottom to one side; insert bolt through cam into anchor by hand
+      - Clamp and check diagonal square ±1 mm before rotating cam
+      - Step 3 — Rotate cam 180° with 4 mm Allen until joint is tight — no gap at laminate edge (diagram 4)
+      - Repeat for remaining corners following carcass sequence (diagram 5)
+      - Pin-nail back panel; final square check; scan module complete in Lamna Plus
+    hi:
+      - module QR से panels stage करें; bore pattern multi-boring drawing से match verify करें
+      - प्रति joint 3 parts पहचानें — anchor (vertical edge), cam housing (horizontal), bolt
+      - चरण 1 — side panel edge bore में anchor दबाएँ, flange flush (diagram 2)
+      - चरण 2 — bottom/top panel में cam housing; cam slot joint की ओर (diagram 3)
+      - bottom + one side dry-fit; bolt cam से anchor में hand-start
+      - cam rotate से पहले clamp + diagonal square ±1 mm
+      - चरण 3 — 4 mm Allen से cam 180° घुमाएँ, joint tight (diagram 4)
+      - carcass sequence के अनुसार बाकी corners (diagram 5)
+      - back panel pin-nail; final square; Lamna Plus में module complete scan
+    kn:
+      - module QR ಮೂಲಕ panels stage; bore pattern multi-boring drawing match verify
+      - joint ಗೆ 3 parts — anchor, cam housing, bolt
+      - Step 1 — side panel edge bore ಗೆ anchor press, flange flush
+      - Step 2 — bottom/top panel cam housing; slot joint face
+      - bottom + side dry-fit; bolt hand-start
+      - cam rotate ಮೊದಲು clamp + diagonal ±1 mm
+      - Step 3 — 4 mm Allen 180° cam rotate, joint tight
+      - carcass sequence ಪ್ರಕಾರ remaining corners
+      - back pin-nail; final square; Lamna Plus module scan
+    or:
+      - module QR ଦ୍ୱାରା panels stage; bore pattern multi-boring drawing match verify
+      - joint ପାଇଁ 3 parts — anchor, cam housing, bolt
+      - Step 1 — side panel edge bore ରେ anchor press, flange flush
+      - Step 2 — bottom/top panel cam housing; slot joint ଆଡ଼
+      - bottom + side dry-fit; bolt hand-start
+      - cam rotate ପୂର୍ବରୁ clamp + diagonal ±1 mm
+      - Step 3 — 4 mm Allen 180° cam rotate, joint tight
+      - carcass sequence ଅନୁଯାୟୀ remaining corners
+      - back pin-nail; final square; Lamna Plus module scan
+  commonMistakes:
+    en:
+      - Force misfit panels with hammer
+      - Skip square check on large boxes
+      - Mix job parts on same cart
+      - Leave clamps overnight under tension
+    hi:
+      - hammer misfit force
+      - skip square large boxes
+      - mix job carts
+      - clamps overnight tension
+    kn:
+      - hammer force misfit
+      - skip square
+      - mix jobs cart
+      - clamps overnight
+    or:
+      - hammer force misfit
+      - skip square
+      - mix jobs cart
+      - clamps overnight
+  correctPractice:
+    en:
+      - Reject out-of-spec panels to QC
+      - Square every box before nail
+      - One job per cart color tag
+      - Release clamps end of shift
+    hi:
+      - reject out-of-spec QC
+      - square every box
+      - one job per cart tag
+      - release clamps end shift
+    kn:
+      - reject QC
+      - square every box
+      - one job cart
+      - release clamps
+    or:
+      - reject QC
+      - square every box
+      - one job cart
+      - release clamps
+  qualityCheckpoints:
+    en:
+      - Anchor flange flush with panel edge — not recessed or proud
+      - Cam rotated full 180° — pull test shows no gap
+      - Diagonal measure ±1 mm on carcass before back panel
+      - Back flush; no split at minifix bores
+      - Traveler step signed
+    hi:
+      - diagonal ±1 mm
+      - back flush
+      - no split dowels
+      - traveler signed
+    kn:
+      - diagonal ±1 mm
+      - back flush
+      - no split dowels
+      - traveler signed
+    or:
+      - diagonal ±1 mm
+      - back flush
+      - no split dowels
+      - traveler signed
+  troubleshooting:
+    en:
+      - symptom: Box out of square
+        cause: Clamps uneven or panel swapped
+        action: Re-square; verify panel labels
+      - symptom: Back panel gap
+        cause: Wrong groove depth from supplier
+        action: Fill per spec or reject panel
+      - symptom: Split at cam hole
+        cause: Misaligned boring
+        action: Return to boring station with tag
+      - symptom: Glue squeeze visible
+        cause: Too much PVA
+        action: Wipe; reduce bead size
+      - symptom: Hoist alarm
+        cause: Overload or uneven sling
+        action: Reduce load; re-rig evenly
+      - symptom: Missing hardware on traveler
+        cause: Skipped scan step
+        action: Scan bay complete before move
+    hi:
+      - symptom: out of square
+        cause: clamps uneven/panel swap
+        action: re-square; verify labels
+      - symptom: back gap
+        cause: wrong groove depth
+        action: fill spec or reject
+      - symptom: split cam hole
+        cause: misaligned boring
+        action: return boring tag
+      - symptom: glue squeeze
+        cause: too much PVA
+        action: wipe; reduce bead
+      - symptom: hoist alarm
+        cause: overload/uneven sling
+        action: reduce load; re-rig
+      - symptom: missing hardware
+        cause: skipped scan
+        action: scan before move
+    kn:
+      - symptom: out of square
+        cause: clamps uneven
+        action: re-square verify
+      - symptom: back gap
+        cause: wrong groove
+        action: fill or reject
+      - symptom: split cam hole
+        cause: misaligned boring
+        action: return boring
+      - symptom: glue squeeze
+        cause: too much PVA
+        action: wipe reduce
+      - symptom: hoist alarm
+        cause: overload
+        action: reduce load re-rig
+      - symptom: missing hardware
+        cause: skipped scan
+        action: scan before move
+    or:
+      - symptom: out of square
+        cause: clamps uneven
+        action: re-square verify
+      - symptom: back gap
+        cause: wrong groove
+        action: fill or reject
+      - symptom: split cam hole
+        cause: misaligned boring
+        action: return boring
+      - symptom: glue squeeze
+        cause: too much PVA
+        action: wipe reduce
+      - symptom: hoist alarm
+        cause: overload
+        action: reduce load re-rig
+      - symptom: missing hardware
+        cause: skipped scan
+        action: scan before move
+  emergency:
+    en:
+      - Hit nearest E-stop; call supervisor
+      - Do not restart until area is safe and inspected
+      - Use fire extinguisher only if trained and fire is small
+    hi:
+      - निकटतम E-stop दबाएँ; supervisor को call करें
+      - क्षेत्र safe और inspected होने तक restart न करें
+      - प्रशिक्षित हों और आग छोटी हो तभी extinguisher use करें
+    kn:
+      - ಹತ್ತಿರದ E-stop; supervisor call
+      - ಪ್ರದೇಶ safe inspected ವರೆ restart ಬೇಡ
+      - trained ಆಗಿದ್ದರೆ small fire extinguisher use
+    or:
+      - ନିକଟତମ E-stop; supervisor call
+      - ଅଞ୍ଚଳ safe inspected ପର୍ଯ୍ୟନ୍ତ restart ନୁହେଁ
+      - trained ଏବଂ small fire extinguisher use
+  signoff:
+    en: Assembly area authorization confirmed.
+    hi: Assembly authorization confirm.
+    kn: Assembly authorization confirmed.
+    or: Assembly authorization confirmed.

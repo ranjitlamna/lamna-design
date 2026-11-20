@@ -1,0 +1,372 @@
+safetyIncident:
+  title:
+    en: Safety Incident Report
+    hi: सुरक्षा घटना रिपोर्ट
+    kn: ಸುರಕ್ಷತಾ ಘಟನೆ ವರದಿ
+    or: ସୁରକ୍ଷା ଘଟଣା ରିପୋର୍ଟ
+  description:
+    en: Complete within 1 hour of any injury, near-miss, or property damage.
+    hi: किसी भी injury, near-miss, या property damage के 1 घंटे के भीतर पूरा करें।
+    kn: ಯಾವುದೇ injury, near-miss, ಅಥವಾ property damage ನ 1 ಗಂಟೆಯ ಒಳಗೆ ಪೂರ್ಣಗೊಳಿಸಿ.
+    or: ଯେକୌଣସି injury, near-miss, କିମ୍ବା property damage ର 1 ଘଣ୍ଟା ଭିତରେ ସମ୍ପୂର୍ଣ୍ଣ କରନ୍ତୁ।
+  fields:
+    en:
+      - Date / time
+      - Location / machine
+      - Person(s) involved
+      - Injury type
+      - Witness names
+      - Immediate action taken
+      - Root cause (initial)
+      - Corrective action plan
+    hi:
+      - दिनांक / समय
+      - स्थान / मशीन
+      - संबंधित व्यक्ति
+      - चोट का प्रकार
+      - गवाहों के नाम
+      - तत्काल कार्रवाई
+      - मूल कारण (प्रारंभिक)
+      - सुधारात्मक योजना
+    kn:
+      - ದಿನಾಂಕ / ಸಮಯ
+      - ಸ್ಥಳ / ಯಂತ್ರ
+      - ಸಂಬಂಧಿತ ವ್ಯಕ್ತಿಗಳು
+      - ಗಾಯದ ಪ್ರಕಾರ
+      - ಸākṣi ಹೆಸರುಗಳು
+      - ತಕ್ಷಣ ಕ್ರಮ
+      - ಮೂಲ ಕಾರಣ (ಆರಂಭಿಕ)
+      - ಸರಿಪಡಿಸುವ ಯೋಜನೆ
+    or:
+      - ତାରିଖ / ସମୟ
+      - ଅବସ୍ଥାନ / ମେସିନ୍
+      - ଜଡିତ ବ୍ୟକ୍ତି
+      - ଆଘାତ ପ୍ରକାର
+      - ସାକ୍ଷୀ ନାମ
+      - ତତକ୍ଷଣାତ୍ କାର୍ଯ୍ୟ
+      - ମୂଳ କାରଣ (ଆରମ୍ଭିକ)
+      - ସଂଶୋଧନ ଯୋଜନା
+attendancePolicy:
+  title:
+    en: Attendance & Conduct Policy Acknowledgment
+    hi: उपस्थिति और आचरण नीति स्वीकृति
+    kn: ಹಾಜರಾತಿ ಮತ್ತು ನಡವಳಿಕೆ ನೀತಿ ಅಂಗೀಕಾರ
+    or: ଉପସ୍ଥିତି ଏବଂ ଆଚରଣ ନୀତି ସ୍ୱୀକୃତି
+  description:
+    en: Sign to confirm understanding of shift times, leave rules, and conduct expectations.
+    hi: शिफ्ट समय, leave rules, और conduct expectations की समझ की पुष्टि के लिए हस्ताक्षर करें।
+    kn: shift times, leave rules, ಮತ್ತು conduct expectations ಅರ್ಥಮಾಡಿಕೊಂಡಿದ್ದನ್ನು ದೃಢೀಕರಿಸಲು ಸಹಿ ಮಾಡಿ.
+    or: shift times, leave rules, ଏବଂ conduct expectations ବୁଝିବା ନିଶ୍ଚିତ କରିବାକୁ ସହି କରନ୍ତୁ।
+  fields:
+    en:
+      - Employee ID
+      - Department
+      - Shift pattern
+      - Late arrival policy
+      - Leave request process
+      - Mobile phone policy
+      - Substance policy
+      - Acknowledgment date
+    hi:
+      - कर्मचारी ID
+      - विभाग
+      - शिफ्ट पैटर्न
+      - देर से आने की नीति
+      - leave request process
+      - mobile phone policy
+      - substance policy
+      - स्वीकृति दिनांक
+    kn:
+      - ಉದ್ಯೋಗಿ ID
+      - ವಿಭಾಗ
+      - shift pattern
+      - ತಡವಾಗಿ ಬರುವ ನೀತಿ
+      - leave request process
+      - mobile phone policy
+      - substance policy
+      - ಅಂಗೀಕಾರ ದಿನಾಂಕ
+    or:
+      - କର୍ମଚାରୀ ID
+      - ବିଭାଗ
+      - shift pattern
+      - ବିଳମ୍ବ ଆସିବା ନୀତି
+      - leave request process
+      - mobile phone policy
+      - substance policy
+      - ସ୍ୱୀକୃତି ତାରିଖ
+dailyProduction:
+  title:
+    en: Daily Production Log
+    hi: दैनिक उत्पादन लॉग
+    kn: ದೈನಂದಿನ ಉತ್ಪಾದನಾ ಲಾಗ್
+    or: ଦୈନିକ ଉତ୍ପାଦନ ଲଗ୍
+  description:
+    en: Shift-end record of output, downtime, and material exceptions.
+    hi: output, downtime, और material exceptions का shift-end record।
+    kn: output, downtime, ಮತ್ತು material exceptions ನ shift-end record.
+    or: output, downtime, ଏବଂ material exceptions ର shift-end record।
+  fields:
+    en:
+      - Job / project ID
+      - Panels cut
+      - Edge meters run
+      - Bore count
+      - Downtime minutes
+      - Downtime reason
+      - Scrap count
+      - Supervisor review
+    hi:
+      - job / project ID
+      - panels cut
+      - edge meters run
+      - bore count
+      - downtime minutes
+      - downtime reason
+      - scrap count
+      - supervisor review
+    kn:
+      - job / project ID
+      - panels cut
+      - edge meters run
+      - bore count
+      - downtime minutes
+      - downtime reason
+      - scrap count
+      - supervisor review
+    or:
+      - job / project ID
+      - panels cut
+      - edge meters run
+      - bore count
+      - downtime minutes
+      - downtime reason
+      - scrap count
+      - supervisor review
+  checklist:
+    en:
+      - All machines shut down per SOP
+      - Waste bins emptied
+      - Labels reconciled with cutlist
+      - Open maintenance tickets updated
+    hi:
+      - सभी मशीनें SOP के अनुसार shut down
+      - waste bins emptied
+      - labels cutlist से reconciled
+      - open maintenance tickets updated
+    kn:
+      - ಎಲ್ಲಾ ಯಂತ್ರಗಳು SOP ಪ್ರಕಾರ shut down
+      - waste bins emptied
+      - labels cutlist ಜೊತೆ reconciled
+      - open maintenance tickets updated
+    or:
+      - ସମସ୍ତ ମେସିନ୍ SOP ଅନୁଯାୟୀ shut down
+      - waste bins emptied
+      - labels cutlist ସହ reconciled
+      - open maintenance tickets updated
+qualityInspection:
+  title:
+    en: In-Process Quality Inspection
+    hi: प्रक्रिया में गुणवत्ता निरीक्षण
+    kn: ಪ್ರಕ್ರಿಯೆಯಲ್ಲಿನ ಗುಣಮಟ್ಟ ಪರಿಶೀಲನೆ
+    or: ପ୍ରକ୍ରିୟା ମଧ୍ୟସ୍ଥ ଗୁଣବତ୍ତା ନିରୀକ୍ଷଣ
+  description:
+    en: Sample inspection at defined control points per job phase.
+    hi: job phase के अनुसार defined control points पर sample inspection।
+    kn: job phase ಪ್ರಕಾರ defined control points ನಲ್ಲಿ sample inspection.
+    or: job phase ଅନୁଯାୟୀ defined control points ରେ sample inspection।
+  fields:
+    en:
+      - Sample ID
+      - Dimension check
+      - Edge quality
+      - Bore alignment
+      - Surface defect
+      - Pass / fail
+      - "Rework ticket #"
+      - Inspector sign-off
+    hi:
+      - sample ID
+      - dimension check
+      - edge quality
+      - bore alignment
+      - surface defect
+      - pass / fail
+      - "rework ticket #"
+      - inspector sign-off
+    kn:
+      - sample ID
+      - dimension check
+      - edge quality
+      - bore alignment
+      - surface defect
+      - pass / fail
+      - "rework ticket #"
+      - inspector sign-off
+    or:
+      - sample ID
+      - dimension check
+      - edge quality
+      - bore alignment
+      - surface defect
+      - pass / fail
+      - "rework ticket #"
+      - inspector sign-off
+  checklist:
+    en:
+      - Calipers calibrated this week
+      - Sample from first-off and mid-batch
+      - Photo attached for fail items
+      - NCR raised if repeat defect
+    hi:
+      - calipers this week calibrated
+      - first-off और mid-batch से sample
+      - fail items के लिए photo attached
+      - repeat defect पर NCR raised
+    kn:
+      - calipers this week calibrated
+      - first-off ಮತ್ತು mid-batch ನಿಂದ sample
+      - fail items ಗೆ photo attached
+      - repeat defect ನಲ್ಲಿ NCR raised
+    or:
+      - calipers this week calibrated
+      - first-off ଏବଂ mid-batch ରୁ sample
+      - fail items ପାଇଁ photo attached
+      - repeat defect ରେ NCR raised
+preventiveMaintenance:
+  title:
+    en: Preventive Maintenance Checklist
+    hi: निवारक रखरखाव चेकलिस्ट
+    kn: ತಡೆಗಟ್ಟುವ ನಿರ್ವಹಣಾ ಪರಿಶೀಲನಾಪಟ್ಟಿ
+    or: ପ୍ରତିରୋଧକ ରକ୍ଷଣାବେକ୍ଷଣ ଚେକଲିଷ୍ଟ
+  description:
+    en: Weekly/monthly PM tasks per machine asset tag.
+    hi: machine asset tag के अनुसार weekly/monthly PM tasks।
+    kn: machine asset tag ಪ್ರಕಾರ weekly/monthly PM tasks.
+    or: machine asset tag ଅନୁଯାୟୀ weekly/monthly PM tasks।
+  fields:
+    en:
+      - Asset tag
+      - PM interval
+      - Technician name
+      - Lubrication points
+      - Filter condition
+      - Belt tension
+      - Electrical connections
+      - Next due date
+    hi:
+      - asset tag
+      - PM interval
+      - technician name
+      - lubrication points
+      - filter condition
+      - belt tension
+      - electrical connections
+      - next due date
+    kn:
+      - asset tag
+      - PM interval
+      - technician name
+      - lubrication points
+      - filter condition
+      - belt tension
+      - electrical connections
+      - next due date
+    or:
+      - asset tag
+      - PM interval
+      - technician name
+      - lubrication points
+      - filter condition
+      - belt tension
+      - electrical connections
+      - next due date
+  checklist:
+    en:
+      - Machine locked out before PM
+      - " OEM spec lubricants only"
+      - Wear parts inventory checked
+      - Test run documented before release
+    hi:
+      - PM से पहले machine locked out
+      - OEM spec lubricants only
+      - wear parts inventory checked
+      - release से पहले test run documented
+    kn:
+      - PM ಮೊದಲು machine locked out
+      - OEM spec lubricants only
+      - wear parts inventory checked
+      - release ಮೊದಲು test run documented
+    or:
+      - PM ପୂର୍ବରୁ machine locked out
+      - OEM spec lubricants only
+      - wear parts inventory checked
+      - release ପୂର୍ବରୁ test run documented
+machineAuthorization:
+  title:
+    en: Machine Operation Authorization
+    hi: मशीन संचालन प्राधिकरण
+    kn: ಯಂತ್ರ ಕಾರ್ಯಾಚರಣೆ ಅಧಿಕಾರ
+    or: ମେସିନ୍ କାର୍ଯ୍ୟଚାଳନା ଅନୁମୋଦନ
+  description:
+    en: Trainer and supervisor sign-off before independent operation.
+    hi: स्वतंत्र operation से पहले trainer और supervisor sign-off।
+    kn: ಸ್ವತಂತ್ರ operation ಮೊದಲು trainer ಮತ್ತು supervisor sign-off.
+    or: ସ୍ୱତନ୍ତ୍ର operation ପୂର୍ବରୁ trainer ଏବଂ supervisor sign-off।
+  fields:
+    en:
+      - Operator name
+      - Machine ID
+      - Training hours
+      - Trainer name
+      - Practical test date
+      - Limitations / notes
+      - Authorization expiry
+      - Supervisor approval
+    hi:
+      - operator name
+      - machine ID
+      - training hours
+      - trainer name
+      - practical test date
+      - limitations / notes
+      - authorization expiry
+      - supervisor approval
+    kn:
+      - operator name
+      - machine ID
+      - training hours
+      - trainer name
+      - practical test date
+      - limitations / notes
+      - authorization expiry
+      - supervisor approval
+    or:
+      - operator name
+      - machine ID
+      - training hours
+      - trainer name
+      - practical test date
+      - limitations / notes
+      - authorization expiry
+      - supervisor approval
+  checklist:
+    en:
+      - Startup/shutdown demonstrated
+      - Emergency stop tested
+      - LOTO procedure verified
+      - Handbook section reviewed
+    hi:
+      - startup/shutdown demonstrated
+      - emergency stop tested
+      - LOTO procedure verified
+      - handbook section reviewed
+    kn:
+      - startup/shutdown demonstrated
+      - emergency stop tested
+      - LOTO procedure verified
+      - handbook section reviewed
+    or:
+      - startup/shutdown demonstrated
+      - emergency stop tested
+      - LOTO procedure verified
+      - handbook section reviewed

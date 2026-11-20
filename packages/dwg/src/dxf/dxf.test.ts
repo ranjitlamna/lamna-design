@@ -58,6 +58,28 @@ describe('dxf — round trip', () => {
     expect(mod.y).toBeCloseTo(100);
   });
 
+  it('emits only supplied rooms so workscope-filtered state hides bedroom (E6)', () => {
+    const kitchen = baseState().rooms[0]!;
+    const both: DesignState = {
+      designName: 'Two rooms',
+      rooms: [
+        kitchen,
+        {
+          id: 'room-2',
+          name: 'Bedroom',
+          walls: [{ id: 'w-b', start: { x: 6000, y: 0 }, end: { x: 9000, y: 0 }, height: 2700, thickness: 100 }],
+          modules: [],
+        },
+      ],
+    };
+    const full = emitDxf(both);
+    expect(full).toContain('6000');
+    const scoped = emitDxf({ ...both, rooms: [kitchen] });
+    expect(scoped).toContain('5000');
+    expect(scoped).not.toContain('6000');
+    expect(scoped).not.toContain('9000');
+  });
+
   it('embeds display unit in HEADER $COMMENT and dimension TEXT when requested', () => {
     const state: DesignState = {
       ...baseState(),
@@ -96,6 +118,13 @@ describe('dxf — round trip', () => {
     const parsed = parseDxf(dxf);
     expect(parsed.walls.length).toBeGreaterThanOrEqual(2);
     expect(parsed.modules).toHaveLength(1);
+  });
+
+  it('useLayerNamesAsTags maps entities to design layer names (rev 16 P2)', () => {
+    const dxf = emitDxf(baseState(), { useLayerNamesAsTags: true });
+    expect(dxf).toContain('Walls');
+    expect(dxf).toContain('Cabinets');
+    expect(dxf).not.toMatch(/\n8\nLMN_WALLS\n/);
   });
 
   it('captures closed LWPOLYLINE on site/plot layer for world.plotPolygon', () => {

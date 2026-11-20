@@ -1,18 +1,19 @@
-import {
-  ArrowPathIcon,
-  ArrowsPointingInIcon,
-  ArrowsPointingOutIcon,
-  ArrowsRightLeftIcon,
-  CubeIcon,
-  CursorArrowRaysIcon,
-  GlobeAltIcon,
-  HandRaisedIcon,
-  PencilIcon,
-  Square3Stack3DIcon,
-  Squares2X2Icon,
-  ViewfinderCircleIcon,
-} from '@heroicons/react/24/outline';
 import { useWorkspace, useWorkspaceStore, type Tool } from '../../../stores/workspace.store';
+import {
+  SuArc,
+  SuComponent,
+  SuFollowMe,
+  SuLine,
+  SuMove,
+  SuOrbit,
+  SuPan,
+  SuPushPull,
+  SuRotate,
+  SuScale,
+  SuSelect,
+  SuTape,
+  SuZoomExtents,
+} from './sketchupIcons';
 import { sanitizeToolForView } from '../../../lib/toolContext';
 
 interface PaletteTool {
@@ -26,28 +27,29 @@ interface PaletteTool {
 /** SketchUp "Large Tool Set" — two-column vertical palette. */
 const PALETTE: PaletteTool[][] = [
   [
-    { id: 'select', label: 'Select', Icon: CursorArrowRaysIcon, hint: 'Space' },
-    { id: 'wall', label: 'Line (wall)', Icon: PencilIcon, hint: 'L' },
+    { id: 'select', label: 'Select', Icon: SuSelect, hint: 'Space' },
+    { id: 'wall', label: 'Line (wall)', Icon: SuLine, hint: 'L' },
+    { id: 'arc-wall', label: 'Arc wall', Icon: SuArc, hint: '3-pt' },
   ],
   [
-    { id: 'move', label: 'Move', Icon: ArrowsPointingOutIcon, hint: 'M' },
-    { id: 'rotate', label: 'Rotate', Icon: ArrowPathIcon, hint: 'Q' },
+    { id: 'move', label: 'Move', Icon: SuMove, hint: 'M' },
+    { id: 'rotate', label: 'Rotate', Icon: SuRotate, hint: 'Q' },
   ],
   [
-    { id: 'scale', label: 'Scale', Icon: ArrowsPointingInIcon, hint: 'S' },
-    { id: 'massing', label: 'Push/Pull', Icon: CubeIcon, hint: 'P' },
+    { id: 'scale', label: 'Scale', Icon: SuScale, hint: 'S' },
+    { id: 'massing', label: 'Push/Pull', Icon: SuPushPull, hint: 'P' },
   ],
   [
-    { id: 'measure', label: 'Tape measure', Icon: ArrowsRightLeftIcon, hint: 'T' },
-    { id: 'furnish', label: 'Components', Icon: Squares2X2Icon, hint: 'R' },
+    { id: 'measure', label: 'Tape measure', Icon: SuTape, hint: 'T' },
+    { id: 'furnish', label: 'Components', Icon: SuComponent, hint: 'R' },
   ],
   [
-    { id: 'pan', label: 'Pan', Icon: HandRaisedIcon, hint: 'H' },
-    { id: 'orbit-nav', label: 'Orbit', Icon: GlobeAltIcon, hint: 'O' },
+    { id: 'pan', label: 'Pan', Icon: SuPan, hint: 'H' },
+    { id: 'orbit-nav', label: 'Orbit', Icon: SuOrbit, hint: 'O' },
   ],
   [
-    { id: 'zoom-extents', label: 'Zoom extents', Icon: ViewfinderCircleIcon, hint: 'Z' },
-    { id: 'sweep', label: 'Follow Me', Icon: Square3Stack3DIcon, hint: 'F' },
+    { id: 'zoom-extents', label: 'Zoom extents', Icon: SuZoomExtents, hint: 'Z' },
+    { id: 'sweep', label: 'Follow Me', Icon: SuFollowMe, hint: 'F' },
   ],
 ];
 

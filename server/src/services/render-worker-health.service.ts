@@ -21,29 +21,45 @@ export interface RenderWorkerHealth {
   docsPath: string;
 }
 
-export function getRenderQueueMode(): RenderQueueMode {
-  if (env.REDIS_URL) return 'bullmq';
-  if (blenderEnabled()) return 'inline-blender';
+export function getRenderQueueMode(flags?: {
+  redisUrl?: string | null;
+  blender?: boolean;
+}): RenderQueueMode {
+  const redisUrl = flags && 'redisUrl' in flags ? flags.redisUrl : env.REDIS_URL;
+  const blender = flags && 'blender' in flags ? flags.blender : blenderEnabled();
+  if (redisUrl) return 'bullmq';
+  if (blender) return 'inline-blender';
   return 'cpu-preview';
 }
 
 export async function countBullMqWorkers(): Promise<number> {
   if (!env.REDIS_URL) return 0;
+  let connection: { quit: () => Promise<unknown> } | undefined;
   try {
     // @ts-expect-error optional dependency
     const { Queue } = await import('bullmq');
     // @ts-expect-error optional dependency
     const IORedis = (await import('ioredis')).default;
-    const connection = new IORedis(env.REDIS_URL, { maxRetriesPerRequest: null });
-    try {
-      const queue = new Queue('renders', { connection });
-      const workers = await queue.getWorkers();
-      return workers.length;
-    } finally {
-      await connection.quit().catch(() => undefined);
-    }
+    // Fail fast. The worker process uses its own long-lived connection.
+    // A dead Redis must not hang health checks or still enqueue.
+    connection = new IORedis(env.REDIS_URL, {
+      maxRetriesPerRequest: 1,
+      connectTimeout: 1000,
+      enableOfflineQueue: false,
+      retryStrategy: () => null,
+    });
+    const queue = new Queue('renders', { connection: connection as never });
+    const workers = await Promise.race([
+      queue.getWorkers() as Promise<{ length: number }>,
+      new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error('redis timeout')), 2000);
+      }),
+    ]);
+    return workers.length;
   } catch {
     return 0;
+  } finally {
+    await connection?.quit().catch(() => undefined);
   }
 }
 

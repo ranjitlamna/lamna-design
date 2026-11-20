@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { WORK_ORDER_STATES, WORK_ORDER_TRANSITIONS, type WorkOrderState } from '@lamna/parametric';
 import { designApi } from '../lib/api';
 
 /**
@@ -7,14 +8,8 @@ import { designApi } from '../lib/api';
  * and the new `/station` shop-floor route.
  */
 
-export const WORK_ORDER_STATES = [
-  'draft',
-  'cutting',
-  'edging',
-  'assembly',
-  'shipped',
-] as const;
-export type WorkOrderState = (typeof WORK_ORDER_STATES)[number];
+export { WORK_ORDER_STATES, WORK_ORDER_TRANSITIONS, type WorkOrderState };
+export const TRANSITIONS = WORK_ORDER_TRANSITIONS;
 
 export interface WorkOrderArtifact {
   kind:
@@ -75,12 +70,15 @@ export function useWorkOrder(id: string | null) {
   });
 }
 
-/** Parse the JSON-encoded artifacts column into an array. */
+/** Parse the JSON-encoded artifacts column into downloadable file rows. */
 export function parseArtifacts(raw: WorkOrder['artifacts']): WorkOrderArtifact[] {
   if (!raw) return [];
   try {
     const v = JSON.parse(raw);
-    return Array.isArray(v) ? (v as WorkOrderArtifact[]) : [];
+    if (!Array.isArray(v)) return [];
+    return (v as WorkOrderArtifact[]).filter(
+      (a) => a && typeof a.url === 'string' && a.kind !== ('factory_handoff' as WorkOrderArtifact['kind'])
+    );
   } catch {
     return [];
   }
@@ -135,6 +133,16 @@ export interface WorkOrderCoverage {
   /** Panel row keys marked cut on the shop floor (MES ledger). */
   cutPanelKeys?: string[];
   cutCount?: number;
+  drillPanelKeys?: string[];
+  qcPanelKeys?: string[];
+  packedPanelKeys?: string[];
+  missingCutKeys?: string[];
+  pack?: {
+    metrics: { panelCount: number; volumeM3: number; totalAreaSqm: number };
+    cartons: Array<{ index: number; panelKeys: string[]; volumeM3: number; panelCount: number }>;
+    exploded: Array<{ panel: string; key: string; role: string; x: number; y: number; width: number; height: number }>;
+  };
+  timeline?: Array<{ at: string; from: string | null; to: string | null; trigger: string; actorId: string | null }>;
 }
 
 export function useWorkOrderCoverage(id: string | null) {
@@ -220,6 +228,25 @@ export function useMarkPanelCut(id: string | null) {
   });
 }
 
+export function useMarkPanelStage(id: string | null) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: { panelKey: string; kind: 'panel.cut' | 'panel.drill' | 'panel.qc' | 'panel.pack' }) => {
+      if (!id) throw new Error('Missing work order id');
+      const res = await designApi.post<{
+        panelKey: string;
+        kind: string;
+        already: boolean;
+        keys: string[];
+      }>(`/work-orders/${id}/panels/mark-stage`, body);
+      return res.data;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['work-order-coverage', id] });
+    },
+  });
+}
+
 export function useTransitionWorkOrder(id: string) {
   const qc = useQueryClient();
   return useMutation({
@@ -233,19 +260,8 @@ export function useTransitionWorkOrder(id: string) {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['work-order', id] });
       void qc.invalidateQueries({ queryKey: ['work-orders'] });
+      void qc.invalidateQueries({ queryKey: ['work-order-coverage', id] });
     },
   });
 }
 
-/**
- * Allowed forward / rollback transitions per state. Mirror of the server-side
- * `TRANSITIONS` table in `work-orders.ts`. Kept in sync manually — if the
- * server adds a new state, update both files.
- */
-export const TRANSITIONS: Record<WorkOrderState, WorkOrderState[]> = {
-  draft: ['cutting'],
-  cutting: ['edging', 'draft'],
-  edging: ['assembly', 'cutting'],
-  assembly: ['shipped', 'edging'],
-  shipped: [],
-};

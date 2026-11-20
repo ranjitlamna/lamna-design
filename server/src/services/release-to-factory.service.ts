@@ -15,6 +15,8 @@ import {
   cutlistHasEdgeband,
   enqueueMachineQueueItems,
 } from './machine-queue.service.js';
+import { hashCutlistRows } from './cutlist-hash.js';
+import { parseArtifactArray, readFactoryHandoffMeta, resolveActiveWorkscope, upsertFactoryHandoffMeta } from '@lamna/parametric';
 
 export interface ReleaseToFactoryResult {
   workOrderId: string;
@@ -25,6 +27,8 @@ export interface ReleaseToFactoryResult {
   idempotent: boolean;
   push: Awaited<ReturnType<typeof pushFullJobTreeCutlist>>;
   labelCount: number;
+  cutlistHash: string;
+  nestUtilizationPct: number | null;
   layoutRun?: { layoutRunId: number; algorithm: string; boardCount: number; machine: string };
 }
 
@@ -43,7 +47,7 @@ function resolveLpProjectId(design: {
 export async function releaseDesignToFactory(
   user: { id: string; orgId: string; token?: string },
   designId: string,
-  opts: { dryRun?: boolean; notes?: string } = {}
+  opts: { dryRun?: boolean; notes?: string; workscopeId?: string } = {}
 ): Promise<ReleaseToFactoryResult> {
   if (!user.token) throw BadRequest('No auth token to forward to LamnaPlus');
 
@@ -62,9 +66,44 @@ export async function releaseDesignToFactory(
     );
   }
 
-  const existing = await prisma.workOrder.findFirst({
+  const pinnedState = {
+    ...(JSON.parse(design.currentVersion.state) as DesignState),
+    ...(opts.workscopeId ? { activeWorkscopeId: opts.workscopeId } : {}),
+  };
+  const scope = resolveActiveWorkscope(pinnedState);
+  const existingCandidates = await prisma.workOrder.findMany({
     where: { orgId: user.orgId, designId, pinnedDesignRevision: revision },
   });
+  const existing =
+    existingCandidates.find((wo) => (readFactoryHandoffMeta(wo.artifacts)?.scopeId ?? undefined) === scope?.id) ??
+    null;
+
+  const productionRows = buildProductionRowsFromState(pinnedState);
+  const cutlistHash = hashCutlistRows(productionRows);
+  const handedOff = existing ? readFactoryHandoffMeta(existing.artifacts) : null;
+  if (existing?.factoryJobId && handedOff?.cutlistHash === cutlistHash && handedOff.pinnedRevision === revision) {
+    return {
+      workOrderId: existing.id,
+      factoryJobId: existing.factoryJobId,
+      lamnaPlusProjectId: lpProjectId,
+      pinnedDesignRevision: revision,
+      idempotent: true,
+      push: {
+        pushed: true,
+        rowCount: productionRows.length,
+        panelCount: productionRows.length,
+        unmappedMaterials: [],
+        lamnaPlusCutlistIds: [],
+        lamnaPlusSpaceId: design.lamnaPlusSpaceId,
+        lamnaPlusModuleId: null,
+        lamnaPlusLastPushAt: null,
+        modulePushCount: 0,
+      },
+      labelCount: 0,
+      cutlistHash,
+      nestUtilizationPct: handedOff.nestUtilizationPct,
+    };
+  }
 
   if (opts.dryRun) {
     const push = await pushFullJobTreeCutlist(user, designId, { dryRun: true });
@@ -76,6 +115,8 @@ export async function releaseDesignToFactory(
       idempotent: !!existing?.factoryJobId,
       push,
       labelCount: 0,
+      cutlistHash,
+      nestUtilizationPct: null,
     };
   }
 
@@ -111,7 +152,7 @@ export async function releaseDesignToFactory(
     const push = await pushFullJobTreeCutlist(user, designId);
     if (!push.pushed) {
       if (!existing) {
-        await prisma.workOrder.delete({ where: { id: workOrderId } });
+        await prisma.workOrder.deleteMany({ where: { id: workOrderId } });
       }
       throw BadRequest(
         push.unmappedMaterials.length
@@ -120,8 +161,7 @@ export async function releaseDesignToFactory(
       );
     }
 
-    const state = JSON.parse(design.currentVersion.state) as DesignState;
-    const rows = buildProductionRowsFromState(state);
+    const rows = productionRows;
     const labelPanels = cutlistRowsToLabelPanels(rows);
 
     if (labelPanels.length > 0) {
@@ -152,6 +192,26 @@ export async function releaseDesignToFactory(
       hasEdgeband: cutlistHasEdgeband(rows),
     });
 
+    const nestUtilizationPct =
+      layoutRun && typeof layoutRun.efficiencyPercentage === 'number'
+        ? layoutRun.efficiencyPercentage
+        : null;
+    const existingArts = parseArtifactArray(existing?.artifacts);
+    await prisma.workOrder.update({
+      where: { id: workOrderId },
+      data: {
+        artifacts: JSON.stringify(
+          upsertFactoryHandoffMeta(existingArts, {
+            cutlistHash,
+            pinnedRevision: revision,
+            nestUtilizationPct,
+            createdAt: new Date().toISOString(),
+            ...(scope?.id ? { scopeId: scope.id, scopeName: scope.name } : {}),
+          })
+        ),
+      },
+    });
+
     await audit.record({
       orgId: user.orgId,
       actorId: user.id,
@@ -178,11 +238,13 @@ export async function releaseDesignToFactory(
       idempotent: !!existing,
       push,
       labelCount: labelPanels.length,
+      cutlistHash,
+      nestUtilizationPct,
       layoutRun: layoutRun ?? undefined,
     };
   } catch (err) {
     if (!existing) {
-      await prisma.workOrder.delete({ where: { id: workOrderId } }).catch(() => undefined);
+      await prisma.workOrder.deleteMany({ where: { id: workOrderId } });
     }
     throw err;
   }

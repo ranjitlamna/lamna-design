@@ -3,6 +3,7 @@ import {
   Alert,
   Button,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   SafeAreaView,
   ScrollView,
@@ -15,7 +16,7 @@ import Constants from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
 import { StatusBar } from 'expo-status-bar';
 import { WebView } from 'react-native-webview';
-import { createShareToken, sharePreviewUrl, shareQuoteUrl } from '@lamna/api-client';
+import { createShareToken, sharePreviewUrl, shareQuoteUrl, parseLamnaDeepLink } from '@lamna/api-client';
 import { TourScreen } from './TourScreen';
 import { AcceptScreen } from './AcceptScreen';
 import { Viewer3DScreen } from './Viewer3DScreen';
@@ -260,6 +261,27 @@ export default function App() {
     },
     [designApi, token]
   );
+
+  const applyDeepLink = useCallback(
+    (url: string | null) => {
+      if (!url) return;
+      const parsed = parseLamnaDeepLink(url);
+      if (!parsed) return;
+      const design: DesignSummary = { id: parsed.designId, name: parsed.designId };
+      if (parsed.view === 'preview') {
+        void open3DNative(design);
+        return;
+      }
+      void loadDetail(design);
+    },
+    [loadDetail, open3DNative]
+  );
+
+  useEffect(() => {
+    void Linking.getInitialURL().then(applyDeepLink);
+    const sub = Linking.addEventListener('url', ({ url }) => applyDeepLink(url));
+    return () => sub.remove();
+  }, [applyDeepLink]);
 
   const logout = useCallback(async () => {
     await SecureStore.deleteItemAsync(TOKEN_KEY);

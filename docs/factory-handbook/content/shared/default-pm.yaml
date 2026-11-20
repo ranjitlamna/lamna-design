@@ -1,0 +1,38 @@
+title:
+  en: Preventive Maintenance (Weekly)
+  hi: निवारक रखरखाव (साप्ताहिक)
+  kn: ತಡೆಗಟ್ಟುವ ನಿರ್ವಹಣೆ (ಸಾಪ್ತಾಹಿಕ)
+  or: ପ୍ରତିରୋଧକ ରକ୍ଷଣାବେକ୍ଷଣ (ସାପ୍ତାହିକ)
+items:
+  en:
+    - Clean chips, dust, and glue residue from machine surfaces
+    - Lubricate guides, chains, and bearings per manufacturer chart
+    - Inspect guards, interlocks, and emergency stops — test E-stop
+    - Check pneumatic/hydraulic lines for leaks; report drips immediately
+    - Verify alignment, squareness, and fence calibration
+    - Tighten loose fasteners; replace worn belts or brushes
+    - Log maintenance in machine logbook with date and technician name
+  hi:
+    - मशीन सतह से chips, dust, glue अवशेष साफ करें
+    - निर्माता चार्ट के अनुसार guides, chains, bearings lubricate करें
+    - guards, interlocks, emergency stops inspect करें — E-stop test करें
+    - pneumatic/hydraulic lines में leaks जांचें; drips तुरंत report करें
+    - alignment, squareness, fence calibration verify करें
+    - ढीले fasteners कसें; worn belts या brushes replace करें
+    - date और technician name के साथ machine logbook में maintenance log करें
+  kn:
+    - ಯಂತ್ರ ಮೇಲ್ಮೈಯಿಂದ chips, dust, glue ಅವಶೇಷ ತೆರವುಗೊಳಿಸಿ
+    - ತಯಾರಕರ ಚಾರ್ಟ್ ಪ್ರಕಾರ guides, chains, bearings lubricate ಮಾಡಿ
+    - guards, interlocks, emergency stops inspect ಮಾಡಿ — E-stop test ಮಾಡಿ
+    - pneumatic/hydraulic lines ನಲ್ಲಿ leaks ಪರೀಕ್ಷಿಸಿ; drips ತಕ್ಷಣ report ಮಾಡಿ
+    - alignment, squareness, fence calibration verify ಮಾಡಿ
+    - ಸಡಿಲ fasteners tighten ಮಾಡಿ; worn belts ಅಥವಾ brushes replace ಮಾಡಿ
+    - date ಮತ್ತು technician name ಜೊತೆ machine logbook ನಲ್ಲಿ maintenance log ಮಾಡಿ
+  or:
+    - ମେସିନ୍ ପୃଷ୍ଠରୁ chips, dust, glue ଅବଶେଷ ସଫା କରନ୍ତୁ
+    - ନିର୍ମାତା ଚାର୍ଟ୍ ଅନୁସାରେ guides, chains, bearings lubricate କରନ୍ତୁ
+    - guards, interlocks, emergency stops inspect କରନ୍ତୁ — E-stop test କରନ୍ତୁ
+    - pneumatic/hydraulic lines ରେ leaks ଯାଞ୍ଚ କରନ୍ତୁ; drips ତୁରନ୍ତ report କରନ୍ତୁ
+    - alignment, squareness, fence calibration verify କରନ୍ତୁ
+    - ଢିଲା fasteners tighten କରନ୍ତୁ; worn belts କିମ୍ବା brushes replace କରନ୍ତୁ
+    - date ଏବଂ technician name ସହ machine logbook ରେ maintenance log କରନ୍ତୁ

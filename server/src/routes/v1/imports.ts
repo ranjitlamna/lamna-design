@@ -31,6 +31,7 @@ import path from 'node:path';
 import { writeFile, mkdir } from 'node:fs/promises';
 import { newId } from '@lamna/parametric';
 import { enqueueConvert } from '../../services/render-queue.service.js';
+import { blenderModeForImportKind, importKindFromFilename } from '../../lib/importKind.js';
 
 const router = Router();
 
@@ -54,20 +55,15 @@ router.post(
       res.status(400).json({ error: 'No file uploaded (expected multipart field "file")' });
       return;
     }
-    const lower = f.originalname.toLowerCase();
-    let kind: 'skp' | 'blend' | 'gltf' | 'ifc';
-    if (lower.endsWith('.skp')) kind = 'skp';
-    else if (lower.endsWith('.blend')) kind = 'blend';
-    else if (lower.endsWith('.glb') || lower.endsWith('.gltf')) kind = 'gltf';
-    else if (lower.endsWith('.ifc')) kind = 'ifc';
-    else {
-      res.status(400).json({ error: 'Unsupported file (.skp / .blend / .glb / .ifc only)' });
+    const kind = importKindFromFilename(f.originalname);
+    if (!kind) {
+      res.status(400).json({ error: 'Unsupported file (.skp / .blend / .glb / .ifc / .obj / .fbx only)' });
       return;
     }
 
     const jobId = newId('imp');
     await mkdir(UPLOAD_DIR, { recursive: true });
-    const dest = path.join(UPLOAD_DIR, `${jobId}-${path.basename(lower)}`);
+    const dest = path.join(UPLOAD_DIR, `${jobId}-${path.basename(f.originalname.toLowerCase())}`);
     await writeFile(dest, f.buffer);
 
     // Persist the job row. The Blender worker polls `RenderJob` for
@@ -86,14 +82,17 @@ router.post(
       select: { id: true, kind: true, status: true, outputUrl: true, createdAt: true },
     });
 
-    if (kind === 'skp' || kind === 'blend' || kind === 'ifc') {
-      await enqueueConvert({
-        jobId,
-        designId: req.body?.designId,
-        kind: `import_${kind}` as 'import_skp' | 'import_blend' | 'import_ifc',
-        inputPath: dest,
-        outputBasename: `${jobId}.glb`,
-      });
+    if (kind !== 'gltf') {
+      const mode = blenderModeForImportKind(kind);
+      if (mode) {
+        await enqueueConvert({
+          jobId,
+          designId: req.body?.designId,
+          kind: mode,
+          inputPath: dest,
+          outputBasename: `${jobId}.glb`,
+        });
+      }
     }
 
     res.status(202).json({

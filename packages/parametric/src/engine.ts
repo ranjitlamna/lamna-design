@@ -1,149 +1,82 @@
-import type { CutlistRow, Module, SweepSolid, WardrobeInternal } from '@lamna/types';
+import type { CutlistRow, DesignState, Module, ModuleStyle, Space, SweepSolid, Wall, WardrobeInternal } from '@lamna/types';
 import { aggregateRows } from '@lamna/cutlist-engine';
-import { DEFAULT_PANEL_KEYWORDS, getEdgeForPanel } from './edge.js';
-import { buildCarcassParamEnv, resolveAllPanels } from './customModuleExpr.js';
-import { panelsToCutlistRows } from './cutlist.js';
+import { DEFAULT_PANEL_KEYWORDS } from './edge.js';
+import { panelSolidToCutlistRow, panelsOf } from './panelsOf.js';
+import { shutterFaceExtraDadoRows, shutterFaceSubpanelRows } from './shutterFace.js';
 import {
   contouredCutlistRow,
   type ContourOutlineMm,
   type PanelShape,
   type ShapedCutlistRow,
 } from './panelShape.js';
-
-type FaceKey = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom';
-
-/** Map cutlist panel label → carcass face for per-face material override. */
-function panelNameToFaceKey(panel: string): FaceKey | null {
-  const lower = panel.toLowerCase();
-  if (lower.includes('drawer front')) return 'front';
-  if (lower.includes('left panel')) return 'left';
-  if (lower.includes('right panel')) return 'right';
-  if (lower.includes('top panel')) return 'top';
-  if (lower.includes('bottom panel')) return 'bottom';
-  if (lower.includes('back panel')) return 'back';
-  return null;
-}
-
-function materialForPanel(mod: Module, panel: string): string {
-  const face = panelNameToFaceKey(panel);
-  if (face && mod.faceFinish?.[face]) return mod.faceFinish[face]!;
-  return mod.material || 'White Laminate';
-}
+import { pathLengthMm, resolveBoundSweep } from './boundSweep.js';
+import { applyMachineKeepOutsToRows } from './machineKeepOut.js';
+import { resolveActiveWorkscope, roomsInWorkscope } from './workscope.js';
+import { fillersToCutlist } from './scribeFiller.js';
+import { applyHardwareMachiningToModuleRows } from './hardwareMachining.js';
 
 /**
  * Generate cutlist rows for a single module. Pure & deterministic.
+ * Rows come from {@link panelsOf} so 3D / elevations share the same panel list.
  *
  * The merge key for {@link aggregateRows} includes edge fields so that
  * panels with different edge-banding spec stay separate.
  */
+function stampOrderQty(rows: CutlistRow[], mod: Module): CutlistRow[] {
+  const qty = mod.orderQuantity ?? 1;
+  if (qty <= 1) return rows;
+  return rows.map((r) => ({ ...r, qty }));
+}
+
 export function moduleToCutlist(
   mod: Module,
-  keywords: Record<string, string> = DEFAULT_PANEL_KEYWORDS
+  keywords: Record<string, string> = DEFAULT_PANEL_KEYWORDS,
+  style?: ModuleStyle
 ): CutlistRow[] {
-  if (mod.type === 'custom') {
-    // T-W4c: re-resolve raw panel graph with current SKU param values.
-    if (mod.customPanelsRaw?.length) {
-      const baseEnv = buildCarcassParamEnv({
-        width: mod.width,
-        height: mod.height,
-        depth: mod.depth,
-        thick: mod.thick,
-        shelves: mod.shelves,
-        drawers: mod.drawers,
-        drawerHeight: 150,
-      });
-      // Fold raw param overrides directly so expressions referencing
-      // param names resolve even without the schema defs on hand.
-      const env: Record<string, number> = { ...baseEnv, ...(mod.customParameterValues ?? {}) };
-      const resolved = resolveAllPanels(mod.customPanelsRaw, env);
-      return panelsToCutlistRows(resolved);
+  // Baked snapshot rows keep grain / shape / info for Plus identity.
+  if (mod.type === 'custom' && !mod.customPanelsRaw?.length && mod.customPanels?.length) {
+    return stampOrderQty(
+      applyHardwareMachiningToModuleRows(
+        mod.customPanels.map((p) => ({ ...p })),
+        mod,
+        style
+      ),
+      mod
+    );
+  }
+  const solids = panelsOf(mod, keywords, { style });
+  const rows = solids.map(panelSolidToCutlistRow);
+  for (const s of solids) {
+    if (s.shutterFace?.panels.length) {
+      rows.push(...shutterFaceSubpanelRows(s, s.shutterFace));
     }
-    if (mod.customPanels?.length) {
-      return mod.customPanels.map((p) => ({ ...p }));
+    if (s.shutterFace?.grooves.length) {
+      rows.push(...shutterFaceExtraDadoRows(s, s.shutterFace, s.width, s.length));
     }
   }
-  const t = mod.thick;
-  const w = mod.width;
-  const h = mod.height;
-  const d = mod.depth;
-  const rows: CutlistRow[] = [];
-
-  const addRow = (panel: string, width: number, length: number, copies = 1) => {
-    const panelEdge = getEdgeForPanel(panel, keywords);
-    rows.push({
-      panel,
-      copies,
-      thick: t,
-      width: Math.round(width),
-      length: Math.round(length),
-      material: materialForPanel(mod, panel),
-      f: panelEdge,
-      b: panelEdge,
-      l: panelEdge,
-      r: panelEdge,
-      info: '',
-    });
-  };
-
-  switch (mod.type) {
-    case 'base':
-    case 'open':
-      addRow('Left Panel', d, h);
-      addRow('Right Panel', d, h);
-      addRow('Top Panel', w - 2 * t, d);
-      addRow('Bottom Panel', w - 2 * t, d);
-      addRow('Back Panel', w - 2 * t, h - 2 * t);
-      for (let i = 0; i < mod.shelves; i++) addRow(`Shelf ${i + 1}`, w - 2 * t, d - t);
-      if (mod.drawers > 0) {
-        const drawerHeight = Math.max(100, (h - 2 * t) / mod.drawers - 4);
-        for (let i = 0; i < mod.drawers; i++)
-          addRow(`Drawer Front ${i + 1}`, w - 2 * t, drawerHeight);
-      }
-      break;
-    case 'wall':
-      addRow('Left Panel', d, h);
-      addRow('Right Panel', d, h);
-      addRow('Top Panel', w - 2 * t, d);
-      addRow('Bottom Panel', w - 2 * t, d);
-      addRow('Back Panel', w - 2 * t, h - 2 * t);
-      for (let i = 0; i < mod.shelves; i++) addRow(`Shelf ${i + 1}`, w - 2 * t, d - t);
-      break;
-    case 'corner':
-      addRow('Left Panel', d, h);
-      addRow('Right Panel', d, h);
-      addRow('Top Panel', w - 2 * t, d);
-      addRow('Bottom Panel', w - 2 * t, d);
-      addRow('Back Panel', w - 2 * t, h - 2 * t);
-      for (let i = 0; i < mod.shelves; i++) addRow(`Shelf ${i + 1}`, w - 2 * t, d - t);
-      if (mod.drawers > 0) {
-        for (let i = 0; i < mod.drawers; i++)
-          addRow(`Drawer Front ${i + 1}`, w - 2 * t, 150);
-      }
-      break;
-    default:
-      addRow('Left Panel', d, h);
-      addRow('Right Panel', d, h);
-      addRow('Top Panel', w - 2 * t, d);
-      addRow('Bottom Panel', w - 2 * t, d);
-      addRow('Back Panel', w - 2 * t, h - 2 * t);
-  }
-
-  return rows;
+  return stampOrderQty(applyHardwareMachiningToModuleRows(rows, mod, style), mod);
 }
 
 // Implementation moved to `@lamna/cutlist-engine` (ADR-0001 / Phase 0.2);
 // re-exported via the import at the top of this file for API stability.
 export { aggregateRows };
 
+export type GenerateCutlistContext = {
+  walls?: Wall[];
+  moduleStyles?: ModuleStyle[];
+};
+
 export function generateCutlist(
   modules: Module[],
   keywords: Record<string, string> = DEFAULT_PANEL_KEYWORDS,
-  sweepSolids: SweepSolid[] = []
+  sweepSolids: SweepSolid[] = [],
+  ctx: GenerateCutlistContext = {}
 ): CutlistRow[] {
   const rows: CutlistRow[] = [];
   const cutterIds = new Set<string>();
   for (const mod of modules) {
-    const modRows = moduleToCutlist(mod, keywords);
+    const style = ctx.moduleStyles?.find((s) => s.moduleId === mod.id);
+    const modRows = moduleToCutlist(mod, keywords, style);
     const holes = deriveModuleCutHoles(mod, modules, sweepSolids);
     if (holes.length) attachHolesToBackPanel(modRows, holes);
     for (const op of mod.csgOps ?? []) {
@@ -154,7 +87,7 @@ export function generateCutlist(
   for (const sweep of sweepSolids) {
     // Solids consumed as boolean cutters are tooling geometry, not parts.
     if (cutterIds.has(sweep.id)) continue;
-    const row = sweepSolidToCutlistRow(sweep);
+    const row = sweepSolidToCutlistRow(sweep, { modules, walls: ctx.walls ?? [] });
     if (row) rows.push(row);
   }
   // `aggregateRows` keys on dims/material/edges only — a holed panel must
@@ -253,9 +186,82 @@ function attachHolesToBackPanel(rows: CutlistRow[], holes: ContourOutlineMm[]): 
   }
 }
 
-/** Emit a contoured cutlist row from a plan-path sweep (F3 curved fronts). */
-export function sweepSolidToCutlistRow(sweep: SweepSolid): ShapedCutlistRow | null {
-  if (sweep.hidden || !sweep.path?.length || sweep.path.length < 2) return null;
+export function generateCutlistFromState(
+  state: DesignState,
+  keywords: Record<string, string> = DEFAULT_PANEL_KEYWORDS
+): CutlistRow[] {
+  const scope = resolveActiveWorkscope(state);
+  const rooms = roomsInWorkscope(state, scope);
+  const modules = rooms.flatMap((r) => r.modules ?? []);
+  const sweeps = rooms.flatMap((r) => r.sweepSolids ?? []);
+  const walls = rooms.flatMap((r) => r.walls ?? []);
+  const internals = rooms.flatMap((r) => r.wardrobeInternals ?? []);
+  const fillerRows = rooms.flatMap((r) => fillersToCutlist(r.fillers, r.walls ?? []));
+  const rows = aggregateRows([
+    ...generateCutlist(modules, keywords, sweeps, {
+      walls,
+      moduleStyles: rooms.flatMap((r) => r.moduleStyles ?? []),
+    }),
+    ...wardrobeInternalsToCutlist(internals, modules),
+    ...shutterSystemsToCutlist(rooms),
+    ...fillerRows,
+  ]);
+  return applyMachineKeepOutsToRows(rows, state.machineProfiles);
+}
+
+function profileCutlistRow(sweep: SweepSolid): CutlistRow {
+  const running = Math.max(1, Math.round(pathLengthMm(sweep)));
+  const thick = sweep.profileSizeMm ?? 18;
+  const bind = sweep.bindTo;
+  const bindInfo =
+    bind?.kind === 'panel'
+      ? `bind=panel:${bind.moduleId}:${bind.panelId}`
+      : bind?.kind === 'wall'
+        ? `bind=wall:${bind.wallId}:${bind.edge}`
+        : '';
+  return {
+    panel: bind?.kind === 'wall' ? `Cornice ${sweep.id.slice(0, 8)}` : `Moulding ${sweep.id.slice(0, 8)}`,
+    copies: 1,
+    kind: 'profile',
+    thick,
+    width: thick,
+    length: running,
+    material: sweep.materialId ?? 'White Laminate',
+    f: 'none',
+    b: 'none',
+    l: 'none',
+    r: 'none',
+    info: `part.kind=profile runningMm=${running}${bindInfo ? ` ${bindInfo}` : ''}`,
+  };
+}
+
+/** Emit a contoured cutlist row from a plan-path sweep (F3 curved fronts). Bound sweeps → profile. */
+export function sweepSolidToCutlistRow(
+  sweep: SweepSolid,
+  ctx: { modules?: Module[]; walls?: Wall[] } = {}
+): CutlistRow | null {
+  if (sweep.hidden) return null;
+  if (!sweep.bindTo && sweep.mode === 'lathe') {
+    const centre = sweep.latheCenter ?? sweep.path?.[0];
+    const edge = sweep.path?.[1];
+    const R =
+      sweep.latheRadius ??
+      (centre && edge ? Math.hypot(edge.x - centre.x, edge.y - centre.y) : 0);
+    if (centre && R > 1) {
+      const n = Math.max(12, sweep.latheSegments ?? 48);
+      const path = Array.from({ length: n }, (_, i) => ({
+        x: centre.x + R * Math.cos((2 * Math.PI * i) / n),
+        y: centre.y + R * Math.sin((2 * Math.PI * i) / n),
+      }));
+      return profileCutlistRow({ ...sweep, path, closedPath: true });
+    }
+  }
+  if (sweep.bindTo) {
+    const resolved = resolveBoundSweep(sweep, { modules: ctx.modules ?? [], walls: ctx.walls ?? [] });
+    if (pathLengthMm(resolved) < 1) return null;
+    return profileCutlistRow(resolved);
+  }
+  if (!sweep.path?.length || sweep.path.length < 2) return null;
   const ox = sweep.offsetX ?? 0;
   const oy = sweep.offsetY ?? 0;
   let outline: [number, number][] = sweep.path.map((p) => [p.x + ox, p.y + oy]);
@@ -284,6 +290,9 @@ function wardrobeInsertMaterial(kind: WardrobeInternal['kind']): string {
       return 'Chromed closet rod';
     case 'vertical-divider':
     case 'horizontal-partition':
+    case 'shelf':
+    case 'drawer':
+    case 'divisional-shutter':
       return 'White Laminate';
     case 'led-strip':
       return 'LED flex strip';
@@ -308,6 +317,10 @@ function wardrobeInsertThick(kind: WardrobeInternal['kind']): number {
       return 20;
     case 'led-strip':
       return 2;
+    case 'drawer':
+      return 16;
+    case 'divisional-shutter':
+      return 18;
     default:
       return 18;
   }
@@ -348,10 +361,15 @@ export function wardrobeInternalsToCutlist(
       continue;
     }
 
-    if (wi.kind === 'vertical-divider' || wi.kind === 'horizontal-partition') {
+    if (wi.kind === 'vertical-divider' || wi.kind === 'horizontal-partition' || wi.kind === 'shelf') {
       const mat = wi.insertMaterial ?? wardrobeInsertMaterial(wi.kind);
       rows.push({
-        panel: wi.kind === 'vertical-divider' ? 'Wardrobe vertical divider' : 'Wardrobe horizontal partition',
+        panel:
+          wi.kind === 'vertical-divider'
+            ? 'Wardrobe vertical divider'
+            : wi.kind === 'shelf'
+              ? 'Wardrobe shelf'
+              : 'Wardrobe horizontal partition',
         copies: 1,
         thick: 18,
         width: Math.round(wi.width),
@@ -359,6 +377,40 @@ export function wardrobeInternalsToCutlist(
         material: mat,
         f: 'pvc-2mm',
         b: 'pvc-2mm',
+        l: 'pvc-2mm',
+        r: 'pvc-2mm',
+        info: baseInfo,
+      });
+      continue;
+    }
+
+    if (wi.kind === 'drawer') {
+      rows.push({
+        panel: 'Wardrobe drawer box',
+        copies: 1,
+        thick: wardrobeInsertThick(wi.kind),
+        width: Math.round(wi.width),
+        length: Math.round(wi.height),
+        material: wi.insertMaterial ?? wardrobeInsertMaterial(wi.kind),
+        f: 'pvc-2mm',
+        b: 'none',
+        l: 'pvc-2mm',
+        r: 'pvc-2mm',
+        info: baseInfo,
+      });
+      continue;
+    }
+
+    if (wi.kind === 'divisional-shutter') {
+      rows.push({
+        panel: 'Wardrobe divisional shutter',
+        copies: 1,
+        thick: 18,
+        width: Math.round(wi.width),
+        length: Math.round(wi.height),
+        material: wi.insertMaterial ?? wardrobeInsertMaterial(wi.kind),
+        f: 'pvc-2mm',
+        b: 'none',
         l: 'pvc-2mm',
         r: 'pvc-2mm',
         info: baseInfo,
@@ -413,6 +465,35 @@ export function wardrobeInternalsToCutlist(
       r: 'none',
       info: baseInfo,
     });
+  }
+  return rows;
+}
+
+/** Cutlist track / hinge-set rows from per-leaf shutter system SKUs (K2). */
+export function shutterSystemsToCutlist(rooms: Space[]): CutlistRow[] {
+  const rows: CutlistRow[] = [];
+  for (const r of rooms) {
+    for (const st of r.moduleStyles ?? []) {
+      for (const leaf of st.leaves ?? []) {
+        const sku = leaf.shutterSystemSku?.trim();
+        if (!sku) continue;
+        const sliding = /slid/i.test(sku);
+        rows.push({
+          panel: sliding ? `Sliding track / profile (${sku})` : `Hinge system set (${sku})`,
+          copies: 1,
+          kind: 'profile',
+          thick: sliding ? 2 : 1,
+          width: sliding ? 35 : 1,
+          length: sliding ? 2400 : 1,
+          material: sku,
+          f: 'none',
+          b: 'none',
+          l: 'none',
+          r: 'none',
+          info: `shutter-system sku=${sku} module=${st.moduleId}`,
+        });
+      }
+    }
   }
   return rows;
 }

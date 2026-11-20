@@ -3,7 +3,15 @@ import { useThree, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { toast } from 'sonner';
 import type { Module } from '@lamna/types';
-import { inferPushPullDistance, type Infer3dInputs, type Infer3dResult } from '@lamna/parametric';
+import {
+  commitParametricFacePull,
+  facePullCommitMode,
+  facePullShiftIgnored,
+  inferPushPullDistance,
+  type FacePullCommitMode,
+  type Infer3dInputs,
+  type Infer3dResult,
+} from '@lamna/parametric';
 import { useDesignStore } from '../stores/design.store';
 import { useWorkspaceStore } from '../stores/workspace.store';
 import { buildSceneCandidates } from '../lib/sceneInference';
@@ -40,9 +48,8 @@ export interface UseMeshFacePushPullOptions {
   /** When false, pointer events pass through without starting a drag. */
   enabled: boolean;
   /**
-   * When true, a drag only starts with Shift held. Used on pristine modules
-   * where the parametric MassingGizmo pads coexist: plain drag = parametric
-   * resize via pads, Shift+drag = destructive CSG conversion.
+   * When true, CSG only starts with Shift held. Plain drag on a pristine module
+   * stays parametric (W/H/D or panel thick).
    */
   requireShift?: boolean;
   displayGeometry: THREE.BufferGeometry;
@@ -51,10 +58,10 @@ export interface UseMeshFacePushPullOptions {
 }
 
 /**
- * Shared face-drag push/pull for any indexed mesh in the 3D preview. Drag along
- * the picked face normal; on release unions a prism via `pushPullUnionAlongFace`
- * and stores the result on `Module.importMeshGeometry`. Undo/redo is handled
- * by the design store's zundo temporal middleware.
+ * Shared face-drag push/pull for any indexed mesh in the 3D preview. Plain drag
+ * on a parametric module updates W/H/D (or custom panel `thick`) and never
+ * writes `importMeshGeometry`. Shift+drag (or an existing import mesh) unions a
+ * prism via CSG. Undo/redo is the design store's zundo temporal middleware.
  */
 export function useMeshFacePushPull({
   roomId,
@@ -82,6 +89,7 @@ export function useMeshFacePushPull({
     distM: number;
     ctx: PushPullDragContext | null;
     inference: Infer3dResult | null;
+    mode: FacePullCommitMode;
   } | null>(null);
 
   // Live ghost preview — rAF-throttled distance snapshot of the active drag.
@@ -94,7 +102,7 @@ export function useMeshFacePushPull({
     previewRafRef.current = requestAnimationFrame(() => {
       previewRafRef.current = 0;
       const drag = dragRef.current;
-      if (drag?.ctx) setPreview({ ctx: drag.ctx, distM: drag.distM });
+      if (drag?.ctx && drag.mode === 'csg') setPreview({ ctx: drag.ctx, distM: drag.distM });
     });
   }, []);
 
@@ -174,11 +182,30 @@ export function useMeshFacePushPull({
       if (!drag) return;
 
       const m = modRef.current;
-      const tri = countTriangles(displayGeometry);
-      if (tri > MAX_IMPORT_MESH_TRIANGLES) return;
-
       const distM = drag.distM;
       if (!Number.isFinite(distM) || Math.abs(distM) < 0.25 * MM) return;
+
+      if (drag.mode === 'parametric') {
+        const mesh = meshRef.current;
+        if (!mesh) return;
+        const inv = mesh.matrixWorld.clone().invert();
+        const localN = drag.nWorld.clone().transformDirection(inv).normalize();
+        const localP = drag.p0World.clone();
+        mesh.worldToLocal(localP);
+        const patch = commitParametricFacePull(
+          m,
+          [localN.x, localN.y, localN.z],
+          distM / MM,
+          [localP.x / MM, localP.y / MM, localP.z / MM]
+        );
+        useDesignStore.getState().updateModule(roomId, m.id, patch);
+        const mm = Math.abs(distM) / MM;
+        toast.success(`Resized ${mm.toFixed(0)} mm — cutlist stays parametric (Ctrl+Z)`);
+        return;
+      }
+
+      const tri = countTriangles(displayGeometry);
+      if (tri > MAX_IMPORT_MESH_TRIANGLES) return;
 
       const base = getBaseGeometry();
       const out = pushPullAlongFace(base, drag.faceIndex, distM);
@@ -206,9 +233,19 @@ export function useMeshFacePushPull({
   const onPointerDown = useCallback(
     (e: ThreeEvent<PointerEvent>) => {
       if (!enabled) return;
-      if (requireShift && !e.nativeEvent.shiftKey) return;
+      const shift = e.nativeEvent.shiftKey;
+      const modeOpts = {
+        moduleType: modRef.current.type,
+        hasImportMesh: Boolean(modRef.current.importMeshGeometry),
+        shiftKey: shift,
+      };
+      const mode = facePullCommitMode(modeOpts);
+      if (facePullShiftIgnored(modeOpts)) {
+        toast.message('Use Massing for freeform');
+      }
+      if (mode === 'csg' && requireShift && !shift) return;
       const tri = countTriangles(displayGeometry);
-      if (tri > MAX_IMPORT_MESH_TRIANGLES) {
+      if (mode === 'csg' && tri > MAX_IMPORT_MESH_TRIANGLES) {
         e.stopPropagation();
         return;
       }
@@ -218,8 +255,8 @@ export function useMeshFacePushPull({
       const nWorld = new THREE.Vector3();
       outwardNormalWorldAtFace(displayGeometry, mesh, e.faceIndex, nWorld);
       const p0World = e.point.clone();
-      const ctx = preparePushPullDrag(displayGeometry, e.faceIndex);
-      dragRef.current = { faceIndex: e.faceIndex, nWorld, p0World, distM: 0, ctx, inference: null };
+      const ctx = mode === 'csg' ? preparePushPullDrag(displayGeometry, e.faceIndex) : null;
+      dragRef.current = { faceIndex: e.faceIndex, nWorld, p0World, distM: 0, ctx, inference: null, mode };
       try {
         gl.domElement.setPointerCapture(e.nativeEvent.pointerId);
       } catch {

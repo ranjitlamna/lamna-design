@@ -1,0 +1,63 @@
+# Photoreal demo — Postgres + Redis + API + web + render-worker (rev 16 P0.2)
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: lamna
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lamna}
+      POSTGRES_DB: lamna
+    ports:
+      - '5432:5432'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U lamna']
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - '6379:6379'
+
+  server:
+    image: ${LAMNA_SERVER_IMAGE:-lamna-server:local}
+    build:
+      context: ..
+      dockerfile: Dockerfile.server
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      DATABASE_URL: postgresql://lamna:${POSTGRES_PASSWORD:-lamna}@postgres:5432/lamna
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-dev-demo-jwt-secret-32chars-min}
+      BLENDER_PATH: ${BLENDER_PATH:-}
+    ports:
+      - '4000:4000'
+    command: ['sh', '-c', 'npx prisma migrate deploy && node dist/index.js']
+
+  render-worker:
+    image: ${LAMNA_SERVER_IMAGE:-lamna-server:local}
+    depends_on:
+      - server
+      - redis
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://lamna:${POSTGRES_PASSWORD:-lamna}@postgres:5432/lamna
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-dev-demo-jwt-secret-32chars-min}
+      BLENDER_PATH: ${BLENDER_PATH:-}
+    command: ['npm', 'run', 'render:worker']
+
+  web:
+    image: ${LAMNA_WEB_IMAGE:-lamna-web:local}
+    build:
+      context: ..
+      dockerfile: Dockerfile.web
+    depends_on:
+      - server
+    ports:
+      - '8080:80'

@@ -1,0 +1,347 @@
+id: pin-router
+title:
+  en: Pin Router (Laminate Trim)
+  hi: Pin Router (laminate trim)
+  kn: Pin Router (laminate trim)
+  or: Pin Router (laminate trim)
+photos:
+  - path: assets/machines/pin-router-front.svg
+    caption:
+      en: Overhead pin router for laminate flush trim
+      hi: overhead pin router laminate trim
+      kn: overhead pin router laminate trim
+      or: overhead pin router laminate trim
+    callouts:
+      - x: 50
+        "y": 35
+        label:
+          en: Pin guide
+          hi: pin guide
+          kn: pin guide
+          or: pin guide
+      - x: 40
+        "y": 60
+        label:
+          en: Collet guard
+          hi: collet guard
+          kn: collet guard
+          or: collet guard
+specs:
+  Collet: 1/2 inch
+  Speed: 18000 rpm max
+  Pin sizes: 6–10 mm
+  Dust: Connected mandatory
+sections:
+  purpose:
+    en: Flush-trim laminate overhang on shaped workpieces using template and pin guide.
+    hi: template/pin guide से laminate overhang flush-trim.
+    kn: template pin guide laminate flush-trim.
+    or: template pin guide laminate flush-trim.
+  ppe:
+    en:
+      - Safety shoes
+      - Safety glasses
+      - Hearing protection
+      - Dust mask if MDF/laminate dust
+    hi:
+      - सुरक्षा जूते
+      - सुरक्षा चश्मा
+      - श्रवण सुरक्षा
+      - MDF/laminate dust mask
+    kn:
+      - safety shoes
+      - glasses
+      - hearing protection
+      - dust mask
+    or:
+      - safety shoes
+      - glasses
+      - hearing protection
+      - dust mask
+  safetyZones:
+    en:
+      - Bit zone — never freehand without template
+      - Pin must fully seat in template hole
+      - Collet guard adjusted to ≤3 mm clearance
+    hi:
+      - bit zone template mandatory
+      - pin fully seat
+      - guard ≤3 mm clearance
+    kn:
+      - bit zone template only
+      - pin full seat
+      - guard ≤3 mm
+    or:
+      - bit zone template only
+      - pin full seat
+      - guard ≤3 mm
+  startupChecklist:
+    en:
+      - Inspect bit sharpness and collet tightness
+      - Verify template pin matches bit bearing
+      - Test dust collection at shroud
+      - Confirm workholding clamps secure
+      - Check router table level
+      - E-stop functional test
+    hi:
+      - bit/collet inspect
+      - pin bearing match
+      - dust shroud test
+      - clamps secure
+      - table level
+      - E-stop test
+    kn:
+      - bit/collet inspect
+      - pin match
+      - dust test
+      - clamps secure
+      - table level
+      - E-stop test
+    or:
+      - bit/collet inspect
+      - pin match
+      - dust test
+      - clamps secure
+      - table level
+      - E-stop test
+  shutdownChecklist:
+    en:
+      - Allow spindle stop before bit change
+      - Vacuum table and floor
+      - Store templates on rack
+      - Lock spindle switch off
+    hi:
+      - spindle stop bit change
+      - vacuum table/floor
+      - templates rack
+      - spindle lock off
+    kn:
+      - spindle stop
+      - vacuum
+      - templates rack
+      - spindle lock
+    or:
+      - spindle stop
+      - vacuum
+      - templates rack
+      - spindle lock
+  dailyInspection:
+    en:
+      - Check template for wear at pin holes
+      - Verify bit projection vs sample scrap
+      - Listen for bearing rumble in guide
+      - Confirm anti-tip supports in place
+    hi:
+      - template pin wear
+      - bit projection scrap
+      - bearing rumble listen
+      - anti-tip supports
+    kn:
+      - template wear
+      - bit projection
+      - bearing listen
+      - anti-tip supports
+    or:
+      - template wear
+      - bit projection
+      - bearing listen
+      - anti-tip supports
+  operationSteps:
+    en:
+      - Select correct template for part number
+      - Mount workpiece; clamp all hold points
+      - Install matching pin in router base
+      - Set bit height on scrap — flush to substrate
+      - Start dust collector
+      - Start router; allow full RPM
+      - Feed steadily — do not pause mid-cut on curve
+      - Inspect edge for chip-out; deburr if needed
+    hi:
+      - template select part number
+      - workpiece clamp all points
+      - matching pin install
+      - bit height scrap flush
+      - dust collector start
+      - router full RPM
+      - steady feed no pause curve
+      - chip-out inspect deburr
+    kn:
+      - template select
+      - workpiece clamp
+      - pin install
+      - bit height scrap
+      - dust start
+      - full RPM
+      - steady feed
+      - inspect deburr
+    or:
+      - template select
+      - workpiece clamp
+      - pin install
+      - bit height scrap
+      - dust start
+      - full RPM
+      - steady feed
+      - inspect deburr
+  commonMistakes:
+    en:
+      - Freehand routing without template
+      - Worn pin causing template slop
+      - Climb-cut on fragile laminate
+      - Loose collet
+    hi:
+      - freehand no template
+      - worn pin slop
+      - climb-cut fragile laminate
+      - loose collet
+    kn:
+      - freehand no template
+      - worn pin
+      - climb-cut laminate
+      - loose collet
+    or:
+      - freehand no template
+      - worn pin
+      - climb-cut laminate
+      - loose collet
+  correctPractice:
+    en:
+      - Template mandatory for every part
+      - Replace pin when play >0.2 mm
+      - Conventional cut on visible face
+      - Torque collet each bit change
+    hi:
+      - template mandatory
+      - pin replace >0.2 mm play
+      - conventional cut visible face
+      - collet torque each change
+    kn:
+      - template mandatory
+      - pin replace play
+      - conventional cut
+      - collet torque
+    or:
+      - template mandatory
+      - pin replace play
+      - conventional cut
+      - collet torque
+  qualityCheckpoints:
+    en:
+      - Flush trim ±0.1 mm feeler check
+      - No chip-out >1 mm on visible face
+      - Template ID logged on traveler
+      - Bit change recorded if replaced
+    hi:
+      - feeler ±0.1 mm flush
+      - chip-out ≤1 mm visible
+      - template ID logged
+      - bit change recorded
+    kn:
+      - feeler ±0.1 mm
+      - chip-out ≤1 mm
+      - template ID logged
+      - bit recorded
+    or:
+      - feeler ±0.1 mm
+      - chip-out ≤1 mm
+      - template ID logged
+      - bit recorded
+  troubleshooting:
+    en:
+      - symptom: Burning/smoke
+        cause: Dull bit or feed too slow
+        action: Sharpen/replace bit; increase feed
+      - symptom: Template slip
+        cause: Worn pin or wrong pin size
+        action: Replace pin; verify diameter
+      - symptom: Chip-out on corner
+        cause: Climb-cut or fast feed
+        action: Conventional cut; slower on corners
+      - symptom: Collet marks on bit shank
+        cause: Under-torqued collet
+        action: Clean collet; proper torque wrench
+      - symptom: Router trips breaker
+        cause: Extension cord or dull bit
+        action: Direct outlet; check bit sharpness
+      - symptom: Uneven flush trim
+        cause: Bit height drift
+        action: Re-set height on scrap; lock depth
+    hi:
+      - symptom: burning/smoke
+        cause: dull bit/slow feed
+        action: sharpen bit; feed increase
+      - symptom: template slip
+        cause: worn pin/wrong size
+        action: replace pin
+      - symptom: corner chip-out
+        cause: climb-cut/fast feed
+        action: conventional cut; slower
+      - symptom: collet marks
+        cause: under-torqued
+        action: clean collet; torque
+      - symptom: trips breaker
+        cause: cord/dull bit
+        action: direct outlet; bit check
+      - symptom: uneven flush
+        cause: bit height drift
+        action: re-set on scrap
+    kn:
+      - symptom: burning
+        cause: dull bit/slow feed
+        action: sharpen bit
+      - symptom: template slip
+        cause: worn pin
+        action: replace pin
+      - symptom: corner chip-out
+        cause: climb-cut
+        action: conventional slower
+      - symptom: collet marks
+        cause: under-torqued
+        action: clean collet; torque
+      - symptom: trips breaker
+        cause: cord/dull bit
+        action: direct outlet; bit check
+      - symptom: uneven flush
+        cause: height drift
+        action: re-set scrap
+    or:
+      - symptom: burning
+        cause: dull bit/slow feed
+        action: sharpen bit
+      - symptom: template slip
+        cause: worn pin
+        action: replace pin
+      - symptom: corner chip-out
+        cause: climb-cut
+        action: conventional slower
+      - symptom: collet marks
+        cause: under-torqued
+        action: clean collet; torque
+      - symptom: trips breaker
+        cause: cord/dull bit
+        action: direct outlet; bit check
+      - symptom: uneven flush
+        cause: height drift
+        action: re-set scrap
+  emergency:
+    en:
+      - Hit nearest E-stop; call supervisor
+      - Do not restart until area is safe and inspected
+      - Use fire extinguisher only if trained and fire is small
+    hi:
+      - निकटतम E-stop दबाएँ; supervisor को call करें
+      - क्षेत्र safe और inspected होने तक restart न करें
+      - प्रशिक्षित हों और आग छोटी हो तभी extinguisher use करें
+    kn:
+      - ಹತ್ತಿರದ E-stop; supervisor call
+      - ಪ್ರದೇಶ safe inspected ವರೆ restart ಬೇಡ
+      - trained ಆಗಿದ್ದರೆ small fire extinguisher use
+    or:
+      - ନିକଟତମ E-stop; supervisor call
+      - ଅଞ୍ଚଳ safe inspected ପର୍ଯ୍ୟନ୍ତ restart ନୁହେଁ
+      - trained ଏବଂ small fire extinguisher use
+  signoff:
+    en: Pin router authorization confirmed.
+    hi: Pin router authorization confirm.
+    kn: Pin router authorization confirmed.
+    or: Pin router authorization confirmed.

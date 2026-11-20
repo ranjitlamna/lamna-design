@@ -3,7 +3,10 @@ import {
   aggregateRows,
   generateCutlist,
   priceCutlist,
+  resolveActiveWorkscope,
+  roomsInWorkscope,
   wardrobeInternalsToCutlist,
+  shutterSystemsToCutlist,
   type PricingRates,
   type QuoteAddon,
   type QuoteRule,
@@ -127,34 +130,22 @@ export interface QuoteResponse {
   } | null;
 }
 
+function roomsForQuote(state: DesignState, spaceId?: string) {
+  if (spaceId) {
+    return [
+      ...(state.rooms ?? []),
+      ...(state.floors ?? []).flatMap((f) => f.rooms ?? []),
+    ].filter((r) => r.id === spaceId);
+  }
+  return roomsInWorkscope(state, resolveActiveWorkscope(state));
+}
+
 function collectModules(state: DesignState, spaceId?: string): Module[] {
-  const modules: Module[] = [];
-  for (const r of state.rooms ?? []) {
-    if (spaceId && r.id !== spaceId) continue;
-    for (const m of r.modules) modules.push(m);
-  }
-  for (const f of state.floors ?? []) {
-    for (const r of f.rooms ?? []) {
-      if (spaceId && r.id !== spaceId) continue;
-      for (const m of r.modules) modules.push(m);
-    }
-  }
-  return modules;
+  return roomsForQuote(state, spaceId).flatMap((r) => r.modules ?? []);
 }
 
 function collectWardrobeInternals(state: DesignState, spaceId?: string): WardrobeInternal[] {
-  const out: WardrobeInternal[] = [];
-  for (const r of state.rooms ?? []) {
-    if (spaceId && r.id !== spaceId) continue;
-    out.push(...(r.wardrobeInternals ?? []));
-  }
-  for (const f of state.floors ?? []) {
-    for (const r of f.rooms ?? []) {
-      if (spaceId && r.id !== spaceId) continue;
-      out.push(...(r.wardrobeInternals ?? []));
-    }
-  }
-  return out;
+  return roomsForQuote(state, spaceId).flatMap((r) => r.wardrobeInternals ?? []);
 }
 
 type MatrixRow = { channel?: string | null; region?: string | null; price: number; priceField?: string | null };
@@ -446,15 +437,13 @@ export async function buildQuote(
   });
   const modules = collectModules(detail.state, req.spaceId);
   const internals = collectWardrobeInternals(detail.state, req.spaceId);
-  const sweeps = [
-    ...(detail.state.rooms ?? []),
-    ...(detail.state.floors ?? []).flatMap((f) => f.rooms ?? []),
-  ]
-    .filter((r) => !req.spaceId || r.id === req.spaceId)
-    .flatMap((r) => r.sweepSolids ?? []);
+  const quoteRooms = roomsForQuote(detail.state, req.spaceId);
+  const sweeps = quoteRooms.flatMap((r) => r.sweepSolids ?? []);
+  const walls = quoteRooms.flatMap((r) => r.walls ?? []);
   const rows = aggregateRows([
-    ...generateCutlist(modules, undefined, sweeps),
+    ...generateCutlist(modules, undefined, sweeps, { walls }),
     ...wardrobeInternalsToCutlist(internals, modules),
+    ...shutterSystemsToCutlist(quoteRooms),
   ]);
 
   const plusMaterialRates = await resolvePlusMaterialRates(orgId, designId, opts.plusToken);
@@ -501,9 +490,7 @@ export async function buildQuote(
     designName: detail.name,
     generatedAt: new Date().toISOString(),
     ...(resolved.salesChannel ? { salesChannel: resolved.salesChannel } : {}),
-    rooms: detail.state.rooms
-      .filter((r) => !req.spaceId || r.id === req.spaceId)
-      .map((r) => ({
+    rooms: quoteRooms.map((r) => ({
         id: r.id,
         name: (r as { name?: string }).name,
         moduleCount: r.modules.length,

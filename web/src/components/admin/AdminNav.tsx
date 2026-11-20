@@ -13,7 +13,10 @@ import {
   CodeBracketSquareIcon,
   BoltIcon,
   DocumentDuplicateIcon,
+  KeyIcon,
   WrenchScrewdriverIcon,
+  BuildingOfficeIcon,
+  CpuChipIcon,
 } from '@heroicons/react/24/outline';
 
 const linkBase =
@@ -44,6 +47,10 @@ const advanced: {
 }[] = [
   { to: '/admin/templates', label: 'Design templates', Icon: DocumentDuplicateIcon },
   { to: '/admin/webhooks', label: 'Webhooks', Icon: CodeBracketSquareIcon },
+  { to: '/admin/api-keys', label: 'API keys', Icon: KeyIcon },
+  { to: '/admin/business-units', label: 'Business units', Icon: BuildingOfficeIcon },
+  { to: '/admin/oem-partners', label: 'OEM partners', Icon: WrenchScrewdriverIcon },
+  { to: '/admin/render-sla', label: 'Render SLA', Icon: CpuChipIcon },
   { to: '/admin/ies', label: 'IES profiles', Icon: BoltIcon },
   { to: '/admin/mes-usage', label: 'MES usage', Icon: WrenchScrewdriverIcon },
 ];

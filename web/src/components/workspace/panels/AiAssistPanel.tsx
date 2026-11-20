@@ -1,15 +1,18 @@
 import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import type { Module, Wall } from '@lamna/types';
+import type { Door, Module, Wall, WindowOpening } from '@lamna/types';
 import { designApi } from '../../../lib/api';
 import { useOptionalDesignId } from '../dock/DesignContext';
 import { useDesignStore } from '../../../stores/design.store';
 import { getSketcherPolyline } from '../../floor-plan/tools/SketcherTool';
+import { isPdfFile, rasterizePdfFirstPage } from '../../../lib/pdfFirstPage';
 
 type AiPatch =
   | { op: 'addModule'; roomId: string; module: Module }
-  | { op: 'addWall'; roomId: string; wall: Wall };
+  | { op: 'addWall'; roomId: string; wall: Wall }
+  | { op: 'addDoor'; roomId: string; door: Door }
+  | { op: 'addWindow'; roomId: string; window: WindowOpening };
 
 /**
  * BI-X3 — explicit user-triggered AI actions with undo-friendly patch apply.
@@ -18,6 +21,7 @@ export function AiAssistPanel() {
   const designId = useOptionalDesignId();
   const applyAiModules = useDesignStore((s) => s.applyAiModules);
   const applyAiWalls = useDesignStore((s) => s.applyAiWalls);
+  const applyAiOpenings = useDesignStore((s) => s.applyAiOpenings);
   const selectedRoomId = useDesignStore((s) => s.selectedRoomId);
   const [busy, setBusy] = useState(false);
   const [propPrompt, setPropPrompt] = useState('');
@@ -40,10 +44,21 @@ export function AiAssistPanel() {
   const applyPatches = (patches: AiPatch[]) => {
     const mods = patches.filter((p) => p.op === 'addModule');
     const walls = patches.filter((p) => p.op === 'addWall');
+    const openings = patches.filter((p) => p.op === 'addDoor' || p.op === 'addWindow');
     if (mods.length) applyAiModules(mods.map((p) => ({ roomId: p.roomId, module: p.module })));
     if (walls.length) applyAiWalls(walls.map((p) => ({ roomId: p.roomId, wall: p.wall })));
-    if (mods.length || walls.length) {
-      toast.success(`Applied ${mods.length + walls.length} change(s)`, {
+    if (openings.length) {
+      applyAiOpenings(
+        openings.map((p) =>
+          p.op === 'addDoor'
+            ? { roomId: p.roomId, door: p.door }
+            : { roomId: p.roomId, window: p.window }
+        )
+      );
+    }
+    const n = mods.length + walls.length + openings.length;
+    if (n) {
+      toast.success(`Applied ${n} change(s)`, {
         description: 'Ctrl+Z to undo',
       });
     }
@@ -51,6 +66,11 @@ export function AiAssistPanel() {
 
   const readSketchImage = async (): Promise<{ imageBase64?: string; mime?: string }> => {
     if (!sketchFile) return {};
+    let file = sketchFile;
+    if (isPdfFile(file)) {
+      const blob = await rasterizePdfFirstPage(file);
+      file = new File([blob], 'plan.png', { type: 'image/png' });
+    }
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => {
@@ -59,7 +79,7 @@ export function AiAssistPanel() {
         resolve(m ? { mime: m[1], imageBase64: m[2] } : {});
       };
       reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(sketchFile);
+      reader.readAsDataURL(file);
     });
   };
 
@@ -161,7 +181,7 @@ export function AiAssistPanel() {
           <input
             ref={fileRef}
             type="file"
-            accept="image/png,image/jpeg,image/webp"
+            accept="image/png,image/jpeg,image/webp,application/pdf,.pdf"
             className="block w-full text-[10px]"
             disabled={busy || !aiEnabled}
             onChange={(e) => setSketchFile(e.target.files?.[0] ?? null)}

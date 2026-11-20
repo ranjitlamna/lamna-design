@@ -13,6 +13,9 @@ import {
 } from '../../../hooks/useCatalog';
 import { useDesign, usePatchDesignSalesChannel } from '../../../hooks/useDesigns';
 import { newId } from '../../../lib/ids';
+import { dispatchKitchenRunPlaced, placeKitchenRunInRoom } from '../../../lib/placeKitchenRun';
+import { dispatchOpenKwWizard } from '../../../lib/kwWizardPrompt';
+import { CATALOG_FOCUS_EVENT } from '../../../lib/catalogFocus';
 import { buildDoorStyleMap, placeModule, placementWarningsField } from '../../../lib/modulePlacement';
 import { collectRunModuleIds, rebalanceWallRun } from '../../../lib/wallRunPlacement';
 import { roomPolygon } from '../../../lib/geometry';
@@ -21,12 +24,14 @@ import {
   BUILTIN_CATALOG,
   BUILTIN_CATALOG_TAXONOMY,
   BUILTIN_CATEGORY_LABELS,
+  BUILTIN_SUPPLY_CATALOG,
   DECOR_SEED,
   applyCatalogModuleDefaults,
   applyKwPrefs,
   catalogDropModuleStyle,
   categoryForCatalogItem,
   getKwPrefs,
+  placementDepthMm,
 } from '@lamna/parametric';
 import type { CatalogItem, CatalogScope, DecorInstance, LightFixture, Module } from '@lamna/types';
 import {
@@ -48,7 +53,6 @@ import { CatalogBulkImport } from './CatalogBulkImport';
 import { CatalogTaxonomyManage } from './CatalogTaxonomyManage';
 import { toast } from 'sonner';
 import { usePromoteCatalogToStockModule, useLpDesignLinks } from '../../../hooks/useLamnaPlus';
-import { KwRunApplyDialog } from './KwRunApplyDialog';
 import { useOptionalDesignId } from '../dock/DesignContext';
 import { useAuthStore } from '../../../stores/auth.store';
 
@@ -78,6 +82,7 @@ function hasCatalogPlacementDefaults(item: CatalogItem): boolean {
 export function CatalogPanel() {
   const selectedRoomId = useDesignStore((s) => s.selectedRoomId);
   const selectedModuleId = useDesignStore((s) => s.selectedModuleId);
+  const designState = useDesignStore((s) => s.state);
   const updateModule = useDesignStore((s) => s.updateModule);
   const addModule = useDesignStore((s) => s.addModule);
   const setModuleStyle = useDesignStore((s) => s.setModuleStyle);
@@ -97,7 +102,6 @@ export function CatalogPanel() {
   const [filter, setFilter] = useState<string>('');
   const [showUpload, setShowUpload] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
-  const [kwRunOpen, setKwRunOpen] = useState(false);
 
   const hiddenSet = useMemo(() => new Set(hiddenQ.data ?? []), [hiddenQ.data]);
   const isBuiltIn = (item: CatalogItem) =>
@@ -130,6 +134,18 @@ export function CatalogPanel() {
       setCategory('all');
     }
   }, [taxonomy, groupSlug]);
+
+  useEffect(() => {
+    const onFocus = (e: Event) => {
+      const detail = (e as CustomEvent<{ groupSlug?: string; sectionSlug?: string }>).detail ?? {};
+      if (detail.groupSlug) setGroupSlug(detail.groupSlug);
+      setSectionSlug(detail.sectionSlug ?? 'all');
+      setCategory('all');
+      openPanel('catalog', { toggle: false });
+    };
+    window.addEventListener(CATALOG_FOCUS_EVENT, onFocus);
+    return () => window.removeEventListener(CATALOG_FOCUS_EVENT, onFocus);
+  }, [openPanel]);
 
   const activeGroup = useMemo(
     () => taxonomy.find((g) => g.slug === groupSlug) ?? taxonomy[0]!,
@@ -211,6 +227,15 @@ export function CatalogPanel() {
         }
       }
       for (const d of DECOR_SEED) {
+        const key = d.id ?? d.name;
+        if (!have.has(key)) {
+          merged.push(d.scope ? d : { ...d, scope: 'default' as const });
+          have.add(key);
+        }
+      }
+    } else {
+      for (const d of BUILTIN_SUPPLY_CATALOG) {
+        if ((d.domain ?? 'module') !== catalogDomain) continue;
         const key = d.id ?? d.name;
         if (!have.has(key)) {
           merged.push(d.scope ? d : { ...d, scope: 'default' as const });
@@ -379,11 +404,12 @@ export function CatalogPanel() {
     const kw0 = cat0 ? getKwPrefs(useDesignStore.getState().state.kwPrefs, cat0) : undefined;
     const usePublishedCutlist =
       item.publishedCustomCutlist && item.publishedCustomCutlist.length > 0;
+    const placeDepth = placementDepthMm(item);
     const placed = room
       ? placeModule({
           desired,
           width: item.defaultWidth,
-          depth: item.defaultDepth,
+          depth: placeDepth,
           orientation: 0,
           room,
           // No cursor here — force a wall snap so click-adds always line up
@@ -405,7 +431,7 @@ export function CatalogPanel() {
       y: placed.y,
       width: item.defaultWidth,
       height: item.defaultHeight,
-      depth: item.defaultDepth,
+      depth: placeDepth,
       thick: item.defaultThick,
       shelves: item.defaultShelves,
       drawers: item.defaultDrawers,
@@ -534,6 +560,25 @@ export function CatalogPanel() {
     }
   };
 
+  const onPlaceKitchenRun = () => {
+    if (!selectedRoomId) {
+      toast.error('Select a room first');
+      return;
+    }
+    const room = designState.rooms.find((r) => r.id === selectedRoomId);
+    if (!room) return;
+    const result = placeKitchenRunInRoom(room, designState.kwPrefs);
+    if (!result) {
+      toast.error('Draw walls first — need a wall span for the kitchen run');
+      return;
+    }
+    for (const mod of result.modules) {
+      addModule(selectedRoomId, mod);
+    }
+    dispatchKitchenRunPlaced();
+    toast.success(`Kitchen run: ${result.summary}`);
+  };
+
   const onPromote = async (item: CatalogItem) => {
     if (!item.id || item.id.startsWith('built-in:')) return;
     if (!lpProjectId) {
@@ -617,7 +662,17 @@ export function CatalogPanel() {
             </button>
             <button
               type="button"
-              onClick={() => setKwRunOpen(true)}
+              onClick={onPlaceKitchenRun}
+              disabled={!selectedRoomId}
+              className="shrink-0 rounded border border-emerald-600/40 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-40 dark:bg-emerald-950/30 dark:text-emerald-100"
+              title="Place tall + bases + appliance + wall + loft on longest wall with equal gaps"
+              data-testid="catalog-place-kitchen-run"
+            >
+              Place kitchen run
+            </button>
+            <button
+              type="button"
+              onClick={() => dispatchOpenKwWizard({ reason: 'catalog-apply-to-run' })}
               disabled={!selectedModuleId}
               className="shrink-0 rounded border border-[color:var(--border)] px-2 py-0.5 text-[10px] font-medium hover:bg-[color:var(--muted)] disabled:opacity-40"
               title="Apply saved K&W defaults to selected module or wall run"
@@ -806,20 +861,7 @@ export function CatalogPanel() {
                     title="Add to room origin"
                   >
                     <div className="relative h-14 flex items-center justify-center bg-[color:var(--muted)] text-[color:var(--muted-foreground)]">
-                      {item.thumbnailUrl ? (
-                        <img
-                          src={item.thumbnailUrl}
-                          alt={item.name}
-                          className="object-cover w-full h-full"
-                        />
-                      ) : (
-                        <CatalogThumb item={item} size={56} compact />
-                      )}
-                      {item.defaultDoorStyle && item.thumbnailUrl && (
-                        <div className="absolute bottom-0.5 right-0.5 size-6 rounded bg-white/85 dark:bg-black/55 p-0.5 shadow-sm">
-                          <DoorStyleGlyph style={item.defaultDoorStyle} compact />
-                        </div>
-                      )}
+                      <CatalogCardImage item={item} />
                       {effectiveSalesChannelId && (
                         <div
                           className="pointer-events-none absolute left-0.5 top-0.5 z-[2] max-w-[calc(100%-6px)] truncate rounded bg-black/75 px-1 py-px text-[8px] font-semibold tabular-nums text-white shadow-sm"
@@ -842,7 +884,7 @@ export function CatalogPanel() {
                         {item.name}
                       </div>
                       <div className="text-[9px] text-[color:var(--muted-foreground)] tabular-nums leading-tight truncate">
-                        {item.defaultWidth}×{item.defaultHeight}×{item.defaultDepth}
+                        {item.defaultWidth}×{item.defaultHeight}×{placementDepthMm(item)}
                       </div>
                       {(item.category || item.defaultDoorStyle || hasCatalogPlacementDefaults(item)) && (
                         <div className="flex flex-wrap items-center gap-0.5 pt-0.5 max-h-8 overflow-hidden">
@@ -934,7 +976,6 @@ export function CatalogPanel() {
           </ul>
         )}
       </div>
-      <KwRunApplyDialog open={kwRunOpen} onClose={() => setKwRunOpen(false)} />
     </div>
   );
 }
@@ -1067,6 +1108,53 @@ function CardMenu({
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * Built-in SKUs advertise `/catalog-thumbs/<id>.webp`, but those files are
+ * 1×1 placeholders the browser will not paint. A real photo (upload or a
+ * replaced file wider than a few pixels) still wins. Otherwise the isometric
+ * cabinet drawing is the picture on the card.
+ */
+function CatalogCardImage({ item }: { item: CatalogItem }) {
+  const url = item.thumbnailUrl;
+  const [photoOk, setPhotoOk] = useState(false);
+
+  useEffect(() => {
+    if (!url) {
+      setPhotoOk(false);
+      return;
+    }
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => {
+      if (cancelled) return;
+      setPhotoOk(img.naturalWidth >= 8 && img.naturalHeight >= 8);
+    };
+    img.onerror = () => {
+      if (!cancelled) setPhotoOk(false);
+    };
+    setPhotoOk(false);
+    img.src = url;
+    return () => {
+      cancelled = true;
+    };
+  }, [url]);
+
+  return (
+    <>
+      {photoOk && url ? (
+        <img src={url} alt="" className="h-full w-full object-cover" />
+      ) : (
+        <CatalogThumb item={item} size={56} compact />
+      )}
+      {photoOk && item.defaultDoorStyle ? (
+        <div className="absolute bottom-0.5 right-0.5 size-6 rounded bg-white/85 p-0.5 shadow-sm dark:bg-black/55">
+          <DoorStyleGlyph style={item.defaultDoorStyle} compact />
+        </div>
+      ) : null}
+    </>
   );
 }
 

@@ -1,6 +1,6 @@
 # Render worker — local dev setup
 
-Every designer should get a **real PNG** from the Render panel (EEVEE still or 360° pano), not a silent CPU preview or missing file.
+Every designer should get a **real PNG** from the Render panel. Without Blender, the default button is **Preview** (a viewport grab, not AI). When `BLENDER_PATH` is set and photoreal is ready, the default still is **HD**, with FHD and 4K on the credit ladder. 360° is a separate job. AI enhance is a separate button and runs only when a real provider is configured.
 
 ## Quick start (recommended)
 
@@ -29,7 +29,7 @@ Every designer should get a **real PNG** from the Render panel (EEVEE still or 3
    ```
    You should see `Starting BullMQ consumer…` and `render-worker: ready, waiting for jobs`.
 
-6. **In the app:** open any design → Render panel → queue **4K still (EEVEE)**. Job should reach `done` with an **Open** link to a PNG under `/uploads/renders/…` within a few minutes.
+6. **In the app:** open any design → Render panel. With Blender ready, use **HD still** (default), **FHD**, or **4K**. Without Blender, **Preview** saves the 3D view and is not an AI render. A finished still should reach `done` with an **Open** link to a PNG under `/uploads/renders/…`.
 
 ## Blender paths by OS
 

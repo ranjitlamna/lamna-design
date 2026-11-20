@@ -7,7 +7,7 @@ require 'fileutils'
 require 'tmpdir'
 
 module LamnaImport
-  EXTENSION_VERSION = '1.2.0'
+  EXTENSION_VERSION = '1.3.0'
 
   CONFIG_PATH = File.join(__dir__, 'config.json')
 
@@ -126,18 +126,34 @@ module LamnaImport
       down.include?('application/x-step')
   end
 
+  def self.ifc_cache_paths
+    rev = config['version_id'].to_s.strip
+    rev_tag = rev.empty? ? 'latest' : rev
+    dir = File.join(Dir.tmpdir, 'lamna-skp-cache')
+    FileUtils.mkdir_p(dir)
+    base = File.join(dir, "lamna-#{config['design_id']}-#{rev_tag}")
+    { ifc: "#{base}.ifc", etag: "#{base}.etag" }
+  end
+
   def self.download_ifc
     uri = ifc_url
     token = config['token'].to_s.strip
     raise 'Set Bearer token in Settings first.' if token.empty?
 
+    cache = ifc_cache_paths
     http = Net::HTTP.new(uri.host, uri.port)
     http.use_ssl = uri.scheme == 'https'
     req = Net::HTTP::Get.new(uri)
     req['Authorization'] = "Bearer #{token}"
     req['Accept'] = 'application/octet-stream, application/x-step, model/ifc'
+    if File.exist?(cache[:etag]) && File.exist?(cache[:ifc])
+      req['If-None-Match'] = File.read(cache[:etag]).strip
+    end
 
     res = http.request(req)
+    if res.is_a?(Net::HTTPNotModified) && File.exist?(cache[:ifc])
+      return cache[:ifc]
+    end
     raise "HTTP #{res.code}: #{res.message}" unless res.is_a?(Net::HTTPSuccess)
 
     ctype = res['Content-Type']
@@ -149,11 +165,10 @@ module LamnaImport
       raise 'Response too small to be a valid IFC file'
     end
 
-    rev = config['version_id'].to_s.strip
-    rev_tag = rev.empty? ? 'latest' : rev
-    tmp = File.join(Dir.tmpdir, "lamna-#{config['design_id']}-#{rev_tag}-#{Time.now.to_i}.ifc")
-    File.binwrite(tmp, res.body)
-    tmp
+    File.binwrite(cache[:ifc], res.body)
+    etag = res['ETag'].to_s.strip
+    File.write(cache[:etag], etag) unless etag.empty?
+    cache[:ifc]
   end
 
   def self.import_design

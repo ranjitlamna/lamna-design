@@ -2,6 +2,7 @@ import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { useAuthStore } from '../../stores/auth.store';
 import { useOptionalDesignId } from '../workspace/dock/DesignContext';
 import { usePresence, type PresenceCamera, type PresencePeer } from '../../hooks/usePresence';
+import { useYjsDesignBridge } from '../../hooks/useYjsDesignBridge';
 
 const Ctx = createContext<{
   peers: PresencePeer[];
@@ -35,6 +36,7 @@ export function DesignPresenceProvider({
     enabled: !!id,
     shareToken,
   });
+  useYjsDesignBridge(id ?? null, !!id && !shareToken);
 
   const value = useMemo(
     () => ({

@@ -266,6 +266,7 @@ export function buildWorkingDrawingSheets(
     'worktop',
     'hardware',
     'appliance',
+    'boq',
   ];
   const roll0 = rollouts[0] ?? {
     buildingCode: 'B1',

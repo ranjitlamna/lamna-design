@@ -1,0 +1,54 @@
+cover:
+  title: फैक्ट्री संचालन हैंडबुक
+  subtitle: मशीन SOP, सुरक्षा, गुणवत्ता और ऑनबोर्डिंग — लमना प्लस उत्पादन फर्श
+  language: हिन्दी
+  revision: संशोधन
+  disclaimer: नियंत्रित दस्तावेज़। साइट-विशिष्ट लॉकआउट/टैगआउट और सुपरवाइज़र निर्देशों का पालन करें। खतरों की तुरंत सूचना दें।
+  brand: लमना प्लस
+toc:
+  title: विषय सूची
+  processFlow: फैक्ट्री प्रक्रिया प्रवाह
+  onboarding: 30 / 60 / 90 दिन ऑनबोर्डिंग
+  career: करियर प्रगति मैट्रिक्स
+  hardwareGuide: हार्डवेयर और फिटिंग्स गाइड
+  nesting: नेस्टिंग और पैनल लेबलिंग
+  safetyForm: सुरक्षा घटना रिपोर्ट
+  attendance: उपस्थिति और आचरण नीति
+labels:
+  specs: तकनीकी विशिष्टताएँ
+  ppe: आवश्यक PPE
+  safetyZones: सुरक्षा क्षेत्र और प्रतिबंध
+  startup: स्टार्टअप चेकलिस्ट
+  shutdown: शटडाउन चेकलिस्ट
+  dailyInspection: दैनिक प्री-शिफ्ट निरीक्षण
+  operation: मानक संचालन प्रक्रिया
+  commonMistakes: सामान्य गलतियाँ
+  quality: गुणवत्ता जांच बिंदु
+  troubleshooting: समस्या निवारण गाइड
+  signoff: ऑपरेटर हस्ताक्षर
+  symptom: लक्षण
+  cause: संभावित कारण
+  action: सुधारात्मक कार्रवाई
+  do: करें
+  dont: न करें
+  level: स्तर
+  role: भूमिका
+  skills: मुख्य कौशल
+  promotion: पदोन्नति मानदंड
+  operator: ऑपरेटर का नाम
+  date: दिनांक
+  supervisor: सुपरवाइज़र
+  shift: शिफ्ट
+  emergency: आपातकालीन कार्रवाई
+  documentControl: दस्तावेज़ नियंत्रण
+onboarding:
+  day30: पहले 30 दिन
+  day60: दिन 31–60
+  day90: दिन 61–90
+laminate:
+  subtitle: त्वरित संदर्भ लैमिनेट — मशीन पर लगाएँ
+  footer: अगली रन से पहले दोष, निकट-चूक और रखरखाव की जरूरत शिफ्ट सुपरवाइज़र को बताएँ।
+forms:
+  checklist: निरीक्षण चेकलिस्ट
+factoryDosDonts:
+  title: फैक्ट्री-व्यापी करें और न करें

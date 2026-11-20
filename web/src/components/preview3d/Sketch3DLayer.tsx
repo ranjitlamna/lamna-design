@@ -5,13 +5,21 @@ import * as THREE from 'three';
 import type { Infer3dResult, Point2D } from '@lamna/parametric';
 import type { Space } from '@lamna/types';
 import {
+  applyShutterGroovePatch,
+  applyShutterSplitPatch,
   arcSliceProfileThroughThreePoints,
   buildSketchPlaneBasis,
   circleProfile,
+  classifyShutterSketchUv,
   dist,
   infer3d,
+  isShutterSolidFace,
+  mmPolylineToShutterUv,
+  panelsOf,
+  pickPanelSolidAtHit,
   rectProfile,
   rectUvFromOppositeCorners,
+  shutterSketchPlaneLocal,
   worldToPlaneUv,
 } from '@lamna/parametric';
 import {
@@ -28,6 +36,9 @@ import {
   buildMassingModuleFromSketchProfile,
 } from '../../lib/sketch3dMassing';
 import { newId } from '../../lib/ids';
+import { sketch3dPolylineAction, sketch3dPolylineToProfile } from '../../lib/sketch3dPolyline';
+import { archPanelContourFromUv } from '../../lib/archPanelContour';
+import { toast } from 'sonner';
 
 const M = 0.001;
 
@@ -39,6 +50,40 @@ function toP2(p: { u: number; v: number }): Point2D {
   return { x: p.u, y: p.v };
 }
 
+interface LamnaPickObj {
+  userData: Record<string, unknown>;
+  parent: LamnaPickObj | null;
+  matrixWorld: THREE.Matrix4;
+  worldToLocal(v: THREE.Vector3): THREE.Vector3;
+  localToWorld(v: THREE.Vector3): THREE.Vector3;
+}
+
+function objectWithLamnaIds(obj: LamnaPickObj): LamnaPickObj | null {
+  let o: LamnaPickObj | null = obj;
+  while (o) {
+    const ud = o.userData;
+    if (typeof ud.lamnaModuleId === 'string' && typeof ud.lamnaRoomId === 'string') return o;
+    o = (o.parent as LamnaPickObj | null) ?? null;
+  }
+  return null;
+}
+
+function localMmFromWorld(obj: LamnaPickObj, world: THREE.Vector3): [number, number, number] {
+  const p = obj.worldToLocal(world.clone());
+  return [p.x / M, p.y / M, p.z / M];
+}
+
+function dirLocalToWorld(obj: LamnaPickObj, d: [number, number, number]): [number, number, number] {
+  const v = new THREE.Vector3(d[0], d[1], d[2]).transformDirection(obj.matrixWorld).normalize();
+  return [v.x, v.y, v.z];
+}
+
+function ptLocalMmToWorldMm(obj: LamnaPickObj, p: [number, number, number]): [number, number, number] {
+  const v = new THREE.Vector3(p[0] * M, p[1] * M, p[2] * M);
+  obj.localToWorld(v);
+  return [v.x / M, v.y / M, v.z / M];
+}
+
 function planeFromHit(hit: THREE.Intersection, camera: THREE.Camera): Sketch3dPlane {
   const Om = toMmVec3(hit.point);
   const nm = hit.face!.normal.clone();
@@ -47,11 +92,37 @@ function planeFromHit(hit: THREE.Intersection, camera: THREE.Camera): Sketch3dPl
   const rayDir = hit.point.clone().sub(camera.position).normalize();
   if (nm.dot(rayDir) > 0) nm.negate();
   const { u, v } = buildSketchPlaneBasis({ x: nm.x, y: nm.y, z: nm.z });
-  return {
+  const generic: Sketch3dPlane = {
     o: [Om.x, Om.y, Om.z],
     n: [nm.x, nm.y, nm.z],
     u: [u.x, u.y, u.z],
     v: [v.x, v.y, v.z],
+  };
+
+  const hostObj = objectWithLamnaIds(hit.object as unknown as LamnaPickObj);
+  const moduleId = hostObj?.userData.lamnaModuleId as string | undefined;
+  const roomId = hostObj?.userData.lamnaRoomId as string | undefined;
+  if (!hostObj || !moduleId || !roomId) return generic;
+  const room = useDesignStore.getState().state.rooms.find((r) => r.id === roomId);
+  const mod = room?.modules.find((m) => m.id === moduleId);
+  if (!mod || mod.importMeshGeometry) return generic;
+  const localMm = localMmFromWorld(hostObj, hit.point);
+  const nLocal = nm.clone().transformDirection(hostObj.matrixWorld.clone().invert()).normalize();
+  const localN: [number, number, number] = [nLocal.x, nLocal.y, nLocal.z];
+  const solid = pickPanelSolidAtHit(panelsOf(mod), localMm, localN);
+  if (!solid || !isShutterSolidFace(solid, localN)) return generic;
+  const localPlane = shutterSketchPlaneLocal(solid);
+  return {
+    o: ptLocalMmToWorldMm(hostObj, localPlane.o),
+    n: dirLocalToWorld(hostObj, localPlane.n),
+    u: dirLocalToWorld(hostObj, localPlane.u),
+    v: dirLocalToWorld(hostObj, localPlane.v),
+    shutterHost: {
+      moduleId,
+      panelId: solid.id,
+      widthMm: localPlane.widthMm,
+      lengthMm: localPlane.lengthMm,
+    },
   };
 }
 
@@ -110,12 +181,91 @@ function footprintPolygon(shape: Sketch3dShape, pts: { u: number; v: number }[])
   if (shape === 'arc' && pts.length >= 3) {
     return arcSliceProfileThroughThreePoints(toP2(pts[0]!), toP2(pts[1]!), toP2(pts[2]!), 48);
   }
+  if (shape === 'polyline') {
+    return sketch3dPolylineToProfile(pts);
+  }
   return null;
 }
 
 function ptsNeeded(shape: Sketch3dShape): number {
   if (shape === 'rect' || shape === 'circle') return 2;
+  if (shape === 'polyline') return Number.POSITIVE_INFINITY;
   return 3;
+}
+
+function promptExtrudeMm(): number | null {
+  const raw = window.prompt('Extrude along face normal (mm)', '2400');
+  const h = Number(raw);
+  if (!Number.isFinite(h) || h <= 0) return null;
+  return h;
+}
+
+function finishSketch3d(
+  roomId: string,
+  plane: Sketch3dPlane,
+  shape: Sketch3dShape,
+  pts: { u: number; v: number }[]
+): 'ok' | 'cancel' | 'invalid' {
+  if (plane.shutterHost) {
+    if (pts.length < 2) return 'invalid';
+    const uv = mmPolylineToShutterUv(
+      pts.map((p) => ({ x: p.u, y: p.v })),
+      plane.shutterHost.widthMm,
+      plane.shutterHost.lengthMm
+    );
+    const room = useDesignStore.getState().state.rooms.find((r) => r.id === roomId);
+    const mod = room?.modules.find((m) => m.id === plane.shutterHost!.moduleId);
+    if (!mod) return 'invalid';
+    const classified = classifyShutterSketchUv(uv);
+    if (classified.kind === 'h-split' || classified.kind === 'v-split') {
+      const patch = applyShutterSplitPatch(mod, plane.shutterHost.panelId, classified);
+      useDesignStore.getState().updateModule(roomId, mod.id, patch);
+      useWorkspaceStore.getState().clearSketch3d();
+      useWorkspaceStore.getState().setHud({ snap: null });
+      useWorkspaceStore.getState().setTool('select');
+      toast.success(classified.kind === 'h-split' ? 'Horizontal shutter split' : 'Vertical shutter split');
+      return 'ok';
+    }
+    const raw = window.prompt('Groove width (mm)', '6');
+    const gw = Number(raw);
+    if (!Number.isFinite(gw) || gw <= 0) return 'cancel';
+    const patch = applyShutterGroovePatch(mod, plane.shutterHost.panelId, {
+      id: newId('groove'),
+      poly: uv,
+      grooveWidthMm: gw,
+    });
+    useDesignStore.getState().updateModule(roomId, mod.id, patch);
+    useWorkspaceStore.getState().clearSketch3d();
+    useWorkspaceStore.getState().setHud({ snap: null });
+    useWorkspaceStore.getState().setTool('select');
+    return 'ok';
+  }
+  const polygon = footprintPolygon(shape, pts);
+  if (!polygon) return 'invalid';
+  if (shape === 'polyline' && !archPanelContourFromUv(polygon)) return 'invalid';
+  const h = promptExtrudeMm();
+  if (h == null) return 'cancel';
+  const id = newId('mass');
+  const mod =
+    shape === 'rect'
+      ? (() => {
+          const box = rectUvFromOppositeCorners(toP2(pts[0]!), toP2(pts[1]!));
+          return buildMassingModuleFromSketchFootprint(
+            id,
+            plane,
+            box.minU,
+            box.maxU,
+            box.minV,
+            box.maxV,
+            h
+          );
+        })()
+      : buildMassingModuleFromSketchProfile(id, plane, polygon, h);
+  useDesignStore.getState().addModule(roomId, mod);
+  useWorkspaceStore.getState().clearSketch3d();
+  useWorkspaceStore.getState().setHud({ snap: null });
+  useWorkspaceStore.getState().setTool('select');
+  return 'ok';
 }
 
 /**
@@ -229,63 +379,68 @@ export function Sketch3DLayer({ room }: { room: Space }) {
       const nextPts = [...ws.sketch3d.pts, uv];
       const need = ptsNeeded(sh);
 
-      if (nextPts.length < need) {
+      if (sh === 'polyline' || nextPts.length < need) {
         useWorkspaceStore.getState().updateSketch3d({ pts: nextPts });
-        useWorkspaceStore
-          .getState()
-          .setHud({ snap: `${sh}: point ${nextPts.length + 1} of ${need}` });
+        const hud =
+          sh === 'polyline'
+            ? `polyline: ${nextPts.length} pts · dblclick or Enter to close`
+            : `${sh}: point ${nextPts.length + 1} of ${need}`;
+        useWorkspaceStore.getState().setHud({ snap: hud });
         e.preventDefault();
         e.stopPropagation();
         return;
       }
 
-      const polygon = footprintPolygon(sh, nextPts);
-      if (!polygon) {
-        useWorkspaceStore.getState().clearSketch3d();
-        return;
-      }
-      const raw = window.prompt('Extrude along face normal (mm)', '2400');
-      const h = Number(raw);
-      if (!Number.isFinite(h) || h <= 0) {
-        useWorkspaceStore.getState().updateSketch3d({ pts: [], hover: null });
+      const result = finishSketch3d(room.id, pl, sh, nextPts);
+      if (result === 'cancel') {
+        useWorkspaceStore.getState().updateSketch3d({ hover: null });
         useWorkspaceStore.getState().setHud({ snap: 'Extrude cancelled — continue sketch' });
-        e.preventDefault();
-        e.stopPropagation();
-        return;
+      } else if (result === 'invalid') {
+        useWorkspaceStore.getState().clearSketch3d();
       }
-
-      // Rectangle: keep a plain box module (no profile payload needed).
-      // Circle / arc: store the sampled UV polygon so renderer + IFC
-      // exporter draw a real curved/wedge shape instead of a bounding box.
-      const id = newId('mass');
-      const mod =
-        sh === 'rect'
-          ? (() => {
-              const box = rectUvFromOppositeCorners(toP2(nextPts[0]!), toP2(nextPts[1]!));
-              return buildMassingModuleFromSketchFootprint(
-                id,
-                pl,
-                box.minU,
-                box.maxU,
-                box.minV,
-                box.maxV,
-                h
-              );
-            })()
-          : buildMassingModuleFromSketchProfile(id, pl, polygon, h);
-      useDesignStore.getState().addModule(room.id, mod);
-      useWorkspaceStore.getState().clearSketch3d();
-      useWorkspaceStore.getState().setHud({ snap: null });
-      useWorkspaceStore.getState().setTool('select');
       e.preventDefault();
       e.stopPropagation();
     };
 
+    const onDblClick = (e: MouseEvent) => {
+      const ws = useWorkspaceStore.getState();
+      if (ws.activeTool !== 'sketch-3d' || ws.sketch3dShape !== 'polyline' || !ws.sketch3d?.plane) return;
+      let pts = ws.sketch3d.pts;
+      if (pts.length >= 2) {
+        const last = pts[pts.length - 1]!;
+        const prev = pts[pts.length - 2]!;
+        if (dist(toP2(last), toP2(prev)) < 1) pts = pts.slice(0, -1);
+      }
+      if (sketch3dPolylineAction(pts, 'dblclick') !== 'close') return;
+      e.preventDefault();
+      e.stopPropagation();
+      const result = finishSketch3d(room.id, ws.sketch3d.plane, 'polyline', pts);
+      if (result === 'cancel') {
+        useWorkspaceStore.getState().setHud({ snap: 'Extrude cancelled — continue sketch' });
+      }
+    };
+
+    const onKey = (e: KeyboardEvent) => {
+      const ws = useWorkspaceStore.getState();
+      if (ws.activeTool !== 'sketch-3d' || ws.sketch3dShape !== 'polyline' || !ws.sketch3d?.plane) return;
+      if (e.key !== 'Enter') return;
+      if (sketch3dPolylineAction(ws.sketch3d.pts, 'enter') !== 'close') return;
+      e.preventDefault();
+      const result = finishSketch3d(room.id, ws.sketch3d.plane, 'polyline', ws.sketch3d.pts);
+      if (result === 'cancel') {
+        useWorkspaceStore.getState().setHud({ snap: 'Extrude cancelled — continue sketch' });
+      }
+    };
+
     el.addEventListener('pointermove', onMove);
     el.addEventListener('pointerdown', onDown, { capture: true });
+    el.addEventListener('dblclick', onDblClick, { capture: true });
+    window.addEventListener('keydown', onKey);
     return () => {
       el.removeEventListener('pointermove', onMove);
       el.removeEventListener('pointerdown', onDown, true);
+      el.removeEventListener('dblclick', onDblClick, true);
+      window.removeEventListener('keydown', onKey);
       setInfer(null);
     };
   }, [tool, room.id, camera, scene, gl]);
@@ -336,6 +491,18 @@ export function Sketch3DLayer({ room }: { room: Space }) {
         for (let i = 0; i < wpts.length; i += 1) {
           pushSeg(wpts[i]!, wpts[(i + 1) % wpts.length]!);
         }
+      }
+    } else if (shape === 'polyline' && pts.length >= 1) {
+      const seq = [...pts];
+      if (hover) seq.push(hover);
+      for (let i = 0; i < seq.length - 1; i += 1) {
+        pushSeg(uvToWorldM(pl, seq[i]!.u, seq[i]!.v), uvToWorldM(pl, seq[i + 1]!.u, seq[i + 1]!.v));
+      }
+      if (seq.length >= 3) {
+        pushSeg(
+          uvToWorldM(pl, seq[seq.length - 1]!.u, seq[seq.length - 1]!.v),
+          uvToWorldM(pl, seq[0]!.u, seq[0]!.v)
+        );
       }
     }
 
@@ -433,11 +600,17 @@ export function Sketch3DToolbar() {
         {btn('rect', 'Rect')}
         {btn('circle', 'Circle')}
         {btn('arc', 'Arc')}
+        {btn('polyline', 'Pencil')}
       </div>
-      <p className="max-w-[280px] text-center leading-snug text-slate-400">
-        Click a face to lock the plane, then place points. Circles &amp; arcs extrude as real curved
-        profiles (polygon → IFC arbitrary closed profile). <kbd className="rounded bg-slate-800 px-0.5">Esc</kbd>{' '}
-        cancels.
+      <p
+        className="max-w-[280px] text-center leading-snug text-slate-400"
+        data-testid="sketch-3d-toolbar-hint"
+      >
+        Click a face to lock the plane, then place points. On a shutter/door
+        front, a full-span H/V line splits tiles; a short stroke becomes a
+        groove (cutlist + PGMX). Otherwise Pencil = massing extrude (dblclick /
+        Enter to close). Circles &amp; arcs extrude as real curved profiles.{' '}
+        <kbd className="rounded bg-slate-800 px-0.5">Esc</kbd> cancels.
       </p>
     </div>
   );

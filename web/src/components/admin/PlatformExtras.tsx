@@ -19,6 +19,7 @@ import {
   usePatchWebhook,
   useRetryWebhookDelivery,
 } from '../../hooks/useAdmin';
+import { useMaterials, usePatchMaterial } from '../../hooks/useMaterials';
 import {
   useCreateDesignTemplate,
   useDeleteDesignTemplate,
@@ -27,6 +28,7 @@ import {
 } from '../../hooks/useDesignTemplates';
 import { useDesignsList } from '../../hooks/useDesigns';
 import { designApi } from '../../lib/api';
+import type { Material } from '@lamna/types';
 
 export type AdminPlatformTab = 'templates' | 'catalog' | 'webhooks' | 'ies';
 
@@ -673,6 +675,8 @@ function CatalogMatrixManager() {
     <div className="space-y-6">
       <SalesChannelsOrgAdminSection />
 
+      <CoreMaterialsBoardSizes />
+
       <section className="bg-white rounded-lg border border-slate-200 p-4 space-y-3">
         <h2 className="font-medium">Default catalog scope (org)</h2>
         <p className="text-xs text-slate-500">
@@ -1031,6 +1035,54 @@ function WebhooksManager() {
         )}
       </section>
     </div>
+  );
+}
+
+function CoreMaterialsBoardSizes() {
+  const mats = useMaterials();
+  const patch = usePatchMaterial();
+  const items = (mats.data ?? []).filter((m) => !m.id.startsWith('m-default-'));
+  return (
+    <section className="bg-white rounded-lg border border-slate-200 p-4 space-y-3" data-testid="admin-material-board-sizes">
+      <h2 className="font-medium">Core material board sizes</h2>
+      <p className="text-xs text-slate-500">
+        L×W mm per org material. Nesting sends Plus <code className="font-mono">boards[]</code> (no{' '}
+        <code className="font-mono">sheets[]</code>). Qty is an inventory hint — the optimizer still fills as many
+        sheets as needed of the largest size.
+      </p>
+      {items.length === 0 ? (
+        <p className="text-xs text-slate-500">No org materials yet. Create one in the workspace Materials panel.</p>
+      ) : (
+        <ul className="space-y-3">
+          {items.map((m) => (
+            <li key={m.id} className="rounded border border-slate-100 p-2 space-y-1">
+              <div className="text-sm font-medium">{m.name}</div>
+              <textarea
+                data-testid={`material-board-sizes-${m.id}`}
+                defaultValue={JSON.stringify(m.boardSizes ?? [{ length: 2440, width: 1220, qty: 1 }], null, 2)}
+                rows={4}
+                className="w-full font-mono text-[11px] border border-slate-200 rounded p-2"
+                onBlur={(e) => {
+                  try {
+                    const parsed = JSON.parse(e.target.value) as unknown;
+                    if (!Array.isArray(parsed)) throw new Error('array');
+                    patch.mutate(
+                      { id: m.id, boardSizes: parsed as Material['boardSizes'] },
+                      {
+                        onSuccess: () => toast.success(`Saved sizes for ${m.name}`),
+                        onError: () => toast.error('Save failed'),
+                      }
+                    );
+                  } catch {
+                    toast.error('boardSizes must be JSON array of {length,width,qty?}');
+                  }
+                }}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

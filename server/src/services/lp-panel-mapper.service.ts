@@ -1,6 +1,7 @@
 import type { CutlistRow } from '@lamna/types';
+import { parseMachiningOps, parsedMachiningToOps } from '@lamna/parametric';
 import type { LpEdgeBandingSide, LpMaterial, LpPanelInput } from './lamnaplus-cutlist.service.js';
-import { normalizeMaterialName } from './lp-material-sync.service.js';
+import { resolveLpMaterial } from './lp-material-sync.service.js';
 
 /** Edge codes: `C1*0.8*22` (notation × thickness × width). */
 function parseEdgeCode(code: string): { thickness?: number; width?: number } | null {
@@ -31,25 +32,36 @@ function edgeSide(
   };
 }
 
+export interface LpPanelProvenance {
+  designId: string;
+  moduleId?: string;
+  revision?: number;
+  importGroupId?: string;
+  hardware?: Array<{ sku: string; qty: number; panel?: string; category?: string }>;
+}
+
 export function cutlistRowsToLpPanels(
   rows: CutlistRow[],
   matIndex: Map<string, LpMaterial>,
   opts: {
     edgeNotationToMasterId?: Map<string, number>;
     missing?: Set<string>;
+    provenance?: LpPanelProvenance;
   } = {}
 ): LpPanelInput[] {
   const panels: LpPanelInput[] = [];
   for (const row of rows) {
-    const mat = matIndex.get(normalizeMaterialName(row.material));
+    const mat = resolveLpMaterial(matIndex, row.material);
     if (!mat) {
       opts.missing?.add(row.material);
       continue;
     }
     const defaultEb = mat.edgeBandingMasterId ?? null;
-    panels.push({
+    const parsed = parseMachiningOps(row.info);
+    const ops = parsedMachiningToOps(parsed, row.length);
+    const panel: LpPanelInput = {
       panel_type: row.panel,
-      num_copies: row.copies,
+      num_copies: row.copies * (row.qty ?? 1),
       description: row.info || undefined,
       panel: {
         material_id: mat.id,
@@ -62,7 +74,51 @@ export function cutlistRowsToLpPanels(
       bottom_edge_banding: edgeSide(row.b, defaultEb, opts.edgeNotationToMasterId),
       left_edge_banding: edgeSide(row.l, defaultEb, opts.edgeNotationToMasterId),
       right_edge_banding: edgeSide(row.r, defaultEb, opts.edgeNotationToMasterId),
-    });
+    };
+    if (ops.length) {
+      panel.machining = {
+        panel: row.panel,
+        width: row.width,
+        length: row.length,
+        thickness: row.thick,
+        ops,
+      };
+      panel.machining_status = 'ready';
+    }
+    if (opts.provenance) {
+      const group =
+        opts.provenance.importGroupId ??
+        `lamna-design:${opts.provenance.designId}${opts.provenance.moduleId ? `:${opts.provenance.moduleId}` : ''}`;
+      panel.importGroupId = group;
+      panel.importIntent = {
+        source: 'lamna-design',
+        designId: opts.provenance.designId,
+        moduleId: opts.provenance.moduleId,
+        revision: opts.provenance.revision,
+        panelKey: row.panel,
+        ...(opts.provenance.hardware?.length ? { hardware: opts.provenance.hardware } : {}),
+      };
+    }
+    panels.push(panel);
   }
   return panels;
+}
+
+/** Fill Plus machining_json from DSL in `description` when the client omitted it (live-sync). */
+export function ensureLpPanelMachining(panel: LpPanelInput): LpPanelInput {
+  if (panel.machining?.ops?.length) return panel;
+  const parsed = parseMachiningOps(panel.description);
+  const ops = parsedMachiningToOps(parsed, panel.panel.length);
+  if (!ops.length) return panel;
+  return {
+    ...panel,
+    machining: {
+      panel: panel.panel_type,
+      width: panel.panel.width,
+      length: panel.panel.length,
+      thickness: panel.panel.thickness,
+      ops,
+    },
+    machining_status: panel.machining_status ?? 'ready',
+  };
 }

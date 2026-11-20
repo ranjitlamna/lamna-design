@@ -255,6 +255,31 @@ function applyEffectInPlace(row: EnrichedCutlistRow, effect: MfgEffect, ruleId: 
  * panel name + room walk). When omitted, all module-derived context fields
  * fall back to row data only.
  */
+/** Demo "+ Shop width gate" used 500 mm — blocks every real carcass panel. */
+export const LEGACY_SHOP_WIDTH_GATE_MM = 500;
+/** Standard 8×4 sheet short side — panels rotate onto this. */
+export const SHOP_SHEET_SHORT_MM = 1220;
+const SHOP_WIDTH_GATE_NAME = 'Shop width gate';
+const SHOP_WIDTH_GATE_MSG = 'Panel width exceeds shop limit — adjust or override rule';
+
+/** Upgrade the leftover 500 mm demo gate to catalog sheet width. Other rules untouched. */
+export function canonicalizeMfgRules(rules: MfgRule[]): MfgRule[] {
+  return rules.map((rule) => {
+    const when = rule.when;
+    if (
+      rule.name === SHOP_WIDTH_GATE_NAME &&
+      'field' in when &&
+      when.field === 'width' &&
+      when.op === 'gt' &&
+      when.value === LEGACY_SHOP_WIDTH_GATE_MM &&
+      rule.then.blockPublish === SHOP_WIDTH_GATE_MSG
+    ) {
+      return { ...rule, when: { ...when, value: SHOP_SHEET_SHORT_MM } };
+    }
+    return rule;
+  });
+}
+
 export function applyMfgRules(
   rows: CutlistRow[],
   rules: MfgRule[],
@@ -264,7 +289,7 @@ export function applyMfgRules(
     panelTypeResolver?: (row: CutlistRow, idx: number) => PanelType | undefined;
   } = {}
 ): EnrichedCutlistRow[] {
-  const enabled = rules.filter((r) => r.enabled !== false);
+  const enabled = canonicalizeMfgRules(rules).filter((r) => r.enabled !== false);
   return rows.map((row, idx) => {
     const enriched: EnrichedCutlistRow = { ...row };
     const mod = options.moduleResolver?.(row, idx);

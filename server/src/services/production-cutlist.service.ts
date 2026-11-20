@@ -4,15 +4,26 @@
  */
 import {
   applyConstructionMethod,
+  applyMachineKeepOutsToRows,
   applyMfgRules,
   generateCutlist,
+  generateCutlistFromState,
   moduleToCutlist,
   orgDefaultMethod,
   resolveConstructionMethod,
   resolveJobOverride,
   type ConstructionMethodTypeDefaults,
 } from '@lamna/parametric';
-import type { ConstructionMethod, CutlistRow, DesignState, Module, ModuleType, Space } from '@lamna/types';
+import type {
+  ConstructionMethod,
+  CutlistRow,
+  DesignState,
+  HardwarePickListItem,
+  Module,
+  ModuleStyle,
+  ModuleType,
+  Space,
+} from '@lamna/types';
 import { applyMfgRuleScripts } from './mfg-script-eval.service.js';
 
 export type ProductionCutlistMethodsMap = Map<string, ConstructionMethod>;
@@ -31,6 +42,15 @@ export function collectModules(state: DesignState): Module[] {
   return out;
 }
 
+function collectModuleStyles(state: DesignState): ModuleStyle[] {
+  const out: ModuleStyle[] = [];
+  for (const r of state.rooms ?? []) out.push(...(r.moduleStyles ?? []));
+  for (const f of state.floors ?? []) {
+    for (const r of f.rooms ?? []) out.push(...(r.moduleStyles ?? []));
+  }
+  return out;
+}
+
 function findRoomForModule(state: DesignState, moduleId: string): Space | undefined {
   for (const r of state.rooms ?? []) {
     if (r.modules?.some((m) => m.id === moduleId)) return r;
@@ -44,7 +64,10 @@ function findRoomForModule(state: DesignState, moduleId: string): Space | undefi
 }
 
 function moduleForRow(modules: Module[], row: CutlistRow): Module | undefined {
-  return modules.find((m) => row.panel.includes(m.id.slice(0, 8)));
+  const hit = modules.find((m) => row.panel.includes(m.id.slice(0, 8)));
+  if (hit) return hit;
+  if (modules.length === 1) return modules[0];
+  return undefined;
 }
 
 function resolveTypeDefaults(
@@ -64,11 +87,12 @@ function applyMethodsToRows(
   modules: Module[],
   state: DesignState,
   ctx?: ProductionCutlistMethodsContext
-): CutlistRow[] {
-  if (!ctx?.methods?.size) return rows;
+): { rows: CutlistRow[]; hardwarePickList: HardwarePickListItem[] } {
+  if (!ctx?.methods?.size) return { rows, hardwarePickList: [] };
   const typeDefaults = resolveTypeDefaults(ctx);
   const byModule = new Map<string, CutlistRow[]>();
   const unassigned: CutlistRow[] = [];
+  const hardwarePickList: HardwarePickListItem[] = [];
 
   for (const row of rows) {
     const mod = moduleForRow(modules, row);
@@ -90,20 +114,45 @@ function applyMethodsToRows(
     const method =
       resolveConstructionMethod(mod, room, state, typeDefaults, jobOverride) ??
       orgDefaultMethod(ctx.methods);
-    const { rows: applied } = applyConstructionMethod(modRows, method, mod);
-    out.push(...applied);
+    const applied = applyConstructionMethod(modRows, method, mod);
+    out.push(...applied.rows);
+    hardwarePickList.push(...applied.hardwarePickList);
   }
-  return out;
+  return { rows: out, hardwarePickList };
 }
 
-/** Full-design production rows (rooms + floors + sweeps). */
+export interface ProductionCutlistPackage {
+  rows: CutlistRow[];
+  hardwarePickList: HardwarePickListItem[];
+}
+
+/** Full-design production rows (rooms + floors + sweeps). Honours active workscope. */
 export function buildProductionRowsFromState(
   state: DesignState,
   methodsCtx?: ProductionCutlistMethodsContext
 ): CutlistRow[] {
+  return buildProductionPackageFromState(state, methodsCtx).rows;
+}
+
+export function buildProductionPackageFromState(
+  state: DesignState,
+  methodsCtx?: ProductionCutlistMethodsContext
+): ProductionCutlistPackage {
   const modules = collectModules(state);
-  const sweeps = state.rooms.flatMap((r) => r.sweepSolids ?? []);
-  return buildProductionRows(modules, state, sweeps, methodsCtx);
+  const applied = applyMethodsToRows(
+    enrichRows(generateCutlistFromState(state), modules, state),
+    modules,
+    state,
+    methodsCtx
+  );
+  return applied;
+}
+
+function enrichRows(raw: CutlistRow[], modules: Module[], state: DesignState): CutlistRow[] {
+  const ruleOpts = {
+    moduleResolver: (row: CutlistRow) => moduleForRow(modules, row),
+  };
+  return applyMfgRuleScripts(applyMfgRules(raw, state.mfgRules ?? [], ruleOpts), state.mfgRules ?? [], ruleOpts);
 }
 
 /** Apply mfg rules (+ scripts) to raw cutlist rows — matches CutlistPanel preview. */
@@ -113,7 +162,19 @@ export function buildProductionRows(
   sweeps?: Parameters<typeof generateCutlist>[2],
   methodsCtx?: ProductionCutlistMethodsContext
 ): CutlistRow[] {
-  const raw = generateCutlist(modules, undefined, sweeps);
+  return buildProductionPackage(modules, state, sweeps, methodsCtx).rows;
+}
+
+export function buildProductionPackage(
+  modules: Module[],
+  state: DesignState,
+  sweeps?: Parameters<typeof generateCutlist>[2],
+  methodsCtx?: ProductionCutlistMethodsContext
+): ProductionCutlistPackage {
+  const raw = applyMachineKeepOutsToRows(
+    generateCutlist(modules, undefined, sweeps, { moduleStyles: collectModuleStyles(state) }),
+    state.machineProfiles
+  );
   const ruleOpts = {
     moduleResolver: (row: CutlistRow) => moduleForRow(modules, row),
   };
@@ -131,7 +192,8 @@ export function buildModuleProductionRows(
   state: DesignState,
   methodsCtx?: ProductionCutlistMethodsContext
 ): CutlistRow[] {
-  const raw = moduleToCutlist(mod);
+  const style = collectModuleStyles(state).find((s) => s.moduleId === mod.id);
+  const raw = moduleToCutlist(mod, undefined, style);
   const ruleOpts = {
     moduleResolver: () => mod,
   };

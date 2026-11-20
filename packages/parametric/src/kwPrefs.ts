@@ -47,7 +47,7 @@ export const SANE_KW_PREFS_DEFAULTS: KitchenWardrobePrefs[] = [
     handleSku: 'EBC-HBR-128',
     hingeSku: 'BLUM-110',
     skirtingSpec: { material: 'mdf-18', thicknessMm: 18, edgeProfile: 'square' },
-    skirtingHeightMm: 75,
+    skirtingHeightMm: 100,
     skirtingMaterial: 'mdf-18',
   },
 ];

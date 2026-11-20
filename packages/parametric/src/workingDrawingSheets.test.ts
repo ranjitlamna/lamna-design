@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DesignState } from '@lamna/types';
+import { DesignStateSchema, SheetViewportSchema } from '@lamna/types';
 import {
   buildLayoutBenchmarkSheets,
   buildWorkingDrawingSheets,
@@ -79,7 +80,7 @@ describe('buildWorkingDrawingSheets', () => {
     const sheets = buildWorkingDrawingSheets(WALKTHROUGH_FIXTURE, GEN_OPTS);
     const summary = summarizeWorkingDrawingSheets(sheets);
 
-    expect(summary.count).toBe(16);
+    expect(summary.count).toBe(17);
     expect(summary.names[0]).toBe('Cover');
     expect(summary.names[1]).toBe('Sheet index');
     expect(summary.names[2]).toBe('Plan — Kitchen');
@@ -89,7 +90,7 @@ describe('buildWorkingDrawingSheets', () => {
     expect(summary.sheetNumbers[2]).toBe('B1-F1-A001');
     expect(sheets[0]?.sheetKind).toBe('cover');
     expect(sheets[1]?.sheetKind).toBe('index');
-    expect(sheets[1]?.indexRows?.length).toBe(16);
+    expect(sheets[1]?.indexRows?.length).toBe(17);
   });
 });
 
@@ -106,5 +107,31 @@ describe('buildLayoutBenchmarkSheets', () => {
     ]);
     expect(sheets[1]?.viewports).toHaveLength(4);
     expect(sheets[2]?.viewports[0]?.scheduleKind).toBe('module');
+  });
+});
+
+describe('SheetViewport scheduleKind (F4)', () => {
+  it('persists unified-boq on viewport Zod', () => {
+    const vp = SheetViewportSchema.parse({
+      id: 'vp-boq',
+      kind: 'schedule',
+      position: { x: 10, y: 10 },
+      width: 200,
+      height: 150,
+      scheduleKind: 'unified-boq',
+    });
+    expect(vp.scheduleKind).toBe('unified-boq');
+    const state = DesignStateSchema.parse({
+      designName: 'f4',
+      rooms: [],
+      sheets: [
+        {
+          id: 'sh-1',
+          name: 'BOQ',
+          viewports: [vp],
+        },
+      ],
+    });
+    expect(state.sheets?.[0]?.viewports[0]?.scheduleKind).toBe('unified-boq');
   });
 });

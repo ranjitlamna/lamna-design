@@ -1,4 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { COMMIT_DRAFTS_EVENT } from '../../../lib/commitDrafts';
+
+function roundToPrecision(n: number, precision: number): number {
+  const factor = 10 ** precision;
+  return Math.round(n * factor) / factor;
+}
 
 interface NumberFieldProps {
   label: string;
@@ -11,6 +17,12 @@ interface NumberFieldProps {
   scrubSensitivity?: number;
   unit?: string;
   disabled?: boolean;
+  /**
+   * Decimal places for the idle display and for commit.
+   * Omit to keep the raw value (fractional fields such as IBL intensity).
+   * Does not snap to `step`.
+   */
+  precision?: number;
 }
 
 /**
@@ -28,27 +40,47 @@ export function NumberField({
   scrubSensitivity,
   unit = 'mm',
   disabled = false,
+  precision,
 }: NumberFieldProps) {
-  const [draft, setDraft] = useState<string>(String(value));
+  const format = useCallback(
+    (n: number) => (precision == null ? String(n) : String(roundToPrecision(n, precision))),
+    [precision]
+  );
+  const [draft, setDraft] = useState<string>(() => format(value));
   const focused = useRef(false);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
 
   useEffect(() => {
-    if (!focused.current) setDraft(String(value));
-  }, [value]);
+    if (!focused.current) setDraft(format(value));
+  }, [format, value]);
 
   const commit = useCallback(
     (v: string) => {
       const n = Number(v);
       if (!Number.isFinite(n)) {
-        setDraft(String(value));
+        setDraft(format(value));
         return;
       }
       const clamped = Math.min(max, Math.max(min, n));
-      onChange(clamped);
-      setDraft(String(clamped));
+      const next = precision == null ? clamped : roundToPrecision(clamped, precision);
+      onChange(next);
+      setDraft(format(next));
     },
-    [max, min, onChange, value]
+    [format, max, min, onChange, precision, value]
   );
+  const commitRef = useRef(commit);
+  commitRef.current = commit;
+
+  useEffect(() => {
+    const onCommit = () => {
+      if (!focused.current) return;
+      commitRef.current(draftRef.current);
+      focused.current = false;
+    };
+    window.addEventListener(COMMIT_DRAFTS_EVENT, onCommit);
+    return () => window.removeEventListener(COMMIT_DRAFTS_EVENT, onCommit);
+  }, []);
 
   const onScrubStart = useCallback(
     (e: React.PointerEvent) => {
@@ -95,7 +127,7 @@ export function NumberField({
         onKeyDown={(e) => {
           if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
           if (e.key === 'Escape') {
-            setDraft(String(value));
+            setDraft(format(value));
             (e.currentTarget as HTMLInputElement).blur();
           }
         }}
@@ -139,16 +171,19 @@ export function TextField({
   value,
   onChange,
   placeholder,
+  testId,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   placeholder?: string;
+  testId?: string;
 }) {
   return (
     <Field label={label}>
       <input
         type="text"
+        data-testid={testId}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
@@ -183,10 +218,12 @@ export function ToggleField({
   label,
   value,
   onChange,
+  testId,
 }: {
   label: string;
   value: boolean;
   onChange: (v: boolean) => void;
+  testId?: string;
 }) {
   return (
     <Field label={label}>
@@ -194,6 +231,7 @@ export function ToggleField({
         type="button"
         role="switch"
         aria-checked={value}
+        data-testid={testId}
         onClick={() => onChange(!value)}
         className={`inline-flex h-5 w-9 items-center rounded-full transition ${
           value ? 'bg-[color:var(--primary)]' : 'bg-[color:var(--border)]'

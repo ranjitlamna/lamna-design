@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { BuildingOffice2Icon, PlusIcon, TrashIcon } from '@heroicons/react/24/outline';
 import { useDesignStore } from '../../../stores/design.store';
 import { newId } from '../../../lib/ids';
+import { DEFAULT_SLAB_MATERIAL, DEFAULT_SLAB_THICKNESS_MM, mergeFloorSlab } from '../../../lib/hierarchyOps';
 
 /**
  * Multi-floor switcher. When `state.floors` is undefined we show a "Create
@@ -16,6 +17,8 @@ export function FloorsPanel() {
   const removeFloor = useDesignStore((s) => s.removeFloor);
   const renameFloor = useDesignStore((s) => s.renameFloor);
   const setActive = useDesignStore((s) => s.setActiveFloor);
+  const setFloorSlab = useDesignStore((s) => s.setFloorSlab);
+  const updateFloor = useDesignStore((s) => s.updateFloor);
   const [editing, setEditing] = useState<string | null>(null);
 
   const onAdd = () => {
@@ -29,6 +32,107 @@ export function FloorsPanel() {
     });
   };
 
+  const active = floors?.find((f) => f.id === activeFloorId) ?? floors?.[0];
+  const slabFloorId = active?.id ?? 'floor-ground';
+  const slab = active?.slab;
+  const height = active?.height ?? 2700;
+
+  const slabFields = (
+    <div className="px-3 py-2 border-t border-[color:var(--border)] space-y-1.5" data-testid="floor-settings">
+      <div className="text-[10px] font-semibold uppercase tracking-wide text-[color:var(--muted-foreground)]">
+        Floor settings
+      </div>
+      <label className="flex items-center justify-between gap-2 text-[11px]">
+        <span>Slab mm</span>
+        <input
+          data-testid="floor-slab-thickness"
+          type="number"
+          min={50}
+          max={600}
+          step={10}
+          value={slab?.thickness ?? DEFAULT_SLAB_THICKNESS_MM}
+          onChange={(e) =>
+            setFloorSlab(
+              slabFloorId,
+              mergeFloorSlab(slab, { thickness: Number(e.target.value) || DEFAULT_SLAB_THICKNESS_MM })
+            )
+          }
+          className="ws-input h-6 w-20 text-right tabular-nums"
+        />
+      </label>
+      <label className="flex items-center justify-between gap-2 text-[11px]">
+        <span>Material</span>
+        <input
+          data-testid="floor-slab-material"
+          type="text"
+          value={slab?.material ?? DEFAULT_SLAB_MATERIAL}
+          onChange={(e) =>
+            setFloorSlab(slabFloorId, mergeFloorSlab(slab, { material: e.target.value || DEFAULT_SLAB_MATERIAL }))
+          }
+          className="ws-input h-6 w-28"
+        />
+      </label>
+      <label className="flex items-center justify-between gap-2 text-[11px]">
+        <span>Height mm</span>
+        <input
+          data-testid="floor-height"
+          type="number"
+          min={2000}
+          max={6000}
+          step={50}
+          value={height}
+          onChange={(e) => updateFloor(slabFloorId, { height: Number(e.target.value) || 2700 })}
+          className="ws-input h-6 w-20 text-right tabular-nums"
+        />
+      </label>
+      <label className="flex items-center justify-between gap-2 text-[11px]">
+        <span>Elevation mm</span>
+        <input
+          data-testid="floor-elevation"
+          type="number"
+          min={-100000}
+          max={100000}
+          step={50}
+          value={active?.elevation ?? 0}
+          onChange={(e) => updateFloor(slabFloorId, { elevation: Number(e.target.value) || 0 })}
+          className="ws-input h-6 w-20 text-right tabular-nums"
+        />
+      </label>
+      <label className="flex flex-col gap-1 text-[11px]">
+        <span>Base shape JSON</span>
+        <textarea
+          data-testid="floor-base-shape"
+          rows={2}
+          defaultValue={active?.baseShape ? JSON.stringify(active.baseShape) : ''}
+          key={`${slabFloorId}-${active?.baseShape?.length ?? 0}`}
+          placeholder='[{"x":0,"y":0},{"x":4000,"y":0},{"x":4000,"y":3000}]'
+          onBlur={(e) => {
+            const raw = e.target.value.trim();
+            if (!raw) {
+              updateFloor(slabFloorId, { baseShape: undefined });
+              return;
+            }
+            try {
+              const parsed = JSON.parse(raw) as unknown;
+              if (!Array.isArray(parsed) || parsed.length < 3) throw new Error('need 3+ points');
+              const pts = parsed.map((p) => {
+                const pt = p as { x?: unknown; y?: unknown };
+                const x = Number(pt.x);
+                const y = Number(pt.y);
+                if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('xy');
+                return { x, y };
+              });
+              updateFloor(slabFloorId, { baseShape: pts });
+            } catch {
+              e.target.value = active?.baseShape ? JSON.stringify(active.baseShape) : '';
+            }
+          }}
+          className="ws-input min-h-[2.5rem] w-full font-mono text-[10px]"
+        />
+      </label>
+    </div>
+  );
+
   if (!floors || floors.length === 0) {
     return (
       <div className="p-3 space-y-2">
@@ -37,7 +141,7 @@ export function FloorsPanel() {
           Floors
         </div>
         <p className="text-[10px] text-[color:var(--muted-foreground)]">
-          Single-floor mode. Create a second floor to enable stacking.
+          Single-floor mode. Create a second floor to enable stacking. Slab still applies to the ground floor.
         </p>
         <button
           type="button"
@@ -47,6 +151,7 @@ export function FloorsPanel() {
           <PlusIcon className="size-3" />
           Add floor
         </button>
+        {slabFields}
       </div>
     );
   }
@@ -128,6 +233,7 @@ export function FloorsPanel() {
             );
           })}
       </ul>
+      {slabFields}
     </div>
   );
 }

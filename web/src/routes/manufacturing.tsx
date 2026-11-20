@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { useNavigate, useParams } from 'react-router-dom';
-import { generateCutlist } from '@lamna/parametric';
+import { generateCutlistFromState, boardSpecsFromCatalog, FALLBACK_BOARD_SIZE, nestBoardLabel } from '@lamna/parametric';
 import type { BoardSpec } from '@lamna/parametric';
 import { useDesign } from '../hooks/useDesigns';
 import { useNesting, TRUESHAPE_ALGORITHM_ID } from '../hooks/useNesting';
@@ -10,7 +10,6 @@ import type { GuillotineBoardLayout } from '@lamna/parametric';
 import { useDesignMaterials } from '../hooks/useMaterials';
 import { useLpBoqSections, useLpDesignLinks } from '../hooks/useLamnaPlus';
 import { RenderPanel } from '../components/workspace/RenderPanel';
-import type { Module } from '@lamna/types';
 import { downloadServerCncBundle, useCncFormats } from '../services/cnc';
 import { useComments } from '../hooks/useComments';
 import type { Comment } from '@lamna/types';
@@ -21,7 +20,7 @@ const MATERIAL_RATE_FALLBACK: Record<string, number> = {
   'white laminate': 1100,
 };
 
-const DEFAULT_BOARD = { width: 1220, length: 2440, kerf: 4 };
+const FALLBACK_BOARD = FALLBACK_BOARD_SIZE;
 
 export default function ManufacturingRoute() {
   const { id } = useParams<{ id: string }>();
@@ -36,7 +35,7 @@ export default function ManufacturingRoute() {
   const nesting = useNesting();
   const [machine, setMachine] = useState<'cnc-router' | 'beam-saw' | 'panel-saw'>('cnc-router');
   const [trueShape, setTrueShape] = useState(false);
-  const [boardSize, setBoardSize] = useState(DEFAULT_BOARD);
+  const [boardSize, setBoardSize] = useState(FALLBACK_BOARD);
   const [cncBundleBusy, setCncBundleBusy] = useState(false);
   const cncFormats = useCncFormats();
   const cncEnabled = (cncFormats.data?.enabled?.length ?? 0) > 0;
@@ -58,27 +57,20 @@ export default function ManufacturingRoute() {
     return map;
   }, [factoryComments]);
 
-  const modules: Module[] = useMemo(
-    () => designQ.data?.state.rooms.flatMap((r) => r.modules) ?? [],
+  const cutlist = useMemo(
+    () => (designQ.data?.state ? generateCutlistFromState(designQ.data.state) : []),
     [designQ.data]
   );
-  const sweeps = useMemo(
-    () => designQ.data?.state.rooms.flatMap((r) => r.sweepSolids ?? []) ?? [],
-    [designQ.data]
-  );
-  const cutlist = useMemo(() => generateCutlist(modules, undefined, sweeps), [modules, sweeps]);
 
-  // Build one board spec per (material+thickness) pair found in the cutlist.
-  const boards: BoardSpec[] = useMemo(() => {
-    const seen = new Map<string, BoardSpec>();
-    for (const r of cutlist) {
-      const k = `${r.material}|${r.thick}`;
-      if (!seen.has(k)) {
-        seen.set(k, { material: r.material, thick: r.thick, ...boardSize });
-      }
-    }
-    return Array.from(seen.values());
-  }, [cutlist, boardSize]);
+  const boards: BoardSpec[] = useMemo(
+    () =>
+      boardSpecsFromCatalog(
+        cutlist,
+        materialsQ.data?.map((m) => ({ name: m.name, boardSizes: m.boardSizes })),
+        boardSize
+      ),
+    [cutlist, materialsQ.data, boardSize]
+  );
 
   const onNest = () =>
     nesting.mutate(
@@ -124,6 +116,25 @@ export default function ManufacturingRoute() {
     [lpBoqQ.data]
   );
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (window.location.hash !== '#boq') return;
+    let tries = 0;
+    let timer: number | undefined;
+    const pin = () => {
+      const el = document.getElementById('boq');
+      if (el) {
+        el.scrollIntoView({ behavior: 'auto', block: 'start' });
+        return;
+      }
+      if (tries++ < 8) timer = window.setTimeout(pin, 80);
+    };
+    pin();
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [id, designQ.isLoading, lpBoqQ.isLoading]);
+
   if (!id) return <div className="p-6">Missing design id.</div>;
   if (designQ.isLoading) return <div className="p-6">Loading design...</div>;
 
@@ -143,8 +154,10 @@ export default function ManufacturingRoute() {
       </header>
 
       <main className="p-6 grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6 max-w-7xl mx-auto">
-        <RenderPanel designId={id} />
-        <section className="bg-white rounded-lg border border-slate-200 p-4">
+        <section
+          id="boq"
+          className="bg-white rounded-lg border border-slate-200 p-4 lg:col-span-2 xl:col-span-3 scroll-mt-4"
+        >
           <h2 className="font-medium mb-1">Bill of Quantities</h2>
           {lpProjectId ? (
             <>
@@ -153,8 +166,45 @@ export default function ManufacturingRoute() {
               </p>
               {lpBoqQ.isLoading ? (
                 <p className="text-sm text-slate-500">Loading Plus BOQ…</p>
-              ) : (lpBoqQ.data ?? []).length === 0 ? (
-                <p className="text-sm text-slate-500">No BOQ sections in Plus yet.</p>
+              ) : (lpBoqQ.data ?? []).length === 0 || lpBoqTotal === 0 ? (
+                <>
+                  <p className="text-sm text-slate-500 mb-3">
+                    {lpBoqTotal === 0 && (lpBoqQ.data ?? []).length > 0
+                      ? 'Plus sections are ₹0 — Design material preview below until factory rates land.'
+                      : 'No priced BOQ sections in Plus yet — Design material preview below.'}
+                  </p>
+                  {designBoqPreview.length === 0 ? (
+                    <p className="text-sm text-slate-500">No materials in this design yet.</p>
+                  ) : (
+                    <table className="w-full text-sm">
+                      <thead className="text-slate-500 text-xs uppercase">
+                        <tr>
+                          <th className="text-left py-1">Material</th>
+                          <th className="text-right py-1">Area (m²)</th>
+                          <th className="text-right py-1">₹ / m²</th>
+                          <th className="text-right py-1">Subtotal</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {designBoqPreview.map((b) => (
+                          <tr key={b.material} className="border-t border-slate-100">
+                            <td className="py-1">{b.material}</td>
+                            <td className="text-right py-1 font-mono">{b.sqm.toFixed(2)}</td>
+                            <td className="text-right py-1 font-mono">{b.pricePerSqm.toFixed(2)}</td>
+                            <td className="text-right py-1 font-mono">{b.total.toFixed(2)}</td>
+                          </tr>
+                        ))}
+                        <tr className="border-t border-slate-300 font-semibold">
+                          <td className="py-1.5">Preview total</td>
+                          <td colSpan={2}></td>
+                          <td className="text-right py-1.5 font-mono">
+                            {designBoqPreview.reduce((s, b) => s + b.total, 0).toFixed(2)}
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  )}
+                </>
               ) : (
                 <div className="space-y-3 text-sm">
                   {(lpBoqQ.data ?? []).map((section) => (
@@ -442,7 +492,7 @@ export default function ManufacturingRoute() {
                     (machine === 'beam-saw' || machine === 'panel-saw') &&
                     'cuts' in b &&
                     Array.isArray((b as GuillotineBoardLayout).cuts);
-                  const label = `Board ${i + 1} · ${b.board.material} · ${b.board.thick}mm · ${(b.utilization * 100).toFixed(1)}% used · ${b.placed.length} panels`;
+                  const label = nestBoardLabel(b, i);
                   return (
                     <li key={i} className="border border-slate-200 rounded p-2">
                       {isGuillotine ? (
@@ -499,6 +549,10 @@ export default function ManufacturingRoute() {
             </div>
           )}
         </section>
+
+        <div className="lg:col-span-2 xl:col-span-3" data-testid="manufacturing-renders">
+          <RenderPanel designId={id} />
+        </div>
       </main>
     </div>
   );

@@ -28,6 +28,7 @@ export type Tool =
   | 'rotate'
   | 'scale'
   | 'wall'
+  | 'arc-wall'
   | 'door'
   | 'window'
   | 'tile'
@@ -53,12 +54,17 @@ export type Tool =
   | 'offset'
   | 'fillet'
   | 'trim'
+  | 'extend'
+  | 'draft-arc'
+  | 'leader'
+  | 'area-tag'
+  | 'dimension'
   // Batch 6 — 3D massing push/pull.
   | 'massing'
   // T-W3b — sketch rect/circle/arc on a picked 3D face, extrude to massing.
   | 'sketch-3d';
 
-export type Sketch3dShape = 'rect' | 'circle' | 'arc';
+export type Sketch3dShape = 'rect' | 'circle' | 'arc' | 'polyline';
 
 export type SweepMode = 'path' | 'lathe';
 
@@ -69,6 +75,13 @@ export interface Sketch3dPlane {
   n: [number, number, number];
   u: [number, number, number];
   v: [number, number, number];
+  /** When set, finish writes a shutter groove instead of a massing extrude (D1). */
+  shutterHost?: {
+    moduleId: string;
+    panelId: string;
+    widthMm: number;
+    lengthMm: number;
+  };
 }
 
 export interface Sketch3dSession {
@@ -209,7 +222,8 @@ export type PanelId =
   | 'outputs-hub'
   | 'scenes'
   | 'outliner'
-  | 'job-tree';
+  | 'job-tree'
+  | 'wardrobe-internals';
 
 export type DockZone = 'left' | 'right' | 'bottom' | 'floating';
 
@@ -304,6 +318,8 @@ export interface WorkspaceState {
   /** Modal/palette state (kept here so any component can open them). */
   paletteOpen: boolean;
   presentMode: boolean;
+  /** C5 — dealer laptop: walls/openings/catalog/quote/share only. */
+  salesMode: boolean;
   /** Public share viewer — pan/measure/select only; no model edits. */
   publicViewerMode: boolean;
   /** Snapshot of `layout` taken when entering Present mode; session-only. */
@@ -421,10 +437,25 @@ export interface WorkspaceState {
   zoomFitRequestId: number;
   /** Optional bounds override for the next zoom-fit (cleared after apply). */
   zoomFitBounds: { minX: number; minY: number; maxX: number; maxY: number } | null;
+  /** Interior presentation camera fit for AI Render (rev 18). */
+  presentationFitRequestId: number;
+  /** While true, orbit/zoom auto-fit must not override presentation camera. */
+  aiViewportCaptureActive: boolean;
   /** VCB typed measurement draft (mm or degrees depending on tool). */
   vcbDraft: string;
   /** When true, 3D canvas prioritizes orbit over tool left-click. */
   orbitNavActive: boolean;
+  /** Last measured orbit FPS sample for status HUD (rev 14 P0). */
+  orbitFpsHud: { fps: number; targetFps: number; tier: 'ok' | 'warn' | 'critical' } | null;
+  /** Saved render ↔ model overlay when a render scene is restored (rev 17). */
+  renderCompareOverlay: {
+    sceneName?: string;
+    renderUrl: string;
+    modelUrl?: string;
+    opacity: number;
+  } | null;
+  /** Full-screen slideshow of saved render scenes (rev 17). */
+  renderSlideshowOpen: boolean;
   /** True while drei TransformControls is dragging (disables orbit). */
   gizmoDragging: boolean;
   /** Shift+Z zoom window — drag a box on the plan to fit. */
@@ -438,6 +469,9 @@ export interface WorkspaceState {
   setKeymap: (profile: KeymapProfile) => void;
   setEditorLayout: (layout: EditorLayout) => void;
   requestZoomExtents: (bounds?: { minX: number; minY: number; maxX: number; maxY: number } | null) => void;
+  /** Eye-level full-room frame before AI viewport capture. */
+  requestPresentationFit: () => void;
+  setAiViewportCaptureActive: (active: boolean) => void;
   setZoomWindowActive: (on: boolean) => void;
   setTrayWidth: (w: number) => void;
   setTrayCollapsed: (on: boolean) => void;
@@ -446,6 +480,9 @@ export interface WorkspaceState {
   toggleTraySection: (section: string) => void;
   setVcbDraft: (draft: string) => void;
   setOrbitNavActive: (on: boolean) => void;
+  setOrbitFpsHud: (sample: WorkspaceState['orbitFpsHud']) => void;
+  setRenderCompareOverlay: (overlay: WorkspaceState['renderCompareOverlay']) => void;
+  setRenderSlideshowOpen: (open: boolean) => void;
   setGizmoDragging: (on: boolean) => void;
   setTool: (tool: Tool) => void;
   setActiveStage: (stage: WorkspaceStage) => void;
@@ -502,6 +539,7 @@ export interface WorkspaceState {
   setPaletteOpen: (open: boolean) => void;
   togglePalette: () => void;
   setPresentMode: (on: boolean) => void;
+  setSalesMode: (on: boolean) => void;
   setPublicViewerMode: (on: boolean) => void;
   setShortcutsOpen: (open: boolean) => void;
   openWidePanel: (id: PanelId) => void;
@@ -540,8 +578,15 @@ export const WIDE_PANEL_ID_LIST: PanelId[] = [
   'cutlist',
   'quote',
   'floors',
+  'buildings',
 ];
 export const WIDE_PANEL_IDS: ReadonlySet<PanelId> = new Set<PanelId>(WIDE_PANEL_ID_LIST);
+
+/** Panels that must not auto-open in the SketchUp dock column (rev 10 P0). */
+export const DEFERRED_DOCK_PANELS: ReadonlySet<PanelId> = new Set<PanelId>([
+  'sales-channels',
+  'vendor-store',
+]);
 
 function selectionPairUpdate(
   s: Pick<WorkspaceState, 'layout' | 'selection' | 'selectionMulti'>,
@@ -587,7 +632,7 @@ const DESIGN_PRESET: WorkspaceLayout = {
     rooms: { zone: 'right', collapsed: false, visible: false, order: 4 },
     tracing: { zone: 'right', collapsed: false, visible: false, order: 5 },
     minimap: { zone: 'floating', collapsed: false, visible: true, order: 0 },
-    materials: { zone: 'right', collapsed: false, visible: false, order: 6 },
+    materials: { zone: 'right', collapsed: false, visible: true, order: 6 },
     history: { zone: 'right', collapsed: false, visible: false, order: 7 },
     comments: { zone: 'right', collapsed: false, visible: false, order: 8 },
     floors: { zone: 'left', collapsed: false, visible: false, order: 1 },
@@ -612,6 +657,7 @@ const DESIGN_PRESET: WorkspaceLayout = {
     photometric: { zone: 'right', collapsed: false, visible: false, order: 23 },
     'world-site': { zone: 'left', collapsed: false, visible: false, order: 4 },
     'kw-prefs': { zone: 'right', collapsed: false, visible: false, order: 24 },
+    'wardrobe-internals': { zone: 'right', collapsed: false, visible: false, order: 24.5 },
     'design-templates': { zone: 'right', collapsed: false, visible: false, order: 25 },
     'bake-views': { zone: 'right', collapsed: false, visible: false, order: 26 },
     'design-tours': { zone: 'right', collapsed: false, visible: false, order: 27 },
@@ -659,6 +705,7 @@ const MANUFACTURE_PRESET: WorkspaceLayout = {
     photometric: { zone: 'right', collapsed: false, visible: false, order: 23 },
     'world-site': { zone: 'left', collapsed: true, visible: false, order: 4 },
     'kw-prefs': { zone: 'right', collapsed: false, visible: false, order: 24 },
+    'wardrobe-internals': { zone: 'right', collapsed: false, visible: false, order: 24.5 },
     'design-templates': { zone: 'right', collapsed: false, visible: false, order: 25 },
     'bake-views': { zone: 'right', collapsed: false, visible: false, order: 26 },
     'design-tours': { zone: 'right', collapsed: false, visible: false, order: 27 },
@@ -702,10 +749,11 @@ const PRESENT_PRESET: WorkspaceLayout = {
     'component-designer': { zone: 'right', collapsed: false, visible: false, order: 17 },
     'asset-packs': { zone: 'right', collapsed: false, visible: false, order: 18 },
     'vendor-store': { zone: 'right', collapsed: false, visible: false, order: 19 },
-    'sales-channels': { zone: 'right', collapsed: false, visible: true, order: 20 },
+    'sales-channels': { zone: 'right', collapsed: false, visible: false, order: 20 },
     photometric: { zone: 'right', collapsed: false, visible: false, order: 21 },
     'world-site': { zone: 'left', collapsed: false, visible: false, order: 4 },
     'kw-prefs': { zone: 'right', collapsed: false, visible: false, order: 22 },
+    'wardrobe-internals': { zone: 'right', collapsed: false, visible: false, order: 22.5 },
     'design-templates': { zone: 'right', collapsed: false, visible: false, order: 23 },
     'bake-views': { zone: 'right', collapsed: false, visible: false, order: 24 },
     'design-tours': { zone: 'right', collapsed: false, visible: false, order: 25 },
@@ -752,7 +800,7 @@ function hideAllRightExcept(layout: WorkspaceLayout, focus: PanelId): WorkspaceL
   return next;
 }
 
-/** Curated defaults from `comparison/lamna-ux-redesign.md` § Stage curation. */
+/** Curated defaults per workspace stage. */
 function buildCuratedStageLayout(stage: WorkspaceStage): WorkspaceLayout {
   switch (stage) {
     case 'site':
@@ -858,6 +906,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       layout: DESIGN_PRESET,
       paletteOpen: false,
       presentMode: false,
+      salesMode: false,
       publicViewerMode: false,
       layoutBeforePresent: null,
       shortcutsOpen: false,
@@ -899,8 +948,13 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       editorLayout: 'sketchup',
       zoomFitRequestId: 0,
       zoomFitBounds: null,
+      presentationFitRequestId: 0,
+      aiViewportCaptureActive: false,
       vcbDraft: '',
       orbitNavActive: false,
+      orbitFpsHud: null,
+      renderCompareOverlay: null,
+      renderSlideshowOpen: false,
       gizmoDragging: false,
       zoomWindowActive: false,
       trayWidth: 280,
@@ -918,6 +972,12 @@ export const useWorkspaceStore = create<WorkspaceState>()(
           zoomFitRequestId: s.zoomFitRequestId + 1,
           zoomFitBounds: bounds ?? null,
         })),
+      requestPresentationFit: () =>
+        set((s) => ({
+          presentationFitRequestId: s.presentationFitRequestId + 1,
+          zoomFitBounds: null,
+        })),
+      setAiViewportCaptureActive: (active) => set({ aiViewportCaptureActive: active }),
       setZoomWindowActive: (on) => set({ zoomWindowActive: on }),
       setTrayWidth: (w) => set({ trayWidth: Math.max(200, Math.min(480, w)) }),
       setTrayCollapsed: (on) => set({ trayCollapsed: on }),
@@ -934,6 +994,9 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         }),
       setVcbDraft: (draft) => set({ vcbDraft: draft }),
       setOrbitNavActive: (on) => set({ orbitNavActive: on }),
+      setOrbitFpsHud: (sample) => set({ orbitFpsHud: sample }),
+      setRenderCompareOverlay: (overlay) => set({ renderCompareOverlay: overlay }),
+      setRenderSlideshowOpen: (open) => set({ renderSlideshowOpen: open }),
       setGizmoDragging: (on) => set({ gizmoDragging: on }),
 
       setMfgRulesHighlightRuleId: (id) => set({ mfgRulesHighlightRuleId: id }),
@@ -1038,11 +1101,19 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         set((s) => {
           if (s.viewMode === mode) return s;
           const nextTool = sanitizeToolForView(s.activeTool, mode);
+          const entering3d =
+            (mode === '3d' || mode === 'walkthrough') &&
+            s.viewMode !== '3d' &&
+            s.viewMode !== 'walkthrough' &&
+            s.viewMode !== 'split';
           return {
             viewMode: mode,
             activeTool: nextTool,
             previousTool: nextTool,
             orbitNavActive: mode === '3d' ? s.orbitNavActive : false,
+            ...(entering3d
+              ? { zoomFitRequestId: s.zoomFitRequestId + 1, zoomFitBounds: null }
+              : {}),
           };
         }),
       select: (sel) =>
@@ -1220,6 +1291,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
           });
         }
       },
+      setSalesMode: (on) => set({ salesMode: on }),
       setPublicViewerMode: (on) => set({ publicViewerMode: on }),
       setShortcutsOpen: (open) => set({ shortcutsOpen: open }),
       openWidePanel: (id) => get().openPanel(id, { toggle: false }),
@@ -1359,7 +1431,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
     }),
     {
       name: 'lamna.workspace.layout',
-      version: 20,
+      version: 23,
       storage: createJSONStorage(() => localStorage),
       // v1 → v2: added `lamnaplus` panel slot.
       // v2 → v3: PanelRail introduced — wholesale replace the persisted
@@ -1496,6 +1568,27 @@ export const useWorkspaceStore = create<WorkspaceState>()(
           // SketchUp layout ships with SketchUp key bindings by default.
           if (s.editorLayout === 'sketchup') s.keymap = 'sketchup';
         }
+        if (fromVersion < 21 && s.layout?.slots?.['sales-channels']) {
+          // Sales-channels outbound manager must not cover the canvas on first open.
+          s.layout.slots['sales-channels'] = {
+            ...s.layout.slots['sales-channels'],
+            visible: false,
+          };
+        }
+        if (fromVersion < 22 && s.layout?.slots?.materials) {
+          s.layout.slots.materials = {
+            ...s.layout.slots.materials,
+            visible: true,
+          };
+        }
+        if (fromVersion < 23 && s.layout?.slots?.materials) {
+          // Rev 13 P1 — materials tray visible without reload for all persisted layouts.
+          s.layout.slots.materials = {
+            ...s.layout.slots.materials,
+            visible: true,
+            collapsed: s.layout.slots.materials.collapsed ?? false,
+          };
+        }
         return s;
       },
       // Only persist the layout + tool/view preferences. Selection, cursor and
@@ -1517,6 +1610,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         catalogChannel: s.catalogChannel,
         catalogRegion: s.catalogRegion,
         catalogSalesChannelId: s.catalogSalesChannelId,
+        salesMode: s.salesMode,
         viewportSplitPct: s.viewportSplitPct,
         viewportTriplePct: s.viewportTriplePct,
         widePanelPresentation: s.widePanelPresentation,

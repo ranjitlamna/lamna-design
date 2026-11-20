@@ -1,16 +1,31 @@
 import type { DesignState, Space, Wall } from '@lamna/types';
 import { newId } from '../lib/ids';
 
+/** Blank-design plan promised by NewDesignDialog. Height and thickness stay the previous defaults. */
+export const BLANK_ROOM_WIDTH_MM = 5000;
+export const BLANK_ROOM_DEPTH_MM = 4000;
+export const BLANK_ROOM_HEIGHT_MM = 2700;
+export const BLANK_ROOM_THICKNESS_MM = 150;
+export const BLANK_ROOM_NAME = 'Room';
+
+export function blankRoomPlanLabel(): string {
+  return `${BLANK_ROOM_WIDTH_MM / 1000}m × ${BLANK_ROOM_DEPTH_MM / 1000}m`;
+}
+
 function defaultWalls(): Wall[] {
+  const width = BLANK_ROOM_WIDTH_MM;
+  const depth = BLANK_ROOM_DEPTH_MM;
+  const height = BLANK_ROOM_HEIGHT_MM;
+  const thickness = BLANK_ROOM_THICKNESS_MM;
   return [
-    { id: newId('w'), start: { x: 0, y: 0 }, end: { x: 4000, y: 0 }, height: 2700, thickness: 150 },
-    { id: newId('w'), start: { x: 4000, y: 0 }, end: { x: 4000, y: 3000 }, height: 2700, thickness: 150 },
-    { id: newId('w'), start: { x: 4000, y: 3000 }, end: { x: 0, y: 3000 }, height: 2700, thickness: 150 },
-    { id: newId('w'), start: { x: 0, y: 3000 }, end: { x: 0, y: 0 }, height: 2700, thickness: 150 },
+    { id: newId('w'), start: { x: 0, y: 0 }, end: { x: width, y: 0 }, height, thickness },
+    { id: newId('w'), start: { x: width, y: 0 }, end: { x: width, y: depth }, height, thickness },
+    { id: newId('w'), start: { x: width, y: depth }, end: { x: 0, y: depth }, height, thickness },
+    { id: newId('w'), start: { x: 0, y: depth }, end: { x: 0, y: 0 }, height, thickness },
   ];
 }
 
-export function getDefaultSpace(name = 'Kitchen'): Space {
+export function getDefaultSpace(name = BLANK_ROOM_NAME): Space {
   return { id: newId('room'), name, walls: defaultWalls(), modules: [] };
 }
 

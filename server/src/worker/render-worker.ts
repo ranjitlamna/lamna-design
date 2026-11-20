@@ -20,8 +20,7 @@ import path from 'node:path';
 import { recordMesUsage } from '../services/mes-usage.service.js';
 import { scheduleWebhookDeliveries } from '../services/webhook-delivery.service.js';
 import {
-  enhanceRenderedImage,
-  uploadsPathFromUrl,
+  applyPostRenderEnhance,
 } from '../services/render-enhance.service.js';
 
 async function main() {
@@ -46,11 +45,15 @@ async function main() {
       jobId: string;
       designId: string;
       kind:
+        | 'still_hd'
+        | 'still_fhd'
         | 'still_4k'
         | 'panorama_360'
         | 'import_skp'
         | 'import_blend'
         | 'import_ifc'
+        | 'import_obj'
+        | 'import_fbx'
         | 'export_blend';
       engine?: 'eevee' | 'cycles-cpu' | 'cycles-gpu';
       lighting?: {
@@ -61,6 +64,8 @@ async function main() {
         sun?: { azimuthDeg: number; elevationDeg: number; strength: number; color?: string };
       };
       panoResolution?: '4k' | '6k' | '8k';
+      designVersionId?: string;
+      camera?: { pos: [number, number, number]; target: [number, number, number]; fovDeg: number };
       /** For converter jobs: absolute path of the upload to convert. */
       inputPath?: string;
       /** For converter jobs: filename hint (no directory). */
@@ -79,14 +84,21 @@ async function main() {
       let outputUrl: string;
       let enhanceMeta: Record<string, unknown> | undefined;
       let priorPayload: unknown;
-      if (job.data.kind === 'still_4k' || job.data.kind === 'panorama_360') {
+      if (
+        job.data.kind === 'still_hd' ||
+        job.data.kind === 'still_fhd' ||
+        job.data.kind === 'still_4k' ||
+        job.data.kind === 'panorama_360'
+      ) {
         ({ outputUrl } = await renderWithBlender({
           jobId: job.data.jobId,
           designId: job.data.designId,
+          designVersionId: job.data.designVersionId,
           kind: job.data.kind,
           engine: job.data.engine,
           lighting: job.data.lighting,
           panoResolution: job.data.panoResolution,
+          camera: job.data.camera,
         }));
 
         if (env.RENDER_AI_ENHANCE) {
@@ -95,30 +107,16 @@ async function main() {
             select: { orgId: true, payload: true },
           });
           priorPayload = row?.payload;
-          const fsPath = uploadsPathFromUrl(outputUrl);
-          const payloadObj =
-            row?.payload && typeof row.payload === 'object'
-              ? (row.payload as { useProjectMaterials?: boolean })
-              : undefined;
-          if (row?.orgId && fsPath) {
-            const enh = await enhanceRenderedImage({
-              inputPath: fsPath,
+          if (row?.orgId) {
+            const applied = await applyPostRenderEnhance({
               jobId: job.data.jobId,
-              orgId: row.orgId,
               designId: job.data.designId,
-              useProjectMaterials: payloadObj?.useProjectMaterials ?? true,
+              outputUrl,
+              payload: row.payload,
+              orgId: row.orgId,
             });
-            enhanceMeta = {
-              aiEnhance: {
-                enhanced: enh.enhanced,
-                note: enh.note,
-                originalOutputUrl: outputUrl,
-              },
-            };
-            if (enh.enhanced && enh.outputPath !== fsPath) {
-              const rel = path.relative(path.resolve(env.UPLOAD_DIR), enh.outputPath);
-              outputUrl = `/uploads/${rel.replace(/\\/g, '/')}`;
-            }
+            outputUrl = applied.outputUrl;
+            enhanceMeta = applied.enhanceMeta;
           }
         }
       } else {
@@ -168,7 +166,7 @@ async function main() {
       }
       return { outputUrl };
     },
-    { connection, concurrency: 1 }
+    { connection, concurrency: env.RENDER_WORKER_CONCURRENCY }
   );
 
   worker.on('failed', async (job: { data?: { jobId?: string } } | undefined, err: Error) => {

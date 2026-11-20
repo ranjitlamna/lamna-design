@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useDesignStore } from '../stores/design.store';
 import { useSendDesignToProduction } from './useDesigns';
 import { useReleaseToFactory, type ReleaseToFactoryResponse } from './useReleaseToFactory';
 
@@ -38,7 +39,8 @@ export function usePublishToFactory(designId: string) {
       }
 
       try {
-        const rel = await release.mutateAsync({ dryRun: false });
+        const workscopeId = useDesignStore.getState().state.activeWorkscopeId;
+        const rel = await release.mutateAsync({ dryRun: false, workscopeId });
         return {
           handoff: { ...handoff, refreshed: !handoff.created },
           release: rel,

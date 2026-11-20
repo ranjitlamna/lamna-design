@@ -1,0 +1,208 @@
+{
+  "log": [
+    {
+      "t": 0,
+      "h": {
+        "past": 1,
+        "future": 0
+      },
+      "s": {
+        "revision": 1,
+        "floors": 0,
+        "rooms": 1,
+        "modules": 4,
+        "walls": 4,
+        "openings": 0,
+        "stateHash": "1b7f382b"
+      }
+    },
+    {
+      "t": 1,
+      "h": {
+        "past": 1,
+        "future": 0
+      },
+      "s": {
+        "revision": 1,
+        "floors": 0,
+        "rooms": 1,
+        "modules": 4,
+        "walls": 4,
+        "openings": 0,
+        "stateHash": "1b7f382b"
+      }
+    },
+    {
+      "t": 2,
+      "h": {
+        "past": 1,
+        "future": 0
+      },
+      "s": {
+        "revision": 1,
+        "floors": 0,
+        "rooms": 1,
+        "modules": 4,
+        "walls": 4,
+        "openings": 0,
+        "stateHash": "1b7f382b"
+      }
+    },
+    {
+      "t": 3,
+      "h": {
+        "past": 1,
+        "future": 0
+      },
+      "s": {
+        "revision": 1,
+        "floors": 0,
+        "rooms": 1,
+        "modules": 4,
+        "walls": 4,
+        "openings": 0,
+        "stateHash": "1b7f382b"
+      }
+    },
+    {
+      "t": 4,
+      "h": {
+        "past": 0,
+        "future": 0
+      },
+      "s": {
+        "revision": 0,
+        "floors": 0,
+        "rooms": 1,
+        "modules": 4,
+        "walls": 4,
+        "openings": 0,
+        "stateHash": "1b7f382b"
+      }
+    },
+    {
+      "t": 5,
+      "h": {
+        "past": 0,
+        "future": 0
+      },
+      "s": {
+        "revision": 0,
+        "floors": 0,
+        "rooms": 1,
+        "modules": 4,
+        "walls": 4,
+        "openings": 0,
+        "stateHash": "1b7f382b"
+      }
+    },
+    {
+      "t": 6,
+      "h": {
+        "past": 0,
+        "future": 0
+      },
+      "s": {
+        "revision": 0,
+        "floors": 0,
+        "rooms": 1,
+        "modules": 4,
+        "walls": 4,
+        "openings": 0,
+        "stateHash": "1b7f382b"
+      }
+    },
+    {
+      "t": 7,
+      "h": {
+        "past": 0,
+        "future": 0
+      },
+      "s": {
+        "revision": 0,
+        "floors": 0,
+        "rooms": 1,
+        "modules": 4,
+        "walls": 4,
+        "openings": 0,
+        "stateHash": "1b7f382b"
+      }
+    },
+    {
+      "t": 8,
+      "h": {
+        "past": 0,
+        "future": 0
+      },
+      "s": {
+        "revision": 0,
+        "floors": 0,
+        "rooms": 1,
+        "modules": 4,
+        "walls": 4,
+        "openings": 0,
+        "stateHash": "1b7f382b"
+      }
+    },
+    {
+      "t": 9,
+      "h": {
+        "past": 0,
+        "future": 0
+      },
+      "s": {
+        "revision": 0,
+        "floors": 0,
+        "rooms": 1,
+        "modules": 4,
+        "walls": 4,
+        "openings": 0,
+        "stateHash": "1b7f382b"
+      }
+    },
+    {
+      "t": 10,
+      "h": {
+        "past": 0,
+        "future": 0
+      },
+      "s": {
+        "revision": 0,
+        "floors": 0,
+        "rooms": 1,
+        "modules": 4,
+        "walls": 4,
+        "openings": 0,
+        "stateHash": "1b7f382b"
+      }
+    },
+    {
+      "t": 11,
+      "h": {
+        "past": 0,
+        "future": 0
+      },
+      "s": {
+        "revision": 0,
+        "floors": 0,
+        "rooms": 1,
+        "modules": 4,
+        "walls": 4,
+        "openings": 0,
+        "stateHash": "1b7f382b"
+      }
+    }
+  ],
+  "reqs": [
+    "POST http://localhost:5175/lamna-auth/api/auth/refresh",
+    "<- 200 http://localhost:5175/lamna-auth/api/auth/refresh",
+    "POST http://localhost:5175/lamna-auth/api/auth/refresh",
+    "<- 200 http://localhost:5175/lamna-auth/api/auth/refresh",
+    "DELETE http://localhost:5175/api/v1/designs/e2e-explore/lock",
+    "<- 200 http://localhost:5175/api/v1/designs/e2e-explore/lock",
+    "POST http://localhost:5175/api/v1/designs/e2e-explore/lock",
+    "<- 200 http://localhost:5175/api/v1/designs/e2e-explore/lock",
+    "PUT http://localhost:5175/api/v1/designs/e2e-explore",
+    "<- 200 http://localhost:5175/api/v1/designs/e2e-explore"
+  ]
+}

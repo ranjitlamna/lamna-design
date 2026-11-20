@@ -1,0 +1,384 @@
+id: cold-press
+title:
+  en: 100T 4-Cylinder Cold Press
+  hi: 100T 4-सिलेंडर कोल्ड प्रेस
+  kn: 100T 4-ಸಿಲಿಂಡರ್ ಕೋಲ್ಡ್ ಪ್ರೆಸ್
+  or: 100T 4-ସିଲିଣ୍ଡର୍ କୋଲ୍ଡ୍ ପ୍ରେସ୍
+photos:
+  - path: assets/machines/cold-press-front.svg
+    caption:
+      en: Front view — platens and light curtain
+      hi: सामने — platens और light curtain
+      kn: ಮುಂಭಾಗ — platens ಮತ್ತು light curtain
+      or: ସାମ୍ନା — platens ଏବଂ light curtain
+    callouts:
+      - x: 22
+        "y": 35
+        label:
+          en: Fixed platen
+          hi: स्थिर platen
+          kn: ಸ್ಥಿರ platen
+          or: ସ୍ଥିର platen
+      - x: 68
+        "y": 42
+        label:
+          en: Moving platen
+          hi: चल platen
+          kn: ಚಲ platen
+          or: ଚଳ platen
+      - x: 50
+        "y": 78
+        label:
+          en: Control pedestal
+          hi: नियंत्रण pedestal
+          kn: ನಿಯಂತ್ರಣ pedestal
+          or: ନିୟନ୍ତ୍ରଣ pedestal
+  - path: assets/machines/cold-press-control.svg
+    caption:
+      en: Control panel — pressure and timer
+      hi: नियंत्रण — pressure और timer
+      kn: ನಿಯಂತ್ರಣ — pressure ಮತ್ತು timer
+      or: ନିୟନ୍ତ୍ରଣ — pressure ଏବଂ timer
+    callouts:
+      - x: 40
+        "y": 30
+        label:
+          en: Pressure gauge
+          hi: दबाव gauge
+          kn: ಒತ್ತಡ gauge
+          or: ଚାପ gauge
+      - x: 62
+        "y": 55
+        label:
+          en: Cycle start
+          hi: चक्र start
+          kn: ಚಕ್ರ start
+          or: ଚକ୍ର start
+specs:
+  Rated force:
+    en: 100 metric tons (4 cylinders)
+    hi: 100 मीट्रिक टन (4 सिलेंडर)
+    kn: 100 metric tons (4 cylinders)
+    or: 100 metric tons (4 cylinders)
+  Platen size: 2500 × 1300 mm
+  Max daylight: 150 mm
+  Hydraulic oil: ISO VG 46
+  Typical cycle: 45–90 s @ 12–18 bar
+sections:
+  purpose:
+    en: Bond pre-glued laminate panels under controlled pressure for carcass and shutter assemblies.
+    hi: pre-glued laminate panels को नियंत्रित दबाव में carcass/shutter assemblies के लिए bond करें।
+    kn: pre-glued laminate panels ನಿಯಂತ್ರಿತ ಒತ್ತಡದಲ್ಲಿ carcass/shutter bond.
+    or: pre-glued laminate panels ନିୟନ୍ତ୍ରିତ ଚାପରେ carcass/shutter bond.
+  ppe:
+    en:
+      - Safety shoes
+      - Safety glasses
+      - Hearing protection
+      - No loose clothing/jewelry
+    hi:
+      - सुरक्षा जूते
+      - सुरक्षा चश्मा
+      - श्रवण सुरक्षा
+      - ढीले कपड़े/गहने नहीं
+    kn:
+      - ಸುರಕ್ಷತಾ shoes
+      - ಸುರಕ್ಷತಾ glasses
+      - ಶ್ರವಣ ಸುರಕ್ಷತೆ
+      - ಸಡಿಗಾದ ಬಟ್ಟೆ/ಆಭರಣ ಬೇಡ
+    or:
+      - ସୁରକ୍ଷା shoes
+      - ସୁରକ୍ଷା glasses
+      - ଶ୍ରବଣ ସୁରକ୍ଷା
+      - ଢିଲା ପୋଷାକ/ଗହଣା ନୁହେଁ
+  safetyZones:
+    en:
+      - Hands never between platens during cycle
+      - 3 m front clearance when press closed
+      - Only L3+ adjust pressure setpoints
+    hi:
+      - cycle में platens के बीच हाथ नहीं
+      - press closed होने पर 3 m clearance
+      - केवल L3+ pressure setpoints adjust
+    kn:
+      - cycle ನಲ್ಲಿ platens ನಡುವೆ ಕೈ ಬೇಡ
+      - press closed 3 m clearance
+      - L3+ ಮಾತ್ರ pressure adjust
+    or:
+      - cycle ସମୟରେ platens ମଧ୍ୟରେ ହାତ ନୁହେଁ
+      - press closed 3 m clearance
+      - L3+ ମାତ୍ର pressure adjust
+  startupChecklist:
+    en:
+      - Verify E-stop and light curtain test OK
+      - Check hydraulic oil sight glass
+      - Confirm release film on lower platen
+      - Inspect platens for glue buildup
+      - Clear bed of foreign objects
+      - Log pressure setpoint on shift sheet
+    hi:
+      - E-stop/light curtain test OK
+      - hydraulic oil sight glass check
+      - lower platen release film confirm
+      - platens glue buildup inspect
+      - bed foreign objects clear
+      - shift sheet pressure log
+    kn:
+      - E-stop/light curtain test OK
+      - hydraulic oil check
+      - release film confirm
+      - platens inspect
+      - bed clear
+      - shift sheet log
+    or:
+      - E-stop/light curtain test OK
+      - hydraulic oil check
+      - release film confirm
+      - platens inspect
+      - bed clear
+      - shift sheet log
+  shutdownChecklist:
+    en:
+      - Complete in-cycle work; wait full dwell
+      - Return pressure to zero; verify gauge
+      - Lock control panel; tag wet glue stacks
+      - Wipe platens with approved cleaner if needed
+      - Record cycle count on traveler
+    hi:
+      - in-cycle complete; full dwell
+      - pressure zero verify
+      - panel lock; wet glue tag
+      - approved cleaner wipe
+      - traveler cycle count
+    kn:
+      - in-cycle complete; full dwell
+      - pressure zero
+      - panel lock; wet glue tag
+      - cleaner wipe
+      - cycle count record
+    or:
+      - in-cycle complete; full dwell
+      - pressure zero
+      - panel lock; wet glue tag
+      - cleaner wipe
+      - cycle count record
+  dailyInspection:
+    en:
+      - Check cylinder seals for weeping
+      - Listen for abnormal pump noise
+      - Verify stack label matches traveler
+      - Confirm stack height within post mark
+    hi:
+      - cylinder seals weeping check
+      - pump noise listen
+      - stack label traveler match
+      - stack height post mark
+    kn:
+      - cylinder seals check
+      - pump noise listen
+      - label traveler match
+      - stack height check
+    or:
+      - cylinder seals check
+      - pump noise listen
+      - label traveler match
+      - stack height check
+  operationSteps:
+    en:
+      - Scan panel QR; verify glue spec on traveler
+      - Build stack longest panel bottom; align edges
+      - Set pressure per laminate TDS (12–18 bar typical)
+      - Set dwell per adhesive datasheet
+      - Confirm light curtain clear; close gate
+      - Press start; stand outside curtain zone
+      - Verify zero pressure before opening gate
+      - Move stack to drying rack ≥30 minutes
+    hi:
+      - panel QR scan; traveler glue spec verify
+      - longest bottom; edges align
+      - laminate TDS pressure set
+      - adhesive datasheet dwell set
+      - curtain clear; gate close
+      - start; curtain zone बाहर
+      - zero pressure verify; gate open
+      - drying rack ≥30 min
+    kn:
+      - panel QR scan; traveler verify
+      - longest bottom; align
+      - TDS pressure set
+      - dwell set
+      - curtain clear; gate close
+      - start; curtain ಹೊರ
+      - zero pressure verify
+      - drying rack ≥30 min
+    or:
+      - panel QR scan; traveler verify
+      - longest bottom; align
+      - TDS pressure set
+      - dwell set
+      - curtain clear; gate close
+      - start; curtain ବାହାର
+      - zero pressure verify
+      - drying rack ≥30 min
+  commonMistakes:
+    en:
+      - Reach between platens during cycle
+      - Exceed max stack height
+      - Skip release film replacement
+      - Override light curtain fault
+    hi:
+      - cycle में platens के बीच हाथ
+      - max stack height exceed
+      - release film skip
+      - curtain fault override
+    kn:
+      - cycle platens ನಡುವೆ ಕೈ
+      - max height exceed
+      - release film skip
+      - curtain override
+    or:
+      - cycle platens ମଧ୍ୟରେ ହାତ
+      - max height exceed
+      - release film skip
+      - curtain override
+  correctPractice:
+    en:
+      - Wait zero pressure before opening
+      - Center load within stack limits
+      - Replace release film each shift
+      - Report curtain faults immediately
+    hi:
+      - zero pressure wait
+      - center load
+      - shift start release film
+      - curtain faults report
+    kn:
+      - zero pressure wait
+      - center load
+      - release film replace
+      - curtain faults report
+    or:
+      - zero pressure wait
+      - center load
+      - release film replace
+      - curtain faults report
+  qualityCheckpoints:
+    en:
+      - No edge blow-out on 24 h cure sample
+      - Flatness within 1.5 mm/m
+      - Glue line invisible at 500 mm
+      - Traveler signed pressure/dwell
+    hi:
+      - 24 h cure sample no blow-out
+      - flatness 1.5 mm/m
+      - glue line invisible 500 mm
+      - traveler signed
+    kn:
+      - 24 h sample no blow-out
+      - flatness 1.5 mm/m
+      - glue line invisible
+      - traveler signed
+    or:
+      - 24 h sample no blow-out
+      - flatness 1.5 mm/m
+      - glue line invisible
+      - traveler signed
+  troubleshooting:
+    en:
+      - symptom: Uneven thickness after cycle
+        cause: Worn platens or debris
+        action: Clean platens; check parallelism; call maintenance
+      - symptom: Low pressure reading
+        cause: Hydraulic leak or low oil
+        action: Check sight glass; inspect hoses; reduce load
+      - symptom: Panel sticks to platen
+        cause: Old release film
+        action: Replace film; adjust glue spread
+      - symptom: Timer will not hold
+        cause: Faulty relay/PLC
+        action: Tag out; maintenance verify circuit
+      - symptom: Cylinder drift in dwell
+        cause: Seal wear
+        action: Reduce pressure 10%; schedule seal kit
+      - symptom: E-stop will not reset
+        cause: Circuit open/latched
+        action: Twist-reset all E-stops; verify interlocks
+    hi:
+      - symptom: चक्र के बाद असमान मोटाई
+        cause: घिसे platens/मलबा
+        action: platens साफ; parallelism check; maintenance
+      - symptom: कम pressure reading
+        cause: hydraulic leak/कम तेल
+        action: sight glass; hoses inspect; load कम
+      - symptom: panel platen से चिपकता
+        cause: पुरानी release film
+        action: film replace; glue spread adjust
+      - symptom: timer hold नहीं
+        cause: faulty relay/PLC
+        action: tag out; maintenance
+      - symptom: dwell में cylinder drift
+        cause: seal wear
+        action: pressure 10% कम; seal kit
+      - symptom: E-stop reset नहीं
+        cause: circuit open/latched
+        action: E-stops reset; interlocks verify
+    kn:
+      - symptom: ಚಕ್ರದ ನಂತರ ಅಸಮಾನ thickness
+        cause: ಅರಿತ platens/ಅವಶೇಷ
+        action: platens clean; parallelism; maintenance
+      - symptom: low pressure
+        cause: hydraulic leak/low oil
+        action: sight glass; hoses; reduce load
+      - symptom: panel sticks
+        cause: old release film
+        action: film replace; glue adjust
+      - symptom: timer no hold
+        cause: faulty relay/PLC
+        action: tag out; maintenance
+      - symptom: cylinder drift
+        cause: seal wear
+        action: pressure reduce; seal kit
+      - symptom: E-stop no reset
+        cause: circuit open
+        action: E-stops reset; interlocks
+    or:
+      - symptom: ଚକ୍ର ପରେ ଅସମାନ thickness
+        cause: କ୍ଷୟ platens/ମଲବା
+        action: platens clean; parallelism; maintenance
+      - symptom: low pressure
+        cause: hydraulic leak/low oil
+        action: sight glass; hoses; reduce load
+      - symptom: panel sticks
+        cause: old release film
+        action: film replace; glue adjust
+      - symptom: timer no hold
+        cause: faulty relay/PLC
+        action: tag out; maintenance
+      - symptom: cylinder drift
+        cause: seal wear
+        action: pressure reduce; seal kit
+      - symptom: E-stop no reset
+        cause: circuit open
+        action: E-stops reset; interlocks
+  emergency:
+    en:
+      - Hit nearest E-stop; call supervisor
+      - Do not restart until area is safe and inspected
+      - Use fire extinguisher only if trained and fire is small
+    hi:
+      - निकटतम E-stop दबाएँ; supervisor को call करें
+      - क्षेत्र safe और inspected होने तक restart न करें
+      - प्रशिक्षित हों और आग छोटी हो तभी extinguisher use करें
+    kn:
+      - ಹತ್ತಿರದ E-stop; supervisor call
+      - ಪ್ರದೇಶ safe inspected ವರೆ restart ಬೇಡ
+      - trained ಆಗಿದ್ದರೆ small fire extinguisher use
+    or:
+      - ନିକଟତମ E-stop; supervisor call
+      - ଅଞ୍ଚଳ safe inspected ପର୍ଯ୍ୟନ୍ତ restart ନୁହେଁ
+      - trained ଏବଂ small fire extinguisher use
+  signoff:
+    en: I confirm cold press startup checks and authorization.
+    hi: मैं cold press startup checks और authorization confirm करता/करती हूँ।
+    kn: cold press startup checks authorization ದೃಢೀಕರಿಸುತ್ತೇನೆ.
+    or: cold press startup checks authorization ନିଶ୍ଚିତ କରୁଛି.
