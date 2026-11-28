@@ -12,10 +12,11 @@
  *   - `before`: Plus rejects the request without applying it.
  *   - `after`:  Plus applies the write, then the response is lost (503).
  *
- * Label minting mirrors Plus `createDesignLabelBatch`: every call appends a
- * fresh panel UUID per physical panel to the project's LabelRecord.
+ * Label minting mirrors Plus `createDesignLabelBatch`: a repeat for the same
+ * design revision returns the panels already stored instead of appending.
  */
 import http from 'node:http';
+import { buildLabelQrPayloadV1, nestPanelsGuillotine } from '@lamna/parametric';
 import type { AddressInfo } from 'node:net';
 
 export type FailMode = 'before' | 'after';
@@ -45,6 +46,7 @@ export interface StubCutlistRow {
 }
 
 export interface StubLabel {
+  qrPayload: string;
   panelUuid: string;
   projectId: number;
   designId: string | null;
@@ -70,6 +72,7 @@ export interface StubLamnaPlusState {
   labels: StubLabel[];
   layoutRuns: StubLayoutRun[];
   spaces: StubSpace[];
+  spaceItems: Array<{ id: number; space_id: number; name: string; description?: string }>;
 }
 
 export interface StubLamnaPlus {
@@ -92,7 +95,7 @@ type Handler = (body: Record<string, unknown>, query: URLSearchParams, params: s
 };
 
 function emptyState(): StubLamnaPlusState {
-  return { materials: [], cutlistRows: [], labels: [], layoutRuns: [], spaces: [] };
+  return { materials: [], cutlistRows: [], labels: [], layoutRuns: [], spaces: [], spaceItems: [] };
 }
 
 export async function startStubLamnaPlus(): Promise<StubLamnaPlus> {
@@ -104,11 +107,27 @@ export async function startStubLamnaPlus(): Promise<StubLamnaPlus> {
   const requests: StubRequestLog[] = [];
 
   const routes: Array<{ method: string; pattern: RegExp; handle: Handler }> = [
+    { method: 'GET', pattern: /^\/edge-banding-master(?:\/project\/\d+)?$/, handle: () => ({ json: [{ id: 7, notation: 'C1', name: 'C1' }, { id: 8, notation: 'C2', name: 'C2' }] }) },
+    { method: 'GET', pattern: /^\/space-item$/, handle: (_b, q) => ({ json: state.spaceItems.filter(i => i.space_id === Number(q.get('space_id'))) }) },
+    { method: 'POST', pattern: /^\/space-item$/, handle: b => {
+      const items = (b.space_items as {name: string; description?: string}[]).map(i => ({ ...i, space_id: Number(b.space_id), id: id() }));
+      state.spaceItems.push(...items);
+      return { status: 201, json: items };
+    } },
+    { method: 'PUT', pattern: /^\/space-item\/(\d+)$/, handle: (b, _q, [itemId]) => {
+      const item = state.spaceItems.find(i => i.id === Number(itemId));
+      if (item) Object.assign(item, b);
+      return { status: item ? 200 : 404, json: item ?? {} };
+    } },
+    { method: 'GET', pattern: /^\/space_mapping\/project\/(\d+)$/, handle: (_b, _q, [projectId]) =>
+      ({ json: state.spaces.filter(i => i.project_id === Number(projectId)) }) },
+    { method: 'GET', pattern: /^\/cutlists\/layout-runs\/(\d+)$/, handle: (_b, _q, [runId]) =>
+      ({ json: { data: state.layoutRuns.find(i => i.id === Number(runId)) } }) },
     {
       method: 'GET',
       pattern: /^\/materials$/,
       handle: (_b, q) => ({
-        json: state.materials.filter((m) => m.project_id === Number(q.get('project_id'))),
+        json: state.materials.filter((m) => m.project_id === Number(q.get('project_id'))).map(m => ({ boardSize: '1220X2440', wood_type: 'MDF', edge_banding_master_id: 7, ...m })),
       }),
     },
     {
@@ -193,7 +212,7 @@ export async function startStubLamnaPlus(): Promise<StubLamnaPlus> {
             )
             .map((l) => ({
               panelUuid: l.panelUuid,
-              qrPayload: `qr:${l.panelUuid}`,
+              qrPayload: l.qrPayload,
               panelIdentifier: l.panelIdentifier,
             })),
         },
@@ -204,17 +223,39 @@ export async function startStubLamnaPlus(): Promise<StubLamnaPlus> {
       pattern: /^\/cutlists\/labels\/design-batch$/,
       handle: (b) => {
         const panels = Array.isArray(b.panels) ? (b.panels as Array<Record<string, unknown>>) : [];
+        const designId = typeof b.designId === 'string' ? b.designId : null;
+        const clientRevision = typeof b.clientRevision === 'number' ? b.clientRevision : null;
         const minted = panels.map((p, i) => {
           const copyIndex = Number(p.copyIndex ?? i + 1);
+          const moduleId = typeof p.module === 'string' ? p.module.trim() : '';
+          const panelIdentifier = `${moduleId ? moduleId + '|' : ''}${String(p.panel)}#${copyIndex}`;
+          const existing = state.labels.find(
+            (l) =>
+              l.designId === designId &&
+              l.clientRevision === clientRevision &&
+              l.panelIdentifier === panelIdentifier,
+          );
+          if (existing) {
+            return { panelUuid: existing.panelUuid, qrPayload: existing.qrPayload, panelIdentifier };
+          }
+          const panelUuid = `uuid-${id()}`;
           const label: StubLabel = {
-            panelUuid: `uuid-${id()}`,
+            panelUuid,
+            qrPayload: buildLabelQrPayloadV1({
+              panelUuid, projectName: 'Factory trial', panelName: String(p.panel), copyIndex,
+              lengthMm: Number(p.lengthMm), widthMm: Number(p.widthMm), thickMm: Number(p.thickMm),
+              material: String(p.material ?? ''), designId: designId ?? undefined,
+              clientRevision: clientRevision ?? undefined,
+              versionId: typeof b.versionId === 'string' ? b.versionId : undefined,
+              boardId: typeof p.boardId === 'string' ? p.boardId : undefined,
+            }),
             projectId: Number(b.projectId),
-            designId: typeof b.designId === 'string' ? b.designId : null,
-            clientRevision: typeof b.clientRevision === 'number' ? b.clientRevision : null,
-            panelIdentifier: `${String(p.panel)}#${copyIndex}`,
+            designId,
+            clientRevision,
+            panelIdentifier,
           };
           state.labels.push(label);
-          return { panelUuid: label.panelUuid, qrPayload: `qr:${label.panelUuid}`, panelIdentifier: label.panelIdentifier };
+          return { panelUuid: label.panelUuid, qrPayload: label.qrPayload, panelIdentifier };
         });
         return { status: 201, json: { panels: minted } };
       },
@@ -227,45 +268,15 @@ export async function startStubLamnaPlus(): Promise<StubLamnaPlus> {
     {
       method: 'POST',
       pattern: /^\/optimizer\/nest$/,
-      handle: (b) => {
-        const rows = Array.isArray(b.rows) ? (b.rows as Array<Record<string, unknown>>) : [];
-        const boards = Array.isArray(b.boards) ? (b.boards as Array<Record<string, unknown>>) : [];
-        const sheet = boards[0] ?? { material: 'stub', thick: 18, width: 1220, length: 2440 };
-        return {
-          json: {
-            algorithm: 'stub-nest@1',
-            boards: [
-              {
-                material: sheet.material,
-                thick: sheet.thick,
-                width: sheet.width,
-                length: sheet.length,
-                kerf: 4,
-                utilization: 0.5,
-                placed: rows.map((r, i) => ({
-                  id: `p${i}`,
-                  panel: String(r.panel ?? `panel-${i}`),
-                  x: 0,
-                  y: 0,
-                  width: Number(r.width ?? 100),
-                  length: Number(r.length ?? 100),
-                })),
-              },
-            ],
-            summary: { placedRectCount: rows.length, sheetCount: 1, overallUtilization: 0.5 },
-            unplaced: [],
-          },
-        };
-      },
+      handle: (b) => ({ json: nestPanelsGuillotine(b.rows as Parameters<typeof nestPanelsGuillotine>[0],
+        b.boards as Parameters<typeof nestPanelsGuillotine>[1], { machine: 'beam-saw' }) }),
     },
     {
       method: 'GET',
-      pattern: /^\/cutlists\/layout-runs$/,
-      handle: (_b, q) => ({
+      pattern: /^\/cutlists\/layout-runs\/entity\/project\/(\d+)$/,
+      handle: (_b, _q, params) => ({
         json: {
-          data: state.layoutRuns
-            .filter((r) => r.projectId === Number(q.get('projectId')))
-            .map((r) => ({ id: r.id, projectId: r.projectId, source: r.source })),
+          data: state.layoutRuns.filter(r => r.projectId === Number(params[0])),
         },
       }),
     },
@@ -274,6 +285,7 @@ export async function startStubLamnaPlus(): Promise<StubLamnaPlus> {
       pattern: /^\/cutlists\/layout-runs$/,
       handle: (b) => {
         const run: StubLayoutRun = {
+          ...b,
           id: id(),
           projectId: Number(b.projectId),
           source: typeof b.source === 'string' ? b.source : null,

@@ -82,3 +82,20 @@ graphify-out/
 
 # Factory handbook generated PDFs (rebuild with npm run build:factory-handbook)
 docs/factory-handbook/dist/
+
+# Local audit packs (not product source)
+/Documents/
+
+# Local scratch and runtime output
+debug.log
+/uploads
+/test-results-mine
+/tmp-*.mjs
+/tmp-*.json
+
+# Regenerated QA dumps (keep markdown notes)
+/qa/reports/*.pdf
+/qa/reports/*.png
+/qa/reports/*.json
+/qa/reports/*.dxf
+/qa/reports/*.txt

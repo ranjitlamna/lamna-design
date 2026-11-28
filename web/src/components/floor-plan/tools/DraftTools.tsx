@@ -9,6 +9,7 @@ import {
   type Segment,
 } from '@lamna/parametric';
 import { useDesignStore } from '../../../stores/design.store';
+import { useWorkspaceStore } from '../../../stores/workspace.store';
 import { newId } from '../../../lib/ids';
 import type { DraftEntity, DraftLine, DraftPolyline, Wall } from '@lamna/types';
 import type { ToolHandler, WorldPoint } from './types';
@@ -554,12 +555,15 @@ export const leaderTool: ToolHandler = {
       emit();
       return;
     }
+    const id = newId('ldr');
     ds.addLeader(ctx.roomId, {
-      id: newId('ldr'),
+      id,
       anchor: leaderState.anchor,
       textPos: world,
       text: 'Note',
     });
+    const workspace = useWorkspaceStore.getState();
+    workspace.select({ kind: 'comment', parentId: ctx.roomId, id });
     resetLeaderTool();
     ctx.setHud({ length: null, angle: null, snap: null });
   },

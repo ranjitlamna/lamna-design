@@ -18,7 +18,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { prisma } from '../db.js';
+import { Queue } from 'bullmq';
 import { env } from '../config/env.js';
+import { bullMqConnection } from '../lib/redisConnection.js';
 import { logger } from '../logger.js';
 import { blenderEnabled, renderWithBlender } from './blender-renderer.js';
 import { blenderConvertEnabled, convertWithBlender } from './blender-convert.js';
@@ -47,6 +49,7 @@ export interface EnqueueParams {
   };
   /** 360° pano horizontal resolution tier (passed to `blender-render.py`). */
   panoResolution?: '4k' | '6k' | '8k';
+  roomId?: string;
   camera?: { pos: [number, number, number]; target: [number, number, number]; fovDeg: number };
   /** DesignVersion id frozen at enqueue (R-02). */
   designVersionId?: string;
@@ -185,6 +188,7 @@ class CpuPreviewQueue implements QueueAdapter {
           jobId: params.jobId,
           designId: params.designId,
           designVersionId: params.designVersionId,
+          roomId: params.roomId,
           camera: params.camera,
         });
         const existing = await prisma.renderJob.findUnique({
@@ -250,11 +254,9 @@ class InlineBlenderQueue implements QueueAdapter {
 class BullMQAdapter implements QueueAdapter {
   async enqueue(params: EnqueueParams): Promise<void> {
     try {
-      // @ts-expect-error optional dependency
-      const { Queue } = await import('bullmq');
-      // @ts-expect-error optional dependency
-      const IORedis = (await import('ioredis')).default;
-      const connection = new IORedis(env.REDIS_URL);
+      const url = env.REDIS_URL;
+      if (!url) throw new Error('REDIS_URL missing');
+      const connection = bullMqConnection(url);
       const queue = new Queue('renders', { connection });
       await queue.add(params.kind, params, { jobId: params.jobId });
     } catch (err) {
@@ -352,11 +354,9 @@ export interface EnqueueConvertParams {
 export async function enqueueConvert(params: EnqueueConvertParams) {
   if (env.REDIS_URL) {
     try {
-      // @ts-expect-error optional dependency
-      const { Queue } = await import('bullmq');
-      // @ts-expect-error optional dependency
-      const IORedis = (await import('ioredis')).default;
-      const connection = new IORedis(env.REDIS_URL);
+      const url = env.REDIS_URL;
+      if (!url) throw new Error('REDIS_URL missing');
+      const connection = bullMqConnection(url);
       const queue = new Queue('renders', { connection });
       await queue.add(params.kind, params, { jobId: params.jobId });
       return;

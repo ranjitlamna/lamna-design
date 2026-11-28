@@ -2,6 +2,7 @@ import { Router } from 'express';
 import meRouter from './me.js';
 import projectsRouter from './projects.js';
 import designsRouter from './designs.js';
+import drawingIssuesRouter from './drawing-issues.js';
 import quotesRouter from './quotes.js';
 import stylepacksRouter from './stylepacks.js';
 import customModulesRouter from './custom-modules.js';
@@ -55,6 +56,7 @@ v1.use(requireApiKeyScope);
 v1.use('/me', meRouter);
 v1.use('/projects', projectsRouter);
 v1.use('/designs', designsRouter);
+v1.use('/designs', drawingIssuesRouter);
 // Same /:id space as designs but mounted separately so the quote endpoints
 // stay readable. Resolves /designs/:id/quote(.pdf).
 v1.use('/designs', quotesRouter);

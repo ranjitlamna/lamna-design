@@ -12,13 +12,18 @@ import { logger } from '../logger.js';
  * app stays usable even when LamnaPlus is unreachable.
  */
 
+interface PlusProfile {
+  orgId: string;
+  isOrgAdmin: boolean;
+}
+
 interface CacheEntry {
-  orgId: string | null;
+  profile: PlusProfile | null;
   expiresAt: number;
 }
 
 const cache = new Map<string, CacheEntry>();
-const inflight = new Map<string, Promise<string | null>>();
+const inflight = new Map<string, Promise<PlusProfile | null>>();
 
 function tokenKey(token: string): string {
   // The JWT itself is the cache key. It already encodes user + iat, and
@@ -36,10 +41,14 @@ export function invalidateProfileCache(token?: string) {
 }
 
 export async function resolveOrgIdFromProfile(token: string): Promise<string | null> {
+  return (await resolvePlusProfile(token))?.orgId ?? null;
+}
+
+export async function resolvePlusProfile(token: string): Promise<PlusProfile | null> {
   const key = tokenKey(token);
   const now = Date.now();
   const cached = cache.get(key);
-  if (cached && cached.expiresAt > now) return cached.orgId;
+  if (cached && cached.expiresAt > now) return cached.profile;
 
   const existing = inflight.get(key);
   if (existing) return existing;
@@ -71,7 +80,12 @@ export async function resolveOrgIdFromProfile(token: string): Promise<string | n
       const nested = (u.organization as { id?: unknown } | undefined)?.id;
       const raw = direct ?? nested;
       if (raw == null) return null;
-      return String(raw);
+      const roles: unknown[] = Array.isArray(u.roles) ? u.roles : [];
+      return {
+        orgId: String(raw),
+        isOrgAdmin: u.isOrgSuperAdmin === true || roles.some((role) =>
+          typeof role === 'string' && ['super_admin', 'master_admin'].includes(role.toLowerCase())),
+      };
     } catch (err) {
       logger.warn({ err }, 'lamnaplus profile lookup threw');
       return null;
@@ -80,9 +94,9 @@ export async function resolveOrgIdFromProfile(token: string): Promise<string | n
 
   inflight.set(key, promise);
   try {
-    const orgId = await promise;
-    cache.set(key, { orgId, expiresAt: now + env.LAMNAPLUS_PROFILE_TTL_MS });
-    return orgId;
+    const profile = await promise;
+    cache.set(key, { profile, expiresAt: now + env.LAMNAPLUS_PROFILE_TTL_MS });
+    return profile;
   } finally {
     inflight.delete(key);
   }

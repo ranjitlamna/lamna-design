@@ -104,8 +104,38 @@ describe('applyConstructionMethod', () => {
   it('explodes hardware into a pick list with copies multiplier', () => {
     const { hardwarePickList } = applyConstructionMethod([baseRow], puMethod, baseModule);
     expect(hardwarePickList).toEqual([
-      { sku: 'CONF-32', qty: 8, partType: 'carcass-ex-back', panel: baseRow.panel },
+      {
+        sku: 'CONF-32',
+        qty: 8,
+        partType: 'carcass-ex-back',
+        panel: baseRow.panel,
+        moduleId: baseModule.id,
+        methodId: puMethod.id,
+        methodVersion: puMethod.id,
+      },
     ]);
+  });
+
+  it('pins the method and totals two drawer units plus one hinged unit', () => {
+    const method: ConstructionMethod = {
+      ...puMethod,
+      id: 'method-hw',
+      updatedAt: '2026-11-21',
+      hardware: [
+        { sku: 'HINGE-110', qty: 2, partType: 'door-front' },
+        { sku: 'RUNNER-450', qty: 1, partType: 'drawer-front' },
+      ],
+    };
+    const shutter = { ...baseRow, panel: 'Shutter', copies: 1 };
+    const drawer = { ...baseRow, panel: 'Drawer front', copies: 1 };
+    const hinged = applyConstructionMethod([shutter], method, { ...baseModule, id: 'hinged' });
+    const drawerA = applyConstructionMethod([drawer], method, { ...baseModule, id: 'drawer-a' });
+    const drawerB = applyConstructionMethod([drawer], method, { ...baseModule, id: 'drawer-b' });
+    const lines = [...hinged.hardwarePickList, ...drawerA.hardwarePickList, ...drawerB.hardwarePickList];
+    const qty = (sku: string) => lines.filter((h) => h.sku === sku).reduce((sum, h) => sum + h.qty, 0);
+    expect(qty('HINGE-110')).toBe(2);
+    expect(qty('RUNNER-450')).toBe(2);
+    expect(lines.every((h) => h.methodId === 'method-hw' && h.methodVersion === '2026-11-21')).toBe(true);
   });
 });
 

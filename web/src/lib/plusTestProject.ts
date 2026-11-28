@@ -2,5 +2,5 @@
 export function isPlusTestProject(name: string | null | undefined): boolean {
   const n = (name ?? '').trim();
   if (!n) return false;
-  return /^(e2e\s+live|smoke\s+(field|project)|smoke\s+project)\b/i.test(n);
+  return /^(e2e\b|smoke\s+(?:field|project)\b)/i.test(n);
 }

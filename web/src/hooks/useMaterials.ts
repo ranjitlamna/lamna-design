@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { designApi } from '../lib/api';
-import type { Material, PbrMaps } from '@lamna/types';
+import type { Material, PbrMaps, StockCore } from '@lamna/types';
+import { namedBoardCore } from '@lamna/parametric';
 import { useLpDesignLinks, useLpMaterials, type LpMaterial } from './useLamnaPlus';
 
 const FALLBACK: Material[] = [
@@ -43,6 +44,12 @@ export interface DesignMaterial {
   name: string;
   /** Present only for LP-sourced materials. */
   lpMaterialId?: number;
+  finishName?: string;
+  finishBrand?: string;
+  finishCode?: string;
+  stockCore?: StockCore;
+  boardSize?: string | null;
+  hasGrain?: boolean;
   thickness?: number | null;
   edgeBandingMasterId?: number | null;
   pricePerSqm?: number;
@@ -54,6 +61,8 @@ export interface DesignMaterial {
 export function useDesignMaterials(designId: string | null): {
   data: DesignMaterial[] | undefined;
   isLoading: boolean;
+  loadFailed: boolean;
+  retry: () => void;
   source: 'lamnaplus' | 'local' | 'none';
   lamnaPlusProjectId: number | null;
 } {
@@ -69,6 +78,8 @@ export function useDesignMaterials(designId: string | null): {
     return {
       data: items,
       isLoading: linksQ.isLoading || lpMatsQ.isLoading,
+      loadFailed: lpMatsQ.isError,
+      retry: () => { void lpMatsQ.refetch(); },
       source: 'lamnaplus',
       lamnaPlusProjectId: lpProjectId,
     };
@@ -76,6 +87,8 @@ export function useDesignMaterials(designId: string | null): {
   return {
     data: localQ.data?.map(localToDesignMaterial),
     isLoading: localQ.isLoading,
+    loadFailed: linksQ.isError,
+    retry: () => { void linksQ.refetch(); },
     source: localQ.data ? 'local' : 'none',
     lamnaPlusProjectId: null,
   };
@@ -86,6 +99,12 @@ function toDesignMaterial(m: LpMaterial): DesignMaterial {
     id: `lp-${m.id}`,
     name: m.name,
     lpMaterialId: m.id,
+    finishName: m.finishName?.trim() || undefined,
+    finishBrand: m.finishBrand?.trim() || undefined,
+    finishCode: m.finishCode?.trim() || undefined,
+    stockCore: namedBoardCore(m.woodType ?? ''),
+    boardSize: m.boardSize,
+    hasGrain: m.hasGrain,
     thickness: m.thickness ?? undefined,
     edgeBandingMasterId: m.edgeBandingMasterId ?? undefined,
     pricePerSqm: m.pricePerSqm ?? undefined,

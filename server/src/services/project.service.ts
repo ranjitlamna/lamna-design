@@ -1,3 +1,5 @@
+import { ProjectSettingsSchema, type ProjectSettings } from '@lamna/types';
+import { readLpProject } from './lamnaplus-cutlist.service.js';
 import { prisma } from '../db.js';
 import { BadRequest, NotFound } from '../errors.js';
 import * as audit from './audit.service.js';
@@ -32,9 +34,39 @@ export async function listForOrg(
   };
 }
 
+export async function getOrgDesignDefaults(orgId: string, asOf = new Date()): Promise<ProjectSettings> {
+  const revision = await prisma.orgDesignDefault.findFirst({
+    where: { orgId, createdAt: { lte: asOf } },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+  });
+  return ProjectSettingsSchema.parse(revision?.settings ?? { rules: [], bands: [] });
+}
+
+export async function saveOrgDesignDefaults(orgId: string, settings: ProjectSettings) {
+  await prisma.orgDesignDefault.create({ data: { orgId, settings } });
+  return settings;
+}
+
+export async function ensureProjectForSettings(orgId: string, token: string | undefined, id: string) {
+  const existing = await prisma.project.findUnique({ where: { id } });
+  if (existing || !/^[1-9]\d{0,14}$/.test(id)) return getOrThrow(orgId, id);
+  if (!token) throw NotFound('Project not found');
+  const upstream = await readLpProject(token, Number(id));
+  if (!upstream.createdAt) throw BadRequest('LamnaPlus project creation date is missing');
+  const createdAt = new Date(upstream.createdAt);
+  const designSettings = await getOrgDesignDefaults(orgId, createdAt);
+  await prisma.project.createMany({
+    data: [{ id, orgId, name: upstream.name, lamnaPlusProjectId: id, createdAt, designSettings }],
+    skipDuplicates: true,
+  });
+  return getOrThrow(orgId, id);
+}
+
 export async function create(orgId: string, actorId: string, name: string) {
+  const createdAt = new Date();
+  const designSettings = await getOrgDesignDefaults(orgId, createdAt);
   const project = await prisma.project.create({
-    data: { orgId, name },
+    data: { orgId, name, createdAt, designSettings },
   });
   await audit.record({
     orgId,

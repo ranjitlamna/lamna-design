@@ -1,6 +1,6 @@
-import type { CustomModuleParameter, PanelDefinition } from '@lamna/types';
+import { CustomCarcassDefaultsSchema, type CustomCarcassDefaults, type CustomModuleParameter, type PanelDefinition } from '@lamna/types';
 import { prisma } from '../db.js';
-import { NotFound } from '../errors.js';
+import { BadRequest, NotFound } from '../errors.js';
 import * as audit from './audit.service.js';
 import {
   buildCarcassParamEnv,
@@ -8,15 +8,21 @@ import {
   resolveAllPanels,
 } from '@lamna/parametric';
 
-function parseParameters(raw: string | null | undefined): CustomModuleParameter[] | undefined {
-  if (!raw?.trim()) return undefined;
+// Older templates stored the parameter array directly. Both shapes expose the same API.
+function templateSettings(raw: string | null): { parameters?: CustomModuleParameter[]; carcassDefaults?: CustomCarcassDefaults } {
+  if (!raw) return {};
   try {
-    const v = JSON.parse(raw) as unknown;
-    if (!Array.isArray(v)) return undefined;
-    return v as CustomModuleParameter[];
-  } catch {
-    return undefined;
-  }
+    const value = JSON.parse(raw);
+    if (Array.isArray(value)) return { parameters: value };
+    const defaults = CustomCarcassDefaultsSchema.safeParse(value?.carcassDefaults);
+    return { parameters: Array.isArray(value?.parameters) ? value.parameters : undefined,
+      carcassDefaults: defaults.success ? defaults.data : undefined };
+  } catch { return {}; }
+}
+
+function validateTemplate(panels: PanelDefinition[], env: Record<string, number>) {
+  try { return resolveAllPanels(panels, env, true); }
+  catch (e) { throw BadRequest(e instanceof Error ? e.message : 'Invalid panel formula'); }
 }
 
 export async function listForOrg(orgId: string) {
@@ -28,7 +34,7 @@ export async function listForOrg(orgId: string) {
     id: r.id,
     name: r.name,
     panels: JSON.parse(r.panels) as PanelDefinition[],
-    parameters: parseParameters(r.parameters),
+    ...templateSettings(r.parameters),
     defaultWidth: r.defaultWidth,
     defaultHeight: r.defaultHeight,
     defaultDepth: r.defaultDepth,
@@ -41,6 +47,7 @@ export async function create(
   actorId: string,
   input: {
     name: string;
+    carcassDefaults?: CustomCarcassDefaults;
     panels: PanelDefinition[];
     parameters?: CustomModuleParameter[];
     defaultWidth: number;
@@ -48,13 +55,19 @@ export async function create(
     defaultDepth: number;
   }
 ) {
+  validateTemplate(input.panels, buildCarcassParamEnv({
+    width: input.defaultWidth, depth: input.defaultDepth, height: input.defaultHeight,
+    thick: input.panels[0]?.thick ?? 18, shelves: 0, drawers: 0, drawerHeight: 150,
+    ...input.carcassDefaults, parameters: input.parameters,
+  }));
   const created = await prisma.customModule.create({
     data: {
       orgId,
       authorId: actorId,
       name: input.name,
       panels: JSON.stringify(input.panels),
-      parameters: input.parameters?.length ? JSON.stringify(input.parameters) : null,
+      parameters: input.carcassDefaults ? JSON.stringify({ carcassDefaults: input.carcassDefaults, parameters: input.parameters })
+        : input.parameters?.length ? JSON.stringify(input.parameters) : null,
       defaultWidth: input.defaultWidth,
       defaultHeight: input.defaultHeight,
       defaultDepth: input.defaultDepth,
@@ -71,7 +84,7 @@ export async function create(
     id: created.id,
     name: created.name,
     panels: JSON.parse(created.panels) as PanelDefinition[],
-    parameters: parseParameters(created.parameters),
+    ...templateSettings(created.parameters),
     defaultWidth: created.defaultWidth,
     defaultHeight: created.defaultHeight,
     defaultDepth: created.defaultDepth,
@@ -88,8 +101,8 @@ export async function publishToOrgCatalog(orgId: string, actorId: string, custom
   const cm = await prisma.customModule.findFirst({ where: { id: customModuleId, orgId } });
   if (!cm) throw NotFound('Custom module not found');
   const panels = JSON.parse(cm.panels) as PanelDefinition[];
-  const parameters = parseParameters(cm.parameters);
-  const thick = panels[0]?.thick ?? 18;
+  const { parameters, carcassDefaults } = templateSettings(cm.parameters);
+  const thick = carcassDefaults?.thick ?? panels[0]?.thick ?? 18;
   const env = buildCarcassParamEnv({
     width: cm.defaultWidth,
     height: cm.defaultHeight,
@@ -98,9 +111,10 @@ export async function publishToOrgCatalog(orgId: string, actorId: string, custom
     shelves: 0,
     drawers: 0,
     drawerHeight: 150,
+    ...carcassDefaults,
     parameters,
   });
-  const resolvedPanels = resolveAllPanels(panels, env);
+  const resolvedPanels = validateTemplate(panels, env);
   const cutlist = panelsToCutlistRows(resolvedPanels);
 
   const item = await prisma.catalogItem.create({
@@ -110,12 +124,14 @@ export async function publishToOrgCatalog(orgId: string, actorId: string, custom
       name: cm.name,
       type: 'custom',
       domain: 'module',
+      category: 'custom-cabinets',
       defaultWidth: cm.defaultWidth,
       defaultHeight: cm.defaultHeight,
       defaultDepth: cm.defaultDepth,
       defaultThick: thick,
-      defaultShelves: 0,
-      defaultDrawers: 0,
+      defaultShelves: env.shelves,
+      defaultDrawers: env.drawers,
+      placementDefaults: carcassDefaults ? JSON.stringify({ defaultDrawerHeight: env.drawerHeight }) : null,
       customModuleId: cm.id,
       moduleParametersJson: parameters?.length ? JSON.stringify(parameters) : null,
       publishedCutlistJson: cutlist.length ? JSON.stringify(cutlist) : null,

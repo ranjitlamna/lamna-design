@@ -1,6 +1,8 @@
 import type { GuillotineBoardLayout } from '@lamna/parametric';
 import {
   guillotineCutListForBoard,
+  nestBoardId,
+  sawLayoutError,
   renderGuillotineBoardSvg,
   GUILLOTINE_DIAGRAM_PRINT_CSS,
 } from '@lamna/parametric';
@@ -18,6 +20,8 @@ export function GuillotineNestingBoard({
   boardLabel,
   showCutList = true,
 }: GuillotineNestingBoardProps) {
+  const problem = sawLayoutError(layout, 'panel-saw');
+  if (problem) return <p role="alert">Saw sequence withheld. {problem}</p>;
   const cutLines = guillotineCutListForBoard(layout);
   const svgHtml = layout.cuts?.length ? renderGuillotineBoardSvg(layout) : null;
 
@@ -50,10 +54,13 @@ export function GuillotineNestingBoard({
 
 /** Full HTML document for guillotine operator cut sheets (browser print → PDF). */
 export function buildGuillotineCutSheetHtml(layouts: GuillotineBoardLayout[]): string {
-  const parts = layouts.map((layout) => {
+  const parts = layouts.map((source, index) => {
+    const layout = { ...source, boardId: source.boardId?.trim() || nestBoardId(index) };
+    const problem = sawLayoutError(layout, 'panel-saw');
+    if (problem) throw Error('Saw sheet withheld. ' + problem);
     const svg = renderGuillotineBoardSvg(layout);
     const list = guillotineCutListForBoard(layout)
-      .map((l) => `<li>${l.text}</li>`)
+      .map((line) => `<li>${line.text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</li>`)
       .join('');
     return `<div class="guillotine-diagram-sheet">${svg}<ol class="guillotine-cut-list">${list}</ol></div>`;
   });

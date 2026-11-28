@@ -1,130 +1,60 @@
-import type { CustomModuleParameter, PanelDefinition } from '@lamna/types';
-
-function isIdentStart(c: string): boolean {
-  return /[a-zA-Z_]/.test(c);
-}
-function isIdentPart(c: string): boolean {
-  return /[a-zA-Z0-9_]/.test(c);
-}
+import type { CustomModuleParameter, Module, PanelDefinition } from '@lamna/types';
 
 /**
- * Tokenize simple arithmetic: numbers, identifiers, + - * / ( ).
+ * Cabinet formula grammar. Values are millimetres and functions use ordinary arithmetic precedence.
+ * The interactive author and issue checks opt into strict dimensions for legacy division-by-zero rows.
  */
-function tokenize(input: string): string[] {
-  const s = input.replace(/\s+/g, '');
-  const out: string[] = [];
-  for (let i = 0; i < s.length; ) {
-    const c = s[i]!;
-    if ('+-*/()'.includes(c)) {
-      out.push(c);
-      i += 1;
-      continue;
-    }
-    if (c >= '0' && c <= '9') {
-      let j = i + 1;
-      while (j < s.length && (s[j]! >= '0' && s[j]! <= '9' || s[j] === '.')) j += 1;
-      out.push(s.slice(i, j));
-      i = j;
-      continue;
-    }
-    if (isIdentStart(c)) {
-      let j = i + 1;
-      while (j < s.length && isIdentPart(s[j]!)) j += 1;
-      out.push(s.slice(i, j));
-      i = j;
-      continue;
-    }
-    throw new Error(`Unexpected character in expression: ${c}`);
+export function evaluateExpr(expr: string, env: Record<string, number>, strict = false): number {
+  const tokens = expr.match(/[A-Za-z_][A-Za-z_0-9]*|(?:\d+(?:\.\d*)?|\.\d+)|[^\s]/g) ?? [];
+  let index = 0;
+  function expectToken(token: string) {
+    if (tokens[index++] !== token) throw Error('Expected ' + token);
   }
-  return out;
-}
-
-function toRpn(tokens: string[]): string[] {
-  const prec: Record<string, number> = { '+': 1, '-': 1, '*': 2, '/': 2 };
-  const out: string[] = [];
-  const stack: string[] = [];
-  for (const t of tokens) {
-    if (!Number.isNaN(Number(t))) {
-      out.push(t);
-      continue;
-    }
-    if (isIdentStart(t[0]!)) {
-      out.push(t);
-      continue;
-    }
-    if (t === '(') {
-      stack.push(t);
-      continue;
-    }
-    if (t === ')') {
-      while (stack.length && stack[stack.length - 1] !== '(') out.push(stack.pop()!);
-      if (!stack.length || stack[stack.length - 1] !== '(') throw new Error('Mismatched parentheses');
-      stack.pop();
-      continue;
-    }
-    if ('+-*/'.includes(t)) {
-      while (
-        stack.length &&
-        stack[stack.length - 1] !== '(' &&
-        prec[stack[stack.length - 1]!]! >= prec[t]!
-      ) {
-        out.push(stack.pop()!);
+  function atom(): number {
+    const token = tokens[index++];
+    if (!token) throw Error('Expected a dimension or parameter');
+    if (token === '-') return -atom();
+    if (token === '+') return atom();
+    if (token === '(') { const value = sum(); expectToken(')'); return value; }
+    if (/^(?:\d|\.)/.test(token) && Number.isFinite(Number(token))) return Number(token);
+    if (tokens[index] === '(' && /^(min|max|round|floor|ceil)$/i.test(token)) {
+      index++;
+      const args = [sum()];
+      while (tokens[index] === ',') { index++; args.push(sum()); }
+      expectToken(')');
+      switch (token.toLowerCase()) {
+        case 'min': return Math.min(...args);
+        case 'max': return Math.max(...args);
+        default:
+          if (args.length !== 1) throw Error(token + ' requires one dimension');
+          return token.toLowerCase() === 'round' ? Math.round(args[0]!) :
+            token.toLowerCase() === 'ceil' ? Math.ceil(args[0]!) : Math.floor(args[0]!);
       }
-      stack.push(t);
-      continue;
     }
+    if (!Object.hasOwn(env, token) || !Number.isFinite(env[token])) throw Error('Unknown parameter: ' + token);
+    return env[token]!;
   }
-  while (stack.length) {
-    const x = stack.pop()!;
-    if (x === '(' || x === ')') throw new Error('Mismatched parentheses');
-    out.push(x);
+  function product(): number {
+    let value = atom();
+    while (tokens[index] === '*' || tokens[index] === '/') {
+      const op = tokens[index++], rhs = atom();
+      if (op === '/' && rhs === 0 && strict) throw Error('Cannot divide by zero');
+      value = op === '*' ? value * rhs : rhs === 0 ? value : value / rhs;
+    }
+    return value;
   }
-  return out;
-}
-
-function evalRpn(rpn: string[], env: Record<string, number>): number {
-  const st: number[] = [];
-  for (const t of rpn) {
-    if (!Number.isNaN(Number(t))) {
-      st.push(Number(t));
-      continue;
+  function sum(): number {
+    let value = product();
+    while (tokens[index] === '+' || tokens[index] === '-') {
+      const op = tokens[index++], rhs = product();
+      value = op === '+' ? value + rhs : value - rhs;
     }
-    if (isIdentStart(t[0]!)) {
-      if (!(t in env)) throw new Error(`Unknown identifier: ${t}`);
-      st.push(env[t]!);
-      continue;
-    }
-    const b = st.pop();
-    const a = st.pop();
-    if (a === undefined || b === undefined) throw new Error('Invalid expression');
-    switch (t) {
-      case '+':
-        st.push(a + b);
-        break;
-      case '-':
-        st.push(a - b);
-        break;
-      case '*':
-        st.push(a * b);
-        break;
-      case '/':
-        st.push(b === 0 ? a : a / b);
-        break;
-      default:
-        throw new Error(`Unknown operator ${t}`);
-    }
+    return value;
   }
-  if (st.length !== 1) throw new Error('Invalid expression');
-  return st[0]!;
-}
-
-/** Evaluate a numeric expression against `env` (mm). */
-export function evaluateExpr(expr: string, env: Record<string, number>): number {
-  const trimmed = expr.trim();
-  if (!trimmed) throw new Error('Empty expression');
-  const toks = tokenize(trimmed);
-  const rpn = toRpn(toks);
-  return evalRpn(rpn, env);
+  const result = sum();
+  if (index !== tokens.length) throw Error('Unexpected token: ' + tokens[index]);
+  if (!Number.isFinite(result)) throw Error('The formula must produce a finite dimension');
+  return result;
 }
 
 export function buildCarcassParamEnv(input: {
@@ -155,28 +85,34 @@ export function buildCarcassParamEnv(input: {
   return env;
 }
 
+export function placedPanelEnvironment(mod: Module): Record<string, number> {
+  return { ...buildCarcassParamEnv({ width: mod.width, height: mod.height, depth: mod.depth, thick: mod.thick,
+    shelves: mod.shelves, drawers: mod.drawers, drawerHeight: 150 }), ...mod.customParameterValues };
+}
+
 export function resolvePanelDimensions(
   p: PanelDefinition,
-  env: Record<string, number>
+  env: Record<string, number>, strict = false
 ): { width: number; length: number; thick: number } {
-  const width = p.widthExpr?.trim()
-    ? Math.max(1, Math.round(evaluateExpr(p.widthExpr, env)))
-    : p.width;
-  const length = p.lengthExpr?.trim()
-    ? Math.max(1, Math.round(evaluateExpr(p.lengthExpr, env)))
-    : p.length;
-  const thick = p.thickExpr?.trim()
-    ? Math.max(1, Math.round(evaluateExpr(p.thickExpr, env)))
-    : p.thick;
-  return { width, length, thick };
+  function dimension(name: 'width' | 'length' | 'thick', expr: string | undefined) {
+    if (!expr?.trim()) return p[name];
+    try {
+      const value = Math.round(evaluateExpr(expr, env, strict));
+      if (strict && (value < 1 || value > 100000)) throw Error('Dimension must be between 1 and 100000 mm');
+      return Math.max(1, value);
+    } catch (error) {
+      throw Error(p.name + ' ' + name + ': ' + (error instanceof Error ? error.message : 'Invalid formula'));
+    }
+  }
+  return { width: dimension('width', p.widthExpr), length: dimension('length', p.lengthExpr), thick: dimension('thick', p.thickExpr) };
 }
 
 export function resolveAllPanels(
   panels: PanelDefinition[],
-  env: Record<string, number>
+  env: Record<string, number>, strict = false
 ): PanelDefinition[] {
   return panels.map((p) => {
-    const d = resolvePanelDimensions(p, env);
+    const d = resolvePanelDimensions(p, env, strict);
     return { ...p, width: d.width, length: d.length, thick: d.thick };
   });
 }

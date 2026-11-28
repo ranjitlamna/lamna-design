@@ -33,6 +33,7 @@ model Org {
   users                 User[]
   salesChannels         SalesChannel[]
   projects              Project[]
+  designDefaults        OrgDesignDefault[]
   designs               Design[]
   materials             Material[]
   customModules         CustomModule[]
@@ -160,7 +161,18 @@ model SalesChannel {
   @@index([orgId])
 }
 
+model OrgDesignDefault {
+  id        String   @id @default(cuid())
+  orgId     String
+  createdAt DateTime @default(now())
+  settings  Json
+  org       Org      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([orgId, createdAt])
+}
+
 model Project {
+  designSettings Json?
   id        String   @id @default(cuid())
   orgId     String
   name      String
@@ -269,9 +281,24 @@ model DesignVersion {
   author  User   @relation("VersionAuthor", fields: [authorId], references: [id], onDelete: Restrict)
   current Design? @relation("CurrentVersion")
   productionDesignPins ProductionDesign[]
+  drawingIssues DrawingIssue[]
 
   @@unique([designId, revision])
   @@index([designId, createdAt])
+}
+
+/** The original print file for a dated drawing issue, tied to one saved model. */
+model DrawingIssue {
+  id          String        @id
+  versionId   String
+  version     DesignVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  issuedBy    String
+  issuedAt    DateTime      @default(now())
+  sha256      String
+  pageCount   Int
+  pdf         Bytes
+
+  @@index([versionId, issuedAt])
 }
 
 /** BI-P2 — designer → production gate: pinned snapshot before a work order exists. */
@@ -572,6 +599,11 @@ model WorkOrder {
   pinnedDesignRevision Int?
   /** Design-side correlation id for label scans / MES (not a Plus Jobwork). */
   factoryJobId         String?  @unique
+  /**
+   * One reservation per org, design, revision and scope.
+   * Null on rows created before the key was stored. Postgres allows many nulls.
+   */
+  releaseKey           String?  @unique
   /** N:1 back-link so extra scoped WOs belong to one ProductionDesign (A5-PD). */
   productionDesignId   String?
   createdAt DateTime @default(now())

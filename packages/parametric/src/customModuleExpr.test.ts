@@ -8,6 +8,13 @@ describe('customModuleExpr', () => {
     expect(evaluateExpr('width - 2*thick', env)).toBeCloseTo(564);
   });
 
+  it('evaluates bounded dimensions and reports invalid drafts', () => {
+    expect(evaluateExpr('min(900, round((width - 2*thick)/2))', { width: 800, thick: 18 }, true)).toBe(382);
+    expect(evaluateExpr('max(10, -(12-32))', {}, true)).toBe(20);
+    expect(() => evaluateExpr('width / 0', { width: 600 }, true)).toThrow('zero');
+    expect(() => evaluateExpr('min(600,', {}, true)).toThrow();
+  });
+
   it('resolves panel width from expression', () => {
     const panels: PanelDefinition[] = [
       {

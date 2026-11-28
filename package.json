@@ -15,7 +15,7 @@
     "dev": "npm-run-all -p dev:web dev:server dev:render-worker",
     "dev:render-worker": "npm -w server run render:worker",
     "dev:full": "npm-run-all -p dev:web dev:server dev:render-worker",
-    "build:packages": "npm -w @lamna/types run build && npm -w @lamna/parametric run build && npm -w @lamna/dwg run build && npm -w @lamna/api-client run build",
+    "build:packages": "npm -w @lamna/cutlist-engine run build && npm -w @lamna/types run build && npm -w @lamna/parametric run build && npm -w @lamna/dwg run build && npm -w @lamna/api-client run build",
     "build:web": "npm run build:packages && npm -w web run build",
     "build:server": "npm run build:packages && npm -w server run build",
     "build": "npm run build:packages && npm run build:web && npm run build:server",
@@ -85,8 +85,5 @@
     "typescript": "~5.9.2",
     "vitest": "^2.1.9",
     "web-ifc": "^0.0.78"
-  },
-  "overrides": {
-    "@lamna/cutlist-engine": "file:../lamnaplus/backend/cutlist-engine"
   }
 }

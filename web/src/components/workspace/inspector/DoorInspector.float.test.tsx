@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 import { DoorInspector } from './DoorInspector';
@@ -41,19 +41,19 @@ describe('EXP-2026-11-10-002 door position display', () => {
     useDesignStore.getState().selectRoom('r1');
   });
 
-  it('shows the click offset as a whole millimetre and does not snap a typed value to the 50 mm step', async () => {
+  it('shows the click offset to three decimal places and does not snap a typed value to the 50 mm step', async () => {
     const user = userEvent.setup();
     render(<DoorInspector doorId="d1" />);
 
-    const position = screen.getByRole('spinbutton', { name: 'Position mm' });
-    expect(position).toHaveValue(109);
+    const position = screen.getByRole('spinbutton', { name: 'From wall start mm' });
+    expect(position).toHaveValue(108.921);
 
     await user.clear(position);
     await user.type(position, '1234');
     await user.tab();
 
     expect(useDesignStore.getState().state.rooms[0]!.doors![0]!.position).toBe(1234);
-    expect(screen.getByRole('spinbutton', { name: 'Position mm' })).toHaveValue(1234);
+    expect(screen.getByRole('spinbutton', { name: 'From wall start mm' })).toHaveValue(1234);
   });
 
   it('does not round a fractional field that omits precision', () => {
@@ -68,7 +68,35 @@ describe('EXP-2026-11-10-002 door position display', () => {
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: '1200' } });
     expect(onChange).not.toHaveBeenCalled();
-    commitActiveDrafts();
+    act(() => commitActiveDrafts());
     expect(onChange).toHaveBeenCalledWith(1200);
+  });
+
+  it('keeps a shared dimension through autosave until the designer chooses the pending entry', () => {
+    const onChange = vi.fn();
+    const field = (value: number) => <NumberField reviewSharedChanges label="Width" value={value} onChange={onChange} />;
+    const { rerender } = render(field(600));
+    const input = screen.getByRole('spinbutton', { name: 'Width mm' });
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: '540' } });
+    rerender(field(550));
+    act(() => commitActiveDrafts());
+    fireEvent.blur(input);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('group', { name: 'Review width change' })).toHaveTextContent('550 mm');
+    fireEvent.click(screen.getByRole('button', { name: 'Use my value' }));
+    expect(onChange).toHaveBeenCalledWith(540);
+  });
+
+  it('updates a focused but untouched dimension without writing the old value on blur', () => {
+    const onChange = vi.fn();
+    const field = (value: number) => <NumberField label="Width" value={value} onChange={onChange} />;
+    const { rerender } = render(field(600));
+    const input = screen.getByRole('spinbutton');
+    fireEvent.focus(input);
+    rerender(field(550));
+    expect(input).toHaveValue(550);
+    fireEvent.blur(input);
+    expect(onChange).not.toHaveBeenCalled();
   });
 });

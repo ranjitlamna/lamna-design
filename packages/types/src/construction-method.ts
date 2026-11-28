@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ModuleTypeSchema } from './design.js';
+import { ModuleTypeSchema } from './module-type.js';
 
 export const EdgeRoleSpecSchema = z.object({
   front: z.string().max(64).optional(),
@@ -88,5 +88,11 @@ export const HardwarePickListItemSchema = z.object({
   partType: ConstructionHardwarePartTypeSchema.optional(),
   panel: z.string().max(120).optional(),
   category: z.string().min(1).max(64).optional(),
+  /** Design module that required this hardware. */
+  moduleId: z.string().min(1).max(128).optional(),
+  /** Construction method that produced this line. */
+  methodId: z.string().min(1).max(128).optional(),
+  /** `updatedAt`, else `createdAt`, else the method id. */
+  methodVersion: z.string().min(1).max(80).optional(),
 });
 export type HardwarePickListItem = z.infer<typeof HardwarePickListItemSchema>;

@@ -1,3 +1,4 @@
+import { ceilingCoveEdges } from '@lamna/parametric';
 import type { FalseCeiling, LightFixture, Point2D, Space } from '@lamna/types';
 import { roomPolygon } from './geometry';
 
@@ -33,21 +34,17 @@ export function isCoveLightId(id: string): boolean {
   return id.startsWith(COVE_LIGHT_ID_PREFIX);
 }
 
-export function coveLightsFromPolygon(polygon: Point2D[], zMm: number): LightFixture[] {
+export function coveLightsFromPolygon(polygon: Point2D[], zMm: number, insetMm = 0): LightFixture[] {
   if (polygon.length < 3) return [];
   const out: LightFixture[] = [];
-  for (let i = 0; i < polygon.length; i++) {
-    const a = polygon[i]!;
-    const b = polygon[(i + 1) % polygon.length]!;
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const length = Math.hypot(dx, dy);
+  for (const [i, edge] of ceilingCoveEdges(polygon, insetMm).entries()) {
+    const { x, y, length } = edge;
     if (length < MIN_COVE_EDGE_MM) continue;
     out.push({
       id: `${COVE_LIGHT_ID_PREFIX}${i}`,
       kind: 'cove',
-      x: (a.x + b.x) / 2,
-      y: (a.y + b.y) / 2,
+      x,
+      y,
       z: zMm,
       length,
       iesPreset: 'cove-strip',

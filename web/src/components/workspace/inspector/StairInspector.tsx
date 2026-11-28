@@ -1,6 +1,6 @@
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspace } from '../../../stores/workspace.store';
-import { NumberField, SectionHeader, TextField } from './Field';
+import { Field, NumberField, SectionHeader, TextField } from './Field';
 import { TrashIcon } from '@heroicons/react/24/outline';
 import type { Stair } from '@lamna/types';
 
@@ -41,28 +41,30 @@ export function StairInspector({ stairId }: { stairId: string }) {
       </header>
 
       <SectionHeader title="Flight" />
-      <label className="block text-[10px] text-[color:var(--muted-foreground)] mb-0.5">Kind</label>
-      <select
-        className="ws-input h-8 text-[11px] w-full mb-2"
-        value={stair.kind}
-        onChange={(e) => set({ kind: e.target.value as Stair['kind'] })}
-      >
-        <option value="straight">Straight</option>
-        <option value="L">L</option>
-        <option value="U">U</option>
-        <option value="spiral">Spiral</option>
-      </select>
+      <Field label="Kind">
+        <select
+          className="ws-input"
+          value={stair.kind}
+          onChange={(e) => set({ kind: e.target.value as Stair['kind'] })}
+        >
+          <option value="straight">Straight</option>
+          <option value="L">L</option>
+          <option value="U">U</option>
+          <option value="spiral">Spiral</option>
+        </select>
+      </Field>
       {stair.kind === 'L' && (
         <div className="mb-2">
-          <label className="block text-[10px] text-[color:var(--muted-foreground)] mb-0.5">Turn</label>
-          <select
-            className="ws-input h-8 text-[11px] w-full"
-            value={stair.turn ?? 'left'}
-            onChange={(e) => set({ turn: e.target.value as 'left' | 'right' })}
-          >
-            <option value="left">Left</option>
-            <option value="right">Right</option>
-          </select>
+          <Field label="Turn">
+            <select
+              className="ws-input"
+              value={stair.turn ?? 'left'}
+              onChange={(e) => set({ turn: e.target.value as 'left' | 'right' })}
+            >
+              <option value="left">Left</option>
+              <option value="right">Right</option>
+            </select>
+          </Field>
         </div>
       )}
       <NumberField
@@ -129,18 +131,20 @@ export function StairInspector({ stairId }: { stairId: string }) {
       )}
 
       <SectionHeader title="Stringer" />
-      <select
-        className="ws-input h-8 text-[11px] w-full mb-2"
-        value={stair.stringerStyle ?? 'closed'}
-        onChange={(e) =>
-          set({ stringerStyle: e.target.value as NonNullable<Stair['stringerStyle']> })
-        }
-      >
-        <option value="closed">Closed</option>
-        <option value="open">Open (sawtooth)</option>
-        <option value="mono">Mono beam</option>
-        <option value="none">None</option>
-      </select>
+      <Field label="Stringer style">
+        <select
+          className="ws-input"
+          value={stair.stringerStyle ?? 'closed'}
+          onChange={(e) =>
+            set({ stringerStyle: e.target.value as NonNullable<Stair['stringerStyle']> })
+          }
+        >
+          <option value="closed">Closed</option>
+          <option value="open">Open (sawtooth)</option>
+          <option value="mono">Mono beam</option>
+          <option value="none">None</option>
+        </select>
+      </Field>
 
       <SectionHeader title="Railing" />
       <label className="flex items-center gap-2 text-[11px] mb-1">
@@ -157,17 +161,19 @@ export function StairInspector({ stairId }: { stairId: string }) {
       </label>
       {stair.railing && (
         <>
-          <select
-            className="ws-input h-8 text-[11px] w-full mb-1"
-            value={stair.railing.sides ?? 'both'}
-            onChange={(e) =>
-              set({ railing: { ...stair.railing!, sides: e.target.value as 'left' | 'right' | 'both' } })
-            }
-          >
-            <option value="both">Both sides</option>
-            <option value="left">Left</option>
-            <option value="right">Right</option>
-          </select>
+          <Field label="Railing sides">
+            <select
+              className="ws-input"
+              value={stair.railing.sides ?? 'both'}
+              onChange={(e) =>
+                set({ railing: { ...stair.railing!, sides: e.target.value as 'left' | 'right' | 'both' } })
+              }
+            >
+              <option value="both">Both sides</option>
+              <option value="left">Left</option>
+              <option value="right">Right</option>
+            </select>
+          </Field>
           <NumberField
             label="Rail height (mm)"
             value={stair.railing.height ?? 900}
@@ -176,22 +182,24 @@ export function StairInspector({ stairId }: { stairId: string }) {
             max={1200}
             step={10}
           />
-          <select
-            className="ws-input h-8 text-[11px] w-full mb-1"
-            value={stair.railing.style ?? 'vertical-bar'}
-            onChange={(e) =>
-              set({
-                railing: {
-                  ...stair.railing!,
-                  style: e.target.value as NonNullable<Stair['railing']>['style'],
-                },
-              })
-            }
-          >
-            <option value="vertical-bar">Vertical bar</option>
-            <option value="horizontal-cable">Horizontal cable</option>
-            <option value="glass-panel">Glass panel</option>
-          </select>
+          <Field label="Railing style">
+            <select
+              className="ws-input"
+              value={stair.railing.style ?? 'vertical-bar'}
+              onChange={(e) =>
+                set({
+                  railing: {
+                    ...stair.railing!,
+                    style: e.target.value as NonNullable<Stair['railing']>['style'],
+                  },
+                })
+              }
+            >
+              <option value="vertical-bar">Vertical bar</option>
+              <option value="horizontal-cable">Horizontal cable</option>
+              <option value="glass-panel">Glass panel</option>
+            </select>
+          </Field>
         </>
       )}
 

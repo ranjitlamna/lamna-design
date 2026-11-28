@@ -111,10 +111,6 @@ export function ParametricDimGizmo({ roomId, mod }: { roomId: string; mod: Modul
       updateModule(roomId, mod.id, drag.lastPatch);
     },
     onCommit: () => {
-      const drag = dragRef.current;
-      if (drag?.lastPatch) {
-        updateModule(roomId, mod.id, drag.lastPatch);
-      }
       setHud({ snap: null, length: null });
       dragRef.current = null;
     },
@@ -157,8 +153,6 @@ export function ParametricDimGizmo({ roomId, mod }: { roomId: string; mod: Modul
     const deltaMm = deltaWorld.dot(drag.worldNormal) / M;
     const increment = e.shiftKey ? 50 : KW_SNAP_MM;
     const snappedDelta = Math.round(deltaMm / increment) * increment;
-    if (snappedDelta === 0) return;
-
     const raw = applyPushPull(drag.startMod, drag.face.key, snappedDelta);
     const dim = drag.face.dim;
     const bounds = dimBounds(
@@ -168,11 +162,12 @@ export function ParametricDimGizmo({ roomId, mod }: { roomId: string; mod: Modul
     );
     const value = raw[dim];
     if (value == null) return;
-    const clamped = clampSnapKwMm(value, { ...bounds, increment: KW_SNAP_MM });
+    const clamped = snappedDelta === 0 ? drag.startMod[dim] : clampSnapKwMm(value, { ...bounds, increment: KW_SNAP_MM });
     if (clamped == null) {
       toast.error(`${dim} must be ${bounds.min}–${bounds.max} mm`);
       return;
     }
+    if (clamped === (drag.lastPatch?.[dim] ?? drag.startMod[dim])) return;
     const patch = applyPushPull(drag.startMod, drag.face.key, clamped - drag.startMod[dim]);
     drag.lastPatch = patch;
 
@@ -180,7 +175,6 @@ export function ParametricDimGizmo({ roomId, mod }: { roomId: string; mod: Modul
     setHud({ snap: label, length: clamped });
 
     onDragMove();
-    updateModule(roomId, mod.id, patch);
   };
 
   const onUp = (e: ThreeEvent<PointerEvent>) => {
@@ -194,7 +188,6 @@ export function ParametricDimGizmo({ roomId, mod }: { roomId: string; mod: Modul
     }
   };
 
-  const padSize = 0.55;
   return (
     <group position={groupPos} quaternion={worldQuat}>
       {FACES.map((f) => {
@@ -204,12 +197,8 @@ export function ParametricDimGizmo({ roomId, mod }: { roomId: string; mod: Modul
         const cy = (ny * h) / 2 + ny * offset;
         const cz = (nz * d) / 2 + nz * offset;
         const rot = rotForNormal(f.normal);
-        const dims =
-          f.key === 'left' || f.key === 'right'
-            ? [d * padSize, h * padSize]
-            : f.key === 'top' || f.key === 'bottom'
-              ? [w * padSize, d * padSize]
-              : [w * padSize, h * padSize];
+        const faceSize = nx ? Math.min(d, h) : ny ? Math.min(w, d) : Math.min(w, h);
+        const grip = Math.min(0.09, faceSize * 0.55);
         return (
           <mesh
             key={f.key}
@@ -221,7 +210,7 @@ export function ParametricDimGizmo({ roomId, mod }: { roomId: string; mod: Modul
             onPointerOver={() => (document.body.style.cursor = 'ew-resize')}
             onPointerOut={() => (document.body.style.cursor = 'default')}
           >
-            <planeGeometry args={[dims[0]!, dims[1]!]} />
+            <planeGeometry args={[grip, grip]} />
             <meshBasicMaterial color={f.color} transparent opacity={0.5} side={THREE.DoubleSide} />
           </mesh>
         );

@@ -1,3 +1,4 @@
+import { verifyShopRelease } from './lamnaplus-cutlist.service.js';
 import { prisma } from '../db.js';
 import { BadRequest, NotFound, Conflict } from '../errors.js';
 import { recordMesUsage } from './mes-usage.service.js';
@@ -130,12 +131,14 @@ export async function claimQueueItem(
   userId: string,
   stationKind: StationKind,
   queueId: string,
-  ifMatch?: number
+  ifMatch?: number,
+  token?: string
 ) {
   const row = await prisma.machineQueue.findFirst({
-    where: { id: queueId, orgId, stationKind },
+    where: { id: queueId, orgId, stationKind },include:{workOrder:{select:{artifacts:true,releaseKey:true}}},
   });
   if (!row) throw NotFound('Queue item not found');
+  if(row.workOrder?.releaseKey) await verifyShopRelease(token,row.workOrder);
   if (row.status !== 'queued') throw Conflict('Queue item is not available to claim');
   if (ifMatch != null && ifMatch !== row.version) {
     throw Conflict('Queue item version mismatch — refresh and retry');
@@ -167,12 +170,14 @@ export async function completeQueueItem(
   userId: string,
   stationKind: StationKind,
   queueId: string,
-  ifMatch?: number
+  ifMatch?: number,
+  token?: string
 ) {
   const row = await prisma.machineQueue.findFirst({
-    where: { id: queueId, orgId, stationKind },
+    where: { id: queueId, orgId, stationKind },include:{workOrder:{select:{artifacts:true,releaseKey:true}}},
   });
   if (!row) throw NotFound('Queue item not found');
+  if(row.workOrder?.releaseKey) await verifyShopRelease(token,row.workOrder);
   if (row.status !== 'claimed' && row.status !== 'in_progress') {
     throw BadRequest('Queue item is not in a completable state');
   }

@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useDesignStore } from '../stores/design.store';
+import { factoryFailure } from '@lamna/parametric';
+import { useSavedDesignSnapshot } from './useSavedDesignSnapshot';
 import { useSendDesignToProduction } from './useDesigns';
 import { useReleaseToFactory, type ReleaseToFactoryResponse } from './useReleaseToFactory';
 
@@ -18,15 +19,19 @@ export function usePublishToFactory(designId: string) {
   const qc = useQueryClient();
   const sendHandoff = useSendDesignToProduction();
   const release = useReleaseToFactory(designId);
+  const captureSnapshot = useSavedDesignSnapshot();
 
   return useMutation({
     mutationFn: async (input: {
       mode?: 'shared' | 'cloned';
       /** Skip Plus push (handoff pin only). */
       handoffOnly?: boolean;
+      reapproveManufacturing?: boolean;
     } = {}): Promise<PublishToFactoryResult> => {
+      const { designRevision, state } = await captureSnapshot(designId);
       const handoff = await sendHandoff.mutateAsync({
         designId,
+        designRevision,
         mode: input.mode ?? 'shared',
       });
 
@@ -38,9 +43,18 @@ export function usePublishToFactory(designId: string) {
         };
       }
 
+      let drawingIssueId: string | undefined;
       try {
-        const workscopeId = useDesignStore.getState().state.activeWorkscopeId;
-        const rel = await release.mutateAsync({ dryRun: false, workscopeId });
+        const { archiveFactoryDrawings } = await import('../lib/issuedDrawingPdf');
+        drawingIssueId = await archiveFactoryDrawings(designId, designRevision, handoff.productionDesignId);
+        const rel = await release.mutateAsync({
+          dryRun: false,
+          workscopeId: state.activeWorkscopeId,
+          productionDesignId: handoff.productionDesignId,
+          designRevision,
+          drawingIssueId,
+          reapproveManufacturing: input.reapproveManufacturing,
+        });
         return {
           handoff: { ...handoff, refreshed: !handoff.created },
           release: rel,
@@ -50,11 +64,44 @@ export function usePublishToFactory(designId: string) {
         const msg =
           (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error
             ?.message ?? (err instanceof Error ? err.message : 'Release to factory failed');
+        const text = typeof msg === 'string' ? msg : 'Release to factory failed';
+        if (
+          !input.reapproveManufacturing &&
+          text.includes('Reapproval required') &&
+          drawingIssueId &&
+          typeof window !== 'undefined' &&
+          window.confirm(text)
+        ) {
+          const rel = await release.mutateAsync({
+            dryRun: false,
+            workscopeId: state.activeWorkscopeId,
+            productionDesignId: handoff.productionDesignId,
+            designRevision,
+            drawingIssueId,
+            reapproveManufacturing: true,
+          });
+          return {
+            handoff: { ...handoff, refreshed: !handoff.created },
+            release: rel,
+            releaseSkipped: false,
+          };
+        }
+        const releaseError = text.includes('not an accepted factory issue')
+          ? text
+          : factoryFailure({
+              stage: 'Factory release',
+              room: 'project',
+              unit: designId,
+              part: 'issue',
+              supplier: 'LamnaPlus',
+              revision: designRevision,
+              action: text,
+            });
         return {
           handoff: { ...handoff, refreshed: !handoff.created },
           release: null,
           releaseSkipped: false,
-          releaseError: typeof msg === 'string' ? msg : 'Release to factory failed',
+          releaseError,
         };
       }
     },

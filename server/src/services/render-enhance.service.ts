@@ -14,6 +14,7 @@ export interface EnhanceResult {
 }
 
 export type RenderEnhancePayload = {
+  designVersionId?: string;
   useProjectMaterials?: boolean;
   stylePrompt?: string;
   referenceImageDataUrl?: string;
@@ -50,6 +51,7 @@ export async function enhanceRenderedImage(args: {
   jobId: string;
   orgId: string;
   designId?: string;
+  designVersionId?: string;
   useProjectMaterials?: boolean;
   stylePrompt?: string;
   sceneLabel?: string;
@@ -70,8 +72,8 @@ export async function enhanceRenderedImage(args: {
   const base = env.LAMNAPLUS_API_URL.replace(/\/$/, '');
   const url = `${base}/internal/lamna-design/render/enhance`;
   const materialSuffix =
-    args.designId && args.useProjectMaterials !== false
-      ? await buildRenderMaterialPromptSuffix(args.designId, true)
+    args.designId && args.designVersionId && args.useProjectMaterials !== false
+      ? await buildRenderMaterialPromptSuffix(args.designId, args.designVersionId)
       : '';
   const prompt = composeEnhancePrompt(materialSuffix, args.stylePrompt, args.sceneLabel);
   const provider = env.RENDER_ENHANCE_PROVIDER.trim();
@@ -143,6 +145,7 @@ export async function applyPostRenderEnhance(args: {
     jobId: args.jobId,
     orgId: args.orgId,
     designId: args.designId,
+    designVersionId: payloadObj?.designVersionId,
     useProjectMaterials: payloadObj?.useProjectMaterials ?? true,
     stylePrompt: payloadObj?.stylePrompt,
     sceneLabel: payloadObj?.sceneLabel,

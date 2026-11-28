@@ -4,6 +4,7 @@ import {
   pickWallForView,
   pointInPolygon,
   pointInRoom,
+  roomFaceAreas,
   roomPolygon,
 } from './geometry';
 import type { Space } from '@lamna/types';
@@ -28,6 +29,25 @@ describe('roomPolygon', () => {
 
   it('returns empty for no walls', () => {
     expect(roomPolygon({ ...rect, walls: [] })).toEqual([]);
+  });
+});
+
+describe('roomFaceAreas', () => {
+  it('separates the 3600 × 3000 centreline from the 150 mm clear area', () => {
+    const kitchen: Space = {
+      id: 'k',
+      name: 'Kitchen',
+      walls: [
+        { id: 'a', start: { x: 0, y: 0 }, end: { x: 3600, y: 0 }, height: 2700, thickness: 150 },
+        { id: 'b', start: { x: 3600, y: 0 }, end: { x: 3600, y: 3000 }, height: 2700, thickness: 150 },
+        { id: 'c', start: { x: 3600, y: 3000 }, end: { x: 0, y: 3000 }, height: 2700, thickness: 150 },
+        { id: 'd', start: { x: 0, y: 3000 }, end: { x: 0, y: 0 }, height: 2700, thickness: 150 },
+      ],
+      modules: [],
+    };
+    const areas = roomFaceAreas(kitchen);
+    expect(areas?.centrelineM2).toBeCloseTo(10.8, 4);
+    expect(areas?.insideM2).toBeCloseTo(9.8325, 4);
   });
 });
 

@@ -53,14 +53,15 @@ export function applySignOffOrgTemplate(sheets: Sheet[], template: SignOffOrgTem
 export function issueSignOffPackIdentity(
   sheets: Sheet[],
   revision: number,
-  issueId = newId()
+  issueId = newId(),
+  stamp = `r${revision}`
 ): { sheets: Sheet[]; issueId: string } {
-  const stamp = `r${revision}`;
   return {
     issueId,
     sheets: sheets.map((s) => ({
       ...s,
       issueId,
+      issuedSheetId: s.id,
       linkedModelRevision: revision,
       titleBlock: {
         projectName: s.titleBlock?.projectName ?? 'Project',
@@ -75,7 +76,8 @@ export function issueSignOffPackIdentity(
 export function planSignOffPack(
   state: DesignState,
   revision: number,
-  existingSheets: Sheet[] = []
+  existingSheets: Sheet[] = [],
+  revisionStamp = `r${revision}`
 ): { sheets: Sheet[]; staleCount: number; revision: number; issueId: string } {
   const st = filterStateByWorkscope(state, resolveActiveWorkscope(state));
   const built = stampSheetsLinkedRevision(
@@ -84,11 +86,11 @@ export function planSignOffPack(
       paper: 'A3',
       orientation: 'landscape',
       planScale: 50,
-      currentRevision: revision,
+      revisionStamp,
     }),
     revision
   );
-  const issued = issueSignOffPackIdentity(built, revision);
+  const issued = issueSignOffPackIdentity(built, revision, undefined, revisionStamp);
   return {
     sheets: issued.sheets,
     staleCount: countStaleSheets(existingSheets, revision),
@@ -98,7 +100,7 @@ export function planSignOffPack(
 }
 
 /** Rebuild sheets from the live model without minting a new issueId (draft pack). */
-export function rebuildSignOffSheets(state: DesignState, revision: number): Sheet[] {
+export function rebuildSignOffSheets(state: DesignState, revision: number, revisionStamp = `r${revision}`): Sheet[] {
   const st = filterStateByWorkscope(state, resolveActiveWorkscope(state));
   return stampSheetsLinkedRevision(
     buildWorkingDrawingSheets(st, {
@@ -106,7 +108,7 @@ export function rebuildSignOffSheets(state: DesignState, revision: number): Shee
       paper: 'A3',
       orientation: 'landscape',
       planScale: 50,
-      currentRevision: revision,
+      revisionStamp,
     }),
     revision
   ).map(({ issueId: _drop, ...rest }) => rest);
@@ -128,7 +130,8 @@ export function resetSignOffResampleSticky() {
 export function maybeResampleSignOffOnOpen(
   state: DesignState,
   revision: number,
-  existingSheets: Sheet[] = []
+  existingSheets: Sheet[] = [],
+  revisionStamp = `r${revision}`
 ): { sheets: Sheet[]; resampled: boolean; banner: SignOffOpenBanner } {
   if (existingSheets.length === 0) {
     return { sheets: existingSheets, resampled: false, banner: 'current' };
@@ -152,7 +155,7 @@ export function maybeResampleSignOffOnOpen(
   }
   stickyUpdatedFromModelRevision = revision;
   return {
-    sheets: rebuildSignOffSheets(state, revision),
+    sheets: rebuildSignOffSheets(state, revision, revisionStamp),
     resampled: true,
     banner: 'updated-from-model',
   };

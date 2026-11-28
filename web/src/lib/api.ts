@@ -131,12 +131,14 @@ export function adoptUserPayload(data: unknown): AuthUser | null {
   // LamnaPlus returns userRoles: [{ role: { name } }]. Map to our role enum
   // best-effort: master_admin / super_admin → admin, otherwise designer.
    
-  const roleNames: string[] = (u.userRoles ?? [])
+  const legacyRoleNames: string[] = (u.userRoles ?? [])
      
     .map((ur: any) => (ur?.role?.name ?? '').toLowerCase())
     .filter(Boolean);
-  const isAdmin =
-    root.isMasterAdmin || roleNames.some((n) => n === 'master_admin' || n === 'super_admin' || n === 'admin');
+  const roleNames = [...(Array.isArray(u.roles) ? u.roles : []), ...legacyRoleNames];
+  const isAdmin = root.isMasterAdmin === true || u.isOrgSuperAdmin === true ||
+    roleNames.some((name) => typeof name === 'string' &&
+      ['master_admin', 'super_admin', 'admin', 'owner'].includes(name.toLowerCase()));
   const roles = isAdmin ? ['admin'] : ['designer'];
   const candidate = {
     id: u.id,

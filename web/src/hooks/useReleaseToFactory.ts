@@ -8,6 +8,7 @@ export interface ReleaseToFactoryResponse {
   pinnedDesignRevision: number;
   idempotent: boolean;
   labelCount: number;
+  layoutRun?: { layoutRunId: number };
   cutlistHash?: string;
   nestUtilizationPct?: number | null;
   push: {
@@ -22,7 +23,7 @@ export interface ReleaseToFactoryResponse {
 export function useReleaseToFactory(designId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (body: { dryRun?: boolean; notes?: string; workscopeId?: string } = {}) => {
+    mutationFn: async (body: { dryRun?: boolean; notes?: string; workscopeId?: string; productionDesignId?: string; designRevision?: number; drawingIssueId?: string; reapproveManufacturing?: boolean } = {}) => {
       const res = await designApi.post<ReleaseToFactoryResponse>(
         `/designs/${designId}/release-to-factory`,
         body

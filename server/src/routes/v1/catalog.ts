@@ -3,10 +3,11 @@ import multer from 'multer';
 import { z } from 'zod';
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
-import { ModuleTypeSchema } from '@lamna/types';
+import { createHash, randomUUID } from 'node:crypto';
+import { CatalogItemSchema, MetalDrawerProfileSchema, ModuleTypeSchema } from '@lamna/types';
 import {
   BUILTIN_CATALOG,
+  manufacturerMetalDrawers,
   mergeCatalogTaxonomy,
   categoryLabelsFromTaxonomy,
 } from '@lamna/parametric';
@@ -211,6 +212,10 @@ const PlacementDefaultsInner = z
       })
       .partial()
       .optional(),
+    decorKind: CatalogItemSchema.shape.decorKind,
+    supplierVariants: CatalogItemSchema.shape.supplierVariants,
+    defaultDrawerHeight: CatalogItemSchema.shape.defaultDrawerHeight,
+    purchasingStatus: z.enum(['qualified', 'unresolved', 'retired']).optional(),
   })
   .strict();
 
@@ -266,7 +271,26 @@ const PatchCatalogItemSchema = z.object({
   channelOverrides: ChannelOverridesSchema.optional().nullable(),
   /** BI-C4 — admin only: widen a personal custom-module SKU to org scope. */
   promotedToOrgCatalog: z.boolean().optional(),
+  /** `qualified` clears the block. `unresolved` and `retired` refuse a new placement. */
+  purchasingStatus: z.enum(['qualified', 'unresolved', 'retired']).nullable().optional(),
 });
+
+function validateFurnitureGlb(bytes: Buffer) {
+  try {
+    if (bytes.toString('ascii', 0, 4) !== 'glTF' || bytes.readUInt32LE(4) !== 2 ||
+        bytes.readUInt32LE(8) !== bytes.length || bytes.readUInt32LE(16) !== 0x4e4f534a) throw Error();
+    const end = 20 + bytes.readUInt32LE(12);
+    if (end > bytes.length || end - 20 > 32 * 1024 * 1024) throw Error();
+    const doc = JSON.parse(bytes.toString('utf8', 20, end));
+    if (!doc.meshes?.length || doc.skins?.length || doc.animations?.length || doc.cameras?.length ||
+      doc.extensionsUsed?.includes('KHR_lights_punctual') ||
+      [...(doc.buffers ?? []), ...(doc.images ?? [])].some(asset => asset.uri && !asset.uri.startsWith('data:'))) throw Error();
+    const variants = doc.extensions?.KHR_materials_variants?.variants?.map((v: { name: string }) => v.name);
+    return CatalogItemSchema.shape.supplierVariants.parse(variants);
+  } catch {
+    throw BadRequest('Furniture requires a static GLB with embedded geometry and textures. Remove lights, cameras, rigs and external files before uploading.');
+  }
+}
 
 function parsePlacementDefaultsJson(raw: string | undefined): string | null {
   if (!raw?.trim()) return null;
@@ -284,8 +308,33 @@ function parsePlacementDefaultsJson(raw: string | undefined): string | null {
   const eb = r.data.defaultEdgeBands;
   const hasFf = ff && Object.keys(ff).length > 0;
   const hasEb = eb && Object.keys(eb).length > 0;
-  if (!hasFf && !hasEb) return null;
-  return JSON.stringify({ ...(hasFf ? { defaultFaceFinish: ff } : {}), ...(hasEb ? { defaultEdgeBands: eb } : {}) });
+  const purchasingStatus = r.data.purchasingStatus && r.data.purchasingStatus !== 'qualified'
+    ? r.data.purchasingStatus
+    : undefined;
+  if (!hasFf && !hasEb && !purchasingStatus && !r.data.decorKind && r.data.defaultDrawerHeight === undefined) return null;
+  return JSON.stringify({
+    ...(r.data.defaultDrawerHeight !== undefined && { defaultDrawerHeight: r.data.defaultDrawerHeight }),
+    ...(r.data.decorKind && { decorKind: r.data.decorKind }),
+    ...(hasFf ? { defaultFaceFinish: ff } : {}),
+    ...(hasEb ? { defaultEdgeBands: eb } : {}),
+    ...(purchasingStatus ? { purchasingStatus } : {}),
+  });
+}
+
+function withPurchasingStatus(raw: string | null, status: 'qualified' | 'unresolved' | 'retired' | null): string | null {
+  let parsed: unknown = {};
+  if (raw) {
+    try {
+      parsed = JSON.parse(raw) as unknown;
+    } catch {
+      parsed = {};
+    }
+  }
+  const current = PlacementDefaultsInner.safeParse(parsed);
+  const base = current.success ? { ...current.data } : {};
+  if (status === null || status === 'qualified') delete base.purchasingStatus;
+  else base.purchasingStatus = status;
+  return parsePlacementDefaultsJson(JSON.stringify(base));
 }
 
 function stringifyJsonArray(arr: string[] | undefined): string | null {
@@ -378,6 +427,10 @@ function catalogRowToApi(row: any) {
         if (r.data.defaultEdgeBands && Object.keys(r.data.defaultEdgeBands).length > 0) {
           out.defaultEdgeBands = r.data.defaultEdgeBands;
         }
+        if (r.data.defaultDrawerHeight !== undefined) out.defaultDrawerHeight = r.data.defaultDrawerHeight;
+        if (r.data.supplierVariants) out.supplierVariants = r.data.supplierVariants;
+        if (r.data.decorKind) out.decorKind = r.data.decorKind;
+        if (r.data.purchasingStatus) out.purchasingStatus = r.data.purchasingStatus;
       }
     } catch {
       // ignore corrupt JSON
@@ -416,10 +469,62 @@ function catalogRowToApi(row: any) {
     promotedToOrgCatalog: Boolean(rawPromoted),
     ownerUserId: row.ownerUserId ?? null,
   });
+  if (!out.category && row.customModuleId) out.category = 'custom-cabinets';
   out.scope = scope;
   out.promotedToOrgCatalog = Boolean(rawPromoted);
   return out;
 }
+
+// Profile rows are shared platform catalogue hardware, with no org or channel binding.
+const METAL_PROFILE_GROUP = 'metal-drawer-profile';
+
+function requireHardwareCatalogPublisher(userId: string) {
+  if (!env.HARDWARE_CATALOG_PUBLISHER_IDS.split(',').some(id => id.trim() === userId)) {
+    throw Forbidden('Shared hardware can only be published by an authorized developer.');
+  }
+}
+router.get('/metal-drawer-profiles', asyncHandler(async (req, res) => {
+  if (!req.user) throw Unauthorized();
+  const rows = await prisma.catalogItem.findMany({
+    where: { orgId: null, domain: 'hardware', catalogGroupSlug: METAL_PROFILE_GROUP },
+    select: { id: true, placementDefaults: true }, orderBy: { name: 'asc' },
+  });
+  res.json({ items: rows.flatMap(row => {
+    try {
+      const parsed = MetalDrawerProfileSchema.safeParse(JSON.parse(row.placementDefaults ?? '{}').metalDrawerProfile);
+      return parsed.success ? [{ id: row.id, profile: parsed.data }] : [];
+    } catch { return []; }
+  }) });
+}));
+
+router.post('/metal-drawer-profiles', requireRole('designer'), validateBody(MetalDrawerProfileSchema),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const profile = MetalDrawerProfileSchema.parse(req.body);
+    requireHardwareCatalogPublisher(user.id);
+    const keyFor = (brand: string, sku: string) => brand.normalize('NFKD').replace(/\p{M}/gu, '')
+      .toLowerCase().replace(/\s+/g, ' ') + ':' + sku.normalize('NFKC').toUpperCase().replace(/\s+/g, '');
+    const code = keyFor(profile.brand, profile.sku);
+    if (manufacturerMetalDrawers.some(entry => keyFor(entry.profile.brand, entry.profile.sku) === code)) {
+      res.status(409).json({ error: 'This article already has a manufacturer profile in Lamna Design.' });
+      return;
+    }
+    const id = 'metal-profile-' + createHash('sha256').update(code).digest('hex').slice(0, 32);
+    // First submission remains immutable so existing designs can keep their exact source data.
+    const inserted = await prisma.catalogItem.createMany({ data: [{
+      id, orgId: null, domain: 'hardware', type: 'base', category: 'hw-slide', catalogGroupSlug: METAL_PROFILE_GROUP,
+      name: profile.brand + ' ' + profile.name, skuCode: profile.sku, description: profile.source,
+      defaultWidth: Math.ceil(profile.clearWidth), defaultHeight: Math.ceil(profile.clearHeight),
+      defaultDepth: Math.ceil(profile.depth), defaultThick: Math.ceil(profile.thickness),
+      placementDefaults: JSON.stringify({ metalDrawerProfile: profile }),
+    }], skipDuplicates: true });
+    if (!inserted.count) { res.status(409).json({ error: 'This brand and article already has a shared metal drawer profile.' }); return; }
+    await audit.record({ orgId: user.orgId, actorId: user.id, action: 'global.metalDrawerProfile.create',
+      subjectType: 'CatalogItem', subjectId: id, meta: { brand: profile.brand, sku: profile.sku } });
+    res.status(201).json({ id, profile });
+  })
+);
 
 router.get(
   '/taxonomy',
@@ -521,14 +626,10 @@ router.get(
     const region = ctx.region;
     const domainFilter = q.domain;
     /** Global SKUs (`orgId` null) plus this org’s published rows — never another org’s private catalog. */
-    const catalogWhere = adminAll
-      ? domainFilter
-        ? { domain: domainFilter }
-        : {}
-      : {
-          ...(domainFilter ? { domain: domainFilter } : {}),
-          OR: [{ orgId: null }, { orgId: user.orgId }],
-        };
+    const catalogWhere = {
+      ...(domainFilter ? { domain: domainFilter } : {}),
+      OR: [{ orgId: null }, { orgId: user.orgId }],
+    };
     const items = await prisma.catalogItem.findMany({
       where: catalogWhere,
       orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
@@ -536,7 +637,8 @@ router.get(
     });
     const channelFiltered = adminAll
       ? items
-      : items.filter((row) => catalogItemMatchesChannelRegion(row, channel, region));
+      : items.filter((row) => (row.orgId === null && row.domain === 'hardware') ||
+        catalogItemMatchesChannelRegion(row, channel, region));
     const buFiltered = q.businessUnitId
       ? channelFiltered.filter((row) => !row.businessUnitId || row.businessUnitId === q.businessUnitId)
       : channelFiltered;
@@ -748,6 +850,7 @@ router.post(
     const user = req.user;
     if (!user) throw Unauthorized();
     const { items } = BulkCatalogBodySchema.parse(req.body);
+    if (items.some(item => item.domain === 'hardware')) requireHardwareCatalogPublisher(user.id);
     const brands = await prisma.catalogBrand.findMany({ select: { id: true, slug: true } });
     const slugToId = new Map(brands.map((b) => [b.slug.toLowerCase(), b.id]));
 
@@ -844,11 +947,12 @@ router.post(
     const user = req.user;
     if (!user) throw Unauthorized();
     const body = CreateCatalogItemSchema.parse(req.body);
+    if (body.domain === 'hardware') requireHardwareCatalogPublisher(user.id);
     if (body.brandId) {
       const b = await prisma.catalogBrand.findUnique({ where: { id: body.brandId } });
       if (!b) throw BadRequest('Unknown brandId');
     }
-    const placementDefaults = parsePlacementDefaultsJson(body.placementDefaults);
+    let placementDefaults = parsePlacementDefaultsJson(body.placementDefaults);
     const catalogChannels = stringifyJsonArray(body.catalogChannels);
     const catalogRegions = stringifyJsonArray(body.catalogRegions);
     const catalogPriceMatrix = stringifyPriceMatrix(body.channelPriceMatrix);
@@ -857,6 +961,12 @@ router.post(
     if (req.file) {
       if (req.file.size > env.MAX_UPLOAD_MB * 1024 * 1024) throw PayloadTooLarge();
       const ext = path.extname(req.file.originalname).toLowerCase();
+      const furniture = placementDefaults && JSON.parse(placementDefaults).decorKind;
+      if (furniture && ext === '.gltf') throw BadRequest('Export furniture as a self-contained GLB.');
+      if (furniture && ext === '.glb') {
+        const supplierVariants = validateFurnitureGlb(req.file.buffer);
+        if (supplierVariants?.length) placementDefaults = JSON.stringify({ ...JSON.parse(placementDefaults!), supplierVariants });
+      }
       if (ext === '.skp' || ext === '.blend' || ext === '.obj' || ext === '.fbx') {
         try {
           const out = await convertSketchupOrBlendToGlb(req.file.buffer, req.file.originalname);
@@ -936,6 +1046,12 @@ router.patch(
       where: { id: req.params.id },
     });
     if (!existing) throw NotFound('Catalog item not found');
+    if (existing.orgId && existing.orgId !== user.orgId) throw NotFound('Catalog item not found');
+    if (existing.orgId === null && (existing.domain === 'hardware' || body.domain === 'hardware')) {
+      requireHardwareCatalogPublisher(user.id);
+    }
+    if (existing.id.startsWith('metal-profile-') || body.catalogGroupSlug === METAL_PROFILE_GROUP)
+      throw Forbidden('Use the shared drawer profile workflow for this hardware.');
     if (body.brandId) {
       const b = await prisma.catalogBrand.findUnique({ where: { id: body.brandId } });
       if (!b) throw BadRequest('Unknown brandId');
@@ -981,6 +1097,10 @@ router.patch(
           ? null
           : (body.channelOverrides as unknown as Prisma.InputJsonValue);
     }
+    if (body.purchasingStatus !== undefined) {
+      if (maxRoleRank(user.roles) < 3) throw Forbidden('purchasingStatus requires admin');
+      data.placementDefaults = withPurchasingStatus(existing.placementDefaults, body.purchasingStatus);
+    }
     if (body.promotedToOrgCatalog !== undefined) {
       if (maxRoleRank(user.roles) < 3) throw Forbidden('promotedToOrgCatalog requires admin');
       if (!existing.customModuleId) throw BadRequest('Only custom-module catalog SKUs can be promoted');
@@ -1016,6 +1136,9 @@ router.delete(
       where: { id: req.params.id },
     });
     if (!existing) throw NotFound('Catalog item not found');
+    if (existing.orgId && existing.orgId !== user.orgId) throw NotFound('Catalog item not found');
+    if (existing.orgId === null && existing.domain === 'hardware') requireHardwareCatalogPublisher(user.id);
+    if (existing.id.startsWith('metal-profile-')) throw Forbidden('Shared drawer profiles are immutable.');
     await prisma.catalogItem.delete({ where: { id: existing.id } });
     res.status(204).end();
   })

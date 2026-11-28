@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { CutlistRow } from '@lamna/types';
 import {
   nestPanels,
+  expandCutlistQtyForFactory,
   nestPanelsGuillotine,
   nestPanelsTrueShape,
   TRUESHAPE_ALGORITHM_ID,
@@ -42,11 +43,12 @@ export interface NestingRunResult extends NestingResult {
 }
 
 export function runLocalNest(
-  rows: CutlistRow[],
+  designRows: CutlistRow[],
   boards: BoardSpec[],
   machine: NestingMachine,
   algorithm?: string
 ): NestingRunResult {
+  const rows = expandCutlistQtyForFactory(designRows);
   if (algorithm === TRUESHAPE_ALGORITHM_ID) {
     const res = nestPanelsTrueShape(rows, boards);
     return { ...res, source: 'local', machine: 'cnc-router', algorithm };
@@ -89,7 +91,7 @@ export function useNesting() {
           } else if (status && status >= 400 && status < 500) {
             throw err;
           } else {
-            fallbackReason = 'Nesting service unreachable — used local engine instead.';
+            fallbackReason = 'No usable layout from the nesting service. Showing a local nesting preview.';
           }
         }
       }

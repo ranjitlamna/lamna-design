@@ -83,7 +83,7 @@ router.post(
     const user = req.user;
     if (!user) throw Unauthorized();
     const body = CreateDesignRequestSchema.parse(req.body);
-    const detail = await designs.create(user.orgId, user.id, body);
+    const detail = await designs.create(user.orgId, user.id, body, user.token);
     logOpsEvent('design', 'created', { designId: detail.id });
     res.status(201).setHeader('ETag', `W/"${detail.currentRevision}"`).json(detail);
   })
@@ -150,6 +150,29 @@ router.put(
       revision: detail.currentRevision,
     });
     res.setHeader('ETag', `W/"${detail.currentRevision}"`).json(detail);
+  })
+);
+
+const LightMarkRequest = z.object({ roomId: z.string().min(1).max(128), fixtureId: z.string().min(1).max(128) });
+
+router.post(
+  '/:id/light-marks',
+  validateParams(IdParam), validateBody(LightMarkRequest),
+  asyncHandler(async (req, res) => {
+    if (!req.user) throw Unauthorized();
+    const { roomId, fixtureId } = LightMarkRequest.parse(req.body);
+    res.json(await designs.reservePlacementMark(req.user.orgId, req.user.id, req.params.id!, roomId, fixtureId, 'light'));
+  })
+);
+
+const ApplianceMarkRequest = z.object({ roomId: z.string().min(1).max(128), instanceId: z.string().min(1).max(128) });
+router.post(
+  '/:id/appliance-marks',
+  validateParams(IdParam), validateBody(ApplianceMarkRequest),
+  asyncHandler(async (req, res) => {
+    if (!req.user) throw Unauthorized();
+    const { roomId, instanceId } = ApplianceMarkRequest.parse(req.body);
+    res.json(await designs.reservePlacementMark(req.user.orgId, req.user.id, req.params.id!, roomId, instanceId, 'appliance'));
   })
 );
 
@@ -235,6 +258,7 @@ router.post(
 );
 
 const SendToProductionBody = z.object({
+  designRevision: z.number().int().positive().optional(),
   /** BI-P2 — `cloned` is reserved for future fork semantics; both pin a DesignVersion today. */
   mode: z.enum(['shared', 'cloned']).default('shared'),
 });
@@ -250,6 +274,7 @@ router.post(
     const body = SendToProductionBody.parse(req.body);
     const result = await sendDesignToProduction(user.orgId, user.id, req.params.id!, {
       mode: body.mode,
+      designRevision: body.designRevision,
     });
     res.status(result.created ? 201 : 200).json(result);
   })
@@ -369,9 +394,13 @@ router.post(
 );
 
 const ReleaseBody = z.object({
+  drawingIssueId: z.string().uuid().optional(),
+  productionDesignId: z.string().min(1).max(128).optional(),
+  designRevision: z.number().int().positive().optional(),
   dryRun: z.boolean().optional(),
   notes: z.string().max(2000).optional(),
   workscopeId: z.string().max(64).optional(),
+  reapproveManufacturing: z.boolean().optional(),
 });
 
 router.post(
@@ -385,7 +414,7 @@ router.post(
     const result = await releaseDesignToFactory(
       { id: user.id, orgId: user.orgId, token: user.token },
       req.params.id!,
-      { dryRun: body.dryRun, notes: body.notes, workscopeId: body.workscopeId }
+      body
     );
     res.status(result.idempotent ? 200 : 201).json(result);
   })

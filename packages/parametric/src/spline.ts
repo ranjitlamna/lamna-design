@@ -5,16 +5,13 @@ export function sampleSpline(control: Point2D[], resolution = 8): Point2D[] {
   if (control.length < 2) return control.map((p) => ({ ...p }));
   const res = Math.max(2, resolution | 0);
   const out: Point2D[] = [];
-  const pts =
-    control.length === 2
-      ? control
-      : [control[0]!, ...control, control[control.length - 1]!];
+  const pts = [control[0]!, ...control, control[control.length - 1]!];
   for (let i = 0; i < control.length - 1; i++) {
     const p0 = pts[i]!;
     const p1 = pts[i + 1]!;
     const p2 = pts[i + 2]!;
     const p3 = pts[i + 3]!;
-    const steps = i === control.length - 2 ? res : res;
+    const steps = res;
     for (let s = 0; s < steps; s++) {
       const t = s / steps;
       out.push(catmullRom(p0, p1, p2, p3, t));

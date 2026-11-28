@@ -2,6 +2,7 @@ import type { CutlistRow } from '@lamna/types';
 import {
   aggregateCutlist as aggregate,
   cutlistToCsv,
+  expandCutlistQtyForFactory,
   panelsToCutlistRows,
   type CutlistCsvOptions,
 } from '@lamna/parametric';
@@ -17,7 +18,7 @@ export function exportCutlistCsv(
   csvOptions?: CutlistCsvOptions
 ): void {
   if (!rows.length) return;
-  const csv = cutlistToCsv(rows, profile, csvOptions ?? {});
+  const csv = cutlistToCsv(expandCutlistQtyForFactory(rows), profile, csvOptions ?? {});
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

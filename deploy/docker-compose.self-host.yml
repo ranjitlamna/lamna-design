@@ -21,15 +21,19 @@ services:
     depends_on:
       - postgres
       - redis
+    extra_hosts: ['host.docker.internal:host-gateway']
     environment:
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
       NODE_ENV: production
       PORT: 4000
       DATABASE_URL: postgresql://lamna:${POSTGRES_PASSWORD:-lamna}@postgres:5432/lamna
       REDIS_URL: redis://redis:6379
-      JWT_SECRET: ${JWT_SECRET:-dev-change-me}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET to at least 16 characters}
       LAMNAPLUS_API_URL: ${LAMNAPLUS_API_URL:-http://host.docker.internal:5000/api}
       LAMNAPLUS_WEBHOOK_SECRET: ${LAMNAPLUS_WEBHOOK_SECRET:-}
       BLENDER_PATH: ${BLENDER_PATH:-/usr/bin/blender}
+    volumes:
+      - render-uploads:/app/uploads
     ports:
       - '4000:4000'
 
@@ -37,10 +41,11 @@ services:
     image: ${LAMNA_WEB_IMAGE:-lamna-web:local}
     depends_on:
       - server
+    extra_hosts: ['host.docker.internal:host-gateway']
     environment:
-      VITE_API_URL: http://server:4000
+      LAMNAPLUS_API_URL: ${LAMNAPLUS_API_URL:-http://host.docker.internal:5000/api}
     ports:
-      - '8080:80'
+      - '8080:8080'
 
   render-worker:
     image: ${LAMNA_SERVER_IMAGE:-lamna-server:local}
@@ -51,8 +56,17 @@ services:
       NODE_ENV: production
       DATABASE_URL: postgresql://lamna:${POSTGRES_PASSWORD:-lamna}@postgres:5432/lamna
       REDIS_URL: redis://redis:6379
-      JWT_SECRET: ${JWT_SECRET:-dev-change-me}
-    command: ['npm', 'run', 'render:worker']
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET to at least 16 characters}
+      BLENDER_PATH: ${BLENDER_PATH:-/usr/bin/blender}
+    volumes:
+      - render-uploads:/app/uploads
+    healthcheck:
+      test: ['CMD', 'node', '--input-type=module', '-e', "import { countBullMqWorkers } from './dist/services/render-worker-health.service.js'; process.exit((await countBullMqWorkers()) > 0 ? 0 : 1)"]
+      interval: 30s
+      timeout: 8s
+      start_period: 20s
+    command: ['node', 'dist/worker/render-worker.js']
 
 volumes:
   pgdata: {}
+  render-uploads: {}

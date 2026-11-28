@@ -1,4 +1,8 @@
+import { usePlaceDecor, usePlaceLight } from '../../../hooks/usePlaceLight';
+import { ManufacturerFitting } from '../ManufacturerFitting';
+import { lpLaminateSwatchUrl, useLpLaminateCatalogue } from '../../../hooks/useLamnaPlus';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { runnerArticle, isBuiltInHinge } from '@lamna/parametric';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
 import {
@@ -7,17 +11,17 @@ import {
   useCatalogTaxonomy,
   useDeleteCatalogItem,
   useHiddenBuiltIns,
+  usePatchCatalogPurchasing,
   usePromoteCatalogToOrg,
   usePutHiddenBuiltIns,
   useSalesChannels,
 } from '../../../hooks/useCatalog';
 import { useDesign, usePatchDesignSalesChannel } from '../../../hooks/useDesigns';
 import { newId } from '../../../lib/ids';
-import { dispatchKitchenRunPlaced, placeKitchenRunInRoom } from '../../../lib/placeKitchenRun';
+import { dispatchKitchenRunPlaced, modulesForKitchenRunCommit, placeKitchenRunInRoom } from '../../../lib/placeKitchenRun';
 import { dispatchOpenKwWizard } from '../../../lib/kwWizardPrompt';
 import { CATALOG_FOCUS_EVENT } from '../../../lib/catalogFocus';
 import { buildDoorStyleMap, placeModule, placementWarningsField } from '../../../lib/modulePlacement';
-import { collectRunModuleIds, rebalanceWallRun } from '../../../lib/wallRunPlacement';
 import { roomPolygon } from '../../../lib/geometry';
 import { useFurnishQueue } from '../../floor-plan/tools/FurnishTool';
 import {
@@ -30,10 +34,14 @@ import {
   applyKwPrefs,
   catalogDropModuleStyle,
   categoryForCatalogItem,
+  componentCatalogTemplates,
+  componentFittingIssue,
+  componentFittingOptions,
   getKwPrefs,
   placementDepthMm,
+  placeCatalogDecor,
 } from '@lamna/parametric';
-import type { CatalogItem, CatalogScope, DecorInstance, LightFixture, Module } from '@lamna/types';
+import type { CatalogItem, CatalogScope, LightFixture, Module } from '@lamna/types';
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -53,6 +61,7 @@ import { CatalogBulkImport } from './CatalogBulkImport';
 import { CatalogTaxonomyManage } from './CatalogTaxonomyManage';
 import { toast } from 'sonner';
 import { usePromoteCatalogToStockModule, useLpDesignLinks } from '../../../hooks/useLamnaPlus';
+import { catalogPlacementRefusal } from '../../../lib/catalogPlacement';
 import { useOptionalDesignId } from '../dock/DesignContext';
 import { useAuthStore } from '../../../stores/auth.store';
 
@@ -93,6 +102,7 @@ export function CatalogPanel() {
   const setPending = useFurnishQueue((s) => s.setPending);
   const taxQ = useCatalogTaxonomy();
   const delCatalog = useDeleteCatalogItem();
+  const patchPurchasing = usePatchCatalogPurchasing();
   const hiddenQ = useHiddenBuiltIns();
   const putHidden = usePutHiddenBuiltIns();
   const designId = useOptionalDesignId();
@@ -157,6 +167,11 @@ export function CatalogPanel() {
   );
 
   const catalogDomain = activeGroup.catalogDomain ?? 'module';
+  const showSharedLaminates = catalogDomain === 'finish' && scopeKeys.includes('default') &&
+    groupFilterSlug === 'all' && (category === 'all' || category === 'fin-laminate') &&
+    (activeSection?.categories ?? activeGroup.sections.flatMap(section => section.categories)).some(leaf => leaf.slug === 'fin-laminate');
+  const [laminatePage, setLaminatePage] = useState(1);
+  const sharedLaminates = useLpLaminateCatalogue(filter.trim(), showSharedLaminates, undefined, laminatePage);
   const scopesForCatalog = useMemo(
     () => (scopeKeys.length === CATALOG_SCOPE_KEYS.length ? undefined : scopeKeys),
     [scopeKeys]
@@ -243,7 +258,7 @@ export function CatalogPanel() {
         }
       }
     }
-    let out = merged;
+    let out = merged.filter(item => !(item.domain === 'finish' && item.subCategory === 'fin-laminate') && !item.id?.startsWith('built-in:finish-'));
     if (scopeKeys.length < CATALOG_SCOPE_KEYS.length) {
       const allow = new Set(scopeKeys);
       out = out.filter((i) => allow.has(i.scope ?? 'default'));
@@ -252,7 +267,8 @@ export function CatalogPanel() {
     // Drop built-ins that admins have hidden platform-wide. The server already
     // filters them out of /catalog, but BUILTIN_CATALOG / DECOR_SEED are merged
     // client-side too, so we also need to apply the gate here.
-    return out.filter((i) => !(i.id && hiddenSet.has(i.id)));
+    const visible = out.filter((i) => !(i.id && hiddenSet.has(i.id)));
+    return catalogDomain === 'module' ? componentCatalogTemplates(visible) : visible;
   }, [catalog.data, catalogDomain, hiddenSet, showHidden, scopeKeys]);
   // Categories surfaced inside the active section's chip strip.
   const sectionCategories = useMemo(() => {
@@ -276,13 +292,15 @@ export function CatalogPanel() {
     } else {
       catGate = new Set(activeGroup.sections.flatMap((s) => s.categories.map((c) => c.slug)));
     }
+    const query = filter.trim().toLowerCase();
     return items.filter((i) => {
-      if (catGate && !catGate.has(i.category ?? '')) return false;
-      if (category !== 'all' && (i.category ?? '') !== category) return false;
-      if (filter && !i.name.toLowerCase().includes(filter.toLowerCase())) return false;
+      const itemCategory = i.category === catalogDomain ? i.subCategory ?? i.category : i.category;
+      if (catGate && !catGate.has(itemCategory ?? '')) return false;
+      if (category !== 'all' && itemCategory !== category) return false;
+      if (query && !i.name.toLowerCase().includes(query) && !i.skuCode?.toLowerCase().includes(query)) return false;
       return true;
     });
-  }, [items, filter, category, activeGroup, activeSection]);
+  }, [items, filter, category, activeGroup, activeSection, catalogDomain]);
 
   const stockLeafGroups = useMemo(() => {
     const leaf = activeCategoryLeaf;
@@ -313,10 +331,18 @@ export function CatalogPanel() {
     return list;
   }, [baseFilteredForGroups, activeCategoryLeaf, groupFilterSlug]);
 
-  const addLight = useDesignStore((s) => s.addLight);
-  const addDecor = useDesignStore((s) => s.addDecor);
+  const addLight = usePlaceLight();
+  const addDecor = usePlaceDecor();
+
+  const refusePlacement = (item: CatalogItem) => {
+    const reason = catalogPlacementRefusal(item);
+    if (!reason) return false;
+    toast.error(reason);
+    return true;
+  };
 
   const onAdd = (item: CatalogItem) => {
+    if (refusePlacement(item)) return;
     if (!selectedRoomId) return;
     const dom = (item as { domain?: string }).domain ?? 'module';
     if (dom !== 'module' && !item.decorKind && !item.photometrics) {
@@ -338,14 +364,7 @@ export function CatalogPanel() {
         cx /= poly.length;
         cy /= poly.length;
       }
-      const inst: DecorInstance = {
-        id: newId('decor'),
-        catalogItemId: (item.id ?? `built-in:decor:${item.name}`) as string,
-        position: { x: cx, y: cy },
-        orientation: 0,
-        z: 0,
-        scale: 1,
-      };
+      const inst = placeCatalogDecor(item, room, { x: cx, y: cy }, newId('decor'), selectedModuleId);
       addDecor(selectedRoomId, inst);
       return;
     }
@@ -378,11 +397,6 @@ export function CatalogPanel() {
       addLight(selectedRoomId, fixture);
       return;
     }
-    // Pick a sensible "desired" point so placeModule has something to snap
-    // from. Using (0, 0) here meant every click stacked another cabinet at
-    // the same corner — the original bug behind the "modules overlap" report.
-    // Aiming at the room centroid lets the solver pick the closest wall and
-    // slide along it past whatever is already there.
     const room = useDesignStore.getState().state.rooms.find((r) => r.id === selectedRoomId);
     // Aim at the room's top-left AABB corner so the placement solver snaps
     // the cabinet flush into the corner. Successive adds slide right along
@@ -446,26 +460,6 @@ export function CatalogPanel() {
       ...(item.id ? { catalogItemId: item.id } : {}),
       ...(room ? placementWarningsField(placed as ReturnType<typeof placeModule>) : {}),
     };
-    if (room && (mod.type === 'base' || mod.type === 'wall')) {
-      const roomWithNew = { ...room, modules: [...room.modules, mod] };
-      const runIds = collectRunModuleIds(roomWithNew, mod);
-      const rebalanced = rebalanceWallRun(roomWithNew, runIds);
-      if (rebalanced && rebalanced.positions.length > 1) {
-        for (const p of rebalanced.positions) {
-          if (p.id === modId) {
-            mod.x = p.x;
-            mod.y = p.y;
-          } else {
-            updateModule(selectedRoomId, p.id, { x: p.x, y: p.y });
-          }
-        }
-        if (rebalanced.gapMm > 0) {
-          toast.message(`Wall run rebalanced — ${rebalanced.gapMm} mm equal gaps`, {
-            description: `${rebalanced.positions.length} modules on wall`,
-          });
-        }
-      }
-    }
     // Apply Kitchen / Wardrobe global prefs so the carcass / finish / handle
     // defaults flow into every fresh placement.
     const cat = categoryForCatalogItem(item);
@@ -478,12 +472,14 @@ export function CatalogPanel() {
   };
 
   const onPlace = (item: CatalogItem) => {
+    if (refusePlacement(item)) return;
     setPending(item);
     setTool('furnish');
   };
 
   const onLinkAccessory = (item: CatalogItem) => {
     if (!item.id) return;
+    if (refusePlacement(item)) return;
     if (!selectedRoomId || !selectedModuleId) {
       toast.message('Select a cabinet/module on the plan first, then link.');
       return;
@@ -495,7 +491,7 @@ export function CatalogPanel() {
       return;
     }
     const refs = [...(mod.catalogAccessoryRefs ?? [])];
-    if (refs.some((r) => r.catalogItemId === item.id)) {
+    if (refs.some((r) => r.catalogItemId === item.id || (item.domain === 'hardware' && item.skuCode && r.hardwareSku === item.skuCode))) {
       toast.info('Already linked to this module.');
       return;
     }
@@ -503,12 +499,31 @@ export function CatalogPanel() {
       toast.error('At most 50 linked catalog SKUs per module.');
       return;
     }
-    refs.push({ catalogItemId: item.id });
+    if (item.catalogGroupSlug === 'metal-drawer-profile') {
+      toast.info('Select this shared profile under Component fittings on the tandem base.');
+      return;
+    }
+    const fitIssue = item.skuCode && componentFittingIssue(mod, item.skuCode);
+    if (fitIssue) { toast.error(fitIssue); return; }
+    const option = componentFittingOptions(mod).find(fitting => fitting.sku === item.skuCode);
+    const runner = runnerArticle({ catalogItemId: item.id });
+    const role = option?.role ?? (isBuiltInHinge(item.id) ? 'hinge' : runner ? 'runner' : undefined);
+    if (option) {
+      const replace = new Set(['runner', 'slide', 'tandem-box', 'corner-pullout', 'narrow-tandem']);
+      for (let i = refs.length - 1; i >= 0; i--) if (replace.has(refs[i]?.role ?? '')) refs.splice(i, 1);
+    }
+    refs.push({ catalogItemId: item.id, role,
+      ...((role === 'runner' || role === 'tandem-box') && { qty: Math.max(1, mod.drawers) }),
+      ...(item.domain === 'hardware' && item.skuCode ? { hardwareSku: item.skuCode } : {}) });
     updateModule(selectedRoomId, selectedModuleId, { catalogAccessoryRefs: refs });
     toast.success(`Linked “${item.name}” for quote`);
   };
 
   const onDragStart = (e: React.DragEvent, item: CatalogItem) => {
+    if (refusePlacement(item)) {
+      e.preventDefault();
+      return;
+    }
     e.dataTransfer.setData('application/x-lamna-catalog-item', JSON.stringify(item));
     e.dataTransfer.effectAllowed = 'copy';
   };
@@ -569,10 +584,12 @@ export function CatalogPanel() {
     if (!room) return;
     const result = placeKitchenRunInRoom(room, designState.kwPrefs);
     if (!result) {
-      toast.error('Draw walls first — need a wall span for the kitchen run');
+      toast.error(room.walls.length ? 'No kitchen run fits the available wall space. Check cabinet widths, openings and existing units.' : 'Draw a wall to place a kitchen run.');
       return;
     }
-    for (const mod of result.modules) {
+    const modules = modulesForKitchenRunCommit(result);
+    if (!modules) return;
+    for (const mod of modules) {
       addModule(selectedRoomId, mod);
     }
     dispatchKitchenRunPlaced();
@@ -687,7 +704,7 @@ export function CatalogPanel() {
             type="text"
             placeholder="Search…"
             value={filter}
-            onChange={(e) => setFilter(e.target.value)}
+            onChange={(e) => { setFilter(e.target.value); setLaminatePage(1); }}
             className="ws-input h-7 w-full pl-7 text-xs"
           />
         </div>
@@ -822,9 +839,30 @@ export function CatalogPanel() {
         </div>
       )}
       <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+        {showSharedLaminates && <>
+          {sharedLaminates.isLoading && <p className="p-2 text-xs">Loading LamnaPlus laminates…</p>}
+          {sharedLaminates.isError && <p className="p-2 text-xs" role="status">LamnaPlus laminate catalogue is unavailable.</p>}
+          {(laminatePage > 1 || (sharedLaminates.data?.total ?? 0) > 100) && <div className="flex gap-2 p-2">
+            <button type="button" className="ws-input" disabled={laminatePage === 1}
+              onClick={() => setLaminatePage(laminatePage - 1)}>Previous laminates</button>
+            <button type="button" className="ws-input" disabled={(sharedLaminates.data?.total ?? 0) <= laminatePage * 100}
+              onClick={() => setLaminatePage(laminatePage + 1)}>Next laminates</button>
+          </div>}
+          <ul aria-label="LamnaPlus laminates" className="grid grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-2 p-2">
+            {sharedLaminates.data?.data.map(finish => {
+              const swatch = lpLaminateSwatchUrl(finish);
+              return <li key={finish.id} className="min-w-0 rounded border border-[color:var(--border)] p-1.5 text-xs">
+                {swatch && <img className="aspect-square w-full object-cover" loading="lazy" src={swatch} alt="" />}
+                <div>{finish.name}</div>
+                <div>{[finish.brand, finish.code, finish.subcode].filter(value => value && value !== '-').join(' ')}</div>
+                {finish.inStock === 0 && <div>Out of stock</div>}
+              </li>;
+            })}
+          </ul>
+        </>}
         {catalog.isLoading ? (
           <p className="text-xs text-[color:var(--muted-foreground)] p-4">Loading…</p>
-        ) : filtered.length === 0 ? (
+        ) : filtered.length === 0 && !sharedLaminates.data?.data.length ? (
           <div className="text-xs text-[color:var(--muted-foreground)] p-4 space-y-1.5">
             <p>No items match the current filters.</p>
             {items.length > 0 && (sectionSlug !== 'all' || category !== 'all' || filter.trim()) && (
@@ -883,10 +921,16 @@ export function CatalogPanel() {
                       <div className="text-[10px] font-medium text-[color:var(--foreground)] line-clamp-2 leading-tight">
                         {item.name}
                       </div>
-                      <div className="text-[9px] text-[color:var(--muted-foreground)] tabular-nums leading-tight truncate">
-                        {item.defaultWidth}×{item.defaultHeight}×{placementDepthMm(item)}
-                      </div>
-                      {(item.category || item.defaultDoorStyle || hasCatalogPlacementDefaults(item)) && (
+                      {(item.domain === 'hardware' || item.domain === 'finish') ? (
+                        item.skuCode && <div className="text-[9px] text-[color:var(--muted-foreground)] leading-tight break-words">
+                          {item.skuCode}
+                        </div>
+                      ) : (
+                        <div className="text-[9px] text-[color:var(--muted-foreground)] tabular-nums leading-tight truncate">
+                          {item.defaultWidth}×{item.defaultHeight}×{placementDepthMm(item)}
+                        </div>
+                      )}
+                      {(item.category || item.defaultDoorStyle || hasCatalogPlacementDefaults(item) || item.purchasingStatus) && (
                         <div className="flex flex-wrap items-center gap-0.5 pt-0.5 max-h-8 overflow-hidden">
                           {item.category && (
                             <span
@@ -909,10 +953,21 @@ export function CatalogPanel() {
                               Finish
                             </span>
                           )}
+                          {(item.purchasingStatus === 'unresolved' || item.purchasingStatus === 'retired') && (
+                            <span
+                              className="text-[8px] uppercase tracking-wider px-1 py-px rounded bg-red-100 text-red-900 dark:bg-red-900/40 dark:text-red-200"
+                              title={catalogPlacementRefusal(item)}
+                            >
+                              {item.purchasingStatus}
+                            </span>
+                          )}
                         </div>
                       )}
                     </div>
                   </button>
+                  {item.domain === 'hardware' && item.id && (
+                    <div className="px-1.5"><ManufacturerFitting catalogItemId={item.id} /></div>
+                  )}
                   <button
                     type="button"
                     onClick={() => onPlace(item)}
@@ -949,6 +1004,17 @@ export function CatalogPanel() {
                         item.scope === 'personal' &&
                         !(item as { promotedToOrgCatalog?: boolean }).promotedToOrgCatalog
                       }
+                      purchasingStatus={canAdminCatalog && !isBuiltIn(item) ? (item.purchasingStatus ?? 'qualified') : undefined}
+                      onPurchasingStatus={(status) => {
+                        if (!item.id) return;
+                        patchPurchasing.mutate(
+                          { id: item.id, purchasingStatus: status },
+                          {
+                            onSuccess: () => toast.success(`${item.name} is ${status} for new placements`),
+                            onError: () => toast.error('Purchasing status needs an admin'),
+                          },
+                        );
+                      }}
                       onPromoteToOrg={() => {
                         if (!item.id) return;
                         promoteToOrg.mutate(item.id, {
@@ -993,6 +1059,8 @@ function CardMenu({
   disabled,
   showPromoteToOrg,
   onPromoteToOrg,
+  purchasingStatus,
+  onPurchasingStatus,
 }: {
   kind: 'db' | 'builtin' | 'hidden';
   onDelete: () => void;
@@ -1001,6 +1069,8 @@ function CardMenu({
   disabled?: boolean;
   showPromoteToOrg?: boolean;
   onPromoteToOrg?: () => void;
+  purchasingStatus?: 'qualified' | 'unresolved' | 'retired';
+  onPurchasingStatus?: (status: 'qualified' | 'unresolved' | 'retired') => void;
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -1039,7 +1109,7 @@ function CardMenu({
       {open && (
         <div
           role="menu"
-          className="absolute right-0 bottom-full mb-1 min-w-[110px] rounded-md border border-[color:var(--border)] bg-[color:var(--card)] shadow-lg py-1 z-10"
+          className="absolute right-0 bottom-full mb-1 min-w-[150px] rounded-md border border-[color:var(--border)] bg-[color:var(--card)] shadow-lg py-1 z-10"
           onClick={(e) => e.stopPropagation()}
         >
           {kind === 'db' && (
@@ -1072,6 +1142,25 @@ function CardMenu({
                 <TrashIcon className="size-3" />
                 Delete
               </button>
+              {onPurchasingStatus && (
+                <>
+                  {(['qualified', 'unresolved', 'retired'] as const).map((status) => (
+                    <button
+                      key={status}
+                      type="button"
+                      role="menuitem"
+                      disabled={disabled || purchasingStatus === status}
+                      onClick={() => {
+                        setOpen(false);
+                        onPurchasingStatus(status);
+                      }}
+                      className="flex w-full items-center gap-1.5 px-2 py-1 text-[11px] hover:bg-[color:var(--muted)] disabled:opacity-50"
+                    >
+                      {purchasingStatus === status ? 'Current: ' : 'Mark '}{status}
+                    </button>
+                  ))}
+                </>
+              )}
             </>
           )}
           {kind === 'builtin' && (

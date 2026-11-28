@@ -10,6 +10,7 @@ import {
   useWorkspaceStore,
   DEFERRED_DOCK_PANELS,
   WIDE_PANEL_IDS,
+  FIXED_TRAY_SECTIONS,
   type PanelId,
 } from '../../../stores/workspace.store';
 import { PanelHost } from '../dock/PanelHost';
@@ -19,14 +20,7 @@ import { useSalesModeOn } from '../SalesModeToggle';
 
 /** Panel ids already hosted as fixed sections inside {@link SketchUpTray}.
  *  The dock column must not double-render them. */
-const TRAY_HOSTED_PANELS: ReadonlySet<PanelId> = new Set<PanelId>([
-  'inspector',
-  'materials',
-  'layers',
-  'scenes',
-  'outliner',
-  'catalog',
-]);
+const TRAY_HOSTED_PANELS: ReadonlySet<PanelId> = new Set(Object.keys(FIXED_TRAY_SECTIONS) as PanelId[]);
 
 /**
  * Right-side dock column for every panel that is not a fixed tray section and

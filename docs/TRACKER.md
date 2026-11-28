@@ -23,10 +23,10 @@ Same protocol as `lamnaplus/docs/TRACKER.md`.
 | Portals | 4 (Designer / Production / MES / Admin) | [`docs/portals.md`](portals.md) |
 | Parametric tests | A1–A7 gates green (2026-09-14) | see Test gates below |
 | Web typecheck | clean (2026-09-15 Wave F) | `npm -w web run typecheck` |
-| Server typecheck | **pre-existing** ioredis / `render-worker` errors | not a new regression |
-| Graphify | 8389 nodes after C6+P3 (2026-09-16) | `graphify update .` |
+| Server typecheck | clean (2026-11-21) | `npm -w server run typecheck` |
+| Graphify | 13664 nodes, 26558 edges, 746 communities (2026-11-24) | `graphify update .` |
 | Infurnia parity | 74 ✅ / 16 🟡 / 2 ❌ on 92 code-verified rows (2026-09-22 A5-NEST/PD) | BACKLOG → Infurnia gap audit |
-| Plus contract | Design expands `qty` on nest/labels/mapper; machining + `importIntent` + Hardware BOQ on push; Plus file boards[] untouched | `lamnaplus/.../cutlist-data-contract.md` |
+| Plus contract | Plus stores `num_of_copies` from `copies * (qty ?? 1)`. Scope stays on the Design work-order key | `lamnaplus/docs/architecture/engine-consolidation/cutlist-data-contract.md` |
 
 Refresh numbers when a session actually re-runs the command.
 
@@ -58,18 +58,186 @@ SketchUp muscle memory, push/pull + infer3d, wardrobe internals inspector, drawi
 | BI-INF-A2 | Component Designer 3D pane; click solid → expr | ✅ Design |
 | BI-INF-A3 | Elevation over solids + jaali + auto-dim | ✅ Design (HW centres closed with D4) |
 | BI-INF-A4 | One status chip + pin / hash / nest-% | ✅ Design (live scan e2e open) |
-| BI-INF-A5 | Workscopes + `orderQuantity` | ✅ Design + PD 1:N + offcut reuse (Plus contract file still open) |
+| BI-INF-A5 | Workscopes + `orderQuantity` | ✅ Design + PD 1:N + offcut reuse + cutlist contract (2026-11-21) |
 | BI-INF-A6 | Machine keep-out rotate / `factory.blocker` | ✅ Design |
 | BI-INF-A7 | `SweepSolid.bindTo` + profile cutlist + elevation | ✅ Design |
 | BI-INF-C1…C6 | Sign-off pack, AI-default render, quote↔BOQ, MES UX, sales mode, Plus presets | 🟡 C1/C3/C5 Design (sheets snapshots; funnel not timed SLA); **C2 AI CTA closed**; **C4 exploded+pack closed**; **C6 saw preview + B15 picker** |
 | BI-INF-D1…D9 | Designer gaps from 2026-09-14 audit | ✅ Design (F1 floors/buildings Y.Map). Collab maps merge into JSON `DesignVersion` (2026-11-11) |
 | BI-INF-K1…K7 | Catalog parity | 🟡 K4 browser MTL leftover → F2 closed; K1–K7 Design |
-| BI-INF-P1…P8 | Production / MES feel | 🟡 P1 nest tab leftover → F5 closed; P1–P6 + P8 Design; P7 open |
+| BI-INF-P1…P8 | Production / MES feel | 🟡 P1 nest tab leftover → F5 closed; P1–P8 Design (P7 Plus zip proxy, 2026-11-21) |
 | BI-INF-X1…X3 | Platform (API keys, generated SDK, BU segregation) | 🟡 X1/X2/X3 Design (X3 not team RBAC) |
 
 ---
 
 ## Revision history
+
+### 2026-11-24 — disposable release, worker still, catalogue retirement, and crash recovery
+
+- Design `POST /designs/:id/release-to-factory` ran against a disposable Plus process. The first offcut commit was written, then the reply was dropped. The release stayed pending. A new Design process retried the same issue and accepted it (HTTP 200, layout run 1). A wider revision with a second cabinet was accepted (HTTP 201, layout run 2). The first receipt became `superseded` and the second stayed `accepted`. One remnant row ended `used` on run 1. Databases `review4_design_test` and `review4_plus_test` were dropped. They were not `crm_db` and not `lamnadesign_db`. Live Plus on port 5000 was not stopped.
+- Plus offcut reserve and commit now run inside the request transaction when row-level security is already open. A failed commit rolls back to a savepoint. The offcut error responses return HTTP 500 instead of crashing the process. `offcutReservation.unit.test.js` 4 passed.
+- The release worker rendered two `still_fhd` frames on Redis database `/1` and disposable database `review4_render_test`. Wide is 2259054 bytes and eye is 2255540 bytes. Both are `done` and carry worker build `3e3e45b270f6f95c`. Two concurrent retries of one failed still returned 200 and 202, one replacement row, and balance 9 after a starting balance of 10. No 4K job was started. The database was dropped.
+- A disposable admin retired one hinge variant. A designer received 403. Place, duplicate, and array of that variant returned 400. The historical module stayed, and saving that same module returned 200. Database `review4_catalog_test` was dropped. No live SKU was retired.
+- Two designer sockets edited a room name, and the process exited before the server acknowledgement. After restart the stored name was still `Original`. The same update was sent again. A third session read `Interrupted`. Database `review4_crash_test` was dropped. Port 3000 was not killed and the shared account was not logged out. The 250 ms collab debounce is unchanged.
+- A 5400×4000×2700 room is measured from wall solids when the plan stores no room width. A base, wall, corner, 50 mm filler, and worktop change together when the run goes from 600 mm to 680 mm. A 2400 mm three-track wardrobe leaf travels more than 400 mm and stays inside the opening. Inside-face purchase area is the interior panels only, and the decorative bill stays the face finish. Tests: `kitchenRevision.test.ts` 1, `wardrobeTravelTrial.test.ts` 1, `parityPilot.test.ts` 9, `blender-scene-measure.test.ts` 1, `catalog-placement.test.ts` 1.
+- Grade stays NOT READY FOR RELEASE. LD-20 and REL-2027-TRIAL stay open. The joint designer, fitter, and operator session, the signed TANDEM-450 and BLUM-110 sheets, the physical 1:50 check, designer acceptance of a still, and a live Stripe connection were not done.
+
+### 2026-11-24 — review 4 run identity, saw command, and 5400 mm export
+
+- A used remnant now commits only when the reservation token and `usedRunId` match. Run 88 against a remnant stored for run 77 is rejected, and the stored run stays 77. An unusable run id is rejected before a write. A late commit after another token reserves the remnant is rejected. The check is in the update predicate. Plus `offcutReservation.unit.test.js` 4 passed. The same case on disposable database `review4_plus_test` returned one race winner, a replay of run 77, a rejected run 88, persisted run 77, and a rejected late token while the new reservation stayed. That database was dropped. It was not `crm_db` and not `lamnadesign_db`.
+- The Design file rehearsal now rejects a commit whose run is not the stored run, and it does not add a second stock movement. `factory-replay-rehearsal.test.ts` 2 passed. That rehearsal is still a local fixture, not the live Design release API and the live Plus service together.
+- The saw, the nest DXF outline, and the G-code outline use the finished size minus the tape. The issue blank adds the tape and is not a machine command. A 560×720 part with one 2 mm front band packs at 558×720. With kerf 3.2 the sheet footprint is 723.2×561.2. The 4 mm between 562 and 558 is the same 2 mm gauge added and subtracted. There is no trim pass. A width-grain part rotated in the nest is cut at 718, not the 722 mm issue blank. Tests: `edgeTape.test.ts` 4, `parityPilot.test.ts` 9.
+- Design `cmwtm7vu200011530c9kxkrid` was exported at 5400 mm. The four wall endpoints match the DXF after the Y flip, in millimetres. The door is 900 mm wide at 2144 mm along the 5400 mm wall. Filler `fil-f485de09-5056-49e4-9c87-168ab3b096d3` is 50×600 mm at 2575, 1550. Worktop `wt-abbb107b-b077-478e-b3c5-8cd0962d21f4` stores inset sink, retained slab 40 mm, and inset 50 mm. Two modules store wardrobe track, shoe storage, and inside finish White, with their origin 75 mm from the y=0 centreline. `qa/reports/review4-gfc.pdf` is 167352 bytes and contains those four notes, a blank fitter line, the text 1:50, and two scale-bar lines of 20 mm. A second browser context reopened the 5400 mm walls. The PDF was not printed. The fitter line was not signed.
+- The previous wide camera at x -0.6 m was outside the room, so the frame was the wall. The camera is now inside. Direct Blender wrote `qa/reports/exploratory/review4-wide.png` and `review4-eye.png` at 1920×1080. Both show the blue landmark, the linen cabinet, and the mirror. The release worker did not render them, and no debit was made. A designer has not accepted a still.
+- Catalogue retirement still requires an admin. This account cannot set `purchasingStatus`. No live SKU was retired. The shared account was not logged out. The API was not killed, so the crash-between-save-and-acknowledgement check was not repeated.
+- Grade stays NOT READY FOR RELEASE. The joint designer, fitter, and operator session, the signed TANDEM-450 and BLUM-110 sheets, the physical 1:50 check, designer acceptance of a still, a live Stripe connection, and a Design-to-Plus restart on the live databases were not done.
+
+### 2026-11-23 — review 3 remaining browser and render evidence
+
+- A new blank design, `cmwtm7vu200011530c9kxkrid`, was created from the projects page. The QA junior design was not opened. The shared account was not logged out.
+- The first wall centreline was changed from 5000 mm to 5200 mm. The opposite wall became 5200 mm and the two returns stayed 4000 mm. The exported DXF says `$INSUNITS` 4 and its LINE lengths match those four walls within 1 mm. A later edit moved the same pair to 5400 mm. The door placed before that edit, `door-8d8c830e-3094-46b3-9f47-e2ca20058fe8`, was still on the design. The filler `fil-f485de09-5056-49e4-9c87-168ab3b096d3` was still there after the resize. DXF was not exported again after the 5400 mm edit.
+- The room inspector stored service point `sp-1c0fffb2-9b26-4bcc-b1c0-4610c55dd8dc` with the note `electrical service`. A module stores installation detail `shoe storage`, mechanism `wardrobe track`, and inside finish `White`. A catalog base received worktop `wt-1e421077-2d45-4f7a-b141-7acd7567768d` with fixing instruction `inset sink`. Pattern array made one copy (module count 3 to 4). A live catalogue item was not retired.
+- Publish drawing set wrote `qa/reports/review3-gfc.pdf` (167352 bytes). The file contains `shoe storage`, `wardrobe track`, `electrical service`, `inset sink`, and `Fitter sign-off: ________`. It does not contain a signed fitter name. A fresh browser context reopened the design and showed centreline 5200 before the later 5400 edit.
+- Direct Blender, not the Redis worker, wrote `qa/reports/exploratory/review3-fhd.png` at 1920×1080 (exit 0, peak 1531 MB, 9.1 s) and `review3-4k.png` at 3840×2160 (exit 0, peak 2221 MB, 7.5 s). The eye camera is 1.5 m high with fov 50. The wide camera uses fov 70. The scene has a mirror box, a linen box, and a blue landmark. Docker was down, so the concurrent retry was not run against `lamna_test`.
+- Billing and users both returned `403 - Forbidden` for this account. No invitation was sent and no charge was made. The two-process offcut rehearsal remains the earlier passing `factory-replay-rehearsal.test.ts` run. The API process was not killed.
+- Grade stays NOT READY FOR RELEASE. The joint designer, fitter, and operator session, the signed TANDEM-450 and BLUM-110 sheets, the physical 1:50 check, designer acceptance of a still, and a live Stripe connection were not done.
+
+### 2026-11-23 — review 3 calculation and identity gates
+
+- `ABS-WHITE*2*22-0-0-0` now reduces the nest width by 2 mm. The old hyphen split returned zero. A mixed band and a width-grain part keep their gauges. `blue`, a three-side string, and an unknown code throw before packing. `C1*0.8*22-0-2-PVC*1*22` and `0-0-0-0` stay as they were. The issued blank still adds the gauge. The nest still packs finished size minus that gauge. Tests: `edgeTape.test.ts` 3. The same parser is in the Plus cutlist copy, and both dists were rebuilt.
+- A qualified hinge is accepted when the approved file is not the first attachment, and only when `hardware-qualifications/<digest>.json` matches the sku, revision, datum, face, part, hand, and holes. An in-bounds hole edit with the same PDF bytes blocks release. Tests: `hardware-sheet-bytes.test.ts` 2. The record is written by the server function. TANDEM-450 and BLUM-110 were not invented.
+- A disposable file server on `127.0.0.1` stores the offcut, the layout, and the order. Two tokens race one offcut and one wins. Dropping the reply after commit, then repeating the same token, leaves one order, one inventory movement, and one layout for revision A. Revision B does not erase A's content hash. This is not the live Plus database, and the existing `lamna_test` replay still mocks the layout call. Test: `factory-replay-rehearsal.test.ts` 1.
+- The release identity hashes every `.js` file under `packages/parametric/dist` and `packages/cutlist-engine/dist`. A sibling change with an unchanged `index.js` moves the hash. `NODE_ENV=production` refuses `unbuilt`. A finished render stores `workerBuildId` and `releaseIdentity` from the same manifest read. Tests: `release-manifest.test.ts` 4.
+- A retry of a failed render takes an advisory lock on that job. A queued, running, or done replacement is returned without a second debit. The charge decision is unit-tested. A live double-click against Postgres was not run. No 4K Blender job was started.
+- Place, duplicate, array, and reopen already call `catalogPlacementRefusal`. Those screens were not clicked again. The apartment, the four detail inspectors, and the embedded `useRef` crash were not re-run. The fitter line stays blank.
+- Grade stays NOT READY FOR RELEASE. The joint designer, fitter, and operator session, the signed TANDEM-450 and BLUM-110 sheets, the physical 1:50 check, designer acceptance of an HD still, and a live Stripe connection were not done.
+
+### 2026-11-23 — trial checks without a person in the room
+
+- A two-floor apartment keeps one millimetre model: skew wall, door, window, and column. Moving the window 500 mm along its wall moves that endpoint 500 mm. An inch or metre reading of the same points is flagged. DXF `$INSUNITS` is 4, and the column corners are lines on the wall layer. The design store offsets the north wall, splits, undoes, redoes, reopens, and drops the window when that wall is deleted. Tests: `trialBrief.test.ts` 8, `dxf.test.ts` 17, `design.store.trial.test.ts` 1.
+- The L-kitchen filler is 50 mm and the sink starts after it. An inside-finish change does not change the issued part key. The sliding wardrobe fits and its back joint is supported. Place, duplicate, array, and reopen refuse a retired or unresolved variant. The existing refusal text is unchanged.
+- Shoe, track, sink, and service notes are the lines `sectionSiteNotes` already sends to the PDF. The fitter line stays `Fitter sign-off: ________`. At 1:50, 1000 mm is 20 mm on paper when the room fits the view. Wrapped detail lines stay inside an A3 sheet. No physical ruler measurement was made.
+- Eye-level is 1920×1080 at 1500 mm with a reflective finish. Wide is 3840×2160 with a linen finish. A landmark at 3000 mm in a 4200 mm room is on the right. No still was rendered and no designer accepted one. A retry charges again only when the job status is `failed`.
+- Two peers keep the 250 ms save window. The last peer and process shutdown flush immediately. An expired share token verifies as null. A Plus invitation stays 30 minutes. A role change for another organization is rejected. Billing without a provider still says it has not been connected. No Stripe test charge was made.
+- `release-to-factory.test.ts` 7/7 on `lamna_test`. The same revision after a dropped reply stays one work order, one layout run, and one `wo.created` usage row. Revision B creates a second order. A's envelope becomes `superseded` and its content hash stays readable. B is `accepted`.
+- Design was restarted. The API, the designer, and the render worker are the processes now listening. A Chromium cold open reached the login form in 2.7s. Sign-in reached Projects in 0.9s and the existing junior design in 4.4s, with no page error. The embedded browser tab still showed a stale `useRef` crash after the restart. No design was edited.
+- Grade stays NOT READY FOR RELEASE. The joint designer, fitter, and operator session, the signed TANDEM-450 and BLUM-110 sheets, the physical 1:50 check, designer acceptance of an HD still, and a live Stripe connection were not done.
+
+### 2026-11-23 — review 2 factory calculations
+
+- One tape parser reads a millimetre gauge and `CODE*gauge*width`. `2` and `ABS*2*22` both add 2 mm to the saw blank. The optimizer subtracts that same gauge. `blue` and `pvc-2mm` fail the issue. Tests: `edgeTape.test.ts`, `parityPilot.test.ts`.
+- A remnant reservation stores an issue token. The same token retries. Another token cannot release or commit. A dropped commit reply leaves the hold and the saved layout. The next attempt commits that layout. A mismatched set releases the hold and deletes the layout. A hold with no saved layout is released on the next attempt for that issue. Tests: Design orchestration 9, Plus `offcutReservation.unit.test.js` 2.
+- Release hashes the stored hardware-sheet file. A replaced or deleted synthetic sheet blocks the issue. Wrong part, opposite hand, and two runners stay unresolved. TANDEM-450 and BLUM-110 stay unresolved.
+- The release identity now includes migration SQL bytes and the compiled parametric and cutlist bundles. A finished render payload stores `workerBuildId`. The running render worker still has the previous process until it is restarted. No staging receipt was replayed.
+- Grade stays NOT READY FOR RELEASE. The measured apartment, L-kitchen and wardrobe UI walk, four GFC templates, designer HD acceptance, collaboration and billing sandbox, and the joint designer, fitter, and operator session were not run.
+
+### 2026-11-23 — November 23 reassessment software
+
+- A synthetic hinge drills only when the sheet binds a digest, revision, datum, handedness, part, and face, and the hole sits on that panel. A missing binding, two bindings, or an out-of-bounds hole blocks the bore. TANDEM-450 and BLUM-110 stay unresolved.
+- Plus `POST /cutlists/offcuts/reserve` claims one available remnant. Design reserves it after the nest uses it. A lost claim replans. An id-less or non-available remnant is not offered.
+- The issue stores saw blanks and a release identity from the lockfile, `blender-render.py`, and the migration list. The same inputs reproduce the identity. A render job records that script hash.
+- A retired label names the replacement revision and does not cut another copy. Autosave says when local edits were not acknowledged. A pattern-array copy checks catalogue status first.
+- Grade stays NOT READY FOR RELEASE. The joint designer and fitter session, the signed supplier sheets, the physical 1:50 measurement, and designer acceptance of an HD still were not run.
+
+### 2026-11-23 — parity checks on the screens
+
+- Catalogue placement refuses an unresolved or retired purchasing status. An admin sets that status from the catalogue card.
+- Factory release asks for reapproval when a module width, height, or depth moves by more than 0.5 mm from the last accepted issue.
+- The cutlist shows the saw blank after edge tape. Nesting holds a mixed grain group until the operator accepts it.
+- A factory failure names the room, unit, part, and revision, and says the issue was not accepted. Grade stays NOT READY FOR RELEASE.
+
+### 2026-11-23 — Infurnia parity handoff software
+
+- Two equal-finish sheets keep their own stock ids. A withdrawn sheet is removed from the issue and named.
+- A named hinge or runner is unresolved until its signed sheet includes a hole table. Factory issue is blocked. Catalogue names are not drilled.
+- Sheets can carry mechanism, shutter gap, mesh drawer, vents, inside finish, water stop, inset, retained slab, socket height, and a deleted-image preflight. The fitter line stays blank.
+- A failed factory acknowledgement is stored as failed. A label from another revision returns a retired disposition. A remnant id is claimed once.
+- Admin can change a same-organization role through Plus. Billing states when the provider is not connected. `GET /admin/release-manifest` records package hashes. Grade stays NOT READY FOR RELEASE.
+
+### 2026-11-21 — IFC golden, estimator list, cutlist contract
+
+- `tests/3d-engine/ifc-roundtrip.test.ts`: web-ifc counts two `IFCWALLSTANDARDCASE` walls, and the regex reader recovers ends (0,0)–(3600,0) and (3600,0)–(3600,3000). The designer bundle does not load the WASM.
+- `GET /admin/estimator-templates` lists Plus room lines. `roomFromWallPolygon` turns a closed polygon into one room. The admin page was not clicked on the running server.
+- `lamnaplus/docs/architecture/engine-consolidation/cutlist-data-contract.md` records `num_of_copies = copies * (qty ?? 1)`. Scope stays on the Design work-order key. Plus has no `qty` column.
+- Linux `wardrobe-3d-chromium.png` shows the wardrobe front, the side walls, and the floor. A tall face uses a wider interior view. 3D baselines use Low quality. Grade stays NOT READY FOR RELEASE.
+
+### 2026-11-21 — issue envelope, fitter sheet, OEM zip
+
+- A factory release carries `lamna.issue.v1`: tenant, project, design, revision, scope, release key, hashes, per-copy material/edge/grain, hardware SKUs, and a receipt of draft, failed, accepted, or superseded.
+- `qa/reports/ld13-section.pdf` names the wall, the finish, hinge BLUM-110, the fixing, the service, the quartz drip, the skirting, and a text leader. The fitter line is blank.
+- The guillotine shop line prints `saw span` and `part` (span minus kerf on a crosscut) in Design and Plus. Design downloads Plus `.ban`, `.tcn`, and `.xxl` zips instead of inventing a file when Plus fails.
+- Sales stays designer mode. No Order entity. Grade stays NOT READY FOR RELEASE.
+
+### 2026-11-21 — partial handoff gaps
+
+- A label lookup that returns 404 or 500 throws. It does not mint a second QR. Production can keep the issued pin or accept the live revision. Issued panels stay in Plus. A mocked order showed issued 614 mm beside a live 624 mm, and Keep issued was clicked.
+- `qa/reports/ld13-section.pdf` names cut A-A, the sink, spot L1, and a blank fitter line. An offline two-room draft opened in the browser. A second tab stayed on the issued name while this tab loaded the server copy.
+- Stress scene triangles: 50 → 7254, 200 → 28854, 500 → 72054. The WebGL info counter still reports the compositor's 1 triangle. Side-panel boxes sit inside the cabinet. LD-17 has no signed manufacturer sheet. LD-22 has no designer acceptance. LD-20 was not started.
+- Grade stays NOT READY FOR RELEASE.
+
+### 2026-11-21 — nine open handoff gaps
+
+- Repeat label mint on Plus project 24 returned `mod-ld05-proof|Top#1` and `mod-ld05-proof|Top#2` both times. Revision 8101 kept a 614 mm top. Revision 8102 inserted a 624 mm top. An empty `mod-ld18-proof` 600 mm space item was deleted and the 650 mm row remained. Those proof rows were removed.
+- Section note names the stone, the sink size, and a blank fitter line. Elevation splits into shutter and internal bands when the sheet is tall enough. Conflict banner and offline copy are on the design route and were not clicked.
+- HD still `qa/reports/ld22-still.png` frames the smoke cabinet. Side panels sit apart from the carcass. Camera tests 3/3. The running render worker still has the previous camera.
+- Stress on port 5174: 50 modules → 607 meshes, 200 → 2407, 500 → 6007. `renderer.info` still reports 1 call and 1 triangle. Fit messages name TANDEM-450 and BLUM-110 and are not a signed sheet. LD-20 was not started.
+- Grade stays NOT READY FOR RELEASE.
+
+### 2026-11-21 — handoff remainder
+
+- Wall length lock can keep end A or end B. Finished inside 3600 × 3000 on 150 mm walls locks centrelines to 3750 × 3150. Section and elevation notes name the counter, sink, and the units on that wall. A linked worktop follows a moved base unless the outline was edited. A dirty save is not replaced by a newer server copy. The inspector shows drawer, corner, hinge, and shelf limits.
+- A later cutlist replace keeps every issued revision. `WorkOrder.releaseKey` is unique. `release-to-factory.test.ts` is 5/5 on `lamna_test` after that column. Label keys are `module|panel#copy`. A repeated space-item create updates the row that already belongs to that module.
+- HD framing and the mesh-count stress gate are unit or spec changes only. No downloaded still. The stress spec was not run. Plus was not restarted. Grade stays NOT READY FOR RELEASE.
+
+### 2026-11-21 — handoff corners, door chain, shop start
+
+- Closed-room length lock keeps a reversed wall and unequal thicknesses joined. A 0.5 mm miss and a wall that never shared the corner stay put. A mid-wall stem the shortened wall no longer reaches is reported. Undo restores the 5000 mm rectangle; the other room does not move.
+- Moving a door rebuilds that wall's measured chain (1000 + 900 + 2300 on a 4200 mm wall). A written note stays.
+- A factory release with a layout receipt stays `draft`. Plus `jobwork.status` `shop_start` is what sets `cutting`. A release with no layout run stays `draft` even if that status arrives. `release-to-factory.test.ts` 5/5 on `lamna_test`. Server and web typecheck clean after the change.
+
+### 2026-11-21 — smoke plan walk
+
+- Smoke blank 5×4 plan shows Centreline 20.00 m² and Inside 18.6725 m². Junior kitchen shows Centreline 12.00 m² and Inside 10.9725 m².
+- Worktop tool click on the junior 660 mm base saved a 4-point slab. Test slab removed. Cabinet stayed at 3325, 75, width 660. Server revision 17, no worktop left.
+- Grade stays NOT READY FOR RELEASE.
+
+### 2026-11-21 — plan areas, worktop, method pin
+
+- The plan labels each room with the centreline area and the clear area inside the wall faces. A 3600 × 3000 room with 150 mm walls is 10.80 m² and 9.8325 m².
+- The worktop tool receives a click that lands on a cabinet. A straight run stays a rectangle. An L leaves the empty corner out. A sink base stores a cutout that the worktop schema keeps.
+- Hardware lines carry the construction method id and version. Two drawer fronts and one shutter match the method quantities.
+- A Plus material row that reports no board size is not selected.
+
+### 2026-11-21 — revision, board size, workscope, auth
+
+- Live cutlist replace requires a saved revision of at least 1. The issued revision and `releaseLineId` overwrite a panel intent that tries to clear them. Sync waits until that revision exists.
+- A new Plus material is created only when the org catalog has one board size. The size is sent as width X length (`1220X2440`). Catalog grain direction wins over the material name. A Plus row that already lacks a board size can still be selected.
+- Kitchen workscope hardware stays on the kitchen module. Working drawings for that scope omit the other room. A per-module factory push sends only that module's hardware.
+- A JWT with no roles is a designer. Admin routes reject that fallback. A missing Plus organisation still uses `user-${id}`.
+
+### 2026-11-21 — release-to-factory on lamna_test
+
+- `server/test/release-to-factory.test.ts` 5/5 against `lamna_test` on port 5432. Port 5433 is still closed. A new release returns 201 and ends `cutting`. The same revision again returns 200. A null layout run returns 400 and leaves one `draft` order.
+- The first release had been reported as idempotent because the newly inserted order was treated as one that already existed. That flag now follows whether the row was created in this call.
+- One selected wall can take a centreline length in Entity Info. The same lock keeps joined walls closed. The field also shows inside and outside spans for a centred wall of the same thickness.
+
+### 2026-11-21 — November 21 release-audit P0s
+
+- A length lock on a closed rectangle moves the shared joints. A second lock on the same wall replaces the first. `closedJoints.test.ts` and `design.store.constraints.test.ts` passed. Stored plan dimensions on that wall remap (5000 chain → 4200, last jamb 1404).
+- Factory release reserves the work order as `draft` under a Postgres advisory lock and sets `cutting` only after a real `layoutRunId`. A null layout throws and leaves the order draft. `release-to-factory.test.ts` was not run: Postgres on port 5433 is closed.
+- Live cutlist replace can carry `revision` and returns 409 once a work order has `factoryJobId`. Edge codes without a master withhold the panel batch. A thickness does not bind a catalog row that has no thickness. Unknown material names are not created as BWP.
+- Module push follows the active workscope. A JWT with no roles is `designer`, not `admin`.
+- LamnaPlus `GET /api/cutlists/labels` lists one design revision. `POST /labels/design-batch` returns panels already minted for that revision instead of appending. Restart Plus to load it.
+- Web and server typecheck passed. Grade stays **NOT READY FOR RELEASE**.
+
+### 2026-11-20 — January 31 audit code defects
+
+- Server `tsc --noEmit` is clean. BullMQ gets parsed Redis options, so the nested ioredis copy no longer fails the type check. Render worker image command is `node dist/worker/render-worker.js`. Healthcheck uses the runtime `PORT`. Web compose and Helm target port 8080.
+- `@lamna/cutlist-engine` is the workspace at `packages/cutlist-engine` (vendored from LamnaPlus). Dockerfiles copy that package before `npm ci`. `**/dist` stays gitignored; `build:packages` compiles the engine first.
+- Autosave acknowledges the client revision that was sent. A later edit stays dirty. A local draft restores when the tab reopens on the same server revision.
+- Closing a wall loop in an empty room does not create a second room. A shared partition copied into the next room follows a length change, and openings stay in world space.
+- Plan, elevation, and section PDFs use one scale decision: true `SCALE 1:n` only when the geometry fits, otherwise `NTS`, plus a 1000 mm scale bar. Plan openings are drawn with their offset. Generated sets are one elevation per wall, skip an empty section, and put empty schedules on an exception register. The sheets panel starts from the blank title block.
+- A kitchen run with gaps over 100 mm asks before it places, and the cabinets carry `wide-run-gap`. Missing Plus rates print as Missing. An approved 0 stays 0. Factory release stores cutlist, label, and layout acknowledgements and resumes a partial pin instead of deleting the work order after the cutlist was accepted.
+- Entering 3D fits the interior camera. Grade stays **NOT READY FOR RELEASE**: regression and `wardrobe-3d` were not re-run, and the human trial, detail library, sheet composer, and physical print are still open.
 
 ### 2026-11-11 — Regression rerun red, Linux 3D partial
 

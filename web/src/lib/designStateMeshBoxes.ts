@@ -1,8 +1,10 @@
 import type { DesignState, Module, Space } from '@lamna/types';
-import { moduleCarcassCenterYMm, moduleFootprintMm2, panelsOf } from '@lamna/parametric';
+import { collectFloorRollouts, collectRooms, moduleCarcassCenterYMm, orientedCustomBodyMesh, modulePlanCenter, panelsOf, wardrobeBoard } from '@lamna/parametric';
 
 export interface DesignMeshBox {
+  geometry?: Module['importMeshGeometry'];
   moduleId: string;
+  partName: string;
   /** Panel centre in module-local mm (carcass frame). */
   origin: [number, number, number];
   boxSize: [number, number, number];
@@ -17,42 +19,31 @@ export interface DesignMeshBox {
 }
 
 function roomsAtElevation(state: DesignState): Array<{ room: Space; elevationMm: number }> {
-  const out: Array<{ room: Space; elevationMm: number }> = [];
-  const seen = new Set<string>();
-  const push = (room: Space, elevationMm: number) => {
-    if (seen.has(room.id)) return;
-    seen.add(room.id);
-    out.push({ room, elevationMm });
-  };
-  for (const room of state.rooms ?? []) push(room, 0);
-  for (const floor of state.floors ?? []) {
-    const elev = floor.elevation ?? 0;
-    for (const room of floor.rooms ?? []) push(room, elev);
+  const elevations = new Map<string, number>();
+  for (const floor of collectFloorRollouts(state)) {
+    for (const room of floor.rooms) elevations.set(room.id, floor.elevationMm ?? 0);
   }
-  return out;
+  return collectRooms(state).map(room => ({ room, elevationMm: elevations.get(room.id) ?? 0 }));
 }
 
-function boxesForModule(mod: Module, elevationMm: number): DesignMeshBox[] {
+function boxesForModule(mod: Module, room: Space, elevationMm: number): DesignMeshBox[] {
   const yawDeg = mod.orientation ?? 0;
-  const planCenter: [number, number] = [mod.x + mod.width / 2, mod.y + mod.depth / 2];
-  const footprint = moduleFootprintMm2(mod);
-  if (footprint && (mod.type === 'massing' || mod.importMeshGeometry)) {
-    const side = Math.sqrt(footprint);
-    return [
-      {
-        moduleId: mod.id,
-        origin: [0, 0, 0],
-        boxSize: [side, mod.height, side],
-        planCenter,
-        yawDeg,
-        elevationMm,
-        carcassCenterYMm: mod.height / 2,
-        material: typeof mod.material === 'string' ? mod.material : 'massing',
-      },
-    ];
-  }
-  const carcassCenterYMm = moduleCarcassCenterYMm(mod);
-  return panelsOf(mod).map((s) => ({
+  const centre = modulePlanCenter(mod);
+  const planCenter: [number, number] = [centre.x, centre.y];
+  const style = room.moduleStyles?.find(item => item.moduleId === mod.id);
+  const carcassCenterYMm = moduleCarcassCenterYMm(mod, style);
+  const geometry = orientedCustomBodyMesh(mod);
+  if (geometry) return [{
+    moduleId: mod.id, partName: mod.displayName ?? mod.type, origin: [0, 0, 0],
+    boxSize: [mod.width, mod.height, mod.depth], planCenter, yawDeg: 0,
+    elevationMm, carcassCenterYMm, material: mod.material, geometry,
+  }];
+  const inserts = (room.wardrobeInternals ?? []).flatMap(insert => {
+    const board = insert.moduleId === mod.id && wardrobeBoard(mod, insert, style);
+    return board ? [{ ...board, name: insert.kind }] : [];
+  });
+  return [...panelsOf(mod, undefined, { style }), ...inserts].map((s) => ({
+    partName: s.name,
     moduleId: mod.id,
     origin: s.origin,
     boxSize: s.boxSize,
@@ -68,7 +59,7 @@ function boxesForModule(mod: Module, elevationMm: number): DesignMeshBox[] {
 export function designStateMeshBoxes(state: DesignState): DesignMeshBox[] {
   const out: DesignMeshBox[] = [];
   for (const { room, elevationMm } of roomsAtElevation(state)) {
-    for (const mod of room.modules ?? []) out.push(...boxesForModule(mod, elevationMm));
+    for (const mod of room.modules ?? []) out.push(...boxesForModule(mod, room, elevationMm));
   }
   return out;
 }

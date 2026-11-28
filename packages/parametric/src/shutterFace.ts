@@ -1,3 +1,5 @@
+import polygonClipping, { type Pair } from 'polygon-clipping';
+import earcut from 'earcut';
 import type {
   CutlistRow,
   Module,
@@ -6,11 +8,13 @@ import type {
   ShutterFaceDesign,
   ShutterFaceRegion,
 } from '@lamna/types';
-import type { PanelShape } from './panelShape.js';
+import { normalizeOutline, type PanelShape } from './panelShape.js';
 
 export type ResolvedShutterPanel = {
   id: string;
   kind: 'panel' | 'inlay';
+  cutSeparately?: boolean;
+  stockMaterial?: string;
   finishId?: string;
   depthMm: number;
   polyMm: [number, number][];
@@ -67,23 +71,16 @@ function expandCenterline(line: [number, number][], widthMm: number): [number, n
   return [...left, ...right.reverse()];
 }
 
-function grooveCenterlineUv(region: ShutterFaceRegion): Point2D[] {
-  if (region.poly.length <= 3) return region.poly;
-  // Thin rect → midpoints of opposite short sides: use first→third as fallback axis.
-  const a = region.poly[0]!;
-  const b = region.poly[Math.floor(region.poly.length / 2)]!;
-  return [a, b];
-}
 
 /** 2×2 shaker split with crossing H + V groove centerlines. */
 export function classicalShakerFace(grooveWidthMm = 6): ShutterFaceDesign {
   return {
     grooveWidthMm,
     regions: [
-      { id: 'p-bl', kind: 'panel', poly: [{ x: 0, y: 0 }, { x: 0.5, y: 0 }, { x: 0.5, y: 0.5 }, { x: 0, y: 0.5 }] },
-      { id: 'p-br', kind: 'panel', poly: [{ x: 0.5, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 0.5 }, { x: 0.5, y: 0.5 }] },
-      { id: 'p-tl', kind: 'panel', poly: [{ x: 0, y: 0.5 }, { x: 0.5, y: 0.5 }, { x: 0.5, y: 1 }, { x: 0, y: 1 }] },
-      { id: 'p-tr', kind: 'panel', poly: [{ x: 0.5, y: 0.5 }, { x: 1, y: 0.5 }, { x: 1, y: 1 }, { x: 0.5, y: 1 }] },
+      { id: 'p-bl', kind: 'panel', cutSeparately: false, poly: [{ x: 0, y: 0 }, { x: 0.5, y: 0 }, { x: 0.5, y: 0.5 }, { x: 0, y: 0.5 }] },
+      { id: 'p-br', kind: 'panel', cutSeparately: false, poly: [{ x: 0.5, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 0.5 }, { x: 0.5, y: 0.5 }] },
+      { id: 'p-tl', kind: 'panel', cutSeparately: false, poly: [{ x: 0, y: 0.5 }, { x: 0.5, y: 0.5 }, { x: 0.5, y: 1 }, { x: 0, y: 1 }] },
+      { id: 'p-tr', kind: 'panel', cutSeparately: false, poly: [{ x: 0.5, y: 0.5 }, { x: 1, y: 0.5 }, { x: 1, y: 1 }, { x: 0.5, y: 1 }] },
       { id: 'g-h', kind: 'groove', poly: [{ x: 0, y: 0.5 }, { x: 1, y: 0.5 }] },
       { id: 'g-v', kind: 'groove', poly: [{ x: 0.5, y: 0 }, { x: 0.5, y: 1 }] },
     ],
@@ -101,7 +98,7 @@ export function resolveShutterFace(
   for (const region of design.regions) {
     const depth = region.depthMm ?? Math.min(6, grooveW);
     if (region.kind === 'groove') {
-      const centerlineMm = grooveCenterlineUv(region).map((p) => uvToMm(p, widthMm, heightMm));
+      const centerlineMm = region.poly.map((p) => uvToMm(p, widthMm, heightMm));
       const holeMm = expandCenterline(centerlineMm, grooveW);
       grooves.push({
         id: region.id,
@@ -117,6 +114,8 @@ export function resolveShutterFace(
       id: region.id,
       kind: region.kind === 'inlay' ? 'inlay' : 'panel',
       finishId: region.finishId,
+      cutSeparately: region.cutSeparately,
+      stockMaterial: region.stockMaterial,
       depthMm: depth,
       polyMm: region.poly.map((p) => uvToMm(p, widthMm, heightMm)),
     });
@@ -128,6 +127,23 @@ export function grooveRouteLengthsMm(resolved: ShutterFaceResolved): number[] {
   return resolved.grooves.map((g) => Math.round(g.lengthMm));
 }
 
+/** Visible finish polygons in panel-local metres, shared by the viewport and HD export. */
+export function shutterFaceSurfaces(solid: { width: number; length: number; thick: number; shutterFace?: ShutterFaceResolved }, hostMaterial: string) {
+  if (!solid.shutterFace) return [];
+  function surface(id: string, polygon: [number, number][], material: string, offsetMm: number) {
+    const index = earcut(polygon.flat());
+    if (!index.length) return [];
+    const positions = polygon.flatMap(([x, y]) => [(x - solid.width / 2) / 1000,
+      (y - solid.length / 2) / 1000, (solid.thick / 2 + offsetMm) / 1000]);
+    const uv = polygon.flatMap(([x, y]) => [x / solid.width, y / solid.length]);
+    return [{ id, material, geometry: { positions, index, uv } }];
+  }
+  return [
+    ...solid.shutterFace.panels.flatMap(p => surface(p.id, p.polyMm, p.finishId ?? hostMaterial, p.kind === 'inlay' ? 0.55 : 0.35)),
+    ...solid.shutterFace.grooves.flatMap(g => surface(g.id, g.holeMm, '#0f172a', 0.8)),
+  ];
+}
+
 export function shutterFaceToShape(resolved: ShutterFaceResolved): PanelShape | undefined {
   if (!resolved.holesMm.length) return undefined;
   return { kind: 'rect', holesMm: resolved.holesMm };
@@ -135,11 +151,11 @@ export function shutterFaceToShape(resolved: ShutterFaceResolved): PanelShape | 
 
 export function shutterFaceMachiningInfo(resolved: ShutterFaceResolved): string {
   if (!resolved.grooves.length) return '';
-  const dados = resolved.grooves.map((g) => {
-    const a = g.centerlineMm[0]!;
-    const b = g.centerlineMm[g.centerlineMm.length - 1]!;
-    return `dado F x1=${a[0].toFixed(3)} y1=${a[1].toFixed(3)} x2=${b[0].toFixed(3)} y2=${b[1].toFixed(3)} z=${g.depthMm}`;
-  });
+  const dados = resolved.grooves.flatMap(g => g.centerlineMm.slice(1).flatMap((b, i) => {
+    const a = g.centerlineMm[i]!;
+    if (g.depthMm <= 0 || (a[0] === b[0] && a[1] === b[1])) return [];
+    return [`dado F x1=${a[0].toFixed(3)} y1=${a[1].toFixed(3)} x2=${b[0].toFixed(3)} y2=${b[1].toFixed(3)} z=${g.depthMm} w=${g.widthMm}`];
+  }));
   return [`groove:${resolved.grooves.length}`, ...dados].join('; ');
 }
 
@@ -173,6 +189,7 @@ export function shutterFaceFromSplits(
       regions.push({
         id: `p-${pi++}`,
         kind: 'panel',
+        cutSeparately: false,
         poly: [
           { x: x0, y: y0 },
           { x: x1, y: y0 },
@@ -195,31 +212,6 @@ function roundUv(n: number): number {
   return Math.round(n * 1000) / 1000;
 }
 
-function centroidUv(poly: Point2D[]): Point2D {
-  const n = Math.max(1, poly.length);
-  let x = 0;
-  let y = 0;
-  for (const p of poly) {
-    x += p.x;
-    y += p.y;
-  }
-  return { x: x / n, y: y / n };
-}
-
-function containsUv(poly: Point2D[], pt: Point2D): boolean {
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minY = Infinity;
-  let maxY = -Infinity;
-  for (const p of poly) {
-    minX = Math.min(minX, p.x);
-    maxX = Math.max(maxX, p.x);
-    minY = Math.min(minY, p.y);
-    maxY = Math.max(maxY, p.y);
-  }
-  return pt.x >= minX - 1e-6 && pt.x <= maxX + 1e-6 && pt.y >= minY - 1e-6 && pt.y <= maxY + 1e-6;
-}
-
 function uniqSplits(xs: number[]): number[] {
   const out: number[] = [];
   for (const x of [...xs].sort((a, b) => a - b)) {
@@ -229,15 +221,6 @@ function uniqSplits(xs: number[]): number[] {
     out.push(roundUv(x));
   }
   return out;
-}
-
-function isFullSpanSplitGroove(region: ShutterFaceRegion): boolean {
-  if (region.kind !== 'groove' || region.poly.length < 2) return false;
-  const a = region.poly[0]!;
-  const b = region.poly[region.poly.length - 1]!;
-  const dx = Math.abs(b.x - a.x);
-  const dy = Math.abs(b.y - a.y);
-  return (dx >= 0.85 && dy < 0.08) || (dy >= 0.85 && dx < 0.08);
 }
 
 export type ShutterSketchClass =
@@ -253,11 +236,11 @@ export function classifyShutterSketchUv(poly: Point2D[]): ShutterSketchClass {
   const dx = Math.abs(b.x - a.x);
   const dy = Math.abs(b.y - a.y);
   // Full-span ≈ 0.9 UV; 0.85 absorbs float (0.95-0.05). Shorter H/V is extra dado (F3).
-  if (dx >= 0.85 && dy < 0.08) {
+  if (dx >= 0.85 && dy < 0.08 && poly.every(p => Math.abs(p.y - (a.y + b.y) / 2) < 0.04)) {
     const t = roundUv((a.y + b.y) / 2);
     if (t > 0.08 && t < 0.92) return { kind: 'h-split', t };
   }
-  if (dy >= 0.85 && dx < 0.08) {
+  if (dy >= 0.85 && dx < 0.08 && poly.every(p => Math.abs(p.x - (a.x + b.x) / 2) < 0.04)) {
     const t = roundUv((a.x + b.x) / 2);
     if (t > 0.08 && t < 0.92) return { kind: 'v-split', t };
   }
@@ -274,12 +257,9 @@ export function extractShutterSplits(face: ShutterFaceDesign | undefined): {
   const vSplits: number[] = [];
   for (const r of face.regions) {
     if (r.kind !== 'groove' || r.poly.length < 2) continue;
-    const a = r.poly[0]!;
-    const b = r.poly[r.poly.length - 1]!;
-    const dx = Math.abs(b.x - a.x);
-    const dy = Math.abs(b.y - a.y);
-    if (dx >= 0.85 && dy < 0.08) hSplits.push((a.y + b.y) / 2);
-    else if (dy >= 0.85 && dx < 0.08) vSplits.push((a.x + b.x) / 2);
+    const split = classifyShutterSketchUv(r.poly);
+    if (split.kind === 'h-split') hSplits.push(split.t);
+    if (split.kind === 'v-split') vSplits.push(split.t);
   }
   return {
     hSplits: uniqSplits(hSplits),
@@ -293,20 +273,47 @@ export function mergeShutterSplit(
   kind: 'h-split' | 'v-split',
   t: number
 ): ShutterFaceDesign {
-  const { hSplits, vSplits, grooveWidthMm } = extractShutterSplits(existing);
-  const nextH = kind === 'h-split' ? uniqSplits([...hSplits, t]) : hSplits;
-  const nextV = kind === 'v-split' ? uniqSplits([...vSplits, t]) : vSplits;
-  const rebuilt = shutterFaceFromSplits(nextH, nextV, grooveWidthMm);
-  const extraGrooves = (existing?.regions ?? []).filter(
-    (r) => r.kind === 'groove' && !isFullSpanSplitGroove(r)
-  );
-  const oldPanels = (existing?.regions ?? []).filter((r) => r.kind === 'panel');
-  const regions = rebuilt.regions.map((r) => {
-    if (r.kind !== 'panel') return r;
-    const donor = oldPanels.find((p) => containsUv(p.poly, centroidUv(r.poly)));
-    return donor?.finishId ? { ...r, finishId: donor.finishId } : r;
-  });
-  return { grooveWidthMm, regions: [...regions, ...extraGrooves] };
+  const face = existing ?? shutterFaceFromSplits([], []);
+  const horizontal = kind === 'h-split';
+  const { hSplits, vSplits } = extractShutterSplits(face);
+  if (!Number.isFinite(t) || t <= 0.08 || t >= 0.92 ||
+      (horizontal ? hSplits : vSplits).some(v => Math.abs(v - t) < 0.02)) return face;
+
+  const ids = new Set(face.regions.map(r => r.id));
+  function nextId(prefix: string) {
+    let n = 0;
+    while (ids.has(prefix + n)) n++;
+    const id = prefix + n;
+    ids.add(id);
+    return id;
+  }
+  const axis = horizontal ? 'y' : 'x';
+  const point = (along: number, across: number): Pair =>
+    horizontal ? [along, across] : [across, along];
+  const regions: ShutterFaceRegion[] = [];
+  const hasPanels = face.regions.some(r => r.kind === 'panel');
+  const base = hasPanels ? face.regions : [...face.regions, {
+    ...shutterFaceFromSplits([], []).regions[0]!, id: nextId('p-'),
+  }];
+  for (const r of base) {
+    if (r.kind !== 'panel' || !r.poly.some(p => p[axis] < t) || !r.poly.some(p => p[axis] > t)) {
+      regions.push(r);
+      continue;
+    }
+    const ring: Pair[] = r.poly.map(p => [p.x, p.y]);
+    let first = true;
+    for (const [lo, hi] of [[0, t], [t, 1]] as const) {
+      const halves = polygonClipping.intersection([ring], [[point(0, lo), point(1, lo), point(1, hi), point(0, hi)]]);
+      for (const [outer] of halves) {
+        if (!outer) continue;
+        regions.push({ ...r, id: first ? r.id : nextId('p-'), poly: outer.slice(0, -1).map(([x,y]) => ({ x, y })) });
+        first = false;
+      }
+    }
+  }
+  const poly = [point(0, t), point(1, t)].map(([x,y]) => ({ x, y }));
+  regions.push({ kind: 'groove', id: nextId(horizontal ? 'g-h-' : 'g-v-'), poly });
+  return { ...face, regions };
 }
 
 export function setShutterRegionFinish(
@@ -374,18 +381,26 @@ export function shutterFaceSubpanelRows(
   host: ShutterSubpanelHost,
   resolved: ShutterFaceResolved
 ): CutlistRow[] {
-  return resolved.panels.map((p) => {
-    const xs = p.polyMm.map((q) => q[0]);
-    const ys = p.polyMm.map((q) => q[1]);
-    const width = Math.max(1, Math.round(Math.max(...xs) - Math.min(...xs)));
-    const length = Math.max(1, Math.round(Math.max(...ys) - Math.min(...ys)));
+  // Older saved faces issued each tile as stock. Preserve those issued quantities.
+  return resolved.panels.filter(p => p.cutSeparately !== false).map((p) => {
+    const outline = normalizeOutline(p.polyMm);
+    const width = Math.max(...outline.map(([x]) => x));
+    const length = Math.max(...outline.map(([,y]) => y));
+    const rectangle = outline.length === 4 && outline.every(([x,y], i) => {
+      const [nextX, nextY] = outline[(i + 1) % outline.length]!;
+      return (x === nextX || y === nextY) && (x === 0 || x === width) && (y === 0 || y === length);
+    });
     return {
+      ...(!rectangle && outline.length >= 3 ? {
+        shape: { kind: 'contour' as const, outlineMm: outline },
+        footprint: 'contour' as const, contourVertices: outline,
+      } : {}),
       panel: `${host.name} ${p.id}`.slice(0, 120),
       copies: 1,
-      thick: Math.max(1, Math.round(p.depthMm || 6)),
+      thick: p.depthMm || 6,
       width,
       length,
-      material: (p.finishId ?? host.material).slice(0, 120),
+      material: (p.stockMaterial ?? (p.cutSeparately === undefined ? p.finishId : undefined) ?? host.material).slice(0, 120),
       f: host.f,
       b: host.b,
       l: host.l,

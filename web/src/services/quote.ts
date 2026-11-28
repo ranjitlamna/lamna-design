@@ -7,6 +7,8 @@ export interface QuoteLineItem {
   unit: string;
   unitPrice: number;
   total: number;
+  /** Missing Plus rates are not treated as an approved zero. */
+  rateStatus?: 'priced' | 'zero' | 'missing';
 }
 
 export interface QuoteParams {
@@ -14,8 +16,8 @@ export interface QuoteParams {
   rows: CutlistRow[];
   customer: { name: string; address?: string; email?: string };
   org: { name: string; address?: string; email?: string };
-  /** Material → ₹ per m². If absent we fall back to ₹450/m² as a placeholder. */
-  pricePerSqmByMaterial?: Record<string, number>;
+  /** Material → ₹ per m². A missing key is an unpriced line, not ₹0 and not a guessed rate. */
+  pricePerSqmByMaterial?: Record<string, number | null>;
   /** Tax rate (0..1). India default GST 18%. */
   taxRate?: number;
   /** Optional manual line items (delivery, installation, hardware). */
@@ -26,7 +28,6 @@ export interface QuoteParams {
   exportRevision?: { clientRevision: number; serverRevision?: number; designId?: string; versionId?: string };
 }
 
-const DEFAULT_PRICE = 450; // ₹/m²
 const FALLBACK_TAX = 0.18;
 
 /**
@@ -53,13 +54,17 @@ export function buildQuoteLineItems(params: QuoteParams): {
 
   const items: QuoteLineItem[] = [];
   for (const [material, { area, copies }] of grouped) {
-    const rate = priceMap[material] ?? DEFAULT_PRICE;
+    const known = Object.prototype.hasOwnProperty.call(priceMap, material);
+    const raw = known ? priceMap[material] : undefined;
+    const missing = raw == null || !Number.isFinite(raw);
+    const rate = missing ? 0 : raw;
     items.push({
       description: `${material} (${copies} panels)`,
       qty: Number(area.toFixed(2)),
       unit: 'm²',
       unitPrice: rate,
-      total: Number((area * rate).toFixed(2)),
+      total: missing ? 0 : Number((area * rate).toFixed(2)),
+      rateStatus: missing ? 'missing' : rate === 0 ? 'zero' : 'priced',
     });
   }
   for (const extra of params.extras ?? []) items.push(extra);
@@ -161,14 +166,17 @@ export async function generateQuotePdf(params: QuoteParams): Promise<Blob> {
     page.drawText(it.description, { x: 40, y, size: 10, font, color: ink });
     page.drawText(`${it.qty}`, { x: 320, y, size: 10, font, color: ink });
     page.drawText(it.unit, { x: 360, y, size: 10, font, color: muted });
-    page.drawText(`₹${it.unitPrice.toLocaleString('en-IN')}`, {
+    const priceLabel =
+      it.rateStatus === 'missing' ? 'Missing' : `₹${it.unitPrice.toLocaleString('en-IN')}`;
+    const totalLabel = it.rateStatus === 'missing' ? '—' : `₹${it.total.toLocaleString('en-IN')}`;
+    page.drawText(priceLabel, {
       x: 410,
       y,
       size: 10,
       font,
       color: ink,
     });
-    page.drawText(`₹${it.total.toLocaleString('en-IN')}`, {
+    page.drawText(totalLabel, {
       x: 495,
       y,
       size: 10,

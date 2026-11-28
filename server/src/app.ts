@@ -159,20 +159,26 @@ export function createApp() {
       return `ak:${createHash('sha256').update(t).digest('hex').slice(0, 32)}`;
     },
   });
+  const usesDedicatedLimit = (req: express.Request) =>
+    req.originalUrl.split('?')[0]!.startsWith(sharePathPrefix) || bearerOf(req).startsWith(API_KEY_PREFIX);
+  const writeLimiter = rateLimit({
+    windowMs: 60_000,
+    limit: env.RATE_LIMIT_WRITE_MAX,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    skip: req => ['GET', 'HEAD', 'OPTIONS'].includes(req.method) || usesDedicatedLimit(req),
+  });
   const generalApiLimiter = rateLimit({
     windowMs: 60_000,
     limit: env.RATE_LIMIT_MAX,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
-    skip: (req) => {
-      const u = (req.originalUrl ?? req.url ?? '').split('?')[0] ?? '';
-      if (u.startsWith(sharePathPrefix)) return true;
-      return bearerOf(req).startsWith(API_KEY_PREFIX);
-    },
+    skip: usesDedicatedLimit,
   });
   app.use('/api', publicShareLimiter);
   app.use('/api', apiKeyLimiter);
   app.use('/api', generalApiLimiter);
+  app.use('/api', writeLimiter);
 
   // Prometheus scrape (WS-P1-10 / WS-X-34 ops). Optional bearer gate in prod.
   app.get('/metrics', async (req, res) => {
@@ -199,8 +205,8 @@ export function createApp() {
   app.get('/api/healthz', (_req, res) => res.json({ status: 'ok' }));
   app.get('/api/readyz', async (_req, res) => {
     try {
-      // `SELECT 1` works on every supported Prisma backend.
-      await prisma.$queryRaw`SELECT 1`;
+      // A reachable database can still lack the columns required to save the first design.
+      await prisma.designVersion.findFirst({ select: { id: true, versionLabel: true } });
       res.json({ status: 'ok' });
     } catch (err) {
       logger.error({ err }, 'readyz failed');
@@ -215,6 +221,10 @@ export function createApp() {
 
   app.use('/api/v1', v1Router);
 
+  // Historical work-order CAM files are immutable copies of a once-current revision.
+  app.get(/^\/uploads\/work-orders\/[^/]+\/(?:cnc-bundle-|edgeband-)[^/]+$/i, (_req,res)=>{
+    res.set('Cache-Control','no-store').status(409).json({error:'Download the current factory artifact from the work order.'});
+  });
   // Static uploads (Phase 5)
   app.use('/uploads', express.static(path.resolve(env.UPLOAD_DIR), {
     maxAge: '7d',

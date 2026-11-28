@@ -2,6 +2,7 @@ import { Command } from 'cmdk';
 import { useEffect } from 'react';
 import { Dialog as HDialog, DialogBackdrop, DialogPanel } from '@headlessui/react';
 import { useNavigate } from 'react-router-dom';
+import { useProjectsReturnPath } from '../../hooks/useProjectsReturnPath';
 import {
   CursorArrowRaysIcon,
   RectangleGroupIcon,
@@ -68,6 +69,7 @@ export function CommandPalette() {
   const setPresentMode = useWorkspaceStore((s) => s.setPresentMode);
   const setShortcutsOpen = useWorkspaceStore((s) => s.setShortcutsOpen);
   const navigate = useNavigate();
+  const projectsReturnPath = useProjectsReturnPath();
   const designId = useOptionalDesignId();
   const rooms = useDesignStore((s) => s.state.rooms);
   const selectRoom = useDesignStore((s) => s.selectRoom);
@@ -141,6 +143,8 @@ export function CommandPalette() {
     { id: 'cutlist', label: 'Cutlist panel', Icon: ArchiveBoxIcon },
     { id: 'render', label: 'Render panel', Icon: PaintBrushIcon },
     { id: 'rooms', label: 'Rooms panel', Icon: HomeIcon },
+    { id: 'outliner', label: 'Outliner panel', Icon: HomeIcon },
+    { id: 'job-tree', label: 'Production job tree panel', Icon: ArchiveBoxIcon },
     { id: 'tracing', label: 'Tracing panel', Icon: PhotoIcon },
     { id: 'materials', label: 'Materials panel', Icon: PaintBrushIcon },
     { id: 'stylepacks', label: 'Stylepacks panel', Icon: PaintBrushIcon },
@@ -252,12 +256,12 @@ export function CommandPalette() {
         }
         const dims = autoDimensionRoom(room.walls, room.doors ?? [], room.windows ?? []);
         const next = dims.map((d) => ({ ...d, id: newId('dim') }));
-        ds.replaceRoomLinearDimensions(room.id, next);
+        if (!ds.replaceRoomLinearDimensions(room.id, next)) return;
         if (next.length === 0) {
           toast.message('No dimensions generated (no walls?)');
         } else {
           toast.success(
-            `Applied ${next.length} wall auto-dimension${next.length === 1 ? '' : 's'} (replaced previous linear dimensions)`
+            `Applied ${next.length} wall auto-dimension${next.length === 1 ? '' : 's'}`
           );
         }
       },
@@ -296,7 +300,7 @@ export function CommandPalette() {
       group: 'Navigate',
       label: 'Go to Projects',
       Icon: HomeIcon,
-      run: () => navigate('/projects'),
+      run: () => navigate(projectsReturnPath),
     },
   ];
 

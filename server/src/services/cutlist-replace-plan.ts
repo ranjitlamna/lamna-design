@@ -38,6 +38,7 @@ export interface ExistingCutlistRow {
   id: number;
   importIntent?: unknown;
   panel_type?: string | null;
+  importGroupId?: string | null;
 }
 
 export interface PlannedCutlistReplace<TPanel> {
@@ -48,50 +49,83 @@ export interface PlannedCutlistReplace<TPanel> {
   nextTrackedIds: number[];
 }
 
-export function planCutlistReplace<TPanel extends { panel_type?: string; importIntent?: unknown }>(args: {
+function revisionOf(intent: unknown): number | null {
+  if (!intent || typeof intent !== 'object' || Array.isArray(intent)) return null;
+  const revision = (intent as { revision?: unknown }).revision;
+  return typeof revision === 'number' && Number.isInteger(revision) ? revision : null;
+}
+
+export function planCutlistReplace<TPanel extends { panel_type?: string; importIntent?: unknown; importGroupId?: string }>(args: {
   priorIds: number[];
   existing: ExistingCutlistRow[];
   panels: TPanel[];
+  /** Issued revisions whose rows must stay. A later draft is inserted beside them. */
+  preserveRevisions?: number[];
 }): PlannedCutlistReplace<TPanel> {
   const byId = new Map(args.existing.map((r) => [r.id, r]));
+  const incomingGroups = new Set(args.panels.map(p => p.importGroupId).filter(Boolean));
+  const incomingRevisions = new Map<string, Set<number>>();
+  for (const panel of args.panels) {
+    const revision = revisionOf(panel.importIntent);
+    if (!panel.importGroupId || revision == null) continue;
+    const revisions = incomingRevisions.get(panel.importGroupId) ?? new Set<number>();
+    revisions.add(revision);
+    incomingRevisions.set(panel.importGroupId, revisions);
+  }
+  const sameOwner = (row: ExistingCutlistRow) => !incomingGroups.size || !row.importGroupId || incomingGroups.has(row.importGroupId);
+  const preserved = new Set(args.preserveRevisions ?? []);
   const keptOverrideIds: number[] = [];
   const idsToDelete: number[] = [];
   for (const id of args.priorIds) {
     const row = byId.get(id);
-    if (!row) continue;
+    if (!row || !sameOwner(row)) continue;
+    const revision = revisionOf(row.importIntent);
+    if (revision != null && preserved.has(revision)) continue;
     if (isPlusOverrideIntent(row.importIntent)) keptOverrideIds.push(id);
     else idsToDelete.push(id);
   }
-  const keptKeys = new Set(
-    keptOverrideIds.map((id) => {
-      const row = byId.get(id);
-      return panelKeyFromIntent(row?.importIntent, row?.panel_type ?? '');
-    })
-  );
-  // Rows written by a lost response are not in priorIds. Reuse them instead of inserting twins.
+  const panelsToCreate = [...args.panels];
+  function takeMatchingPanel(row: ExistingCutlistRow, requireRevision: boolean, contentHash?: string | null): boolean {
+    const key = panelKeyFromIntent(row.importIntent, row.panel_type ?? '');
+    if (!key) return false;
+    const revision = revisionOf(row.importIntent);
+    const index = panelsToCreate.findIndex(panel =>
+      panelKeyFromIntent(panel.importIntent, panel.panel_type ?? '') === key
+      && (!requireRevision || revisionOf(panel.importIntent) === revision)
+      && (contentHash === undefined ||
+        ((panel.importIntent as { panelContentHash?: unknown } | null)?.panelContentHash ?? null) === contentHash)
+      && (!panel.importGroupId || !row.importGroupId || panel.importGroupId === row.importGroupId));
+    if (index < 0) return false;
+    panelsToCreate.splice(index, 1);
+    return true;
+  }
+  for (const id of keptOverrideIds) takeMatchingPanel(byId.get(id)!, false);
   const claimed = new Set(args.priorIds);
   const adoptedIds: number[] = [];
-  const adoptedKeys = new Set<string>();
   for (const row of args.existing) {
-    if (claimed.has(row.id) || isPlusOverrideIntent(row.importIntent)) continue;
-    const source =
-      row.importIntent && typeof row.importIntent === 'object'
-        ? (row.importIntent as { source?: unknown }).source
-        : undefined;
-    if (source !== 'lamna-design') continue;
-    const key = panelKeyFromIntent(row.importIntent, row.panel_type ?? '');
-    if (!key || adoptedKeys.has(key)) continue;
-    const wanted = args.panels.some(
-      (p) => panelKeyFromIntent(p.importIntent, p.panel_type ?? '') === key
-    );
-    if (!wanted) continue;
-    adoptedIds.push(row.id);
-    adoptedKeys.add(key);
+    if (!sameOwner(row)) continue;
+    const intent = row.importIntent as { source?: unknown; panelContentHash?: unknown } | null;
+    const revision = revisionOf(intent);
+    const issued = revision != null && preserved.has(revision);
+    if (claimed.has(row.id) && !issued) {
+      if (intent?.source === 'lamna-design' && typeof intent.panelContentHash === 'string' &&
+          idsToDelete.includes(row.id) && takeMatchingPanel(row, true, intent.panelContentHash)) {
+        idsToDelete.splice(idsToDelete.indexOf(row.id), 1);
+        adoptedIds.push(row.id);
+      }
+      continue;
+    }
+    if (intent?.source !== 'lamna-design' && !(issued && isPlusOverrideIntent(intent))) continue;
+    if (isPlusOverrideIntent(intent) && !issued) continue;
+    const contentHash = issued ? undefined : typeof intent?.panelContentHash === 'string' ? intent.panelContentHash : null;
+    if (takeMatchingPanel(row, true, contentHash)) {
+      adoptedIds.push(row.id);
+    } else if (!issued && row.importGroupId && revision != null &&
+      incomingRevisions.get(row.importGroupId)?.has(revision)) {
+      // Recover excess draft rows left by a successful write whose receipt was lost.
+      idsToDelete.push(row.id);
+    }
   }
-  const panelsToCreate = args.panels.filter((p) => {
-    const key = panelKeyFromIntent(p.importIntent, p.panel_type ?? '');
-    return (!key || !keptKeys.has(key)) && !adoptedKeys.has(key);
-  });
   return {
     idsToDelete,
     keptOverrideIds,

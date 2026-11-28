@@ -1,5 +1,7 @@
 import { useDesignStore } from '../../../stores/design.store';
-import { NumberField, SectionHeader, TextField, Field } from './Field';
+import { useId } from 'react';
+import { useMaterials } from '../../../hooks/useMaterials';
+import { NumberField, SectionHeader, Field } from './Field';
 import { TrashIcon } from '@heroicons/react/24/outline';
 
 const EDGE_PROFILES = ['square', 'eased', 'bullnose', 'mitred', 'ogee'] as const;
@@ -11,6 +13,8 @@ const EDGE_PROFILES = ['square', 'eased', 'bullnose', 'mitred', 'ogee'] as const
  * editor for an N-sided polygon here.
  */
 export function WorktopInspector({ worktopId, roomId }: { worktopId: string; roomId: string }) {
+  const listId = useId();
+  const materials = useMaterials();
   const worktop = useDesignStore((s) =>
     s.state.rooms.find((r) => r.id === roomId)?.worktops?.find((w) => w.id === worktopId)
   );
@@ -54,6 +58,11 @@ export function WorktopInspector({ worktopId, roomId }: { worktopId: string; roo
       <NumberField label="Footprint W" value={aabb.w} onChange={() => undefined} disabled />
       <NumberField label="Footprint D" value={aabb.d} onChange={() => undefined} disabled />
 
+      {Boolean(worktop.sourceModuleIds?.length) && (
+        <button type="button" className="ws-btn" onClick={() => set({ outlineLocked: false })}>
+          Refit outline to cabinets and walls
+        </button>
+      )}
       <SectionHeader title="Edge profile" />
       <Field label="Profile">
         <select
@@ -70,8 +79,31 @@ export function WorktopInspector({ worktopId, roomId }: { worktopId: string; roo
       </Field>
 
       <SectionHeader title="Material" />
-      <TextField label="Material" value={worktop.material} onChange={(material) => set({ material })} />
+      <Field label="Material">
+        <input className="ws-input" aria-label="Worktop material" list={listId} value={worktop.material}
+          onChange={e => set({ material: e.target.value })} />
+        <datalist id={listId}>
+          {materials.data?.map(m => <option key={m.id} value={m.name} />)}
+        </datalist>
+      </Field>
 
+      <NumberField label="Finish rotation" value={worktop.finishRotationDeg ?? 0}
+        onChange={finishRotationDeg => set({ finishRotationDeg })} min={-180} max={180} step={1} unit="°" />
+      <SectionHeader title="Sink detail" />
+      <NumberField label="Retained slab" value={worktop.retainedSlabMm ?? 0}
+        onChange={retainedSlabMm => set({ retainedSlabMm })} min={0} max={600} step={1} />
+      <NumberField label="Inset from front" value={worktop.insetFromFrontMm ?? 0}
+        onChange={insetFromFrontMm => set({ insetFromFrontMm })} min={0} max={600} step={1} />
+      <Field label="Fixing instruction">
+        <input className="ws-input" aria-label="Fixing instruction" value={worktop.fixingInstruction ?? ''}
+          onChange={e => set({ fixingInstruction: e.target.value || undefined })} />
+      </Field>
+      <NumberField label="Sample width" value={worktop.finishRepeat?.widthMm ?? 1000}
+        onChange={widthMm => set({ finishRepeat: { widthMm, heightMm: worktop.finishRepeat?.heightMm ?? 1000 } })}
+        min={1} max={100000} step={1} />
+      <NumberField label="Sample height" value={worktop.finishRepeat?.heightMm ?? 1000}
+        onChange={heightMm => set({ finishRepeat: { widthMm: worktop.finishRepeat?.widthMm ?? 1000, heightMm } })}
+        min={1} max={100000} step={1} />
       <SectionHeader title="Seams" />
       <p className="text-[11px] text-[color:var(--muted-foreground)]">
         {worktop.seams?.length ?? 0} seam{(worktop.seams?.length ?? 0) === 1 ? '' : 's'} along the perimeter.

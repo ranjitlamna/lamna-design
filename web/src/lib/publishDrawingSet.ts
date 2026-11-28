@@ -1,18 +1,18 @@
 import { toast } from 'sonner';
-import { PDFDocument } from 'pdf-lib';
+import { PDFDocument, PDFName, PDFString } from 'pdf-lib';
+import { designApi } from './api';
 import type { Space } from '@lamna/types';
 import {
-  applyMfgRules,
+  ruledCutlistFromState,
   buildWorkingDrawingSheets,
   collectAllUniqueRooms,
   filterStateByWorkscope,
-  generateCutlistFromState,
   resolveActiveWorkscope,
 } from '@lamna/parametric';
 import type { Sheet } from '@lamna/types';
 import { useDesignStore } from '../stores/design.store';
 import { buildSheetsPdfDocument, buildUnifiedBoqSchedulePdf, buildHardwareSchedulePdf, buildModuleSchedulePdf, exportSheetsToPdf } from './pdfExport';
-import { stampSheetsLinkedRevision } from './sheetViewportCache';
+import { drawingRevisionStamp, stampSheetsLinkedRevision } from './sheetViewportCache';
 import { buildMaterialRequirementPdf } from '../services/materialRequirementSheet';
 import { formatUserFacingError } from './apiErrors';
 import { newId } from './ids';
@@ -41,6 +41,8 @@ export interface PublishDrawingSetOptions {
   orientation?: Sheet['orientation'];
   planScale?: number;
   currentRevision?: number;
+  issuedSheets?: Sheet[];
+  designId?: string;
   clientName?: string;
   drawnBy?: string;
   projectCode?: string;
@@ -59,18 +61,20 @@ export function cloneSheetsForDesignStore(built: Sheet[]): Sheet[] {
 export async function publishDrawingSetPdf(
   opts: PublishDrawingSetOptions = {}
 ): Promise<{ count: number; sheets: Sheet[] }> {
-  const live = useDesignStore.getState().state;
+  const snapshot = useDesignStore.getState();
+  const live = snapshot.state;
   const st = filterStateByWorkscope(live, resolveActiveWorkscope(live));
   const allRooms = collectAllUniqueRooms(st);
   const logoDataUrl = opts.logoUrl ? await resolveImageToDataUrl(opts.logoUrl) : undefined;
-  const revision = opts.currentRevision ?? useDesignStore.getState().revision;
+  const revision = snapshot.revision;
+  const stamp = opts.currentRevision === undefined ? drawingRevisionStamp(snapshot) : `r${opts.currentRevision}`;
   const built: Sheet[] = stampSheetsLinkedRevision(
     buildWorkingDrawingSheets(st, {
       designName: opts.designName ?? (st.designName || 'Project'),
       paper: opts.paper ?? 'A3',
       orientation: opts.orientation ?? 'landscape',
       planScale: opts.planScale ?? 50,
-      currentRevision: revision,
+      revisionStamp: stamp,
       clientName: opts.clientName,
       drawnBy: opts.drawnBy,
       projectCode: opts.projectCode,
@@ -95,8 +99,7 @@ export async function publishDrawingSetPdf(
 
 export async function publishDrawingSetWithToast(opts: PublishDrawingSetOptions = {}) {
   try {
-    const { count, sheets } = await publishDrawingSetPdf(opts);
-    useDesignStore.getState().replaceAllSheets(cloneSheetsForDesignStore(sheets));
+    const { count } = await publishDrawingSetPdf(opts);
     toast.success(`Drawing set published (${count} sheets)`);
     return count;
   } catch (e) {
@@ -118,18 +121,20 @@ function downloadPdfBlob(blob: Blob, filename: string) {
 
 /** Merged shop PDF: working drawing sheets + material requirement sheet (R7-P2). */
 export async function publishShopPackagePdf(opts: PublishDrawingSetOptions = {}): Promise<number> {
-  const live = useDesignStore.getState().state;
+  const snapshot = useDesignStore.getState();
+  const live = snapshot.state;
   const st = filterStateByWorkscope(live, resolveActiveWorkscope(live));
   const allRooms = collectAllUniqueRooms(st);
   const logoDataUrl = opts.logoUrl ? await resolveImageToDataUrl(opts.logoUrl) : undefined;
-  const revision = opts.currentRevision ?? useDesignStore.getState().revision;
-  const built: Sheet[] = stampSheetsLinkedRevision(
+  const revision = snapshot.revision;
+  const stamp = opts.currentRevision === undefined ? drawingRevisionStamp(snapshot) : `r${opts.currentRevision}`;
+  const built: Sheet[] = opts.issuedSheets ?? stampSheetsLinkedRevision(
     buildWorkingDrawingSheets(st, {
       designName: opts.designName ?? (st.designName || 'Project'),
       paper: opts.paper ?? 'A3',
       orientation: opts.orientation ?? 'landscape',
       planScale: opts.planScale ?? 50,
-      currentRevision: revision,
+      revisionStamp: stamp,
       clientName: opts.clientName,
       drawnBy: opts.drawnBy,
       projectCode: opts.projectCode,
@@ -148,9 +153,12 @@ export async function publishShopPackagePdf(opts: PublishDrawingSetOptions = {})
     throw new Error('Nothing to export — add rooms with walls first.');
   }
 
-  const rows = applyMfgRules(generateCutlistFromState(live), st.mfgRules ?? []);
+  const rows = ruledCutlistFromState(live);
 
-  const sheetsDoc = buildSheetsPdfDocument(built, allRooms);
+  const sheetKeys: string[] = [];
+  const sheetsDoc = buildSheetsPdfDocument(built, allRooms, (sheet, first, last) => {
+    for (let page = first; page <= last; page++) sheetKeys[page - 1] = sheet.issuedSheetId ?? sheet.id;
+  });
   if (!sheetsDoc) throw new Error('Drawing set PDF could not be built.');
 
   const merged = await PDFDocument.create();
@@ -160,7 +168,7 @@ export async function publishShopPackagePdf(opts: PublishDrawingSetOptions = {})
 
   const mrsBlob = await buildMaterialRequirementPdf(rows, {
     designName: opts.designName ?? st.designName ?? 'Project',
-    clientRevision: opts.currentRevision ?? useDesignStore.getState().revision,
+    revisionStamp: stamp,
   });
   const mrsPdf = await PDFDocument.load(await mrsBlob.arrayBuffer());
   const mrsPages = await merged.copyPages(mrsPdf, mrsPdf.getPageIndices());
@@ -171,20 +179,36 @@ export async function publishShopPackagePdf(opts: PublishDrawingSetOptions = {})
   const schedulePages = await merged.copyPages(schedulePdf, schedulePdf.getPageIndices());
   for (const p of schedulePages) merged.addPage(p);
 
-  const hwBlob = buildHardwareSchedulePdf(allRooms, `${opts.designName ?? st.designName ?? 'Project'} — hardware schedule`);
+  const hwBlob = buildHardwareSchedulePdf(allRooms, `${opts.designName ?? st.designName ?? 'Project'} — hardware schedule`, st);
   const hwPdf = await PDFDocument.load(await hwBlob.arrayBuffer());
   const hwPages = await merged.copyPages(hwPdf, hwPdf.getPageIndices());
   for (const p of hwPages) merged.addPage(p);
 
-  const boqBlob = buildUnifiedBoqSchedulePdf(allRooms, `${opts.designName ?? st.designName ?? 'Project'} — unified BOQ`);
+  const boqBlob = buildUnifiedBoqSchedulePdf(allRooms, `${opts.designName ?? st.designName ?? 'Project'} — unified BOQ`, st);
   const boqPdf = await PDFDocument.load(await boqBlob.arrayBuffer());
   const boqPages = await merged.copyPages(boqPdf, boqPdf.getPageIndices());
   for (const p of boqPages) merged.addPage(p);
 
+  const issueId = built[0]?.issueId;
+  if (issueId && (!opts.designId || !/^r[1-9]\d*$/.test(stamp))) throw new Error('Save the design before issuing drawings.');
+  if (issueId) merged.setSubject(`Lamna drawing issue ${issueId} | ${opts.designId} | ${stamp}`);
+  const pages = merged.getPages();
+  pages.forEach((page, i) => {
+    if (issueId && sheetKeys[i]) page.node.set(PDFName.of('LamnaSheet'), PDFString.of(sheetKeys[i]!));
+    if (issueId || i >= drawingPages.length) {
+      const identity = 'Revision ' + stamp + (issueId ? '  |  Issue ' + issueId : '');
+      page.drawText(identity, { x: 15, y: 7, size: 6 });
+    }
+  });
   const bytes = await merged.save();
+  if (issueId) {
+    await designApi.put(`/designs/${opts.designId}/drawing-issues/${issueId}`, new Blob([Uint8Array.from(bytes)], { type: 'application/pdf' }), {
+      params: { revision: snapshot.serverRevision }, headers: { 'Content-Type': 'application/pdf' },
+    });
+  }
   const safe = (opts.designName ?? 'shop-package').replace(/[^\w-]+/g, '_');
   downloadPdfBlob(new Blob([Uint8Array.from(bytes)], { type: 'application/pdf' }), `${safe}-shop-package.pdf`);
-  return built.length + mrsPdf.getPageCount() + schedulePdf.getPageCount() + hwPdf.getPageCount() + boqPdf.getPageCount();
+  return merged.getPageCount();
 }
 
 export async function publishShopPackageWithToast(opts: PublishDrawingSetOptions = {}) {

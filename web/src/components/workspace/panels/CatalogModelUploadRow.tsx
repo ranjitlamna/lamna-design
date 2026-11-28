@@ -26,6 +26,7 @@ export function CatalogModelUploadRow({
   const upload = useUploadCatalogItem();
   const brandsQ = useCatalogBrands();
   const fileRef = useRef<HTMLInputElement>(null);
+  const [decorKind, setDecorKind] = useState('');
   const [name, setName] = useState('');
   const [type, setType] = useState<CatalogItem['type']>('base');
   const [width, setWidth] = useState(600);
@@ -90,6 +91,7 @@ export function CatalogModelUploadRow({
         file,
         companionFiles,
         domain: catalogDomain,
+        ...(decorKind && catalogDomain === 'module' && { placementDefaults: JSON.stringify({ decorKind }) }),
         ...(categorySlug.trim() ? { category: categorySlug.trim() } : {}),
         ...(brandId.trim() ? { brandId: brandId.trim() } : {}),
         ...(skuCode.trim() ? { skuCode: skuCode.trim() } : {}),
@@ -131,6 +133,12 @@ export function CatalogModelUploadRow({
             placeholder="e.g. SketchUp base 600"
           />
         </label>
+        {catalogDomain === 'module' && <label className="flex flex-col gap-0.5">Placement
+          <select className="ws-input h-7 text-[11px]" value={decorKind} onChange={e => setDecorKind(e.target.value)}>
+            <option value="">Cabinet module</option>
+            {['sofa','bed','dining','chair','rug','plant','art','appliance'].map(kind => <option key={kind} value={kind}>{kind}</option>)}
+          </select>
+        </label>}
         <label className="flex flex-col gap-0.5 w-28">
           <span className="text-[9px] text-[color:var(--muted-foreground)]">Type</span>
           <select

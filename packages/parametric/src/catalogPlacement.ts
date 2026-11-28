@@ -4,9 +4,14 @@
  * so catalog-specific overrides win over generic kitchen/wardrobe prefs.
  */
 import type { CatalogItem, Module, ModuleStyle } from '@lamna/types';
+import { slugOf } from './carcassConstruction.js';
+import { withWidthMatchedBottle } from './componentFittingProfiles.js';
 
 export function applyCatalogModuleDefaults(item: CatalogItem, mod: Module): Module {
   const out: Module = { ...mod };
+  const slug = slugOf(item.id);
+  if (/^kbase-1d-|^vol-kbase-.*-1d$/.test(slug)) out.hingedShutterCount = 1;
+  if (/^kbase-2d-/.test(slug)) out.hingedShutterCount = 2;
   const ff = item.defaultFaceFinish;
   if (ff && Object.keys(ff).length > 0) {
     out.faceFinish = { ...(out.faceFinish ?? {}), ...ff };
@@ -15,6 +20,8 @@ export function applyCatalogModuleDefaults(item: CatalogItem, mod: Module): Modu
   if (eb && Object.keys(eb).length > 0) {
     out.edgeBands = { ...(out.edgeBands ?? {}), ...eb };
   }
+  if (item.defaultDrawerHeight !== undefined && out.customParameterValues?.drawerHeight === undefined)
+    out.customParameterValues = { drawerHeight: item.defaultDrawerHeight, ...out.customParameterValues };
   const mp = item.moduleParameters;
   if (mp && mp.length > 0) {
     const next: Record<string, number> = { ...(out.customParameterValues ?? {}) };
@@ -25,7 +32,7 @@ export function applyCatalogModuleDefaults(item: CatalogItem, mod: Module): Modu
     }
     out.customParameterValues = next;
   }
-  return out;
+  return withWidthMatchedBottle(out);
 }
 
 /**

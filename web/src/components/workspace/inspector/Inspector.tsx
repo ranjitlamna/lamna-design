@@ -44,6 +44,7 @@ export function Inspector() {
   switch (effectiveKind) {
     case 'module':
     case 'module-face':
+    case 'module-panel':
     case 'module-door-leaf':
     case 'wardrobe-internal':
       return <ModuleInspector />;

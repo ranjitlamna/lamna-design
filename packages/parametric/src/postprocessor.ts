@@ -1,3 +1,5 @@
+import { rowToGcode, rowToFelderNc } from '@lamna/cutlist-engine';
+export { rowToGcode, rowToFelderNc };
 import type { CutlistRow } from '@lamna/types';
 import { rowToPgmx, parseMachiningOps } from './cncFormats.js';
 
@@ -114,33 +116,6 @@ export function rowToBiesseCix(
  * routing/V-CARVE machines that don't speak .cix. Cuts a single rectangle
  * with a downcut spiral pass; depth = panel thickness + 1mm sacrificial.
  */
-export function rowToGcode(row: CutlistRow, opts: PostprocessorOptions = {}): string {
-  const t = row.thick;
-  const w = row.width;
-  const l = row.length;
-  const kerf = opts.kerf ?? 4.2;
-  const offset = kerf / 2;
-  const cutDepth = t + 1;
-  return [
-    `; Lamna G-code panel cut`,
-    `; Panel: ${row.panel}`,
-    `; Material: ${row.material}`,
-    `; Dim: ${l} x ${w} x ${t} (kerf ${kerf}mm)`,
-    'G21 G17 G90',
-    'G54',
-    'M3 S18000',
-    `G0 Z5`,
-    `G0 X${(-offset).toFixed(3)} Y${(-offset).toFixed(3)}`,
-    `G1 Z-${cutDepth.toFixed(3)} F800`,
-    `G1 X${(l + offset).toFixed(3)} Y${(-offset).toFixed(3)} F2200`,
-    `G1 X${(l + offset).toFixed(3)} Y${(w + offset).toFixed(3)} F2200`,
-    `G1 X${(-offset).toFixed(3)} Y${(w + offset).toFixed(3)} F2200`,
-    `G1 X${(-offset).toFixed(3)} Y${(-offset).toFixed(3)} F2200`,
-    `G0 Z5`,
-    'M5',
-    'M30',
-  ].join('\n');
-}
 
 /**
  * Produce a per-row "panel label" record consumed by the PDF label generator
@@ -304,37 +279,6 @@ export function rowToScmXxl(
  * `M98 P9001` panel macro after declaring stock dimensions via `#WORKPIECE`.
  * Compatible with Format-4 Profit H08, H10 series.
  */
-export function rowToFelderNc(
-  row: CutlistRow,
-  index: number,
-  opts: PostprocessorOptions = {}
-): { filename: string; contents: string } {
-  const project = (opts.project ?? 'lamna').replace(/[^a-z0-9_-]/gi, '_');
-  const safePanel = row.panel.replace(/[^a-z0-9_-]/gi, '_');
-  const filename = `${project}-${index.toString().padStart(4, '0')}-${safePanel}.nc`;
-  const kerf = opts.kerf ?? 4.2;
-  const lines = [
-    `(Lamna Felder/Format-4 program)`,
-    `(Panel: ${safePanel})`,
-    `(Material: ${row.material})`,
-    `(Project: ${project} Author: ${(opts.author ?? 'lamna').slice(0, 40)})`,
-    `(Edges F=${row.f} B=${row.b} L=${row.l} R=${row.r})`,
-    `#WORKPIECE[X=${row.length.toFixed(2)} Y=${row.width.toFixed(2)} Z=${row.thick.toFixed(2)}]`,
-    `#KERF=${kerf.toFixed(2)}`,
-    `#COPIES=${row.copies}`,
-    'G21 G17 G90 G54',
-    'M3 S20000',
-    'G0 Z25.0',
-    'G0 X0.0 Y0.0',
-    `G1 Z-${(row.thick + 1).toFixed(2)} F600`,
-    'M98 P9001 (panel-cut macro: rectangular contour)',
-    'G0 Z25.0',
-    'M5',
-    'M30',
-    '%',
-  ];
-  return { filename, contents: lines.join('\r\n') };
-}
 
 /**
  * KDT / Nanxing `.ban` panel program (E12). ASCII key=value header plus

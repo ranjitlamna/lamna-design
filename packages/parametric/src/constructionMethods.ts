@@ -12,6 +12,7 @@ import type {
   PanelType,
   Space,
 } from '@lamna/types';
+import { namedBoardCore } from './boardStock.js';
 import { contextFor } from './mfgRules.js';
 
 export type ConstructionMethodTypeDefaults = Partial<Record<ModuleType, ConstructionMethod>>;
@@ -59,7 +60,7 @@ export function orgDefaultMethod(
 export function resolveConstructionMethod(
   module: Module,
   _room: Space | undefined,
-  _state: DesignState,
+  _state: Pick<DesignState, 'constructionMethodId'>,
   typeDefaults: ConstructionMethodTypeDefaults,
   jobOverride?: ConstructionMethod | null
 ): ConstructionMethod | null {
@@ -70,13 +71,38 @@ export function resolveConstructionMethod(
 /** Resolve design/room/job override ids before {@link resolveConstructionMethod}. */
 export function resolveJobOverride(
   room: Space | undefined,
-  state: DesignState,
+  state: Pick<DesignState, 'constructionMethodId'>,
   methodsById: Map<string, ConstructionMethod>
 ): ConstructionMethod | null {
   return (
     lookupMethod(state.constructionMethodId, methodsById) ??
     lookupMethod(room?.constructionMethodId, methodsById)
   );
+}
+
+export type SavedMethodSettings = Pick<DesignState, 'productionMethods' | 'constructionMethodId'>;
+
+/** Apply the saved factory method to cabinet-owned rows, leaving room-level parts alone. */
+export function applySavedConstructionMethods(rows: CutlistRow[], rooms: Space[], settings?: SavedMethodSettings) {
+  const hardwarePickList: HardwarePickListItem[] = [];
+  const snapshot = settings?.productionMethods;
+  if (!snapshot?.methods.length || !settings) return { rows, hardwarePickList };
+  const methods = new Map(snapshot.methods.map(method => [method.id, method]));
+  const defaults: ConstructionMethodTypeDefaults = {};
+  for (const entry of snapshot.typeDefaults) defaults[entry.moduleType] = methods.get(entry.constructionMethodId);
+  const fallback = orgDefaultMethod(methods);
+  const owners = new Map(rooms.flatMap(room => {
+    const override = resolveJobOverride(room, settings, methods);
+    return room.modules.map(mod => [mod.id, { mod, method: resolveConstructionMethod(mod, room, settings, defaults, override) ?? fallback }] as const);
+  }));
+  const updated = rows.map(row => {
+    const owner = owners.get(row.moduleId ?? '');
+    if (!owner?.method) return row;
+    const applied = applyConstructionMethod([row], owner.method, owner.mod);
+    hardwarePickList.push(...applied.hardwarePickList);
+    return applied.rows[0]!;
+  });
+  return { rows: updated, hardwarePickList };
 }
 
 type EdgebandKey = keyof ConstructionMethod['edgebandSpec'];
@@ -145,20 +171,33 @@ export function applyConstructionMethod(
     const next: CutlistRow = { ...row };
     const ctx = contextFor(row, mod, { panelType: guessPanelType(row.panel) });
     const mat = materialForSubUnit(method, ctx.subUnit);
-    if (mat) next.material = mat;
+    if (mat) {
+      next.material = mat;
+      const core = namedBoardCore(mat);
+      if (core) next.stockCore = core;
+    }
 
     const edgeKey = SUBUNIT_EDGE_KEY[ctx.subUnit];
     const edgeSpec = edgeKey ? method.edgebandSpec[edgeKey] : undefined;
     if (edgeSpec) applyEdgeRoleSpec(next, edgeSpec);
+    if (mod?.backJoint && /^Back Panel [A-F]$/.test(next.panel)) {
+      if (row.l === 'none') next.l = 'none';
+      if (row.r === 'none') next.r = 'none';
+    }
 
     for (const hw of method.hardware) {
       if (!hardwareMatchesPartType(hw.partType, ctx.subUnit)) continue;
+      if (/^Sliding shutter \d+$/i.test(row.panel) && (hw.category?.toLowerCase() === 'hinge' ||
+        /^(?:SYS-HINGED|BLUM-110)$/i.test(hw.sku))) continue;
       hardwarePickList.push({
         sku: hw.sku,
-        qty: hw.qty * next.copies,
+        qty: hw.qty * next.copies * (next.qty ?? 1),
         partType: hw.partType,
         panel: next.panel,
         ...(hw.category ? { category: hw.category } : {}),
+        ...(mod?.id ? { moduleId: mod.id } : {}),
+        methodId: method.id,
+        methodVersion: method.updatedAt || method.createdAt || method.id,
       });
     }
     return next;

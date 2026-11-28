@@ -1,5 +1,7 @@
 import { expect, test } from './support/base-test';
 import { WALKTHROUGH_DESIGN_ID, walkthroughDesignPayload } from './fixtures/walkthrough-design';
+import { setupPresenceWsRelay } from './helpers/presence-ws-mock';
+import { mockPersistedDesign } from './support/persistence-mocks';
 import {
   blockOnboardingTour,
   login,
@@ -9,10 +11,31 @@ import {
   setupWalkthroughDesignMocks,
 } from './helpers/mock-api';
 
+async function openCabinetMaterials(page: import('@playwright/test').Page) {
+  const accordion = page.getByTestId('sketchup-tray-materials');
+  if (await accordion.getAttribute('aria-expanded') === 'false') await accordion.click();
+  const back = page.getByRole('button', { name: 'Back to cabinet materials', exact: true });
+  if (await back.isVisible()) await back.click();
+}
+
+async function openFinishOverrides(page: import('@playwright/test').Page) {
+  await openCabinetMaterials(page);
+  const summary = page.getByText('Cabinet finish overrides', { exact: true });
+  if (!(await summary.evaluate(node => node.parentElement?.hasAttribute('open')))) await summary.click();
+}
+
+async function openSwatches(page: import('@playwright/test').Page) {
+  const accordion = page.getByTestId('sketchup-tray-materials');
+  if (await accordion.getAttribute('aria-expanded') === 'false') await accordion.click();
+  const library = page.getByRole('button', { name: 'Project stock and swatches', exact: true });
+  if (await library.isVisible()) await library.click();
+}
+
 test.describe('Infurnia P2 Design surfaces (D6/K2/K3/K5)', () => {
   test.setTimeout(90_000);
 
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ page, context }) => {
+    await setupPresenceWsRelay(context);
     await blockOnboardingTour(page);
     await setupAuthMocks(page);
     await setupDesignApiFallback(page);
@@ -75,17 +98,505 @@ test.describe('Infurnia P2 Design surfaces (D6/K2/K3/K5)', () => {
     await expect(kind).toHaveValue('shelf');
   });
 
-  test('K5 materials albedo upload control', async ({ page }) => {
+  test('Browsing a stocked board preserves the cabinet until Apply, then saves its selected core', async ({ page }) => {
+    const state = walkthroughDesignPayload().state;
+    state.rooms[0]!.modules[0]!.material = 'BWR plywood 18';
+    const saved = await mockPersistedDesign(page, WALKTHROUGH_DESIGN_ID, state);
+    await page.route('**/lamnaplus/designs/*/links', route =>
+      route.fulfill({ json: { design: { lamnaPlusProjectId: '731' }, spaces: [], items: [] } }));
+    await page.route('**/lamnaplus/projects/731/materials', route =>
+      route.fulfill({ json: { items: [{ id: 702, name: 'Oak Veneer HDHMR', finishName: 'Oak Veneer', woodType: 'HDHMR', thickness: 18 }] } }));
+    await login(page);
+    await openWalkthroughDesign(page);
+    const outliner = page.getByTestId('sketchup-tray-outliner');
+    if (await outliner.getAttribute('aria-expanded') === 'false') await outliner.click();
+    await page.getByTestId('outliner-module-mod-1').click();
+    await openSwatches(page);
+    await openFinishOverrides(page);
+    await expect(page.getByLabel('Board core')).toHaveValue('BWR');
+    await openSwatches(page);
+    await page.getByTestId('material-swatch-lp-702').click();
+    await page.getByRole('button', { name: 'Apply to selection' }).click();
+    await openFinishOverrides(page);
+    await expect(page.getByLabel('Board core')).toHaveValue('HDHMR');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => saved.state.rooms[0]?.modules[0]?.stockCore).toBe('HDHMR');
+    expect(saved.state.rooms[0]?.modules[0]?.material).toBe('Oak Veneer');
+  });
+
+  test('Wire-basket fitting follows the bottle pull-out width', async ({ page }) => {
+    const state = walkthroughDesignPayload().state;
+    state.rooms[0]!.modules = [];
+    const saved = await mockPersistedDesign(page, WALKTHROUGH_DESIGN_ID, state);
+    await login(page);
+    await openWalkthroughDesign(page);
+    await page.keyboard.press('Control+k');
+    await page.getByPlaceholder('Type a command, tool, or jump…').fill('Catalog panel');
+    await page.getByText('Toggle Catalog panel', { exact: true }).click();
+    await page.getByPlaceholder('Search…', { exact: true }).fill('Bottle pull-out, wire basket');
+    await page.getByTitle('Add to room origin').filter({ hasText: 'Bottle pull-out, wire basket' }).click();
+    await expect(page.getByText(/BPOSC2-100 · Ebco two-tier set/)).toBeVisible();
+    const width = page.getByRole('spinbutton', { name: 'Width mm', exact: true });
+    await width.fill('200');
+    await width.press('Tab');
+    await expect(page.getByText(/BPOSC2-150 · Ebco two-tier set/)).toBeVisible();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => saved.state.rooms[0]?.modules[0]).toMatchObject({
+      width: 200, catalogAccessoryRefs: [{ hardwareSku: 'BPOSC2-150', role: 'bottle_pullout' }],
+    });
+  });
+
+  test('Narrow metal pull-out shows Ozone planning fit and keeps the issue warning', async ({ page }) => {
+    const state = walkthroughDesignPayload().state;
+    Object.assign(state.rooms[0]!.modules[0]!, { width: 200, depth: 580, height: 720, drawers: 0, shelves: 0,
+      catalogItemId: 'built-in:cab:kpull-bottle-tandem-200x720x580' });
+    const saved = await mockPersistedDesign(page, WALKTHROUGH_DESIGN_ID, state);
+    await login(page);
+    await openWalkthroughDesign(page);
+    const tray = page.getByTestId('sketchup-tray-outliner');
+    if (await tray.getAttribute('aria-expanded') === 'false') await tray.click();
+    await page.getByTestId('outliner-module-mod-1').click();
+    await page.getByRole('combobox', { name: 'Fitting', exact: true }).selectOption('OK-BPO-SL50 GREY');
+    await expect(page.getByText(/Planning fit only/)).toBeVisible();
+    await page.getByRole('button', { name: 'Apply fitting', exact: true }).click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => saved.state.rooms[0]?.modules[0]?.catalogAccessoryRefs).toMatchObject([
+      { hardwareSku: 'OK-BPO-SL50 GREY', role: 'narrow-tandem', qty: 1 },
+    ]);
+  });
+
+  test('Corner fittings are blocked until the cabinet fits the selected hardware', async ({ page }) => {
+    const state = walkthroughDesignPayload().state;
+    Object.assign(state.rooms[0]!.modules[0]!, { type: 'corner', width: 900, depth: 580, height: 720,
+      thick: 18, drawers: 0, shelves: 0, catalogItemId: 'built-in:cab:kcorn-base-blind-900x720x580-blind' });
+    const saved = await mockPersistedDesign(page, WALKTHROUGH_DESIGN_ID, state);
+    await login(page);
+    await openWalkthroughDesign(page);
+    const tray = page.getByTestId('sketchup-tray-outliner');
+    if (await tray.getAttribute('aria-expanded') === 'false') await tray.click();
+    await page.getByTestId('outliner-module-mod-1').click();
+    await page.getByRole('combobox', { name: 'Fitting', exact: true }).selectOption('MCM90G-L-AT');
+    await expect(page.getByText(/530–540 mm clear depth/)).toBeVisible();
+    const apply = page.getByRole('button', { name: 'Apply fitting', exact: true });
+    await expect(apply).toBeDisabled();
+    const depth = page.getByRole('spinbutton', { name: 'Depth mm', exact: true });
+    await depth.fill('550');
+    await depth.press('Tab');
+    await expect(apply).toBeEnabled();
+    await apply.click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => saved.state.rooms[0]?.modules[0]?.catalogAccessoryRefs).toMatchObject([
+      { hardwareSku: 'MCM90G-L-AT', role: 'corner-pullout', qty: 1 },
+    ]);
+  });
+
+  test('Tandem base saves its selected metal drawer system', async ({ page }) => {
+    const state = walkthroughDesignPayload().state;
+    Object.assign(state.rooms[0]!.modules[0]!, { width: 600, depth: 580, height: 720,
+      thick: 18, drawers: 3, shelves: 0, catalogItemId: 'built-in:cab:ktandem-base-600x720x580-3dr' });
+    const saved = await mockPersistedDesign(page, WALKTHROUGH_DESIGN_ID, state);
+    await login(page);
+    await openWalkthroughDesign(page);
+    const tray = page.getByTestId('sketchup-tray-outliner');
+    if (await tray.getAttribute('aria-expanded') === 'false') await tray.click();
+    await page.getByTestId('outliner-module-mod-1').click();
+    await page.getByRole('combobox', { name: 'Fitting', exact: true }).selectOption('578.4501M');
+    await page.getByRole('button', { name: 'Apply fitting', exact: true }).click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => saved.state.rooms[0]?.modules[0]?.catalogAccessoryRefs).toMatchObject([
+      { hardwareSku: '578.4501M', role: 'tandem-box', qty: 3 },
+    ]);
+  });
+
+  test('A shared metal drawer profile can be entered and applied to a tandem base', async ({ page }) => {
+    const state = walkthroughDesignPayload().state;
+    Object.assign(state.rooms[0]!.modules[0]!, { width: 600, depth: 580, height: 720, drawers: 3, shelves: 0,
+      catalogItemId: 'built-in:cab:ktandem-base-600x720x580-3dr' });
+    const saved = await mockPersistedDesign(page, WALKTHROUGH_DESIGN_ID, state);
+    let shared: { id: string; profile: unknown } | undefined;
+    await page.route('**/catalog/metal-drawer-profiles', async route => {
+      if (route.request().method() === 'POST') {
+        shared = { id: 'metal-profile-test-450', profile: route.request().postDataJSON() };
+        await route.fulfill({ status: 201, json: shared });
+      } else await route.fulfill({ json: { items: shared ? [shared] : [] } });
+    });
+    await login(page);
+    await openWalkthroughDesign(page);
+    const tray = page.getByTestId('sketchup-tray-outliner');
+    if (await tray.getAttribute('aria-expanded') === 'false') await tray.click();
+    await page.getByTestId('outliner-module-mod-1').click();
+    await page.getByRole('button', { name: 'Add shared drawer profile' }).click();
+    const values = {
+      brand: 'Ebco', sku: 'TEST-450', name: 'Fixture for browser test',
+      clearWidth: '264', depth: '455', clearHeight: '125', bottomDeduction: '25', backDeduction: '40',
+      bottomLength: '420', backHeight: '79', thickness: '16',
+      source: 'https://example.com/fixture.pdf', mounting: 'Test fixture mounting notes only.',
+    };
+    const editor = page.getByRole('form', { name: 'Shared drawer profile' });
+    for (const [key, value] of Object.entries(values)) await editor.locator('[name="' + key + '"]').fill(value);
+    await page.getByRole('button', { name: 'Save shared profile' }).click();
+    await page.getByRole('button', { name: 'Apply fitting', exact: true }).click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => saved.state.rooms[0]?.modules[0]?.catalogAccessoryRefs?.[0]).toMatchObject({
+      catalogItemId: 'metal-profile-test-450', hardwareSku: 'TEST-450', qty: 3,
+      metalDrawerProfile: { bottomDeduction: 25, backHeight: 79, brand: 'Ebco' },
+    });
+  });
+
+  test('Components lists three resizable kitchen shelf units with their starting sizes', async ({ page }) => {
+    const state = walkthroughDesignPayload().state;
+    state.rooms[0]!.modules = [];
+    const saved = await mockPersistedDesign(page, WALKTHROUGH_DESIGN_ID, state);
+    await login(page);
+    await openWalkthroughDesign(page);
+    await page.keyboard.press('Control+k');
+    await page.getByPlaceholder('Type a command, tool, or jump…').fill('Catalog panel');
+    await page.getByText('Toggle Catalog panel', { exact: true }).click();
+    await page.getByPlaceholder('Search…', { exact: true }).fill('1 shelf');
+    const cards = page.getByTitle('Add to room origin');
+    await expect(cards).toHaveCount(3);
+    await expect(cards.filter({ hasText: '1 shutter, 1 shelf' })).toContainText('600×720×580');
+    await expect(cards.filter({ hasText: '2 shutters, 1 shelf' })).toContainText('900×720×580');
+    await expect(cards.filter({ hasText: 'Blind corner, 1 shelf' })).toContainText('900×720×580');
+    await cards.filter({ hasText: '2 shutters, 1 shelf' }).click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => saved.state.rooms[0]?.modules[0]).toMatchObject({
+      hingedShutterCount: 2, shelves: 1, drawers: 0, width: 900,
+    });
+  });
+
+  test('Organization defaults use the project editor without changing existing project settings', async ({ page }) => {
+    let org = { rules: [], bands: [] };
+    const project = { rules: [{
+      roomCategory: 'kitchen', unitType: 'base', carcassCore: 'BWR Plywood', shutterCore: 'HDHMR',
+      inner: null, edgeBandCode: '', hingeSku: '',
+    }], bands: [] };
+    await page.route('**/projects/organization/design-settings', async route => {
+      if (route.request().method() === 'PUT') org = route.request().postDataJSON();
+      await route.fulfill({ json: org });
+    });
+    await page.route('**/projects/1/design-settings', route => route.fulfill({ json: project }));
+    await login(page);
+    await page.getByLabel(/^Profile for /).click();
+    await page.getByRole('button', { name: 'Organization Design Defaults', exact: true }).click();
+    await page.getByRole('button', { name: 'Add unit default' }).click();
+    await page.getByRole('combobox', { name: 'Carcase core' }).selectOption('MR Plywood');
+    await page.getByRole('button', { name: 'Save organization defaults' }).click();
+    await expect(page.getByText('Organization settings saved.', { exact: true })).toBeVisible();
+    expect(org.rules).toMatchObject([{ carcassCore: 'MR Plywood', shutterCore: 'HDHMR' }]);
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('heading', { name: 'Organization Design Defaults' })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await page.getByRole('checkbox', { name: /Show test projects/ }).check();
+    await page.getByText('E2E Project', { exact: true }).first().click();
+    await page.getByRole('button', { name: 'Project Settings', exact: true }).click();
+    await expect(page.getByRole('combobox', { name: 'Carcase core' })).toHaveValue('BWR Plywood');
+  });
+
+  test('Project settings apply kitchen defaults to a new room and unit', async ({ page }) => {
+    const state = walkthroughDesignPayload().state;
+    const saved = await mockPersistedDesign(page, WALKTHROUGH_DESIGN_ID, state, '1');
+    let settings: unknown = { rules: [], bands: [] };
+    await page.route('**/projects/1/design-settings', async route => {
+      if (route.request().method() === 'PUT') settings = route.request().postDataJSON();
+      await route.fulfill({ json: settings });
+    });
+    await page.route('**/lamnaplus/laminate-catalogue?*', route => route.fulfill({ json: {
+      data: [{ id: 12, name: 'Internal White', purpose: 'internal' }, { id: 34, name: 'Outer Grey', purpose: 'external' }],
+      total: 2,
+    } }));
+    await login(page);
+    await page.getByRole('checkbox', { name: /Show test projects/ }).check();
+    await page.getByText('E2E Project', { exact: true }).first().click();
+    await page.getByRole('button', { name: 'Project Settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Add unit default' }).click();
+    const carcase = page.getByRole('combobox', { name: 'Carcase core' });
+    const unit = page.getByRole('combobox', { name: 'Unit type' });
+    const roomType = page.getByRole('combobox', { name: 'Room type' });
+    await expect(carcase).toHaveValue('BWP Plywood');
+    await unit.selectOption('wall');
+    await expect(carcase).toHaveValue('MR Plywood');
+    await unit.selectOption('wall-ro');
+    await expect(carcase).toHaveValue('BWP Plywood');
+    await unit.selectOption('corner');
+    await expect(carcase).toHaveValue('MR Plywood');
+    for (const kind of ['loft', 'tall']) {
+      await unit.selectOption(kind);
+      await expect(carcase).toHaveValue('MR Plywood');
+    }
+    await expect(page.getByRole('combobox', { name: 'Shutter core' })).toHaveValue('HDHMR');
+    await roomType.selectOption('bedroom');
+    await expect(carcase).toHaveValue('MR Plywood');
+    await roomType.selectOption('balcony');
+    await expect(carcase).toHaveValue('BWP Plywood');
+    await roomType.selectOption('kitchen');
+    await unit.selectOption('base');
+    await expect(carcase).toHaveValue('BWP Plywood');
+    await expect(carcase.getByRole('option', { name: 'Blockboard' })).toHaveCount(0);
+    await expect(page.getByRole('combobox', { name: 'Shutter core' }).getByRole('option', { name: 'Blockboard' })).toHaveCount(1);
+    await page.getByRole('combobox', { name: 'Shutter core' }).selectOption('HDHMR');
+    const inner = page.getByRole('combobox', { name: 'Inner laminate', exact: true });
+    await inner.fill('Internal');
+    await expect(page.getByRole('option', { name: 'Outer Grey' })).toHaveCount(0);
+    await page.getByRole('option', { name: 'Internal White', exact: true }).click();
+    await expect(page.getByRole('textbox', { name: 'Inner laminate edge-band code' })).toHaveValue('IN');
+    await page.getByRole('button', { name: 'Save project settings' }).click();
+    await expect(page.getByText('Project settings saved.')).toBeVisible();
+    await openWalkthroughDesign(page);
+    await page.keyboard.press('Control+k');
+    await page.getByPlaceholder('Type a command, tool, or jump…').fill('Rooms panel');
+    await page.getByText('Toggle Rooms panel', { exact: true }).click();
+    await page.getByRole('button', { name: 'New room', exact: true }).click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => saved.state.rooms.at(-1)?.projectMaterialRules?.length).toBe(1);
+    const room = saved.state.rooms.at(-1)!;
+    await expect.poll(() => page.evaluate(async ({ modulePath, roomId }) => {
+      const { useDesignStore } = await import(modulePath);
+      return useDesignStore.getState().state.rooms.some((item: { id: string }) => item.id === roomId);
+    }, { modulePath: '/src/stores/design.store.ts', roomId: room.id })).toBe(true);
+    const placedRoom = await page.evaluate(async ({ modulePath, roomId }) => {
+      const { useDesignStore } = await import(modulePath);
+      useDesignStore.getState().addModule(roomId, {
+        id: 'new-kitchen-base', type: 'base', x: 0, y: 0, width: 600, height: 720,
+        depth: 580, thick: 18, shelves: 1, drawers: 0, material: 'mdf-18',
+      });
+      return useDesignStore.getState().state.rooms.find((item: { id: string }) => item.id === roomId);
+    }, { modulePath: '/src/stores/design.store.ts', roomId: room.id });
+    const rule = { carcassCore: 'BWP Plywood', shutterCore: 'HDHMR', inner: { id: 12 }, edgeBandCode: 'IN' };
+    expect(placedRoom).toMatchObject({
+      category: 'kitchen', projectMaterialRules: [rule], modules: [{ materialRule: rule }],
+    });
+  });
+
+  test('Separate panel materials survive save and reopen', async ({ page }) => {
+    const state = walkthroughDesignPayload().state;
+    const saved = await mockPersistedDesign(page, WALKTHROUGH_DESIGN_ID, state, '731');
+    let bands: unknown[] = [];
+    await page.route('**/projects/731/design-settings', route => route.fulfill({ json: { rules: [], bands } }));
+    await page.route('**/projects/731/design-settings/bands', async route => {
+      bands = [route.request().postDataJSON()];
+      await route.fulfill({ json: { rules: [], bands } });
+    });
+    await page.route('**/lamnaplus/laminate-catalogue?*', async route => {
+      const purpose = new URL(route.request().url()).searchParams.get('purpose');
+      const items = [
+        { id: 12, name: 'Internal White', purpose: 'internal' },
+        { id: 34, name: 'Merino 14540 SF', purpose: 'external' },
+      ].filter(item => item.purpose === purpose);
+      await route.fulfill({ json: { data: items, total: items.length } });
+    });
+    await login(page);
+    await openWalkthroughDesign(page);
+    const selectPanel = async () => {
+      const tray = page.getByTestId('sketchup-tray-outliner');
+      if (await tray.getAttribute('aria-expanded') === 'false') await tray.click();
+      await page.getByTestId('outliner-module-mod-1').click();
+      await openCabinetMaterials(page);
+      const panel = page.getByRole('combobox', { name: 'Select panel', exact: true });
+      await panel.selectOption({ index: 1 });
+    };
+    await selectPanel();
+    const entity = page.getByTestId('sketchup-tray-entity');
+    if (await entity.getAttribute('aria-expanded') === 'false') await entity.click();
+    const entityPanel = entity.locator('..');
+    await expect(entityPanel.getByRole('combobox', { name: 'Select panel', exact: true })).toHaveCount(0);
+    await expect(entityPanel.getByRole('group', { name: 'Panel materials' })).toHaveCount(0);
+    const fields = page.getByRole('group', { name: 'Panel materials' });
+    await fields.getByRole('combobox', { name: 'Core material' }).selectOption('BWP Plywood');
+    await fields.getByRole('combobox', { name: 'Inner laminate', exact: true }).fill('Internal');
+    await page.getByRole('option', { name: 'Internal White', exact: true }).click();
+    await fields.getByRole('combobox', { name: 'Outer laminate', exact: true }).fill('14540');
+    await page.getByRole('option', { name: 'Merino 14540 SF', exact: true }).click();
+    await fields.getByRole('textbox', { name: 'New project edge-band code' }).fill('c1');
+    await fields.getByRole('button', { name: 'Link code', exact: true }).click();
+    await expect(fields.getByRole('combobox', { name: 'Edge banding', exact: true })).toHaveValue('C1');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => JSON.stringify(saved.state.rooms[0]?.modules[0]?.panelMaterials)).toContain('BWP Plywood');
+    await page.reload();
+    await selectPanel();
+    await expect(fields.getByRole('combobox', { name: 'Core material' })).toHaveValue('BWP Plywood');
+    await expect(fields.getByRole('combobox', { name: 'Inner laminate', exact: true })).toHaveValue('Internal White');
+    await expect(fields.getByRole('combobox', { name: 'Outer laminate', exact: true })).toHaveValue('Merino 14540 SF');
+    await expect(fields.getByRole('combobox', { name: 'Edge banding', exact: true })).toHaveValue('C1');
+    expect(bands).toEqual([{ code: 'C1', laminate: { id: 34, name: 'Merino 14540 SF' } }]);
+  });
+
+  test('Drawer bank panels can be hidden and individually finished', async ({ page }) => {
+    const state = walkthroughDesignPayload().state;
+    Object.assign(state.rooms[0]!.modules[0]!, { width: 800, height: 720, drawers: 3 });
+    const saved = await mockPersistedDesign(page, WALKTHROUGH_DESIGN_ID, state);
+    await login(page);
+    await openWalkthroughDesign(page);
+    const selectCabinet = async () => {
+      const tray = page.getByTestId('sketchup-tray-outliner');
+      if (await tray.getAttribute('aria-expanded') === 'false') await tray.click();
+      await page.getByTestId('outliner-module-mod-1').click();
+    };
+    await selectCabinet();
+    await openCabinetMaterials(page);
+    const panel = page.getByRole('combobox', { name: 'Select panel', exact: true });
+    await expect(panel.locator('option').filter({ hasText: 'Drawer Front 3' })).toHaveCount(1);
+    await page.getByRole('checkbox', { name: 'Hide shutters and drawer fronts in 3D' }).check();
+    await panel.selectOption({ label: 'Drawer 2 Left Side' });
+    await page.getByRole('button', { name: 'Hide panel', exact: true }).click();
+    await expect(panel.locator('option:checked')).toHaveText('Drawer 2 Left Side (hidden)');
+    await page.getByRole('button', { name: 'Show panel', exact: true }).click();
+    await openSwatches(page);
+    await page.getByTestId('material-swatch-mat-local-1').click();
+    await page.getByRole('button', { name: 'Apply to selection' }).click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => saved.state.rooms[0]?.modules[0]?.panelFinishes).toMatchObject({
+      'drawer-2-side-l': { material: 'White Laminate' },
+    });
+    expect(saved.state.rooms[0]?.modules[0]?.material).toBe(state.rooms[0]?.modules[0]?.material);
+    await page.reload();
+    await selectCabinet();
+    await openCabinetMaterials(page);
+    await panel.selectOption({ label: 'Drawer 2 Left Side' });
+    await expect(page.getByText('Material · White Laminate', { exact: true })).toBeVisible();
+  });
+
+  test('Two shutter finishes and their clearances survive a save and reopen', async ({ page }) => {
+    const state = walkthroughDesignPayload().state;
+    Object.assign(state.rooms[0]!.modules[0]!, {
+      width: 1000, material: 'BWR plywood 18', faceFinish: { front: 'Walnut' },
+    });
+    const saved = await mockPersistedDesign(page, WALKTHROUGH_DESIGN_ID, state);
+    await login(page);
+    await openWalkthroughDesign(page);
+    const selectCabinet = async () => {
+      const tray = page.getByTestId('sketchup-tray-outliner');
+      if (await tray.getAttribute('aria-expanded') === 'false') await tray.click();
+      await page.getByTestId('outliner-module-mod-1').click();
+    };
+    await selectCabinet();
+    await openFinishOverrides(page);
+    await page.getByLabel('Finish target').selectOption('shutter-2');
+    const gap = page.getByLabel(/Centre shutter gap/);
+    await gap.fill('3');
+    await gap.press('Tab');
+    await openSwatches(page);
+    await page.getByTestId('material-swatch-mat-local-1').click();
+    await page.getByRole('button', { name: 'Apply to selection' }).click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => saved.state.rooms[0]?.modules[0]?.frontFinishes?.['shutter-2']?.material)
+      .toBe('White Laminate');
+    expect(saved.state.rooms[0]?.modules[0]?.material).toBe('BWR plywood 18');
+    expect(saved.state.rooms[0]?.moduleStyles?.[0]?.shutterGapMm).toBe(3);
+    await page.reload();
+    await selectCabinet();
+    await openFinishOverrides(page);
+    await expect(page.getByLabel('Finish target').locator('option[value="shutter-1"]')).toHaveText('Shutter 1 — Walnut');
+    await openFinishOverrides(page);
+    await page.getByLabel('Finish target').selectOption('shutter-2');
+    await page.getByRole('button', { name: 'Use cabinet finish' }).click();
+    await expect(page.getByLabel('Finish target').locator('option[value="shutter-2"]')).toHaveText('Shutter 2 — Walnut');
+  });
+
+  test('Clicking the three-track wardrobe in an empty room preserves its inside-wall snap on save', async ({ page }) => {
+    const state = walkthroughDesignPayload().state;
+    state.rooms[0]!.modules = [];
+    const saved = await mockPersistedDesign(page, WALKTHROUGH_DESIGN_ID, state);
+    await login(page);
+    await openWalkthroughDesign(page);
+    await page.keyboard.press('Control+k');
+    await page.getByPlaceholder('Type a command, tool, or jump…').fill('Catalog panel');
+    await page.getByText('Toggle Catalog panel', { exact: true }).click();
+    await page.getByPlaceholder('Search…', { exact: true }).fill('Sliding wardrobe');
+    await page.getByTitle('Add to room origin').filter({ hasText: '2400 × 2400 × 600 mm · 3-track' }).first().click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => saved.state.rooms[0]?.modules).toMatchObject([{ x: 60, y: 60, width: 2400 }]);
+  });
+
+  test('A sliding wardrobe saves its three doors and supplier kit separately from the operating preview', async ({ page }) => {
+    const state = walkthroughDesignPayload().state;
+    Object.assign(state.rooms[0]!.modules[0]!, { width: 1800, height: 2100, depth: 600, drawers: 2,
+      catalogItemId: 'built-in:cab:ws-2t-1800x2100x600-2t' });
+    const saved = await mockPersistedDesign(page, WALKTHROUGH_DESIGN_ID, state);
+    await login(page);
+    await openWalkthroughDesign(page);
+    const tray = page.getByTestId('sketchup-tray-outliner');
+    if (await tray.getAttribute('aria-expanded') === 'false') await tray.click();
+    await page.getByTestId('outliner-module-mod-1').click();
+    await page.getByLabel('Sliding door count').selectOption('3');
+    await page.getByLabel(/Sliding overlap/).fill('24');
+    await page.getByLabel('Sliding system SKU').fill('QA-TRACK-2');
+    await page.getByLabel('Back construction', { exact: true }).selectOption('split');
+    const backJoint = page.getByLabel(/Back joint from outside left/);
+    await backJoint.fill('865');
+    await backJoint.press('Tab');
+    const hideShutters = page.getByRole('checkbox', { name: 'Hide shutters and drawer fronts in 3D' });
+    await openCabinetMaterials(page);
+    await hideShutters.check();
+    await openFinishOverrides(page);
+    await page.getByLabel('Finish target').selectOption('sliding-1');
+    await page.getByLabel(/Preview door travel/).fill('400');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => saved.state.rooms[0]?.modules[0]?.slidingFront).toEqual({
+      doorCount: 3, overlapMm: 24, systemSku: 'QA-TRACK-2',
+    });
+    await page.reload();
+    if (await tray.getAttribute('aria-expanded') === 'false') await tray.click();
+    await page.getByTestId('outliner-module-mod-1').click();
+    await expect(backJoint).toHaveValue('865');
+    await openCabinetMaterials(page);
+    await expect(hideShutters).not.toBeChecked();
+    expect(saved.state.rooms[0]?.modules[0]?.backJoint).toEqual({ fromLeftMm: 865 });
+    await openFinishOverrides(page);
+    await page.getByLabel('Finish target').selectOption('sliding-1');
+    await expect(page.getByLabel(/Preview door travel/)).toHaveValue('0');
+  });
+
+  test('A linked designer can retry an unavailable catalogue and specify a cuttable board', async ({ page }) => {
+    await page.route('**/lamnaplus/designs/*/links', route => route.fulfill({ json: { design: { lamnaPlusProjectId: '732' }, rooms: [], modules: [] } }));
+    let unavailable = true;
+    await page.route('**/lamnaplus/projects/732/materials', route => unavailable
+      ? route.fulfill({ status: 503, json: { error: 'Catalogue temporarily unavailable' } })
+      : route.fulfill({ json: { items: [] } }));
+    await page.route('**/lamnaplus/materials', route => route.fulfill({ json: { succeeded: true } }));
+    await login(page);
+    await openWalkthroughDesign(page);
+    const tray = page.getByTestId('sketchup-tray-materials');
+    if (await tray.getAttribute('aria-expanded') === 'false') await tray.click();
+    await expect(page.getByText('Could not load project materials from LamnaPlus.')).toBeVisible({ timeout: 15000 });
+    unavailable = false;
+    await page.getByRole('button', { name: 'Retry material list' }).click();
+    await page.getByTitle('Create a new material in LamnaPlus').click();
+    await page.getByLabel('Outer laminate').fill('Satin Olive');
+    await page.getByLabel('Core / wood type').selectOption('BWR');
+    await page.getByLabel('Sheet width (mm)').fill('1220');
+    const create = page.getByRole('button', { name: 'Create', exact: true });
+    await expect(create).toBeDisabled();
+    await page.getByLabel('Sheet length (mm)').fill('2440');
+    await page.getByLabel('Directional grain').uncheck();
+    const request = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/lamnaplus/materials'));
+    await create.click();
+    expect((await request).postDataJSON()).toMatchObject({
+      lamnaPlusProjectId: 732, laminateName: 'Satin Olive', woodType: 'BWR', thickness: 18,
+      sheetSizeMm: { width: 1220, length: 2440 }, hasGrain: false,
+    });
+  });
+
+  test('A texture upload keeps the designer on the selected finish', async ({ page }) => {
+    const textureUrl = '/uploads/materials/org/mat-local-1-albedo.png';
+    const sample = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+    await page.route('**' + textureUrl, route => route.fulfill({ contentType: 'image/png', body: sample }));
+    let finishUpload!: () => void;
+    const waiting = new Promise<void>(resolve => { finishUpload = resolve; });
+    let uploaded = false;
     await page.route('**/api/v1/materials**', async (route) => {
       const method = route.request().method();
       if (method === 'POST') {
+        await waiting;
+        uploaded = true;
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
           body: JSON.stringify({
             id: 'mat-local-1',
             name: 'White Laminate',
-            pbr: { albedo: '/uploads/materials/org/mat-local-1-albedo.jpg' },
+            pbr: { albedo: textureUrl },
           }),
         });
         return;
@@ -94,7 +605,10 @@ test.describe('Infurnia P2 Design surfaces (D6/K2/K3/K5)', () => {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          items: [{ id: 'mat-local-1', name: 'White Laminate' }],
+          items: [
+            { id: 'mat-local-1', name: 'White Laminate', pbr: uploaded ? { albedo: textureUrl } : undefined },
+            { id: 'mat-local-2', name: 'Oak Veneer' },
+          ],
         }),
       });
     });
@@ -103,6 +617,15 @@ test.describe('Infurnia P2 Design surfaces (D6/K2/K3/K5)', () => {
     await page.getByTestId('sketchup-tray-materials').click();
     await expect(page.getByTestId('material-swatch-mat-local-1')).toBeVisible({ timeout: 10_000 });
     await page.getByTestId('material-swatch-mat-local-1').click();
-    await expect(page.getByTestId('material-albedo-upload')).toBeVisible({ timeout: 10_000 });
+    const request = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/materials/mat-local-1/albedo'));
+    await page.getByTestId('material-albedo-upload').setInputFiles({ name: 'sample.png', mimeType: 'image/png', buffer: sample });
+    await request;
+    await page.getByTestId('material-swatch-mat-local-2').click();
+    finishUpload();
+    await expect(page.getByText('Albedo uploaded', { exact: true })).toBeVisible();
+    const editor = page.locator('aside').filter({ has: page.getByTestId('material-albedo-preview') }).last();
+    await expect(editor.getByText('Oak Veneer', { exact: true })).toBeVisible();
+    await page.getByTestId('material-swatch-mat-local-1').click();
+    await expect(page.getByTestId('material-albedo-preview')).toHaveCSS('background-image', /mat-local-1-albedo\.png/);
   });
 });

@@ -55,7 +55,7 @@ router.post(
   asyncHandler(async (req, res) => {
     if (!req.user) throw Unauthorized();
     const { kind, id } = QueueIdParam.parse(req.params);
-    const row = await claimQueueItem(req.user.orgId, req.user.id, kind, id, parseIfMatch(req));
+    const row = await claimQueueItem(req.user.orgId, req.user.id, kind, id, parseIfMatch(req),req.user.token);
     res.json({
       id: row.id,
       version: row.version,
@@ -73,7 +73,7 @@ router.post(
   asyncHandler(async (req, res) => {
     if (!req.user) throw Unauthorized();
     const { kind, id } = QueueIdParam.parse(req.params);
-    const row = await completeQueueItem(req.user.orgId, req.user.id, kind, id, parseIfMatch(req));
+    const row = await completeQueueItem(req.user.orgId, req.user.id, kind, id, parseIfMatch(req),req.user.token);
     res.json({
       id: row.id,
       version: row.version,

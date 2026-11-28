@@ -1,12 +1,21 @@
+import { BUILTIN_SUPPLY_CATALOG, componentFittingIssue, componentFittingOptions, drawerSystemFamilies, fittingRef, hingeCountForHeightMm, hingeFamilies, isSlidingWardrobe, panelsOf, resolveDrawerRunner, resolveDrawerSystem, resolveHingeSku, runnerFamilies, supplierHingeArticle, withWidthMatchedBottle } from '@lamna/parametric';
+import { coveLightsFromPolygon, syncCoveLights } from '../lib/falseCeilingOps';
+import { sharedHistoryPatch } from '../lib/sharedHistory';
+import { falseCeilingPolygon, falseCeilingHeightMm } from '@lamna/parametric';
 import { evaluateModuleCsgOps } from '../lib/csgEntityEval';
 import { buildJaaliSweepsAndOps, type JaaliApplyParams } from '../lib/jaaliApply';
 import { bufferGeometryToImportMesh, importMeshToBufferGeometry } from '../lib/meshPushPull';
+import { resizedSketchProfile } from '../lib/sketch3dMassing';
 import { scaleGeometryToDimensions } from '../lib/meshEdit';
+import { DEFAULT_SHUTTER_CORE, defaultProjectCarcaseCore } from '@lamna/types';
 import type { CsgEntityRef, CsgOp } from '@lamna/types';
 import { create, useStore } from 'zustand';
+import { cutoutFitError, drawingUnitNumbers, drawingWallIndices, openingPlacementError, recordApplianceReferences, recordLightReferences, recordOpeningTypeNumbers, recordRoomOpeningNumbers, recordDrawingReferences, sheetScheduleKey } from '@lamna/parametric';
+import type { ProjectSheet } from '@lamna/types';
 import { toast } from 'sonner';
-import { sampleSpline, solveCassowary } from '@lamna/parametric';
+import { autoDimensionRoom, identifyLegacyDimensions, replaceGeneratedDimensions, buildWorktopFromModules, closeJoint, translateCabinetsWithWorktops, lockDimsSatisfied, namedBoardCore, rebuildMeasuredWallDimensions, refreshLinkedWorktops, sampleSpline, solveCassowary } from '@lamna/parametric';
 import { newId } from '../lib/ids';
+import { applyConnectedWallEdit, splitPartition } from '../lib/sharedPartition';
 import { cloneBuilding as cloneBuildingData } from '../lib/hierarchyOps';
 import { temporal } from 'zundo';
 import { immer } from 'zustand/middleware/immer';
@@ -57,7 +66,7 @@ import type {
   Workscope,
   Worktop,
 } from '@lamna/types';
-import { DEFAULT_LAYERS } from '@lamna/types';
+import { DEFAULT_LAYERS, withoutDeletedRooms } from '@lamna/types';
 import {
   clearPlanHiddenInRoom,
   hidePlanKeysInRoom,
@@ -128,31 +137,40 @@ export interface DesignStore {
   lastSavedRevision: number;
   /** Server-side revision (ETag) for optimistic concurrency. */
   serverRevision: number;
+  /** A server copy that arrived while this tab still had unsaved edits. */
+  pendingServerRevision: number | null;
+  pendingServerState: DesignState | null;
+  applyPendingServerState: () => void;
   /** Hard freeze while the file is locked for review or print. Not the advisory edit lock. */
   workflowLocked: boolean;
   setWorkflowLocked: (locked: boolean) => void;
   setState: (next: DesignState, opts?: { resetHistory?: boolean }) => void;
   hydrateFromServer: (state: DesignState, serverRevision: number) => void;
   /** Remote Yjs room LWW (D8). Skips when JSON already matches. */
-  applyCollabRoom: (room: Space) => void;
+  applyCollabRoom: (room: Space, floorId?: string) => void;
   /** Remote Yjs floor LWW (F1). Keeps local `rooms[]`. */
   applyCollabFloor: (floor: Omit<Floor, 'rooms'>) => void;
   /** Remote Yjs building LWW (F1). Keeps local nested `floors[]`. */
   applyCollabBuilding: (building: Omit<Building, 'floors'>) => void;
-  markSaved: (serverRevision: number) => void;
+  markSaved: (serverRevision: number, savedClientRevision: number) => void;
+  /** Replace the open file with a browser draft that never reached the server. */
+  restoreUnsavedDraft: (state: DesignState) => void;
   hasUnsavedChanges: () => boolean;
   selectModule: (id: string | null) => void;
   selectRoom: (id: string | null) => void;
+  projectSettings?: import('@lamna/types').ProjectSettings;
   addRoom: (room: Space) => void;
   removeRoom: (id: string) => void;
   renameRoom: (id: string, name: string) => void;
+  setRoomSetoutDatum: (id: string, datum: Space['setoutDatum']) => void;
   setRoomCategory: (id: string, category: NonNullable<Space['category']> | undefined) => void;
   setKwPrefs: (
     category: 'kitchen' | 'wardrobe',
     patch: Partial<NonNullable<DesignState['kwPrefs']>[number]> | null
   ) => void;
   setRoomIbl: (id: string, ibl: Space['ibl']) => void;
-  setRoomFloorFinish: (id: string, floorFinishId: string | undefined) => void;
+  setRoomFloorFinish: (id: string, floorFinishId: string | undefined, name?: string) => void;
+  setRoomServicePoints: (id: string, points: NonNullable<Space['servicePoints']>) => void;
   addModule: (roomId: string, module: Module) => void;
   /** BI-X3 deepen — batch-add AI modules in one undo step. */
   applyAiModules: (entries: Array<{ roomId: string; module: Module }>) => void;
@@ -173,6 +191,8 @@ export interface DesignStore {
   extractWallsToRoom: (sourceRoomId: string, wallIds: string[], name?: string) => string | null;
   updateWall: (roomId: string, id: string, patch: Partial<Wall>) => void;
   removeWall: (roomId: string, wallId: string) => void;
+  translateWall: (roomId: string, wallId: string, dx: number, dy: number, moduleIds?: string[]) => boolean;
+  splitWall: (roomId: string, wallId: string, station: number) => void;
   setDesignName: (name: string) => void;
   /** B3 — job-level construction method override (beats room / type / org). */
   setJobConstructionMethod: (constructionMethodId: string | undefined) => void;
@@ -207,7 +227,7 @@ export interface DesignStore {
   updateDimension: (roomId: string, id: string, patch: Partial<Dimension>) => void;
   removeDimension: (roomId: string, id: string) => void;
   /** Replaces the room's linear dimension list in one update (used by auto-dim). */
-  replaceRoomLinearDimensions: (roomId: string, dimensions: Dimension[]) => void;
+  replaceRoomLinearDimensions: (roomId: string, dimensions: Dimension[]) => boolean;
   /** Persist elevation auto-dim chains on a wall (D4). */
   replaceWallElevationDimensions: (
     roomId: string,
@@ -262,7 +282,7 @@ export interface DesignStore {
   updateStair: (roomId: string, id: string, patch: Partial<Stair>) => void;
   removeStair: (roomId: string, id: string) => void;
   // Light fixtures
-  addLight: (roomId: string, l: LightFixture) => void;
+  addLight: (roomId: string, l: LightFixture, reserved?: Record<string, number>) => void;
   updateLight: (roomId: string, id: string, patch: Partial<LightFixture>) => void;
   removeLight: (roomId: string, id: string) => void;
   // Constraints
@@ -321,7 +341,7 @@ export interface DesignStore {
   replaceAllSheets: (next: Sheet[], opts?: { bumpRevision?: boolean }) => void;
   removeSheet: (id: string) => void;
   // Decor instances
-  addDecor: (roomId: string, d: DecorInstance) => void;
+  addDecor: (roomId: string, d: DecorInstance, reserved?: Record<string, number>) => void;
   updateDecor: (roomId: string, id: string, patch: Partial<DecorInstance>) => void;
   removeDecor: (roomId: string, id: string) => void;
   // Wardrobe internal kit (mirrors, glass, pull-outs — BOQ + preview)
@@ -329,6 +349,7 @@ export interface DesignStore {
   updateWardrobeInternal: (roomId: string, id: string, patch: Partial<WardrobeInternal>) => void;
   removeWardrobeInternal: (roomId: string, id: string) => void;
   // Camera bookmarks (design-wide)
+  applyCollabCameraBookmarks: (views: CameraBookmark[]) => void;
   addCameraBookmark: (b: CameraBookmark) => void;
   updateCameraBookmark: (id: string, patch: Partial<CameraBookmark>) => void;
   moveCameraBookmark: (id: string, dir: -1 | 1) => void;
@@ -383,6 +404,8 @@ export interface DesignStore {
   removeWorkscope: (id: string) => void;
   setActiveWorkscopeId: (id: string | undefined) => void;
   setMachineProfiles: (profiles: MachineProfile[]) => void;
+  specifySheet: (sheet: ProjectSheet, clear?: boolean) => void;
+  applyCollabStockSelections: (sheets: ProjectSheet[]) => void;
 }
 
 const initialState: DesignState = {
@@ -393,6 +416,20 @@ const initialState: DesignState = {
 /** Server hydrate applies a persisted snapshot and must not count as an edit. */
 let workflowWriteBypass = 0;
 let workflowLockToastAt = 0;
+
+function identifyRoomMeasurements(room: Pick<Space, 'dimensions' | 'walls' | 'doors' | 'windows'>) {
+  if (!room.dimensions?.some(d => !d.autoWallId && !d.tape)) return;
+  room.dimensions = identifyLegacyDimensions(room.dimensions, autoDimensionRoom(room.walls, room.doors, room.windows));
+}
+
+function refreshMeasuredOnWall(
+  room: { walls: Wall[]; dimensions?: Dimension[]; doors?: Door[]; windows?: WindowOpening[] },
+  wallId: string,
+) {
+  const wall = room.walls.find((item) => item.id === wallId);
+  if (!wall || !room.dimensions?.length) return;
+  room.dimensions = rebuildMeasuredWallDimensions(room.dimensions, wall, room.doors ?? [], room.windows ?? []);
+}
 
 function notifyWorkflowLocked() {
   const now = Date.now();
@@ -439,6 +476,8 @@ export const useDesignStore = create<DesignStore>()(
       selectedRoomId: null,
       lastSavedRevision: 0,
       serverRevision: 0,
+      pendingServerRevision: null,
+      pendingServerState: null as DesignState | null,
       workflowLocked: false,
       setWorkflowLocked: (locked) =>
         set((s) => {
@@ -447,7 +486,7 @@ export const useDesignStore = create<DesignStore>()(
 
       setState: (next, opts) => {
         set((s) => {
-          s.state = next;
+          s.state = recordDrawingReferences(next);
           if (opts?.resetHistory) {
             s.revision = 0;
             s.lastSavedRevision = 0;
@@ -462,18 +501,30 @@ export const useDesignStore = create<DesignStore>()(
         const cur = get();
         // Autosave and refetch echo the state already in the store. Replacing it
         // would reset revision and wipe the undo stack (R-20).
-        const next = adoptActiveFloorRooms(state);
-        if (JSON.stringify(cur.state) === JSON.stringify(next)) {
+        const next = recordDrawingReferences(adoptActiveFloorRooms(state));
+        if (equalDocument(cur.state, next)) {
           if (cur.serverRevision !== serverRevision) {
             workflowWriteBypass += 1;
             try {
               set((s) => {
                 s.serverRevision = serverRevision;
+                s.pendingServerRevision = null;
+                s.pendingServerState = null;
               });
             } finally {
               workflowWriteBypass -= 1;
             }
           }
+          return;
+        }
+        if (cur.revision > cur.lastSavedRevision) {
+          if (cur.pendingServerRevision !== serverRevision) {
+            toast.message('A newer server copy arrived. Your unsaved edits were kept.');
+          }
+          set((s) => {
+            s.pendingServerRevision = serverRevision;
+            s.pendingServerState = next;
+          });
           return;
         }
         workflowWriteBypass += 1;
@@ -483,8 +534,11 @@ export const useDesignStore = create<DesignStore>()(
             s.revision = 0;
             s.lastSavedRevision = 0;
             s.serverRevision = serverRevision;
-            s.selectedModuleId = null;
-            s.selectedRoomId = next.rooms[0]?.id ?? null;
+            s.pendingServerRevision = null;
+            s.pendingServerState = null;
+            const room = next.rooms.find(r => r.id === s.selectedRoomId) ?? next.rooms[0];
+            s.selectedRoomId = room?.id ?? null;
+            if (!room?.modules.some(m => m.id === s.selectedModuleId)) s.selectedModuleId = null;
           });
         } finally {
           workflowWriteBypass -= 1;
@@ -492,14 +546,41 @@ export const useDesignStore = create<DesignStore>()(
         useDesignStore.temporal.getState().clear();
       },
 
-      applyCollabRoom: (room) =>
+      applyPendingServerState: () => {
+        const pending = get().pendingServerState;
+        const pendingRevision = get().pendingServerRevision;
+        if (!pending || pendingRevision == null) return;
+        workflowWriteBypass += 1;
+        try {
+          set((s) => {
+            s.state = pending;
+            s.revision = 0;
+            s.lastSavedRevision = 0;
+            s.serverRevision = pendingRevision;
+            s.pendingServerRevision = null;
+            s.pendingServerState = null;
+            s.selectedModuleId = null;
+            s.selectedRoomId = pending.rooms[0]?.id ?? null;
+          });
+        } finally {
+          workflowWriteBypass -= 1;
+        }
+        useDesignStore.temporal.getState().clear();
+      },
+
+      applyCollabRoom: (room, floorId) =>
         set((s) => {
-          const i = s.state.rooms.findIndex((r) => r.id === room.id);
+          const floors = s.state.floors ?? [];
+          const owner = floorId ?? floors.find(f => f.rooms.some(r => r.id === room.id))?.id;
+          const active = s.state.activeFloorId ?? floors[0]?.id;
+          const rooms = owner && owner !== active ? floors.find(f => f.id === owner)?.rooms : s.state.rooms;
+          if (!rooms) return;
+          const i = rooms.findIndex((r) => r.id === room.id);
           if (i >= 0) {
-            if (JSON.stringify(s.state.rooms[i]) === JSON.stringify(room)) return;
-            s.state.rooms[i] = room;
+            if (equalDocument(rooms[i], room)) return;
+            rooms[i] = room;
           } else {
-            s.state.rooms.push(room);
+            rooms.push(room);
           }
           s.revision += 1;
         }),
@@ -511,7 +592,7 @@ export const useDesignStore = create<DesignStore>()(
           if (i >= 0) {
             const prev = s.state.floors[i]!;
             const next = { ...prev, ...floor, rooms: prev.rooms };
-            if (JSON.stringify(prev) === JSON.stringify(next)) return;
+            if (equalDocument(prev, next)) return;
             s.state.floors[i] = next;
           } else {
             s.state.floors.push({ ...floor, rooms: [] });
@@ -526,7 +607,7 @@ export const useDesignStore = create<DesignStore>()(
           if (i >= 0) {
             const prev = s.state.buildings[i]!;
             const next = { ...prev, ...building, floors: prev.floors };
-            if (JSON.stringify(prev) === JSON.stringify(next)) return;
+            if (equalDocument(prev, next)) return;
             s.state.buildings[i] = next;
           } else {
             s.state.buildings.push({ ...building, floors: [] });
@@ -534,11 +615,28 @@ export const useDesignStore = create<DesignStore>()(
           s.revision += 1;
         }),
 
-      markSaved: (serverRevision) => {
+      markSaved: (serverRevision, savedClientRevision) => {
         set((s) => {
-          s.lastSavedRevision = s.revision;
           s.serverRevision = serverRevision;
+          // A response only covers the revision that was sent. Later edits stay unsaved.
+          if (savedClientRevision >= s.lastSavedRevision) {
+            s.lastSavedRevision = Math.min(s.revision, savedClientRevision);
+          }
         });
+      },
+
+      restoreUnsavedDraft: (state) => {
+        const next = adoptActiveFloorRooms(state);
+        workflowWriteBypass += 1;
+        try {
+          set((s) => {
+            s.state = next;
+            s.revision = s.lastSavedRevision + 1;
+            s.selectedRoomId = next.rooms[0]?.id ?? s.selectedRoomId;
+          });
+        } finally {
+          workflowWriteBypass -= 1;
+        }
       },
 
       hasUnsavedChanges: () => {
@@ -559,18 +657,30 @@ export const useDesignStore = create<DesignStore>()(
 
       addRoom: (room) =>
         set((s) => {
-          s.state.rooms.push(room);
+          s.state.rooms.push({ ...room, projectMaterialRules: room.projectMaterialRules ?? s.projectSettings?.rules });
           s.selectedRoomId = room.id;
           s.revision += 1;
         }),
 
       removeRoom: (id) =>
         set((s) => {
-          s.state.rooms = s.state.rooms.filter((r) => r.id !== id);
-          if (s.selectedRoomId === id) s.selectedRoomId = s.state.rooms[0]?.id ?? null;
+          const next = withoutDeletedRooms(s.state, new Set([id]));
+          if (next === s.state) return;
+          s.state = next;
+          if (s.selectedRoomId === id) {
+            s.selectedRoomId = s.state.rooms[0]?.id ?? null;
+            s.selectedModuleId = null;
+          }
           s.revision += 1;
         }),
 
+      setRoomSetoutDatum: (id, datum) =>
+        set(s => {
+          const room = s.state.rooms.find(r => r.id === id);
+          if (!room) return;
+          room.setoutDatum = datum;
+          s.revision++;
+        }),
       renameRoom: (id, name) =>
         set((s) => {
           const r = s.state.rooms.find((x) => x.id === id);
@@ -606,19 +716,29 @@ export const useDesignStore = create<DesignStore>()(
           s.revision += 1;
         }),
 
-      setRoomFloorFinish: (id, floorFinishId) =>
+      setRoomFloorFinish: (id, floorFinishId, name) =>
         set((s) => {
           const r = s.state.rooms.find((x) => x.id === id);
           if (!r) return;
           if (floorFinishId) r.floorFinishId = floorFinishId;
           else delete r.floorFinishId;
+          if (floorFinishId && name) r.floorFinishName = name;
+          else delete r.floorFinishName;
+          s.revision += 1;
+        }),
+
+      setRoomServicePoints: (id, points) =>
+        set((s) => {
+          const r = s.state.rooms.find((x) => x.id === id);
+          if (!r) return;
+          r.servicePoints = points;
           s.revision += 1;
         }),
 
       addModule: (roomId, mod) =>
         set((s) => {
           const r = s.state.rooms.find((x) => x.id === roomId);
-          if (r) r.modules.push(mod);
+          if (r) r.modules.push(applyProjectMaterialRule(r, mod, s.projectSettings));
           s.selectedModuleId = mod.id;
           s.revision += 1;
         }),
@@ -628,7 +748,7 @@ export const useDesignStore = create<DesignStore>()(
           if (!entries.length) return;
           for (const { roomId, module } of entries) {
             const r = s.state.rooms.find((x) => x.id === roomId);
-            if (r) r.modules.push(module);
+            if (r) r.modules.push(applyProjectMaterialRule(r, module, s.projectSettings));
           }
           s.selectedModuleId = entries[entries.length - 1]?.module.id ?? s.selectedModuleId;
           s.revision += 1;
@@ -653,6 +773,7 @@ export const useDesignStore = create<DesignStore>()(
             if (door) {
               r.doors = r.doors ?? [];
               r.doors.push(door);
+          r.drawingDoorNumbers = recordRoomOpeningNumbers(r).drawingDoorNumbers;
             }
             if (window) {
               r.windows = r.windows ?? [];
@@ -668,7 +789,44 @@ export const useDesignStore = create<DesignStore>()(
           if (!r) return;
           const m = r.modules.find((mm) => mm.id === id);
           if (!m) return;
+          const profile = resizedSketchProfile(m, patch);
+          const cutout = 'worktopCutout' in patch ? patch.worktopCutout : m.worktopCutout;
+          const cutoutError = cutout && cutoutFitError(patch.width ?? m.width, patch.depth ?? m.depth, cutout);
+          if (cutoutError) {
+            toast.error(cutoutError);
+            return;
+          }
+          if (patch.material !== undefined && patch.material !== m.material && !('stockCore' in patch)) {
+            // Older designs can name the substrate in the material field alone.
+            m.stockCore = namedBoardCore(patch.material) ? undefined : namedBoardCore(m.material) ?? m.stockCore;
+          }
+          const roChanged = patch.wallRo !== undefined && patch.wallRo !== m.wallRo && m.type === 'wall';
           Object.assign(m, patch);
+          if (roChanged) Object.assign(m, applyProjectMaterialRule(r, { ...m, materialRule: undefined }, s.projectSettings));
+          if (patch.width !== undefined) m.catalogAccessoryRefs = withWidthMatchedBottle(m).catalogAccessoryRefs;
+          if (patch.depth !== undefined || patch.backOffsetMm !== undefined || patch.backThickMm !== undefined ||
+            patch.drawers !== undefined || patch.shutterMounting !== undefined || patch.height !== undefined ||
+            patch.width !== undefined || patch.thick !== undefined || patch.hingedShutterCount !== undefined ||
+            'drawerFrontGapMm' in patch || 'skirtingSpec' in patch) {
+            m.catalogAccessoryRefs = resolveDefaultFittings(m);
+          }
+          if (patch.drawers !== undefined && patch.drawers > 0 && m.catalogAccessoryRefs?.some(ref => ref.role === 'tandem-box')) {
+            m.catalogAccessoryRefs = m.catalogAccessoryRefs.map(ref => ref.role === 'tandem-box' ? { ...ref, qty: patch.drawers } : ref);
+          }
+          if (profile) m.massingProfile = profile;
+          if (
+            patch.x != null ||
+            patch.y != null ||
+            patch.width != null ||
+            patch.depth != null ||
+            patch.orientation != null ||
+            patch.type != null ||
+            'worktopCutout' in patch ||
+            patch.catalogItemId != null
+          ) {
+            const tops = refreshLinkedWorktops(r.worktops, r.modules, id, r);
+            if (tops) r.worktops = tops;
+          }
           if (m.csgOps?.length) {
             try {
               const baked = evaluateModuleCsgOps(r, m);
@@ -683,7 +841,10 @@ export const useDesignStore = create<DesignStore>()(
       removeModule: (roomId, id) =>
         set((s) => {
           const r = s.state.rooms.find((x) => x.id === roomId);
-          if (r) r.modules = r.modules.filter((m) => m.id !== id);
+          if (r?.modules.some(m => m.id === id)) {
+            r.drawingUnitNumbers = Object.fromEntries(drawingUnitNumbers(r));
+            r.modules = r.modules.filter((m) => m.id !== id);
+          }
           if (s.selectedModuleId === id) s.selectedModuleId = null;
           s.revision += 1;
         }),
@@ -703,13 +864,25 @@ export const useDesignStore = create<DesignStore>()(
           const idSet = new Set(wallIds);
           const moved = src.walls.filter((w) => idSet.has(w.id));
           if (moved.length < 2) return;
-          src.walls = src.walls.filter((w) => !idSet.has(w.id));
+          const remaining = src.walls.filter((w) => !idSet.has(w.id));
+          // Closing a loop in the room the designer is already drawing must not
+          // spawn a second empty room and steal the walls.
+          if (remaining.length === 0 && src.modules.length === 0) return;
+          const movedDoors = (src.doors ?? []).filter((d) => idSet.has(d.wallId));
+          const movedWindows = (src.windows ?? []).filter((w) => idSet.has(w.wallId));
+          src.walls = remaining;
+          if (src.doors) src.doors = src.doors.filter((d) => !idSet.has(d.wallId));
+          if (src.windows) src.windows = src.windows.filter((w) => !idSet.has(w.wallId));
           const id = newId('room');
           s.state.rooms.push({
             id,
             name: name ?? `Room ${s.state.rooms.length + 1}`,
             walls: moved,
+            category: src.category,
+            projectMaterialRules: s.projectSettings?.rules,
             modules: [],
+            ...(movedDoors.length ? { doors: movedDoors } : {}),
+            ...(movedWindows.length ? { windows: movedWindows } : {}),
           });
           s.selectedRoomId = id;
           newRoomId = id;
@@ -724,18 +897,86 @@ export const useDesignStore = create<DesignStore>()(
           if (!r) return;
           const w = r.walls.find((x) => x.id === id);
           if (!w) return;
-          const geom = 'start' in patch || 'end' in patch;
-          Object.assign(w, patch);
-          if (geom && r.constraints?.length) {
-            r.walls = solveCassowary(r.walls, r.constraints).walls;
+          const geometry = 'start' in patch || 'end' in patch || 'arc' in patch || 'shape' in patch;
+          if (geometry) {
+            let walls = r.walls.map(wall => ({ ...wall, ...(wall.id === id ? patch : {}) }));
+            if (r.constraints?.length) walls = solveCassowary(walls, r.constraints).walls;
+            const byId = new Map(walls.map(wall => [wall.id, wall]));
+            const edited = byId.get(id)!;
+            closeJoint(byId, id, w.end, edited.end);
+            closeJoint(byId, id, w.start, edited.start);
+            const result = applyConnectedWallEdit(s.state.rooms, roomId, walls);
+            if ('error' in result) {
+              toast.error(result.error);
+              return;
+            }
+            s.state.rooms = result.rooms;
+          } else {
+            Object.assign(w, patch);
           }
+          if (patch.thickness !== undefined) s.state = recordOpeningTypeNumbers(s.state);
+          s.revision += 1;
+        }),
+
+      translateWall: (roomId, wallId, dx, dy, moduleIds = []) => {
+        if (![dx, dy].every(Number.isFinite) || Math.hypot(dx, dy) < 0.05) return false;
+        let applied = false;
+        set(s => {
+          const room = s.state.rooms.find(r => r.id === roomId);
+          if (!room?.walls.some(w => w.id === wallId)) return;
+          const shift = (p: { x: number; y: number }) => ({ x: p.x + dx, y: p.y + dy });
+          const proposed = room.walls.map(w => w.id === wallId ? { ...w, start: shift(w.start), end: shift(w.end) } : w);
+          const result = applyConnectedWallEdit(s.state.rooms, roomId, proposed);
+          if ('error' in result) { toast.error(result.error); return; }
+          for (const [i, next] of result.rooms.entries()) {
+            const old = s.state.rooms[i]!;
+            if (next.walls.some((w,j) => {
+              const prev = old.walls[j]!;
+              if (w === prev) return false;
+              return (w.end.x - w.start.x) * (prev.end.x - prev.start.x) +
+                (w.end.y - w.start.y) * (prev.end.y - prev.start.y) <= 0;
+            })) { toast.error('This move would collapse or reverse a connected wall.'); return; }
+          }
+          if (moduleIds.length) {
+            const i = result.rooms.findIndex(r => r.id === roomId);
+            const moved = translateCabinetsWithWorktops(result.rooms[i]!, new Set(moduleIds), dx, dy);
+            if ('error' in moved) { toast.error(moved.error); return; }
+            result.rooms[i] = moved;
+          }
+          s.state.rooms = result.rooms;
+          s.revision++;
+          applied = true;
+        });
+        return applied;
+      },
+      splitWall: (roomId, wallId, station) =>
+        set((s) => {
+          const result = splitPartition(s.state.rooms, roomId, wallId, station, newId);
+          if ('error' in result) { toast.error(result.error); return; }
+          s.state.rooms = result.rooms;
           s.revision += 1;
         }),
 
       removeWall: (roomId, wallId) =>
         set((s) => {
           const r = s.state.rooms.find((x) => x.id === roomId);
-          if (r) r.walls = r.walls.filter((w) => w.id !== wallId);
+          if (!r?.walls.some(w => w.id === wallId)) return;
+          identifyRoomMeasurements(r);
+          const marks = drawingWallIndices(r.walls);
+          r.walls = r.walls.filter(w => w.id !== wallId);
+          for (const wall of r.walls) wall.drawingWallIndex = marks.get(wall.id);
+          if (r.doors) r.doors = r.doors.filter(d => d.wallId !== wallId);
+          if (r.windows) r.windows = r.windows.filter(w => w.wallId !== wallId);
+          if (r.wallTreatments) r.wallTreatments = r.wallTreatments.filter(t => t.wallId !== wallId);
+          if (r.constraints) r.constraints = r.constraints.filter(c => !c.refs.includes(wallId));
+          if (r.sweepSolids) r.sweepSolids = r.sweepSolids.filter(solid => solid.bindTo?.kind !== 'wall' || solid.bindTo.wallId !== wallId);
+          if (r.dimensions) r.dimensions = r.dimensions.filter(d => d.autoWallId !== wallId);
+          for (const dim of r.dimensions ?? []) {
+            for (const key of ['start', 'end'] as const) {
+              if (dim.tape?.[key]?.wallId === wallId) delete dim.tape[key];
+            }
+          }
+          s.state = recordOpeningTypeNumbers(s.state);
           s.revision += 1;
         }),
 
@@ -847,6 +1088,11 @@ export const useDesignStore = create<DesignStore>()(
           if (!r) return;
           if (config === null) delete r.falseCeiling;
           else r.falseCeiling = config;
+          if (config?.coveHeightMm || r.lights?.some(light => light.id.startsWith('fc-cove-'))) {
+            const cove = config?.enabled && config.coveHeightMm
+              ? coveLightsFromPolygon(falseCeilingPolygon(r), falseCeilingHeightMm(r), config.coveInsetMm ?? 80) : [];
+            r.lights = syncCoveLights(r.lights, cove);
+          }
           s.revision += 1;
         }),
 
@@ -862,8 +1108,13 @@ export const useDesignStore = create<DesignStore>()(
         set((s) => {
           const r = s.state.rooms.find((x) => x.id === roomId);
           if (!r) return;
+          const error = openingPlacementError(r, door, 'door');
+          if (error) { toast.error(error); return; }
+          identifyRoomMeasurements(r);
           r.doors = r.doors ?? [];
           r.doors.push(door);
+          refreshMeasuredOnWall(r, door.wallId);
+          s.state = recordOpeningTypeNumbers(s.state);
           s.revision += 1;
         }),
       updateDoor: (roomId, id, patch) =>
@@ -871,14 +1122,27 @@ export const useDesignStore = create<DesignStore>()(
           const r = s.state.rooms.find((x) => x.id === roomId);
           if (!r?.doors) return;
           const d = r.doors.find((x) => x.id === id);
-          if (d) Object.assign(d, patch);
+          if (!d) return;
+          const previousWall = d.wallId;
+          const moved = patch.position != null || patch.width != null || (patch.wallId != null && patch.wallId !== d.wallId);
+          if (moved) identifyRoomMeasurements(r);
+          Object.assign(d, patch);
+          if (moved) {
+            refreshMeasuredOnWall(r, previousWall);
+            if (d.wallId !== previousWall) refreshMeasuredOnWall(r, d.wallId);
+          }
+          s.state = recordOpeningTypeNumbers(s.state);
           s.revision += 1;
         }),
       removeDoor: (roomId, id) =>
         set((s) => {
           const r = s.state.rooms.find((x) => x.id === roomId);
           if (!r?.doors) return;
+          const wallId = r.doors.find((d) => d.id === id)?.wallId;
+          identifyRoomMeasurements(r);
           r.doors = r.doors.filter((d) => d.id !== id);
+          if (wallId) refreshMeasuredOnWall(r, wallId);
+          s.state = recordOpeningTypeNumbers(s.state);
           s.revision += 1;
         }),
 
@@ -886,8 +1150,14 @@ export const useDesignStore = create<DesignStore>()(
         set((s) => {
           const r = s.state.rooms.find((x) => x.id === roomId);
           if (!r) return;
+          const error = openingPlacementError(r, w, 'window');
+          if (error) { toast.error(error); return; }
+          identifyRoomMeasurements(r);
           r.windows = r.windows ?? [];
           r.windows.push(w);
+          r.drawingWindowNumbers = recordRoomOpeningNumbers(r).drawingWindowNumbers;
+          refreshMeasuredOnWall(r, w.wallId);
+          s.state = recordOpeningTypeNumbers(s.state);
           s.revision += 1;
         }),
       updateWindow: (roomId, id, patch) =>
@@ -895,14 +1165,27 @@ export const useDesignStore = create<DesignStore>()(
           const r = s.state.rooms.find((x) => x.id === roomId);
           if (!r?.windows) return;
           const w = r.windows.find((x) => x.id === id);
-          if (w) Object.assign(w, patch);
+          if (!w) return;
+          const previousWall = w.wallId;
+          const moved = patch.position != null || patch.width != null || (patch.wallId != null && patch.wallId !== w.wallId);
+          if (moved) identifyRoomMeasurements(r);
+          Object.assign(w, patch);
+          if (moved) {
+            refreshMeasuredOnWall(r, previousWall);
+            if (w.wallId !== previousWall) refreshMeasuredOnWall(r, w.wallId);
+          }
+          s.state = recordOpeningTypeNumbers(s.state);
           s.revision += 1;
         }),
       removeWindow: (roomId, id) =>
         set((s) => {
           const r = s.state.rooms.find((x) => x.id === roomId);
           if (!r?.windows) return;
+          const wallId = r.windows.find((w) => w.id === id)?.wallId;
+          identifyRoomMeasurements(r);
           r.windows = r.windows.filter((w) => w.id !== id);
+          if (wallId) refreshMeasuredOnWall(r, wallId);
+          s.state = recordOpeningTypeNumbers(s.state);
           s.revision += 1;
         }),
 
@@ -919,7 +1202,19 @@ export const useDesignStore = create<DesignStore>()(
           const r = s.state.rooms.find((x) => x.id === roomId);
           if (!r?.dimensions) return;
           const d = r.dimensions.find((x) => x.id === id);
-          if (d) Object.assign(d, patch);
+          if (d) {
+            if (d.autoWallId && ['label', 'offset', 'start', 'end'].some(k => k in patch)) {
+              delete d.autoWallId;
+              d.tape = {};
+            }
+            if (d.tape) {
+              for (const key of ['start', 'end'] as const) {
+                const pt = patch[key];
+                if (pt && (pt.x !== d[key].x || pt.y !== d[key].y)) delete d.tape[key];
+              }
+            }
+            Object.assign(d, patch);
+          }
           s.revision += 1;
         }),
       removeDimension: (roomId, id) =>
@@ -929,13 +1224,22 @@ export const useDesignStore = create<DesignStore>()(
           r.dimensions = r.dimensions.filter((d) => d.id !== id);
           s.revision += 1;
         }),
-      replaceRoomLinearDimensions: (roomId, dimensions) =>
+      replaceRoomLinearDimensions: (roomId, dimensions) => {
+        let applied = false;
         set((s) => {
           const r = s.state.rooms.find((x) => x.id === roomId);
           if (!r) return;
-          r.dimensions = dimensions;
+          const refreshed = replaceGeneratedDimensions(r.dimensions ?? [], dimensions);
+          if (refreshed.length > 500) {
+            toast.error('The wall chains and survey marks exceed the 500-dimension room limit.');
+            return;
+          }
+          r.dimensions = refreshed;
           s.revision += 1;
-        }),
+          applied = true;
+        });
+        return applied;
+      },
       replaceWallElevationDimensions: (roomId, wallId, dims) =>
         set((s) => {
           const r = s.state.rooms.find((x) => x.id === roomId);
@@ -1202,12 +1506,14 @@ export const useDesignStore = create<DesignStore>()(
           s.revision += 1;
         }),
 
-      addLight: (roomId, l) =>
+      addLight: (roomId, l, reserved) =>
         set((s) => {
           const r = s.state.rooms.find((x) => x.id === roomId);
           if (!r) return;
           r.lights = r.lights ?? [];
+          if (reserved) s.state.drawingLightNumbers = { ...s.state.drawingLightNumbers, ...reserved };
           r.lights.push(l);
+          s.state = recordLightReferences(s.state);
           s.revision += 1;
         }),
       updateLight: (roomId, id, patch) =>
@@ -1230,9 +1536,26 @@ export const useDesignStore = create<DesignStore>()(
         set((s) => {
           const r = s.state.rooms.find((x) => x.id === roomId);
           if (!r) return;
-          r.constraints = r.constraints ?? [];
-          r.constraints.push(c);
-          if (r.walls.length) r.walls = solveCassowary(r.walls, r.constraints).walls;
+          const constraints = (r.constraints ?? []).filter(existing =>
+            !(c.kind === 'lockDim' && existing.kind === 'lockDim' && existing.refs[0] === c.refs[0]));
+          constraints.push(c);
+          if (!r.walls.length) {
+            r.constraints = constraints;
+            s.revision += 1;
+            return;
+          }
+          const solved = solveCassowary(r.walls, constraints);
+          if (!solved.converged || !lockDimsSatisfied(solved.walls, constraints)) {
+            toast.error('That lock does not close the room.');
+            return;
+          }
+          const floorRooms = s.state.rooms.map(room => room.id === roomId ? { ...room, constraints } : room);
+          const result = applyConnectedWallEdit(floorRooms, roomId, solved.walls);
+          if ('error' in result) {
+            toast.error(result.error);
+            return;
+          }
+          s.state.rooms = result.rooms;
           s.revision += 1;
         }),
       removeConstraint: (roomId, id) =>
@@ -1243,15 +1566,21 @@ export const useDesignStore = create<DesignStore>()(
           s.revision += 1;
         }),
       applyConstraints: (roomId) => {
-        // Defer to the parametric solver so we don't pull a heavy import into
-        // the store module path. The store action only swaps wall arrays.
-        import('@lamna/parametric').then(({ solveCassowary }) => {
-          set((s) => {
-            const r = s.state.rooms.find((x) => x.id === roomId);
-            if (!r || !r.constraints?.length) return;
-            r.walls = solveCassowary(r.walls, r.constraints).walls;
-            s.revision += 1;
-          });
+        set((s) => {
+          const r = s.state.rooms.find((x) => x.id === roomId);
+          if (!r || !r.constraints?.length) return;
+          const solved = solveCassowary(r.walls, r.constraints);
+          if (!solved.converged || !lockDimsSatisfied(solved.walls, r.constraints)) {
+            toast.error('Constraints do not close. The room was left unchanged.');
+            return;
+          }
+          const result = applyConnectedWallEdit(s.state.rooms, roomId, solved.walls);
+          if ('error' in result) {
+            toast.error(result.error);
+            return;
+          }
+          s.state.rooms = result.rooms;
+          s.revision += 1;
         });
       },
 
@@ -1450,7 +1779,16 @@ export const useDesignStore = create<DesignStore>()(
           const r = s.state.rooms.find((x) => x.id === roomId);
           if (!r?.worktops) return;
           const a = r.worktops.find((x) => x.id === id);
-          if (a) Object.assign(a, patch);
+          if (a) {
+            Object.assign(a, patch);
+            if (patch.polygon) a.outlineLocked = patch.outlineLocked ?? true;
+            if (!patch.polygon && !a.outlineLocked && a.sourceModuleIds?.length &&
+                (patch.overhang != null || patch.thickness != null || patch.topZ != null || patch.outlineLocked === false)) {
+              const supports = r.modules.filter(m => a.sourceModuleIds!.includes(m.id));
+              const rebuilt = buildWorktopFromModules(supports, { ...a, room: r, styles: r.moduleStyles });
+              if (rebuilt) Object.assign(a, { polygon: rebuilt.polygon, cutouts: rebuilt.cutouts });
+            }
+          }
           s.revision += 1;
         }),
       removeWorktop: (roomId, id) =>
@@ -1536,6 +1874,7 @@ export const useDesignStore = create<DesignStore>()(
       replaceAllSheets: (next, opts) =>
         set((s) => {
           s.state.sheets = next;
+          s.state = recordDrawingReferences(s.state, next);
           if (opts?.bumpRevision !== false) s.revision += 1;
         }),
       removeSheet: (id) =>
@@ -1545,12 +1884,14 @@ export const useDesignStore = create<DesignStore>()(
           s.revision += 1;
         }),
 
-      addDecor: (roomId, d) =>
+      addDecor: (roomId, d, reserved) =>
         set((s) => {
           const r = s.state.rooms.find((x) => x.id === roomId);
           if (!r) return;
           r.decor = r.decor ?? [];
+          if (reserved) s.state.drawingApplianceNumbers = { ...s.state.drawingApplianceNumbers, ...reserved };
           r.decor.push(d);
+          s.state = recordApplianceReferences(s.state);
           s.revision += 1;
         }),
       updateDecor: (roomId, id, patch) =>
@@ -1593,6 +1934,11 @@ export const useDesignStore = create<DesignStore>()(
           s.revision += 1;
         }),
 
+      applyCollabCameraBookmarks: views => set(s => {
+        if (equalDocument(s.state.cameraBookmarks ?? [], views)) return;
+        s.state.cameraBookmarks = views;
+        s.revision += 1;
+      }),
       addCameraBookmark: (b) =>
         set((s) => {
           s.state.cameraBookmarks = s.state.cameraBookmarks ?? [];
@@ -1981,6 +2327,18 @@ export const useDesignStore = create<DesignStore>()(
           s.state.activeWorkscopeId = id;
           s.revision += 1;
         }),
+      applyCollabStockSelections: sheets => set(s => {
+        if (equalDocument(s.state.stockSelections ?? [], sheets)) return;
+        s.state.stockSelections = sheets;
+        s.revision += 1;
+      }),
+      specifySheet: (sheet, clear) =>
+        set((s) => {
+          const key = sheetScheduleKey(sheet.finish, sheet.core, sheet.thick);
+          const other = (s.state.stockSelections ?? []).filter(item => sheetScheduleKey(item.finish, item.core, item.thick) !== key);
+          s.state.stockSelections = clear ? other : [...other, sheet];
+          s.revision += 1;
+        }),
       setMachineProfiles: (profiles) =>
         set((s) => {
           s.state.machineProfiles = profiles;
@@ -1989,14 +2347,44 @@ export const useDesignStore = create<DesignStore>()(
     };
     }),
     {
-      // Phase 3 fix: O(1) equality via revision counter, NOT JSON.stringify.
-      equality: (a, b) => a.revision === b.revision,
+      // A history entry restores the document and its selection. Save receipts
+      // and edit locks belong to the current session, even after an undo.
+      partialize: ({ state, selectedRoomId, selectedModuleId }) => ({ state, selectedRoomId, selectedModuleId }),
+      equality: (a, b) => a.state === b.state,
       limit: HISTORY_LIMIT,
     }
   )
 );
 
 export const temporalStore = useDesignStore.temporal;
+
+export function receiveSharedEdits(apply: () => void) {
+  const before = useDesignStore.getState().state;
+  const history = temporalStore.getState();
+  if (history.isTracking) history.pause();
+  try {
+    apply();
+  } finally {
+    if (history.isTracking) history.resume();
+    const after = useDesignStore.getState().state;
+    if (before !== after && (history.pastStates.length || history.futureStates.length)) {
+      const patch = sharedHistoryPatch(before, after);
+      if (patch) {
+        const rebase = (entries: typeof history.pastStates) => {
+          let adjacent = after;
+          return entries.slice().reverse().flatMap(entry => {
+            if (!entry.state) return [entry];
+            const state = patch(entry.state) as DesignState;
+            if (equalDocument(state, adjacent)) return [];
+            adjacent = state;
+            return [{ ...entry, state }];
+          }).reverse();
+        };
+        temporalStore.setState({ pastStates: rebase(history.pastStates), futureStates: rebase(history.futureStates) });
+      }
+    }
+  }
+}
 
 const rawStoreSetState = useDesignStore.setState.bind(useDesignStore) as (
   partial: unknown,
@@ -2039,39 +2427,136 @@ useDesignStore.setState = ((partial, replace) => {
   }
 }) as typeof useDesignStore.setState;
 
+// Optional object fields disappear in JSON. Their absence in an echoed save
+// must not turn that receipt into a new document or erase local edit history.
+function equalDocument(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) || Array.isArray(b))
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v,i) => equalDocument(v, b[i]));
+  const left = a as Record<string, unknown>, right = b as Record<string, unknown>;
+  for (const key of Object.keys(left)) {
+    if (!equalDocument(left[key], Object.hasOwn(right, key) ? right[key] : undefined)) return false;
+  }
+  return Object.keys(right).every(key => right[key] === undefined || Object.hasOwn(left, key));
+}
+
 const originalUndo = temporalStore.getState().undo;
 const originalRedo = temporalStore.getState().redo;
+function restoreHistory(action: typeof originalUndo, steps?: number) {
+  const prior = useDesignStore.getState().state;
+  action(steps);
+  const restored = useDesignStore.getState();
+  const state = recordDrawingReferences(restored.state, restored.state.sheets, prior);
+  const history = temporalStore.getState();
+  // Restoring retired drawing numbers must not add an undo entry or discard redo.
+  if (history.isTracking) history.pause();
+  try { useDesignStore.setState({ state, revision: restored.revision + 1 }); }
+  finally { if (history.isTracking) history.resume(); }
+}
 temporalStore.setState({
   undo: (steps) => {
     if (useDesignStore.getState().workflowLocked) {
       if (temporalStore.getState().pastStates.length > 0) notifyWorkflowLocked();
       return;
     }
-    originalUndo(steps);
+    if (!temporalStore.getState().pastStates.length) return;
+    restoreHistory(originalUndo, steps);
   },
   redo: (steps) => {
     if (useDesignStore.getState().workflowLocked) {
       if (temporalStore.getState().futureStates.length > 0) notifyWorkflowLocked();
       return;
     }
-    originalRedo(steps);
+    if (!temporalStore.getState().futureStates.length) return;
+    restoreHistory(originalRedo, steps);
   },
 });
 
-export function useTemporal<T>(selector: (s: TemporalState<DesignStore>) => T): T {
+export function useTemporal<T>(selector: (s: TemporalState<Pick<DesignStore, 'state' | 'selectedRoomId' | 'selectedModuleId'>>) => T): T {
   return useStore(temporalStore, selector);
 }
 
-/** Stable signature for derived selectors (cutlist etc.) - avoid stringifying. */
-export function moduleSignature(state: DesignState): string {
-  let sig = `ws:${state.activeWorkscopeId ?? 'all'}|`;
-  for (const r of state.rooms) {
-    for (const m of r.modules) {
-      sig += `${m.id}:${m.type}:${m.width}x${m.height}x${m.depth}:${m.shelves}/${m.drawers}:q${m.orderQuantity ?? 1}|`;
-    }
-    for (const sw of r.sweepSolids ?? []) {
-      sig += `sw:${sw.id}:${sw.bindTo ? JSON.stringify(sw.bindTo) : ''}:${sw.path.length}|`;
+function applyProjectMaterialRule(room: Space, module: Module, settings?: import('@lamna/types').ProjectSettings): Module {
+  if (module.materialRule) return module;
+  if (module.type === 'massing') return module;
+  const sku = module.catalogItemId?.replace(/^built-in:cab:/, '') ?? '';
+  const unitType: NonNullable<Module['materialRule']>['unitType'] = module.type === 'wall' && module.wallRo ? 'wall-ro' :
+    /^ktall-/.test(sku) ? 'tall' : /^(?:k|w)loft(?:-|$)/.test(sku) ? 'loft' : module.type;
+  const explicit = (room.projectMaterialRules ?? settings?.rules)?.find(candidate =>
+    candidate.roomCategory === room.category && candidate.unitType === unitType);
+  const defaultCore = defaultProjectCarcaseCore(room.category, unitType);
+  const rule = explicit ? { ...explicit, shutterCore: explicit.shutterCore || DEFAULT_SHUTTER_CORE } : {
+    roomCategory: room.category ?? 'other', unitType, carcassCore: defaultCore, shutterCore: DEFAULT_SHUTTER_CORE,
+    inner: null, edgeBandCode: '', hingeSku: '', runnerSku: undefined, tandemSku: undefined,
+  };
+  const configured = { ...module, materialRule: rule };
+  const options = componentFittingOptions(module);
+  const fitting = options.find(option => (option.role === 'runner' && option.sku === rule.runnerSku) ||
+    (option.role === 'tandem-box' && option.sku === rule.tandemSku));
+  const refs = [...(module.catalogAccessoryRefs ?? [])];
+  if (fitting) {
+    const issue = componentFittingIssue(module, fitting.sku, fitting.profile);
+    if (issue) toast.warning(issue);
+    else {
+      configured.catalogAccessoryRefs = [...refs.filter(ref => !['runner', 'slide', 'tandem-box'].includes(ref.role ?? '')), {
+        ...fittingRef(fitting.sku, fitting.role, module.drawers, fitting.id),
+        metalDrawerProfile: fitting.profile,
+      }];
     }
   }
-  return sig;
+  configured.catalogAccessoryRefs = resolveDefaultFittings(configured);
+  if (!rule.hingeSku || hingeFamilies.some(family => family.id === rule.hingeSku) ||
+    isSlidingWardrobe(module) || module.catalogAccessoryRefs?.some(ref => ref.role === 'hinge')) return configured;
+  const hinge = BUILTIN_SUPPLY_CATALOG.find(item =>
+    (item.subCategory === 'hw-hinge' || item.subCategory === 'hw-hinge-special') &&
+    item.skuCode === rule.hingeSku) ?? supplierHingeArticle(undefined, rule.hingeSku);
+  const qty = panelsOf(module).filter(panel => panel.role === 'shutter')
+    .reduce((count, panel) => count + hingeCountForHeightMm(panel.length), 0);
+  if (!hinge?.id || !qty) return configured;
+  return { ...configured, catalogAccessoryRefs: [...(configured.catalogAccessoryRefs ?? []), {
+    catalogItemId: hinge.id, role: 'hinge', hardwareSku: rule.hingeSku, qty,
+  }] };
+}
+
+function resolveDefaultFittings(module: Module): Module['catalogAccessoryRefs'] {
+  const rule = module.materialRule;
+  if (!rule) return module.catalogAccessoryRefs;
+  const original = module.catalogAccessoryRefs ?? [];
+  let refs = original;
+  const runnerFamily = runnerFamilies.find(family => family.id === rule.runnerSku);
+  const isRunner = (ref: (typeof original)[number]) => ref.role === 'runner' || ref.role === 'slide';
+  if (runnerFamily && !refs.some(ref => isRunner(ref) && !ref.fittingFamily)) {
+    const selected = resolveDrawerRunner(module, runnerFamily.id);
+    refs = refs.filter(ref => !isRunner(ref));
+    if (selected) {
+      const old = original.find(ref => ref.fittingFamily === runnerFamily.id && ref.hardwareSku === selected.sku);
+      refs.push({ ...(old ?? fittingRef(selected.sku, 'runner', module.drawers, 'built-in:' + selected.id)),
+        fittingFamily: runnerFamily.id, qty: module.drawers });
+    }
+  }
+  const drawerFamily = drawerSystemFamilies.find(family => family.id === rule.tandemSku);
+  if (drawerFamily && !refs.some(ref => ref.role === 'tandem-box' && !ref.fittingFamily)) {
+    const selected = resolveDrawerSystem(module, drawerFamily.id);
+    refs = refs.filter(ref => ref.role !== 'tandem-box');
+    if (selected) {
+      const old = original.find(ref => ref.fittingFamily === drawerFamily.id && ref.hardwareSku === selected.sku);
+      refs.push({ ...(old ?? fittingRef(selected.sku, 'tandem-box', module.drawers, selected.id)),
+        fittingFamily: drawerFamily.id, qty: module.drawers, metalDrawerProfile: selected.profile,
+        ...(selected.catalogue && { qualification: 'unresolved' as const }) });
+    }
+  }
+  const hingeFamily = hingeFamilies.find(family => family.id === rule.hingeSku);
+  if (hingeFamily && !refs.some(ref => ref.role === 'hinge' && !ref.fittingFamily)) {
+    refs = refs.filter(ref => ref.role !== 'hinge');
+    const sku = resolveHingeSku(hingeFamily.id, module.shutterMounting);
+    const qty = isSlidingWardrobe(module) ? 0 : panelsOf(module).filter(panel => panel.role === 'shutter')
+      .reduce((count, panel) => count + hingeCountForHeightMm(panel.length), 0);
+    const id = sku && BUILTIN_SUPPLY_CATALOG.find(item => item.skuCode === sku)?.id;
+    if (sku && id && qty) {
+      const old = original.find(ref => ref.fittingFamily === hingeFamily.id && ref.hardwareSku === sku);
+      refs.push({ ...(old ?? fittingRef(sku, 'hinge', qty, id)), fittingFamily: hingeFamily.id, qty });
+    }
+  }
+  return refs === original ? module.catalogAccessoryRefs : refs;
 }

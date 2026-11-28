@@ -147,4 +147,155 @@ describe('design.store hierarchy (D7)', () => {
     expect(state.rooms.map((r) => r.id)).toEqual(['hall']);
     expect(useDesignStore.getState().selectedRoomId).toBe('hall');
   });
+
+  it('keeps a closed wall loop in the empty room being drawn', () => {
+    useDesignStore.getState().addWall('r1', {
+      id: 'w2',
+      start: { x: 4000, y: 0 },
+      end: { x: 4000, y: 3000 },
+      thickness: 100,
+      height: 2700,
+    });
+    const before = useDesignStore.getState().state.rooms.length;
+    const created = useDesignStore.getState().extractWallsToRoom('r1', ['w1', 'w2']);
+    expect(created).toBeNull();
+    expect(useDesignStore.getState().state.rooms).toHaveLength(before);
+    expect(useDesignStore.getState().state.rooms[0]?.walls.map((w) => w.id)).toEqual(['w1', 'w2']);
+  });
+
+  it('moves openings with walls extracted out of a furnished room', () => {
+    useDesignStore.getState().addWall('r1', {
+      id: 'w2',
+      start: { x: 4000, y: 0 },
+      end: { x: 4000, y: 3000 },
+      thickness: 100,
+      height: 2700,
+    });
+    useDesignStore.getState().addWall('r1', {
+      id: 'w3',
+      start: { x: 4000, y: 3000 },
+      end: { x: 0, y: 3000 },
+      thickness: 100,
+      height: 2700,
+    });
+    useDesignStore.getState().addModule('r1', {
+      id: 'm1',
+      type: 'base',
+      x: 100,
+      y: 100,
+      width: 600,
+      height: 720,
+      depth: 560,
+      thick: 18,
+      shelves: 0,
+      drawers: 0,
+      material: 'mdf-18',
+    });
+    useDesignStore.getState().addDoor('r1', {
+      id: 'd1',
+      wallId: 'w2',
+      position: 400,
+      width: 900,
+      height: 2100,
+    });
+    const created = useDesignStore.getState().extractWallsToRoom('r1', ['w2', 'w3']);
+    expect(created).toBeTruthy();
+    const rooms = useDesignStore.getState().state.rooms;
+    expect(rooms).toHaveLength(2);
+    expect(rooms[0]?.walls.map((w) => w.id)).toEqual(['w1']);
+    expect(rooms[0]?.doors ?? []).toHaveLength(0);
+    expect(rooms[1]?.doors?.[0]?.id).toBe('d1');
+  });
+
+  it('keeps an opening in place when the wall start moves', () => {
+    useDesignStore.getState().addDoor('r1', {
+      id: 'd1',
+      wallId: 'w1',
+      position: 900,
+      width: 900,
+      height: 2100,
+    });
+    useDesignStore.getState().updateWall('r1', 'w1', { start: { x: 100, y: 0 } });
+    expect(useDesignStore.getState().state.rooms[0]?.doors?.[0]?.position).toBeCloseTo(800, 5);
+  });
+
+  it('saves undo and redo as new edits and keeps a late acknowledgement from marking redo clean', () => {
+    const store = useDesignStore;
+    store.getState().renameRoom('r1', 'Kitchen survey');
+    const edit = store.getState().revision;
+    store.getState().markSaved(2, edit);
+    store.temporal.getState().undo();
+    const undone = store.getState().revision;
+    expect(undone).toBeGreaterThan(edit);
+    expect(store.getState().serverRevision).toBe(2);
+    expect(store.getState().state.rooms[0]!.name).toBe('Kitchen');
+    expect(store.getState().hasUnsavedChanges()).toBe(true);
+    store.temporal.getState().redo();
+    store.getState().markSaved(3, undone);
+    expect(store.getState().state.rooms[0]!.name).toBe('Kitchen survey');
+    expect(store.getState().revision).toBeGreaterThan(undone);
+    expect(store.getState().hasUnsavedChanges()).toBe(true);
+    store.getState().markSaved(4, store.getState().revision);
+    expect(store.getState().hasUnsavedChanges()).toBe(false);
+  });
+
+  it('does not mark edits made during a save as saved', () => {
+    const sent = useDesignStore.getState().revision;
+    useDesignStore.getState().renameRoom('r1', 'Kitchen renamed');
+    useDesignStore.getState().markSaved(4, sent);
+    const ds = useDesignStore.getState();
+    expect(ds.serverRevision).toBe(4);
+    expect(ds.hasUnsavedChanges()).toBe(true);
+    expect(ds.state.rooms[0]?.name).toBe('Kitchen renamed');
+  });
+
+  it('keeps unsaved edits and both floors when a different server copy arrives', () => {
+    useDesignStore.getState().renameRoom('r1', 'Kept');
+    const local = useDesignStore.getState().state;
+    useDesignStore.getState().hydrateFromServer(
+      {
+        ...local,
+        rooms: [{ ...local.rooms[0]!, name: 'Server' }],
+        floors: [
+          { id: 'fl-g', name: 'Ground', elevation: 0, height: 2700, rooms: [] },
+          {
+            id: 'fl-1',
+            name: 'First',
+            elevation: 3000,
+            height: 2700,
+            rooms: [{ id: 'r-up', name: 'Bed', walls: [], modules: [] }],
+          },
+        ],
+      },
+      9,
+    );
+    expect(useDesignStore.getState().state.rooms[0]?.name).toBe('Kept');
+    expect(useDesignStore.getState().pendingServerRevision).toBe(9);
+    expect(useDesignStore.getState().pendingServerState?.floors?.map((f) => f.id)).toEqual(['fl-g', 'fl-1']);
+  });
+
+  it('loads a clean two-floor file with the same room ids', () => {
+    const base = useDesignStore.getState().state;
+    useDesignStore.getState().hydrateFromServer(
+      {
+        ...base,
+        activeFloorId: 'fl-g',
+        floors: [
+          { id: 'fl-g', name: 'Ground', elevation: 0, height: 2700, rooms: base.rooms },
+          {
+            id: 'fl-1',
+            name: 'First',
+            elevation: 3000,
+            height: 2700,
+            rooms: [{ id: 'r-up', name: 'Bed', walls: [], modules: [] }],
+          },
+        ],
+      },
+      2,
+    );
+    const floors = useDesignStore.getState().state.floors ?? [];
+    expect(floors.map((f) => f.id)).toEqual(['fl-g', 'fl-1']);
+    expect(floors[1]?.rooms[0]?.id).toBe('r-up');
+    expect(useDesignStore.getState().state.rooms[0]?.id).toBe('r1');
+  });
 });

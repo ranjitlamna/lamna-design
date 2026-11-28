@@ -1,11 +1,16 @@
+import { captureProductionMethods } from './production-method-snapshot.js';
+import { lockDesignVersionHead } from './design-version-head.js';
 import {
   DesignStateSchema,
+  ProjectSettingsSchema,
   type DesignState,
   type PipelineStage,
   Point2DSchema,
 } from '@lamna/types';
-import { compareDesignStates } from '@lamna/parametric';
+import { compareDesignStates, recordDrawingReferences } from '@lamna/parametric';
+import { assertCatalogPlacementsAllowed } from './catalog-placement.js';
 import { z } from 'zod';
+import { ensureProjectForSettings } from './project.service.js';
 import { prisma } from '../db.js';
 import { BadRequest, Conflict, NotFound, PreconditionFailed } from '../errors.js';
 import * as audit from './audit.service.js';
@@ -27,10 +32,34 @@ function coercePipelineStage(raw: string | null | undefined): PipelineStage {
 function parseState(raw: string): DesignState {
   try {
     const parsed = JSON.parse(raw);
-    return DesignStateSchema.parse(parsed);
+    return recordDrawingReferences(DesignStateSchema.parse(parsed));
   } catch {
     return DEFAULT_STATE;
   }
+}
+
+/** Reserve on the same locked head as saves so two active editors cannot issue the same fixture mark. */
+export async function reservePlacementMark(orgId: string, actorId: string, designId: string, roomId: string, instanceId: string, kind: 'light' | 'appliance') {
+  return prisma.$transaction(async tx => {
+    const design = await lockDesignVersionHead(tx, orgId, designId);
+    if (!design?.currentVersion) throw NotFound('Design not found');
+    assertDesignContentWritable(design);
+    const head = design.currentVersion;
+    const state = recordDrawingReferences(DesignStateSchema.parse(JSON.parse(head.state)));
+    const key = JSON.stringify([roomId, instanceId]);
+    const field = kind === 'light' ? 'drawingLightNumbers' : 'drawingApplianceNumbers';
+    const register = state[field] ?? {};
+    if (register[key]) return { drawingNumber: register[key], register };
+    let last = 0;
+    for (const n of Object.values(register)) last = Math.max(n, last);
+    const drawingNumber = last + 1;
+    const reserved = { ...register, [key]: drawingNumber };
+    state[field] = reserved;
+    const version = await tx.designVersion.create({ data: { designId, authorId: actorId,
+      revision: head.revision + 1, state: JSON.stringify(state), message: (kind === 'light' ? 'Reserve lighting mark L-' : 'Reserve furniture or appliance number ') + drawingNumber } });
+    await tx.design.update({ where: { id: designId }, data: { currentVersionId: version.id } });
+    return { drawingNumber, register: reserved };
+  });
 }
 
 export async function listForOrg(
@@ -140,35 +169,25 @@ export async function patchDesignSalesChannel(
 export async function create(
   orgId: string,
   actorId: string,
-  input: { name: string; projectId?: string; projectName?: string; state?: DesignState }
+  input: { name: string; projectId?: string; projectName?: string; state?: DesignState },
+  token?: string,
 ) {
   // `Design.name` is the catalog title; `state.designName` is what the canvas
   // ribbon reads. Clients often send a default state with designName: "Untitled"
   // while passing the real title in `name` — keep them aligned on create.
+  const project = input.projectId ? await ensureProjectForSettings(orgId, token, input.projectId) : undefined;
+  const defaults = ProjectSettingsSchema.parse(project?.designSettings ?? { rules: [], bands: [] });
   const parsed = input.state ? DesignStateSchema.parse(input.state) : DEFAULT_STATE;
-  const state: DesignState = { ...parsed, designName: input.name };
+  const rooms = project ? parsed.rooms.map(room => ({
+    ...room, projectMaterialRules: room.projectMaterialRules ?? defaults.rules,
+  })) : parsed.rooms;
+  const state = recordDrawingReferences(await captureProductionMethods({ ...parsed, rooms, designName: input.name }, orgId));
+  await assertCatalogPlacementsAllowed(orgId, null, state);
+  const lpProjectId = parsePlusProjectId(input.projectId);
   const design = await prisma.$transaction(async (tx) => {
-    // LamnaPlus owns the project list. We mirror it here as a thin shadow row
-    // (idempotent upsert) so foreign-key integrity holds without forcing the
-    // user to "create" anything in this app. (Org + User are upserted by
-    // authMiddleware via ensureTenant.)
-    const lpProjectId = parsePlusProjectId(input.projectId);
-    if (input.projectId) {
-      await tx.project.upsert({
-        where: { id: input.projectId },
-        update: {
-          name: input.projectName ?? undefined,
-          ...(lpProjectId != null ? { lamnaPlusProjectId: String(lpProjectId) } : {}),
-        },
-        create: {
-          id: input.projectId,
-          orgId,
-          name: input.projectName ?? `Project ${input.projectId}`,
-          ...(lpProjectId != null ? { lamnaPlusProjectId: String(lpProjectId) } : {}),
-        },
-      });
+    if (project && input.projectName && project.name !== input.projectName) {
+      await tx.project.update({ where: { id: project.id }, data: { name: input.projectName } });
     }
-
     const created = await tx.design.create({
       data: {
         orgId,
@@ -218,12 +237,9 @@ export async function update(
     versionLabel?: string;
   }
 ) {
-  const validatedState = DesignStateSchema.parse(input.state);
+  const validatedState = await captureProductionMethods(DesignStateSchema.parse(input.state), orgId);
   return await prisma.$transaction(async (tx) => {
-    const existing = await tx.design.findFirst({
-      where: { id, orgId },
-      include: { currentVersion: true },
-    });
+    const existing = await lockDesignVersionHead(tx, orgId, id);
     if (!existing) throw NotFound('Design not found');
 
     assertDesignContentWritable(existing);
@@ -237,11 +253,14 @@ export async function update(
     }
 
     const newRev = currentRev + 1;
+    const previous = existing.currentVersion && parseState(existing.currentVersion.state);
+    const registered = recordDrawingReferences(validatedState, validatedState.sheets, previous ?? undefined);
+    await assertCatalogPlacementsAllowed(orgId, previous, registered);
     const version = await tx.designVersion.create({
       data: {
         designId: id,
         revision: newRev,
-        state: JSON.stringify(validatedState),
+        state: JSON.stringify(registered),
         authorId: actorId,
         versionLabel: input.versionLabel?.trim() || null,
         message: input.message ?? null,
@@ -302,10 +321,7 @@ export async function patchWorld(
 ) {
   const { message, expectedRevision, ...rawPatch } = body;
   return await prisma.$transaction(async (tx) => {
-    const existing = await tx.design.findFirst({
-      where: { id, orgId },
-      include: { currentVersion: true },
-    });
+    const existing = await lockDesignVersionHead(tx, orgId, id);
     if (!existing) throw NotFound('Design not found');
 
     assertDesignContentWritable(existing);
@@ -444,22 +460,21 @@ export async function restoreVersion(
   versionId: string
 ) {
   return await prisma.$transaction(async (tx) => {
-    const design = await tx.design.findFirst({
-      where: { id, orgId },
-      include: { currentVersion: true },
-    });
+    const design = await lockDesignVersionHead(tx, orgId, id);
     if (!design) throw NotFound('Design not found');
     assertDesignContentWritable(design);
     const target = await tx.designVersion.findFirst({
       where: { id: versionId, designId: id },
     });
     if (!target) throw NotFound('Version not found');
+    const restored = parseState(target.state);
+    const previous = design.currentVersion && parseState(design.currentVersion.state);
     const newRev = (design.currentVersion?.revision ?? 0) + 1;
     const newVersion = await tx.designVersion.create({
       data: {
         designId: id,
         revision: newRev,
-        state: target.state,
+        state: JSON.stringify(recordDrawingReferences(restored, restored.sheets, previous ?? undefined)),
         authorId: actorId,
         message: `Restored from revision ${target.revision}`,
       },

@@ -1,9 +1,11 @@
+import type { DesignState } from '@lamna/types';
 import { temporalStore, useDesignStore } from '../stores/design.store';
 import { useWorkspaceStore } from '../stores/workspace.store';
 import { designSummaryCounts, stableDesignStateHash } from './stateHash';
 import {
   rendererStats,
   sceneObjectCounts,
+  sceneTriangles,
   snapshotSceneObjects,
   type CanvasRegistration,
   type QaCounts,
@@ -132,9 +134,25 @@ export function installLamnaQaInspector(): void {
           programs: 0,
           pixelRatio: 1,
           contextLost: false,
+          sceneTriangles: 0,
         };
       }
-      return structuredClone(rendererStats(reg.gl));
+      const stats = rendererStats(reg.gl);
+      const counts = sceneObjectCounts(reg.scene);
+      return structuredClone({
+        ...stats,
+        meshes: counts.byType.Mesh ?? 0,
+        sceneTriangles: sceneTriangles(reg.scene),
+      });
+    },
+    deliverServerCopy(state: DesignState, serverRevision: number) {
+      const cur = useDesignStore.getState();
+      cur.restoreUnsavedDraft({
+        ...cur.state,
+        designName: `${cur.state.designName ?? 'Design'} (unsaved)`,
+      });
+      useDesignStore.getState().hydrateFromServer(state, serverRevision);
+      return useDesignStore.getState().pendingServerRevision;
     },
     perf() {
       const sorted = [...frameSamples].sort((a, b) => a - b);

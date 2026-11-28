@@ -1,5 +1,5 @@
 import type { Module, Space } from '@lamna/types';
-import { computeRunPlacement } from '@lamna/parametric';
+import { computeRunPlacement, modulePlanCorners } from '@lamna/parametric';
 import { planElevationBand } from './planElevationBand';
 import { placeModule, type PlacementOpts } from './modulePlacement';
 import { roomPolygon } from './geometry';
@@ -75,12 +75,12 @@ function classifyWalls(
       const y = (w.start.y + w.end.y) / 2;
       const xLo = Math.min(w.start.x, w.end.x);
       const xHi = Math.max(w.start.x, w.end.x);
-      out.push({ axis: 'h', y, xLo, xHi, side: y < cy ? 'top' : 'bottom', thickness: w.thickness });
+      out.push({ axis: 'h', y, xLo, xHi, side: y <= cy ? 'top' : 'bottom', thickness: w.thickness });
     } else if (Math.abs(dx) <= EPS && Math.abs(dy) > EPS) {
       const x = (w.start.x + w.end.x) / 2;
       const yLo = Math.min(w.start.y, w.end.y);
       const yHi = Math.max(w.start.y, w.end.y);
-      out.push({ axis: 'v', x, yLo, yHi, side: x < cx ? 'left' : 'right', thickness: w.thickness });
+      out.push({ axis: 'v', x, yLo, yHi, side: x <= cx ? 'left' : 'right', thickness: w.thickness });
     } else if (len >= MIN_OBLIQUE_SPAN_MM) {
       const ux = dx / len;
       const uy = dy / len;
@@ -134,23 +134,23 @@ function moduleOnWallEdge(
     const dist = Math.abs(relX * edge.inwardX + relY * edge.inwardY);
     return dist <= tol + m.depth;
   }
-  const fp = footprintFor(m.width, m.depth, m.orientation ?? 0);
+  const box = aabbOf(modulePlanCorners(m))!;
   if (edge.axis === 'h') {
-    const backY = edge.side === 'top' ? m.y : m.y + fp.depth;
+    const backY = edge.side === 'top' ? box.minY : box.maxY;
     return Math.abs(backY - (edge.y + (edge.side === 'top' ? edge.thickness / 2 : -edge.thickness / 2))) <= tol;
   }
-  const backX = edge.side === 'left' ? m.x : m.x + fp.width;
+  const backX = edge.side === 'left' ? box.minX : box.maxX;
   return Math.abs(backX - (edge.x + (edge.side === 'left' ? edge.thickness / 2 : -edge.thickness / 2))) <= tol;
 }
 
 function pickWallEdgeForModule(room: Space, mod: Pick<Module, 'x' | 'y' | 'width' | 'depth' | 'orientation'>): WallEdge | null {
   const poly = roomPolygon(room);
-  const bounds = aabbOf(poly);
+  const bounds = boundsFromWalls(room.walls) ?? aabbOf(poly);
   if (!bounds) return null;
   const edges = classifyWalls(room.walls, bounds);
-  const fp = footprintFor(mod.width, mod.depth, mod.orientation ?? 0);
-  const cx = mod.x + fp.width / 2;
-  const cy = mod.y + fp.depth / 2;
+  const box = aabbOf(modulePlanCorners(mod))!;
+  const cx = (box.minX + box.maxX) / 2;
+  const cy = (box.minY + box.maxY) / 2;
   let best: { edge: WallEdge; dist: number } | null = null;
   for (const e of edges) {
     if (e.axis === 'o') {
@@ -378,9 +378,11 @@ export function layoutModulesOnWallEdge(
   edge: WallEdge,
   modules: Array<Pick<Module, 'id' | 'width' | 'depth' | 'orientation'>>,
   opts?: { endInsetMm?: number }
-): { positions: WallModulePosition[]; gapMm: number } {
+): { positions: WallModulePosition[]; gapMm: number; fits: boolean } {
   const half = edge.thickness / 2;
   const endInsetMm = opts?.endInsetMm ?? half;
+  const fitsSpan = (span: number, widths: number[]) =>
+    widths.reduce((total, width) => total + width, 0) <= span - 2 * endInsetMm + 0.01;
 
   if (edge.axis === 'o') {
     const vx = edge.end.x - edge.start.x;
@@ -407,12 +409,13 @@ export function layoutModulesOnWallEdge(
         orientation: edge.orientationDeg,
       };
     });
-    return { positions, gapMm };
+    return { positions, gapMm, fits: fitsSpan(spanLengthMm, widths) };
   }
 
   const spanLengthMm =
     edge.axis === 'h' ? edge.xHi - edge.xLo - edge.thickness : edge.yHi - edge.yLo - edge.thickness;
-  const widths = modules.map((m) => footprintFor(m.width, m.depth, m.orientation ?? 0).width);
+  const footprints = modules.map(m => aabbOf(modulePlanCorners({ ...m, x: 0, y: 0 }))!);
+  const widths = footprints.map(b => edge.axis === 'h' ? b.maxX - b.minX : b.maxY - b.minY);
   const { offsetsMm, gapMm } = computeRunPlacement({
     spanLengthMm,
     moduleWidthsMm: widths,
@@ -421,23 +424,17 @@ export function layoutModulesOnWallEdge(
   });
 
   const positions = modules.map((m, i) => {
-    const fp = footprintFor(m.width, m.depth, m.orientation ?? 0);
+    const box = footprints[i]!;
     const along = offsetsMm[i]! + (edge.axis === 'h' ? edge.xLo : edge.yLo) + half;
     if (edge.axis === 'h') {
-      const y =
-        edge.side === 'top'
-          ? edge.y + half
-          : edge.y - half - fp.depth;
-      return { id: m.id, x: Math.round(along), y: Math.round(y) };
+      const y = edge.side === 'top' ? edge.y + half - box.minY : edge.y - half - box.maxY;
+      return { id: m.id, x: Math.round(along - box.minX), y: Math.round(y) };
     }
-    const x =
-      edge.side === 'left'
-        ? edge.x + half
-        : edge.x - half - fp.width;
-    return { id: m.id, x: Math.round(x), y: Math.round(along) };
+    const x = edge.side === 'left' ? edge.x + half - box.minX : edge.x - half - box.maxX;
+    return { id: m.id, x: Math.round(x), y: Math.round(along - box.minY) };
   });
 
-  return { positions, gapMm };
+  return { positions, gapMm, fits: fitsSpan(spanLengthMm, widths) };
 }
 
 /** Recompute equal-gap positions for base/wall modules sharing a wall run. */
@@ -447,7 +444,7 @@ export function rebalanceWallRun(
   opts?: { endInsetMm?: number }
 ): WallRunRebalanceResult | null {
   if (moduleIds.length === 0) return null;
-  const mods = moduleIds
+  const mods = [...new Set(moduleIds)]
     .map((id) => room.modules.find((m) => m.id === id))
     .filter((m): m is Module => !!m);
   if (mods.length === 0) return null;
@@ -480,6 +477,7 @@ export function rebalanceWallRun(
     sorted.map((m) => ({ id: m.id, width: m.width, depth: m.depth, orientation: m.orientation })),
     opts
   );
+  if (!layout.fits) return null;
 
   return { positions: layout.positions, gapMm: layout.gapMm, wallEdge: edge };
 }
@@ -538,7 +536,7 @@ export function collectRunModuleIds(room: Space, newModule: Module): string[] {
   if (!edge) return [newModule.id];
   const band = planElevationBand(newModule.type);
   return room.modules
-    .filter((m) => planElevationBand(m.type) === band && moduleOnWallEdge(m, edge))
+    .filter((m) => m.id !== newModule.id && planElevationBand(m.type) === band && moduleOnWallEdge(m, edge))
     .map((m) => m.id)
     .concat(newModule.id);
 }

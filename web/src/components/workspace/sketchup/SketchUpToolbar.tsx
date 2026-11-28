@@ -60,6 +60,8 @@ import { runCsgBooleanFromSelection, runCsgBatchSubtractFromSelection } from '..
 import { openHardwareCatalog } from '../../../lib/catalogFocus';
 import { runClientRenderFlow } from '../../../lib/clientRenderFlow';
 import { enqueueClientRender } from '../../../lib/clientRenderOneClick';
+import { formatUserFacingError } from '../../../lib/apiErrors';
+import { useSavedDesignSnapshot } from '../../../hooks/useSavedDesignSnapshot';
 import { useRenderCredits, useRenderWorkerHealth } from '../../../hooks/useRender';
 import { PatternArrayDialog } from '../PatternArrayDialog';
 import { JaaliWizard } from '../JaaliWizard';
@@ -68,7 +70,7 @@ import { useOptionalDesignId } from '../dock/DesignContext';
 import { useDesignStore } from '../../../stores/design.store';
 import { resolveModuleInDesign } from '../../../lib/resolveModuleSelection';
 import { swapRunModuleWidth } from '../../../lib/kitchenRunKit';
-import { dispatchKitchenRunPlaced, placeKitchenRunInRoom } from '../../../lib/placeKitchenRun';
+import { dispatchKitchenRunPlaced, modulesForKitchenRunCommit, placeKitchenRunInRoom } from '../../../lib/placeKitchenRun';
 import { SalesModeToggle } from '../SalesModeToggle';
 import { downloadShortcutGuide } from '../../../lib/shortcutGuide';
 
@@ -111,9 +113,10 @@ const DRAFT_TOOLS: { id: Tool; label: string; hint: string; Icon: React.Componen
   { id: 'angular', label: 'Angular dim', hint: 'A', Icon: SuProtractor },
 ];
 
-type ToolbarMenu = 'edit' | 'build' | 'window' | 'outputs' | 'collaboration' | null;
+type ToolbarMenu = 'draft' | 'edit' | 'build' | 'window' | 'outputs' | 'collaboration' | null;
 
 export function SketchUpToolbar() {
+  const captureSnapshot = useSavedDesignSnapshot();
   const navigate = useNavigate();
   const designId = useOptionalDesignId();
   const active = useWorkspace((s) => s.activeTool);
@@ -223,7 +226,7 @@ export function SketchUpToolbar() {
     setClientRenderBusy(true);
     void enqueueClientRender({
       designId,
-      requestZoomExtents,
+      captureSnapshot,
       setViewMode,
     })
       .then((job) => {
@@ -231,7 +234,7 @@ export function SketchUpToolbar() {
         openDockPanel('render', { toggle: false });
       })
       .catch((err) => {
-        toast.error(err instanceof Error ? err.message : 'Render enqueue failed');
+        toast.error(formatUserFacingError(err, 'Render enqueue failed'));
       })
       .finally(() => setClientRenderBusy(false));
   };
@@ -276,10 +279,12 @@ export function SketchUpToolbar() {
     if (!room) return;
     const result = placeKitchenRunInRoom(room, designState.kwPrefs);
     if (!result) {
-      toast.error('Draw walls first — need a wall span ≥1200 mm for the kitchen run');
+      toast.error(room.walls.length ? 'No kitchen run fits the available wall space. Check cabinet widths, openings and existing units.' : 'Draw a wall to place a kitchen run.');
       return;
     }
-    for (const mod of result.modules) addModule(selectedRoomId, mod);
+    const modules = modulesForKitchenRunCommit(result);
+    if (!modules) return;
+    for (const mod of modules) addModule(selectedRoomId, mod);
     dispatchKitchenRunPlaced();
     toast.success(`Kitchen run: ${result.summary}`);
   };
@@ -307,10 +312,10 @@ export function SketchUpToolbar() {
           key={t.id}
           type="button"
           title={`${t.label} (${t.hint})`}
-          onClick={() => pickTool(t.id)}
+          onClick={() => t.id === 'tile' ? openPanel('materials') : pickTool(t.id)}
           className={btnCls(active === t.id && !orbitNav)}
         >
-          <t.Icon className="size-[18px]" />
+          <t.Icon className="size-5" />
         </button>
       ))}
       <div className="mx-1 h-5 w-px bg-[color:var(--border)]" />
@@ -320,10 +325,10 @@ export function SketchUpToolbar() {
           type="button"
           title={`${t.label} (${t.hint})`}
           data-testid={`sketchup-freeform-${t.id}`}
-          onClick={() => pickTool(t.id)}
+          onClick={() => t.id === 'tile' ? openPanel('materials') : pickTool(t.id)}
           className={btnCls(active === t.id && !orbitNav)}
         >
-          <t.Icon className="size-[18px]" />
+          <t.Icon className="size-5" />
         </button>
       ))}
       <button
@@ -333,20 +338,8 @@ export function SketchUpToolbar() {
         onClick={() => runCsgBooleanFromSelection('subtract')}
         className={btnCls(false)}
       >
-        <SuSubtract className="size-[18px]" />
+        <SuSubtract className="size-5" />
       </button>
-      <div className="mx-1 h-5 w-px bg-[color:var(--border)]" />
-      {DRAFT_TOOLS.map((t) => (
-        <button
-          key={t.id}
-          type="button"
-          title={`${t.label} (${t.hint})`}
-          onClick={() => pickTool(t.id)}
-          className={btnCls(active === t.id && !orbitNav)}
-        >
-          <t.Icon className="size-[18px]" />
-        </button>
-      ))}
       <div className="mx-1 h-5 w-px bg-[color:var(--border)]" />
       <button
         type="button"
@@ -357,10 +350,10 @@ export function SketchUpToolbar() {
         }}
         className={btnCls(orbitNav)}
       >
-        <SuOrbit className="size-[18px]" />
+        <SuOrbit className="size-5" />
       </button>
       <button type="button" title="Pan (H)" onClick={() => pickTool('pan')} className={btnCls(active === 'pan' && !orbitNav)}>
-        <SuPan className="size-[18px]" />
+        <SuPan className="size-5" />
       </button>
       <button
         type="button"
@@ -368,7 +361,7 @@ export function SketchUpToolbar() {
         onClick={() => requestZoomExtents()}
         className={btnCls(false)}
       >
-        <SuZoomExtents className="size-[18px]" />
+        <SuZoomExtents className="size-5" />
       </button>
       <button
         type="button"
@@ -377,7 +370,7 @@ export function SketchUpToolbar() {
         onClick={openHardwareCatalogPanel}
         className={btnCls(false)}
       >
-        <SuHinge className="size-[18px]" />
+        <SuHinge className="size-5" />
       </button>
       <div className="mx-1 h-5 w-px bg-[color:var(--border)]" />
       <button
@@ -387,7 +380,7 @@ export function SketchUpToolbar() {
         onClick={() => setArrayDialogOpen(true)}
         className={btnCls(false)}
       >
-        <SuArray className="size-[18px]" />
+        <SuArray className="size-5" />
       </button>
       <button
         type="button"
@@ -396,9 +389,15 @@ export function SketchUpToolbar() {
         onClick={() => setJaaliOpen(true)}
         className={btnCls(false)}
       >
-        <SuJaali className="size-[18px]" />
+        <SuJaali className="size-5" />
       </button>
-      <div ref={menuRef} className="relative flex items-center gap-0.5">
+      <div ref={menuRef} className="relative flex flex-wrap items-center gap-0.5">
+        <ToolbarMenuButton label="Draft" active={openMenu === 'draft'}
+          onClick={() => setOpenMenu(openMenu === 'draft' ? null : 'draft')} />
+        {openMenu === 'draft' && <ToolbarMenu>
+          {DRAFT_TOOLS.map(t => <ToolbarMenuAction key={t.id} label={t.label} icon={<t.Icon className="size-4" />}
+            onClick={() => { closeMenu(); pickTool(t.id); }} />)}
+        </ToolbarMenu>}
         <ToolbarMenuButton
           label="Edit"
           testId="sketchup-toolbar-edit"
@@ -736,11 +735,14 @@ function ToolbarMenuAction({
   );
 }
 
-export type SketchUpTraySection = 'entity' | 'materials' | 'tags' | 'scenes' | 'outliner' | 'components';
+export type SketchUpTraySection = 'construction' | 'fronts' | 'geometry' | 'entity' | 'materials' | 'tags' | 'scenes' | 'outliner' | 'components';
 
 export const TRAY_TABS: { id: SketchUpTraySection; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'entity', label: 'Entity Info', Icon: ListBulletIcon },
+  { id: 'construction', label: 'Construction', Icon: SuComponent },
+  { id: 'fronts', label: 'Fronts & Hardware', Icon: ListBulletIcon },
   { id: 'materials', label: 'Materials', Icon: SwatchIcon },
+  { id: 'geometry', label: 'Geometry & Position', Icon: SuComponent },
   { id: 'tags', label: 'Tags', Icon: TagIcon },
   { id: 'scenes', label: 'Scenes', Icon: PhotoIcon },
   { id: 'outliner', label: 'Outliner', Icon: ListBulletIcon },

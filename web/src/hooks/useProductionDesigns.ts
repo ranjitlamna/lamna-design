@@ -55,7 +55,7 @@ export function useProductionDesigns(
 export function useVerifyPublishProductionDesign() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (input: { id: string; force?: boolean; workOrderId?: string }) => {
+    mutationFn: async (input: { id: string; force?: boolean; workOrderId?: string; expectedRevision: number }) => {
       const res = await designApi.post<{
         workOrder: { id: string; designId: string; state: string; pinnedDesignRevision: number | null };
         coverage: Record<string, number>;
@@ -66,6 +66,7 @@ export function useVerifyPublishProductionDesign() {
       }>(`/production-designs/${input.id}/verify-publish`, {
         force: input.force,
         workOrderId: input.workOrderId,
+        expectedRevision: input.expectedRevision,
       });
       return res.data;
     },

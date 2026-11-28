@@ -1,6 +1,8 @@
+import { moduleFittingPlacements, cutlistDatum } from './manufacturerFittings.js';
 import type { CutlistRow, Module, PanelDefinition, PanelType, ShutterFaceDesign } from '@lamna/types';
+import { issuedStockName, namedBoardCore } from './boardStock.js';
 import { DEFAULT_PANEL_KEYWORDS } from './edge.js';
-import { buildCarcassParamEnv, resolveAllPanels } from './customModuleExpr.js';
+import { placedPanelEnvironment, resolveAllPanels } from './customModuleExpr.js';
 import { resolvePanelDefinitionEdges } from './cutlist.js';
 import type { PanelRole } from './explodedView.js';
 import type { PanelShape } from './panelShape.js';
@@ -8,7 +10,6 @@ import {
   isShutterFaceRole,
   resolveShutterFace,
   shutterFaceMachiningInfo,
-  shutterFaceToShape,
   type ShutterFaceResolved,
 } from './shutterFace.js';
 import { resolveCabinetStack, type CabinetStackStyle } from './cabinetStack.js';
@@ -16,10 +17,14 @@ import {
   backLayout,
   buildLCornerBoards,
   buildShopBoards,
+  drawerPack,
+  isSlidingWardrobe,
   isSink,
   lCornerExtents,
   panelEdgeBands,
   shelfLayout,
+  SHELF_SIDE_CLEAR_MM,
+  splitBackJoint,
   sideCenterZMm,
   sideDepthMm,
   topSpanMm,
@@ -33,6 +38,8 @@ import {
  * `Preview3D` `ModuleMesh` (local X = width, Y = height, Z = depth).
  */
 export interface PanelSolid {
+  /** Module-local identity of a separately finishable door or drawer front. */
+  frontKey?: string;
   id: string;
   moduleId: string;
   name: string;
@@ -42,6 +49,8 @@ export interface PanelSolid {
   length: number;
   thick: number;
   material: string;
+  stockCore?: CutlistRow['stockCore'];
+  panelMaterials?: CutlistRow['panelMaterials'];
   f: string;
   b: string;
   l: string;
@@ -60,21 +69,20 @@ export interface PanelSolid {
 
 type FaceKey = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom';
 
-function panelNameToFaceKey(panel: string): FaceKey | null {
-  const lower = panel.toLowerCase();
-  if (lower.includes('drawer front')) return 'front';
-  if (lower.includes('left panel')) return 'left';
-  if (lower.includes('right panel')) return 'right';
-  if (lower.includes('top panel') || lower.includes('top rail')) return 'top';
-  if (lower.includes('bottom panel')) return 'bottom';
-  if (lower.includes('back panel')) return 'back';
-  return null;
-}
+const finishFace: Partial<Record<PanelRole, FaceKey>> = {
+  'drawer-front': 'front', shutter: 'front', front: 'front', 'side-L': 'left', 'side-R': 'right',
+  top: 'top', bottom: 'bottom', back: 'back',
+};
 
-function materialForPanel(mod: Module, panel: string, fallback: string): string {
-  const face = panelNameToFaceKey(panel);
-  if (face && mod.faceFinish?.[face]) return mod.faceFinish[face]!;
-  return fallback || mod.material || 'White Laminate';
+function panelStock(mod: Module, role: PanelRole, fallback: string) {
+  const face = finishFace[role];
+  const override = face && mod.faceFinish?.[face];
+  const material = override || fallback || mod.material || 'White Laminate';
+  // K&W backMaterial is an independent board; a selected facing on a shutter
+  // or carcass retains the separately authored substrate.
+  const substrate = namedBoardCore(fallback) ?? (fallback === mod.material ? mod.stockCore : undefined);
+  const stockCore = namedBoardCore(material) ?? (face === 'back' && override ? undefined : substrate);
+  return { material, ...(stockCore ? { stockCore } : {}) };
 }
 
 function roleFromType(type: PanelType, name: string): PanelRole {
@@ -236,6 +244,7 @@ function defaultOrigin(
 }
 
 interface SolidDraft {
+  frontKey?: string;
   id: string;
   name: string;
   type: PanelType;
@@ -244,6 +253,7 @@ interface SolidDraft {
   length: number;
   thick: number;
   material: string;
+  stockCore?: CutlistRow['stockCore'];
   f: string;
   b: string;
   l: string;
@@ -252,21 +262,29 @@ interface SolidDraft {
 
 function poseDrafts(mod: Module, drafts: SolidDraft[]): PanelSolid[] {
   const bbox = { w: mod.width, h: mod.height, d: mod.depth };
-  const slots = new Map<PanelRole, SolidDraft[]>();
+  const counts = new Map<PanelRole, number>();
+  const nextSlot = new Map<PanelRole, number>();
   for (const d of drafts) {
-    const list = slots.get(d.role) ?? [];
-    list.push(d);
-    slots.set(d.role, list);
+    counts.set(d.role, (counts.get(d.role) ?? 0) + 1);
   }
   const out: PanelSolid[] = [];
   for (const d of drafts) {
-    const group = slots.get(d.role) ?? [d];
-    const slot = group.indexOf(d);
+    const count = counts.get(d.role)!;
+    const slot = nextSlot.get(d.role) ?? 0;
+    nextSlot.set(d.role, slot + 1);
     const { boxSize, thicknessAxis } = boxAndAxis(d.role, d.width, d.length, d.thick);
+    const origin = defaultOrigin(d.role, bbox, d.thick, slot, count);
+    if (d.role === 'shutter' && d.name === 'Shutter leaf' && count === 2) {
+      const gap = (mod.width - 2 * d.width) / 3;
+      if (gap >= 0 && gap <= 20) {
+        origin[0] = (slot === 0 ? -1 : 1) * (gap + d.width) / 2;
+        origin[1] = 0;
+      }
+    }
     out.push({
       ...d,
       moduleId: mod.id,
-      origin: defaultOrigin(d.role, bbox, d.thick, slot, group.length),
+      origin,
       boxSize,
       thicknessAxis,
     });
@@ -286,13 +304,14 @@ function draftFromDefinition(
   void keywords;
   return {
     id: p.copies > 1 ? `${p.id}#${copyIndex}` : p.id,
+    ...(isFront(role, name) && { frontKey: `part:${p.id}:${copyIndex}` }),
     name,
     type: p.type,
     role,
-    width: Math.round(p.width),
+    width: isFront(role, name) ? p.width : Math.round(p.width),
     length: Math.round(p.length),
     thick: Math.round(p.thick),
-    material: materialForPanel(mod, name, p.material),
+    ...panelStock(mod, role, p.material),
     f: e.f,
     b: e.b,
     l: e.l,
@@ -309,10 +328,16 @@ function asConstruction(mod: Module): ConstructionModule {
     thick: mod.thick,
     shelves: mod.shelves,
     drawers: mod.drawers,
+    drawerFrontGapMm: mod.drawerFrontGapMm,
+    hingedShutterCount: mod.hingedShutterCount,
+    shutterMounting: mod.shutterMounting,
+    catalogAccessoryRefs: mod.catalogAccessoryRefs,
     catalogItemId: mod.catalogItemId,
     backOffsetMm: mod.backOffsetMm,
+    backJoint: mod.backJoint,
     backThickMm: mod.backThickMm,
     shutterWidthMm: mod.shutterWidthMm,
+    slidingFront: mod.slidingFront,
     edgeBands: mod.edgeBands,
     skirtingSpec: mod.skirtingSpec,
   };
@@ -344,7 +369,7 @@ function standardDrafts(mod: Module, keywords: Record<string, string>): SolidDra
       width: Math.round(width),
       length: Math.round(length),
       thick: panelThick,
-      material: materialForPanel(mod, name, mod.material),
+      ...panelStock(mod, roleFromType(type, name), mod.material),
       f: edge.f,
       b: edge.b,
       l: edge.l,
@@ -403,19 +428,21 @@ function applySiteJoints(mod: Module, solids: PanelSolid[]): PanelSolid[] {
 
 function shopToSolid(mod: Module, board: ShopBoard, keywords: Record<string, string>): PanelSolid {
   const edges = board.edges ?? panelEdgeBands(asConstruction(mod), board.name, keywords);
-  const skirtMat = board.name.includes('Skirting')
-    ? mod.skirtingSpec?.material || mod.material
-    : materialForPanel(mod, board.name, mod.material);
+  const stock = board.name.includes('Skirting')
+    ? panelStock(mod, 'other', mod.skirtingSpec?.material || mod.material)
+    : panelStock(mod, board.role, mod.material);
   return {
     id: `${mod.id}-${board.idSuffix}`,
+    ...(isFront(board.role, board.name) && { frontKey: board.idSuffix }),
     moduleId: mod.id,
     name: board.name,
+    info: board.info,
     type: board.type,
     role: board.role,
     width: board.width,
     length: board.length,
     thick: board.thick,
-    material: skirtMat,
+    ...stock,
     f: edges.f,
     b: edges.b,
     l: edges.l,
@@ -427,7 +454,7 @@ function shopToSolid(mod: Module, board: ShopBoard, keywords: Record<string, str
 }
 
 export type PanelsOfOptions = {
-  style?: CabinetStackStyle;
+  style?: CabinetStackStyle & { revealMm?: number; shutterGapMm?: number };
   category?: string | null;
 };
 
@@ -446,6 +473,8 @@ function withWardrobePlinth(mod: Module, solids: PanelSolid[], plinthMm: number)
   const innerBottom = -hy + plinthMm + t;
   const innerTop = hy - t;
   const span = Math.max(t, innerTop - innerBottom);
+  const pack = isSlidingWardrobe(mod) ? drawerPack(asConstruction(mod)) : null;
+  const shelfStart = innerBottom + (pack ? Math.min(span, pack.n * pack.setH) : 0);
   const adjusted = solids.map((s) => {
     if (s.name === 'Bottom Panel') {
       return { ...s, origin: [0, -hy + plinthMm + t / 2, 0] as [number, number, number] };
@@ -462,7 +491,7 @@ function withWardrobePlinth(mod: Module, solids: PanelSolid[], plinthMm: number)
     if (s.role === 'shelf') {
       const idx = Math.max(0, shelves.indexOf(s));
       const n = Math.max(1, shelves.length);
-      const y = innerBottom + ((idx + 1) / (n + 1)) * span;
+      const y = shelfStart + ((idx + 1) / (n + 1)) * (innerTop - shelfStart);
       return { ...s, origin: [s.origin[0], y, s.origin[2]] as [number, number, number] };
     }
     if (s.role === 'drawer-front') {
@@ -490,7 +519,7 @@ function withWardrobePlinth(mod: Module, solids: PanelSolid[], plinthMm: number)
     width: skirtW,
     length: skirtL,
     thick: t,
-    material: mod.material,
+    ...panelStock(mod, 'other', mod.skirtingSpec?.material || mod.material),
     f: '0.8',
     b: '0.8',
     l: '0.8',
@@ -515,19 +544,12 @@ export function panelsOf(
   keywords: Record<string, string> = DEFAULT_PANEL_KEYWORDS,
   options?: PanelsOfOptions
 ): PanelSolid[] {
+  // A mass models a volume. It has no board construction to send to a saw.
+  if (mod.type === 'massing') return [];
   const draftMod = mod;
   if (mod.type === 'custom') {
     if (mod.customPanelsRaw?.length) {
-      const baseEnv = buildCarcassParamEnv({
-        width: draftMod.width,
-        height: draftMod.height,
-        depth: draftMod.depth,
-        thick: draftMod.thick,
-        shelves: draftMod.shelves,
-        drawers: draftMod.drawers,
-        drawerHeight: 150,
-      });
-      const env: Record<string, number> = { ...baseEnv, ...(mod.customParameterValues ?? {}) };
+      const env = placedPanelEnvironment(mod);
       const resolved = resolveAllPanels(mod.customPanelsRaw, env);
       const drafts: SolidDraft[] = [];
       for (const p of resolved) {
@@ -537,31 +559,34 @@ export function panelsOf(
       return attachShutterFaces(mod, poseDrafts(draftMod, drafts), mod.customPanelsRaw ?? []);
     }
     if (mod.customPanels?.length) {
-      const drafts = mod.customPanels.map((row, i) => {
+      const drafts = mod.customPanels.flatMap((row, i) => {
         const name = row.panel;
         const type = typeFromName(name);
         const role = roleFromType(type, name);
-        return {
-          id: `${mod.id}-custom-${i}`,
+        const front = isFront(role, name);
+        return Array.from({ length: row.copies }, (_, copy) => ({
+          id: `${mod.id}-custom-${i}${copy ? '#' + copy : ''}`,
+          ...(front && { frontKey: snapshotFrontKey(i, copy) }),
           name,
           type,
           role,
-          width: Math.round(row.width),
+          width: front ? row.width : Math.round(row.width),
           length: Math.round(row.length),
           thick: Math.round(row.thick),
-          material: materialForPanel(mod, name, row.material),
+          ...panelStock(mod, role, row.finishMaterial ?? row.material),
+          ...(row.stockCore && { stockCore: row.stockCore }),
           f: row.f,
           b: row.b,
           l: row.l,
           r: row.r,
-        };
+        }));
       });
       return attachShutterFaces(mod, poseDrafts(mod, drafts), []);
     }
   }
   if (lCornerExtents(asConstruction(mod))) {
     const stack = resolveCabinetStack(mod, options?.style, options?.category);
-    const boards = buildLCornerBoards(asConstruction(mod), stack);
+    const boards = buildLCornerBoards(asConstruction(mod), stack, options?.style?.revealMm);
     return attachShutterFaces(
       mod,
       boards.map((board) => shopToSolid(mod, board, keywords)),
@@ -571,9 +596,44 @@ export function panelsOf(
   const posed = applySiteJoints(draftMod, poseDrafts(draftMod, standardDrafts(draftMod, keywords)));
   const stack = resolveCabinetStack(mod, options?.style, options?.category);
   const plinth = stack.rule === 'includes-skirting' ? stack.skirtingMm : 0;
-  const carcass = withWardrobePlinth(mod, posed, plinth);
-  const shop = buildShopBoards(asConstruction(mod), stack).map((board) => shopToSolid(mod, board, keywords));
+  let carcass = withWardrobePlinth(mod, posed, plinth);
+  const joint = splitBackJoint(mod);
+  if (joint) carcass = splitWardrobeCarcass(mod, carcass, joint.axes);
+  const shop = buildShopBoards(asConstruction(mod), stack, options?.style?.revealMm, options?.style?.shutterGapMm)
+    .map((board) => shopToSolid(mod, board, keywords));
   return attachShutterFaces(mod, [...carcass, ...shop], []);
+}
+
+/** Keep the seam on solid timber and leave clearance for each shelf beside the partition. */
+function splitWardrobeCarcass(mod: Module, solids: PanelSolid[], axes: number[]): PanelSolid[] {
+  const back = solids.find(part => part.role === 'back');
+  const shelf = shelfLayout(asConstruction(mod));
+  if (!back || !shelf || back.width <= mod.thick + 4 * SHELF_SIDE_CLEAR_MM) return solids;
+  const jointPositions = axes.map(at => at - mod.width / 2);
+  const partitions = jointPositions.map((jointX, i): PanelSolid => ({
+    id: mod.id + '-joint-partition-' + (i + 1), moduleId: mod.id, name: 'Rear joint partition ' + (i + 1), type: 'other', role: 'divider',
+    width: shelf.depth, length: back.length, thick: mod.thick, ...panelStock(mod, 'divider', mod.material),
+    f: solids.find(part => part.role === 'side-L')?.f ?? 'none', b: 'none', l: 'none', r: 'none',
+    origin: [jointX, back.origin[1], shelf.centerZ], boxSize: [mod.thick, back.length, shelf.depth],
+    thicknessAxis: [1, 0, 0], info: 'Full-height support for the rear joint and both shelf bays',
+  }));
+  const split = solids.flatMap(part => {
+    if (part !== back && part.role !== 'shelf') return [part];
+    const clearance = part === back ? 0 : mod.thick / 2 + SHELF_SIDE_CLEAR_MM;
+    const boundaries = [-part.width / 2, ...jointPositions, part.width / 2];
+    return boundaries.slice(1).map((end, i): PanelSolid => {
+      const side = String.fromCharCode(65 + i);
+      const left = boundaries[i]! + (i > 0 ? clearance : 0);
+      const right = end - (i < axes.length ? clearance : 0);
+      const width = Number((right - left).toFixed(3));
+      const x = (left + right) / 2;
+      return { ...part, id: part.id + '-' + side, name: part.name + ' ' + side, width,
+        origin: [x, part.origin[1], part.origin[2]], boxSize: [width, part.boxSize[1], part.boxSize[2]],
+        ...(part === back && { l: i ? 'none' : part.l, r: i < axes.length ? 'none' : part.r, info: 'Unbanded joint on rear partition' }),
+      };
+    });
+  });
+  return [...split, ...partitions];
 }
 
 function pickFaceForSolid(
@@ -588,34 +648,99 @@ function pickFaceForSolid(
   return undefined;
 }
 
+export function panelFinishKey(solid: Pick<PanelSolid, 'id' | 'moduleId'>): string {
+  const prefix = solid.moduleId + '-';
+  return solid.id.startsWith(prefix) ? solid.id.slice(prefix.length) : solid.id;
+}
+
 function attachShutterFaces(
   mod: Module,
   solids: PanelSolid[],
   defs: PanelDefinition[]
 ): PanelSolid[] {
-  return solids.map((solid) => {
+  return solids.map((base) => {
+    const finish = mod.panelFinishes?.[panelFinishKey(base)] ?? (base.frontKey ? mod.frontFinishes?.[base.frontKey] : undefined);
+    const legacy = finish ? { ...base, ...frontStock(base, finish) } : base;
+    const rule = mod.materialRule;
+    const override = mod.panelMaterials?.[panelFinishKey(base)];
+    const core = isFront(base.role, base.name) ? rule?.shutterCore : rule?.carcassCore;
+    const specification = rule || override ? {
+      core: core || undefined, inner: rule?.inner, edgeBandCode: rule?.edgeBandCode || undefined, ...override,
+    } : undefined;
+    const solid = specification ? {
+      ...legacy,
+      material: specification.outer?.name ?? specification.inner?.name ?? legacy.material,
+      stockCore: specification.core ? namedBoardCore(specification.core) : legacy.stockCore,
+      panelMaterials: specification,
+    } : legacy;
     const face = pickFaceForSolid(mod, solid, defs);
     if (!face?.regions.length) return solid;
     const resolved = resolveShutterFace(face, solid.width, solid.length);
-    const shape = shutterFaceToShape(resolved);
     const info = shutterFaceMachiningInfo(resolved);
-    if (!shape && !info) return { ...solid, shutterFace: resolved };
-    return { ...solid, shutterFace: resolved, shape, info };
+    return { ...solid, shutterFace: resolved, info: [solid.info, info].filter(Boolean).join('; ') };
+  });
+}
+
+function isFront(role: PanelRole, name: string): boolean {
+  return role === 'shutter' || (role === 'drawer-front' && !/\bbox\b/i.test(name));
+}
+
+function snapshotFrontKey(row: number, copy: number): string {
+  return `snapshot:${row}:${copy}`;
+}
+
+function frontStock(base: Pick<CutlistRow, 'material' | 'stockCore'>, finish: NonNullable<Module['frontFinishes']>[string]) {
+  return { material: finish.material, stockCore: finish.stockCore ?? namedBoardCore(finish.material) ?? base.stockCore ?? namedBoardCore(base.material) };
+}
+
+/** Preserve original machining, contours and quantities on baked catalogue rows. */
+export function finishedSnapshotRows(mod: Module): CutlistRow[] {
+  const placements = mod.catalogAccessoryRefs?.some(r => r.hingeMounts?.length)
+    ? moduleFittingPlacements(mod.catalogAccessoryRefs, panelsOf(mod)) : [];
+  return (mod.customPanels ?? []).flatMap((row, i) => {
+    const front = isFront(roleFromType(typeFromName(row.panel), row.panel), row.panel);
+    if (!front && !mod.panelFinishes) return [{ ...row }];
+    const changed: CutlistRow[] = [];
+    for (let copy = 0; copy < row.copies; copy++) {
+      const key = snapshotFrontKey(i, copy);
+      const panelKey = `custom-${i}${copy ? '#' + copy : ''}`;
+      const finish = mod.panelFinishes?.[panelKey] ?? (front ? mod.frontFinishes?.[key] : mod.panelFinishes?.[`custom-${i}`]);
+      const datum = placements.filter(p => p.frontKey === key).map(cutlistDatum);
+      const bound = datum.length ? {shutterDatum:datum} : {};
+      if (datum.length && !finish) changed.push({...row, ...bound, copies:1});
+      if (!finish) continue;
+      const stock = frontStock(row, finish);
+      const material = issuedStockName(stock);
+      changed.push({ ...row, ...bound, ...stock, material, finishMaterial: material !== stock.material ? stock.material : undefined, copies: 1 });
+    }
+    const remaining = row.copies - changed.length;
+    return [...(remaining ? [{ ...row, copies: remaining }] : []), ...changed];
   });
 }
 
 export function panelSolidToCutlistRow(solid: PanelSolid): CutlistRow {
+  const material = solid.panelMaterials?.core || issuedStockName(solid);
+  const band = solid.panelMaterials?.edgeBandCode;
+  const edge = (original: string) => {
+    if (!band || !original.trim() || /^(0|none|bare)$/i.test(original.trim())) return original;
+    const [code, ...dimensions] = original.split('*');
+    const gauge = dimensions[0] ?? (Number(code) > 0 ? code : '0.8');
+    return [band, gauge, dimensions[1] ?? '22'].join('*');
+  };
   return {
     panel: solid.name,
     copies: 1,
     thick: solid.thick,
     width: solid.width,
     length: solid.length,
-    material: solid.material,
-    f: solid.f,
-    b: solid.b,
-    l: solid.l,
-    r: solid.r,
+    material,
+    ...(material !== solid.material ? { finishMaterial: solid.material.slice(0, 120) } : {}),
+    ...(solid.stockCore ? { stockCore: solid.stockCore } : {}),
+    ...(solid.panelMaterials ? { panelMaterials: solid.panelMaterials } : {}),
+    f: edge(solid.f),
+    b: edge(solid.b),
+    l: edge(solid.l),
+    r: edge(solid.r),
     info: solid.info ?? '',
     ...(solid.shape ? { shape: solid.shape } : {}),
   };

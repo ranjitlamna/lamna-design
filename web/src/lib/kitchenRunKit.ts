@@ -1,6 +1,7 @@
 import type { CatalogItem, Module, ModuleType, Space } from '@lamna/types';
 import {
   applyCatalogModuleDefaults,
+  cabinetConflicts,
   applyKwPrefs,
   defaultCabinetLibrary,
   getKwPrefs,
@@ -78,7 +79,8 @@ function pickCatalogTemplate(type: ModuleType, width: number): CatalogItem {
 
 function pickLibraryById(libId: string, fallbackType: ModuleType, width: number): CatalogItem {
   const lib = defaultCabinetLibrary();
-  const hit = lib.find((i) => i.id === libId) ?? lib.find((i) => i.type === fallbackType && i.defaultWidth === width);
+  const matches = lib.filter(i => i.id === libId || i.id.startsWith(libId + '-'));
+  const hit = matches.find(i => i.defaultWidth === width) ?? matches[0];
   if (!hit) return pickCatalogTemplate(fallbackType, width);
   return libraryItemToCatalog(hit);
 }
@@ -128,9 +130,11 @@ export function buildKitchenRunModules(
 
   const primary = buildKitchenRunOnEdge(room, kwPrefs, edge, opts);
   if (!primary) return null;
+  const occupiedRoom = { ...room, modules: [...room.modules, ...primary.baseModules, ...primary.wallModules,
+    ...primary.tallModules, ...primary.applianceModules, ...primary.loftModules] };
 
   if (galleyPair?.secondary) {
-    const secondary = buildKitchenRunOnEdge(room, kwPrefs, galleyPair.secondary, {
+    const secondary = buildKitchenRunOnEdge(occupiedRoom, kwPrefs, galleyPair.secondary, {
       ...opts,
       baseCount: Math.min(2, opts.baseCount ?? 3),
       includeTallPantry: false,
@@ -151,7 +155,7 @@ export function buildKitchenRunModules(
   }
 
   if (lShapeCorner?.secondary) {
-    const secondary = buildKitchenRunOnEdge(room, kwPrefs, lShapeCorner.secondary, {
+    const secondary = buildKitchenRunOnEdge(occupiedRoom, kwPrefs, lShapeCorner.secondary, {
       ...opts,
       baseCount: Math.min(2, opts.baseCount ?? 3),
       includeTallPantry: false,
@@ -194,7 +198,7 @@ function buildKitchenRunOnEdge(
 
   const baseItem = pickCatalogTemplate('base', baseWidthMm);
   const wallItem = pickCatalogTemplate('wall', baseWidthMm);
-  const loftItem = pickLibraryById('wloft', 'wall', baseWidthMm);
+  const loftItem = pickLibraryById('kwall-1d-600', 'wall', baseWidthMm);
   const tallItem = pickLibraryById('ktall-pull', 'base', baseWidthMm);
   const applianceItem = pickLibraryById('kapp-oven', 'base', baseWidthMm);
 
@@ -244,45 +248,57 @@ function buildKitchenRunOnEdge(
   const tallModules: Module[] = [];
   const applianceModules: Module[] = [];
 
-  for (const stub of floorStubs) {
-    const pos = floorLayout.positions.find((p) => p.id === stub.id)!;
-    const mod = finalizeModule(stub.item, stub.id, pos.x, pos.y, pos.orientation ?? 0, kwBase);
-    if (stub.role === 'tall') tallModules.push(mod);
-    else if (stub.role === 'appliance') applianceModules.push(mod);
-    else baseModules.push(mod);
-  }
-
   const wallModules: Module[] = [];
   const loftModules: Module[] = [];
+  const occupied = [...room.modules];
+  const half = edge.thickness / 2;
+  // Face into the room. Local +X spans a cabinet and local +Y is its depth.
+  const start = edge.axis === 'h' ? { x: edge.side === 'top' ? edge.xLo : edge.xHi, y: edge.y } :
+    edge.axis === 'v' ? { x: edge.x, y: edge.side === 'right' ? edge.yLo : edge.yHi } :
+    (-(edge.end.y-edge.start.y)*edge.inwardX + (edge.end.x-edge.start.x)*edge.inwardY > 0 ? edge.start : edge.end);
+  const other = edge.axis === 'o' ? (start === edge.start ? edge.end : edge.start) : null;
+  const angle = edge.axis === 'h' ? (edge.side === 'top' ? 0 : 180) :
+    edge.axis === 'v' ? (edge.side === 'right' ? 90 : -90) :
+    Math.atan2(other!.y-start.y, other!.x-start.x) * 180 / Math.PI;
+  const ux = Math.cos(angle * Math.PI / 180), uy = Math.sin(angle * Math.PI / 180);
+  const ceiling = Math.min(...room.walls.map(w => w.height));
+  const position = (offset: number) => ({ x: start.x + ux*offset - uy*half, y: start.y + uy*offset + ux*half });
 
-  if (includeWallRow) {
-    const wallStubs = baseModules.map((base) => ({
-      id: newId('mod'),
-      width: wallItem.defaultWidth,
-      depth: wallItem.defaultDepth,
-      orientation: 0,
-    }));
-    const wallLayout = layoutModulesOnWallEdge(edge, wallStubs, { endInsetMm });
-    for (let i = 0; i < wallStubs.length; i++) {
-      const stub = wallStubs[i]!;
-      const pos = wallLayout.positions.find((p) => p.id === stub.id)!;
-      wallModules.push(finalizeModule(wallItem, stub.id, pos.x, pos.y, pos.orientation ?? 0, kwBase));
+  let preferred = 2 * half;
+  for (const stub of floorStubs) {
+    const maximum = wallSpanMm - stub.width;
+    const offsets = [preferred];
+    for (let v = 2 * half; v <= maximum; v += 10) offsets.push(v);
+    offsets.sort((a,b) => Math.abs(a-preferred) - Math.abs(b-preferred));
+    preferred += stub.width + floorLayout.gapMm;
+    for (const offset of offsets) {
+      if (offset > maximum + 0.5) continue;
+      const at = position(offset);
+      const mod = finalizeModule(stub.item, stub.id, at.x, at.y, angle, kwBase);
+      if (cabinetConflicts(room, mod, occupied).length) continue;
+      occupied.push(mod);
+      if (stub.role === 'tall') tallModules.push(mod);
+      else if (stub.role === 'appliance') applianceModules.push(mod);
+      else baseModules.push(mod);
+      break;
     }
   }
-
-  if (includeLoftRow && baseModules.length > 0) {
-    const loftStubs = baseModules.map((base) => ({
-      id: newId('mod'),
-      width: loftItem.defaultWidth,
-      depth: loftItem.defaultDepth,
-      orientation: 0,
-    }));
-    const loftLayout = layoutModulesOnWallEdge(edge, loftStubs, { endInsetMm });
-    for (const stub of loftStubs) {
-      const pos = loftLayout.positions.find((p) => p.id === stub.id)!;
-      loftModules.push(finalizeModule(loftItem, stub.id, pos.x, pos.y, pos.orientation ?? 0, kwBase));
+  for (const base of baseModules) {
+    const upper = finalizeModule(wallItem, newId('mod'), base.x, base.y, angle, kwBase);
+    if (includeWallRow && 1400 + upper.height <= ceiling && !cabinetConflicts(room, upper, occupied).length) {
+      wallModules.push(upper);
+      occupied.push(upper);
+    }
+    if (includeLoftRow) {
+      const loft = finalizeModule(loftItem, newId('mod'), base.x, base.y, angle, kwBase);
+      loft.mountBottomMm = 1400 + upper.height;
+      if (loft.mountBottomMm + loft.height <= ceiling && !cabinetConflicts(room, loft, occupied).length) {
+        loftModules.push(loft);
+        occupied.push(loft);
+      }
     }
   }
+  if (!baseModules.length && !tallModules.length && !applianceModules.length) return null;
 
   return {
     baseModules,

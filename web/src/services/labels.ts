@@ -1,7 +1,8 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import QRCode from 'qrcode';
+import { isAxiosError } from 'axios';
 import type { CutlistRow, DesignState } from '@lamna/types';
-import { generateCutlistFromState, sawingCutSequence, type PanelLabel } from '@lamna/parametric';
+import { factoryCopies, issuedStockName, generateCutlistFromState, labelCutLines, parseLabelQrInput, sawingCutSequence, type PanelLabel } from '@lamna/parametric';
 import type { DisplayLengthUnit } from '../lib/lengthDisplay';
 import { formatLengthMmCompact } from '../lib/lengthDisplay';
 import { env } from '../env';
@@ -23,7 +24,7 @@ export class LabelsPlusRequiredError extends Error {
 
 /** Cutlist for labels — honours `activeWorkscopeId` (E6). */
 export function labelsCutlistFromState(state: DesignState): CutlistRow[] {
-  return generateCutlistFromState(state);
+  return generateCutlistFromState(state, undefined, true);
 }
 
 /**
@@ -37,6 +38,7 @@ async function mintPlusQrPayloads(
     designId?: string;
     clientRevision?: number;
     versionId?: string;
+    roomLocations?: Record<string, string>;
     panelBoardIds?: Array<string | undefined>;
   }
 ): Promise<MintedLabel[]> {
@@ -45,31 +47,12 @@ async function mintPlusQrPayloads(
       'Link this design to a LamnaPlus project before generating labels.'
     );
   }
-  const panels: Array<{
-    panel: string;
-    copyIndex: number;
-    lengthMm: number;
-    widthMm: number;
-    thickMm: number;
-    material: string;
-    boardId?: string;
-  }> = [];
-  let j = 0;
-  for (const r of rows) {
-    for (let c = 1; c <= r.copies; c++) {
-      const boardId = options.panelBoardIds?.[j];
-      j++;
-      panels.push({
-        panel: r.panel,
-        copyIndex: j,
-        lengthMm: r.length,
-        widthMm: r.width,
-        thickMm: r.thick,
-        material: r.material,
-        ...(boardId ? { boardId } : {}),
-      });
-    }
-  }
+  const panels = Array.from(factoryCopies(rows), ({ row, copyIndex }, i) => ({
+    panel: row.panel, copyIndex, module: row.moduleId,
+    space: row.roomId ? options.roomLocations?.[row.roomId] ?? row.roomId : undefined,
+    lengthMm: row.length, widthMm: row.width, thickMm: row.thick,
+    material: issuedStockName(row), boardId: options.panelBoardIds?.[i],
+  }));
   if (panels.length === 0) {
     throw new LabelsPlusRequiredError('No panels to label.');
   }
@@ -79,6 +62,11 @@ async function mintPlusQrPayloads(
     clientRevision: options.clientRevision,
     versionId: options.versionId,
     panels,
+  }).catch(error => {
+    if (isAxiosError(error) && error.response?.data?.error?.code === 'INVALID_LABEL_RECEIPT') {
+      throw new LabelsPlusRequiredError(error.response.data.error.message);
+    }
+    throw error;
   });
   const minted = res.data.panels;
   if (!Array.isArray(minted) || minted.length !== panels.length) {
@@ -92,29 +80,16 @@ async function mintPlusQrPayloads(
 function labelsFromMinted(
   rows: CutlistRow[],
   minted: MintedLabel[],
-  panelBoardIds?: Array<string | undefined>
-): PanelLabel[] {
-  const out: PanelLabel[] = [];
-  let j = 0;
-  for (const r of rows) {
-    for (let c = 1; c <= r.copies; c++) {
-      const m = minted[j]!;
-      const boardId = panelBoardIds?.[j];
-      j++;
-      out.push({
-        panel: r.panel,
-        copyIndex: c,
-        length: r.length,
-        width: r.width,
-        thick: r.thick,
-        material: r.material,
-        edges: { f: r.f, b: r.b, l: r.l, r: r.r },
-        qrPayload: m.qrPayload,
-        ...(boardId ? { boardId } : {}),
-      });
-    }
-  }
-  return out;
+  panelBoardIds?: Array<string | undefined>,
+  roomLocations?: Record<string, string>
+) {
+  return Array.from(factoryCopies(rows), ({ row, copyIndex }, i) => ({
+    panel: row.panel, copyIndex, length: row.length, width: row.width, thick: row.thick,
+    material: issuedStockName(row), edges: { f: row.f, b: row.b, l: row.l, r: row.r },
+    qrPayload: minted[i]!.qrPayload, boardId: parseLabelQrInput(minted[i]!.qrPayload).payload?.bid ?? panelBoardIds?.[i],
+    location: row.roomId ? roomLocations?.[row.roomId] ?? row.roomId : undefined,
+    module: row.moduleId,
+  }));
 }
 
 /**
@@ -131,12 +106,13 @@ export async function generateLabelsPdf(
     clientRevision?: number;
     versionId?: string;
     onQrSource?: (source: 'plus') => void;
+    roomLocations?: Record<string, string>;
     panelBoardIds?: Array<string | undefined>;
   } = {}
 ): Promise<Blob> {
   const minted = await mintPlusQrPayloads(rows, options);
   options.onQrSource?.('plus');
-  const labels = labelsFromMinted(rows, minted, options.panelBoardIds);
+  const labels = labelsFromMinted(rows, minted, options.panelBoardIds, options.roomLocations);
   const displayUnit = options.displayUnit ?? 'mm';
   const publicBase = (import.meta.env.VITE_PUBLIC_BASE_URL ?? window.location.origin).replace(/\/$/, '');
   const pageVerify =
@@ -178,16 +154,16 @@ export async function generateLabelsPdf(
       borderWidth: 0.5,
     });
 
-    const qrPng = await QRCode.toBuffer(label.qrPayload, {
-      type: 'png',
+    const qrPng = await QRCode.toDataURL(label.qrPayload, {
+      type: 'image/png',
       width: 220,
-      margin: 1,
+      margin: 4,
     });
     const qrImage = await pdf.embedPng(qrPng);
     const qrSize = 110;
     page.drawImage(qrImage, {
       x: x + cellW - 10 - qrSize - 12,
-      y: y + cellH - 10 - qrSize - 12,
+      y: y + cellH - qrSize - 42,
       width: qrSize,
       height: qrSize,
     });
@@ -249,7 +225,7 @@ export async function generateLabelsPdf(
         color: rgb(0.4, 0.45, 0.5),
       });
     }
-    const vqr = await QRCode.toBuffer(pageVerify, { type: 'png', width: 200, margin: 1 });
+    const vqr = await QRCode.toDataURL(pageVerify, { type: 'image/png', width: 200, margin: 4 });
     const vi = await pdf.embedPng(vqr);
     vp.drawImage(vi, { x: 40, y: 130, width: 140, height: 140 });
   }
@@ -266,7 +242,7 @@ export async function generateLabelsPdf(
 
 function drawLabelText(
   page: any,
-  label: PanelLabel,
+  label: PanelLabel & { location?: string; module?: string },
   font: any,
   fontBold: any,
   x: number,
@@ -277,7 +253,7 @@ function drawLabelText(
   page.drawText(label.panel, {
     x,
     y,
-    size: 14,
+    size: Math.min(14, 235 / Math.max(1, fontBold.widthOfTextAtSize(label.panel, 1))),
     font: fontBold,
     color: rgb(0.06, 0.09, 0.16),
   });
@@ -300,7 +276,8 @@ function drawLabelText(
     });
     y -= 16;
   }
-  y -= 18;
+  // Put dimensions and the complete destination below the QR quiet zone.
+  y = yTop - 145;
   if (displayUnit === 'mm') {
     page.drawText(`${label.length} × ${label.width} × ${label.thick} mm`, {
       x,
@@ -326,7 +303,36 @@ function drawLabelText(
   }
   page.drawText(label.material, { x, y, size: 10, font });
   y -= 14;
+  for (const text of [label.location, label.module]) {
+    if (!text) continue;
+    const supported = new Set(font.getCharacterSet());
+    const printable = Array.from(text, ch => supported.has(ch.codePointAt(0)) ? ch : '?').join('');
+    page.drawText(printable, { x, y, size: Math.min(9, 235 / Math.max(1, font.widthOfTextAtSize(printable, 1))), font });
+    y -= 14;
+  }
   const e = label.edges;
+  let cutLines = ['Edge tape is not readable'];
+  try {
+    cutLines = labelCutLines({
+      panel: label.panel,
+      length: label.length,
+      width: label.width,
+      thick: label.thick,
+      copies: 1,
+      material: label.material,
+      f: e.f,
+      b: e.b,
+      l: e.l,
+      r: e.r,
+      info: '',
+    }).lines;
+  } catch (error) {
+    cutLines = [error instanceof Error ? error.message : 'Edge tape is not readable'];
+  }
+  for (const line of cutLines) {
+    page.drawText(line, { x, y, size: 8, font, color: rgb(0.15, 0.2, 0.28) });
+    y -= 11;
+  }
   page.drawText(`Edge: F=${e.f} B=${e.b} L=${e.l} R=${e.r}`, {
     x,
     y,

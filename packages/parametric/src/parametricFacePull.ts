@@ -164,8 +164,8 @@ export function commitParametricFacePull(
   }
   const standardCarcass = !mod.customPanelsRaw?.length && !(mod.type === 'custom' && mod.customPanels?.length);
   if (localHitMm && standardCarcass && Math.abs(localNormal[2]) > 0.75) {
-    const back = panelsOf(mod).find((s) => s.name === 'Back Panel');
-    if (back && aabbContains(back.origin, back.boxSize, localHitMm, 1)) {
+    const back = panelsOf(mod).find((s) => s.role === 'back' && aabbContains(s.origin, s.boxSize, localHitMm, 1));
+    if (back) {
       return { backOffsetMm: nextBackOffsetMm(mod, localNormal[2], deltaMm) };
     }
   }

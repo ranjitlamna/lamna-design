@@ -34,6 +34,21 @@ describe('hingeCountForHeightMm', () => {
 });
 
 describe('applyHardwareMachiningToModuleRows', () => {
+  it('resolves each leaf independently and leaves track-mounted fronts and applied trim free of cup bores', () => {
+    const mod: Module = { id: 'paired', type: 'base', x: 0, y: 0, width: 1000, height: 720, depth: 580, thick: 18,
+      shelves: 1, drawers: 0, material: 'BWR' };
+    const rows = applyHardwareMachiningToModuleRows([
+      shutterRow({ panel: 'Shutter 1' }), shutterRow({ panel: 'Shutter 2' }),
+      shutterRow({ panel: 'Shutter 2 insert', info: 'shutter.subpanel' }),
+    ], mod, { moduleId: mod.id, doorStyle: 'slab', leaves: [
+      { hingeSide: 'right', pull: { kind: 'none' } }, { hingeSide: 'auto', shutterSystemSku: 'SYS-SLIDING' },
+    ] });
+    const ops = rows.map(r => parseMachiningOps(r.info).bores);
+    expect(ops[0]!.every(b => b.x === 418 && b.diameter === 35)).toBe(true);
+    expect(ops[0]).toHaveLength(4);
+    expect(ops[1]!.filter(b => b.diameter === 35)).toHaveLength(0);
+    expect(ops[2]).toHaveLength(0);
+  });
   it('writes hinge cups + handle bore on shutter (panel-local mm)', () => {
     const [row] = applyHardwareMachiningToModuleRows([shutterRow()], {
       id: 'm1',
@@ -137,4 +152,22 @@ describe('moduleToCutlist hardware DSL', () => {
     const drawerSide = rows.find((r) => r.panel === 'Drawer 1 Left Side');
     expect(parseMachiningOps(drawerSide?.info).system32).toHaveLength(0);
   });
+});
+
+it.each([['9071206', 12.9], ['9099540', 12], ['9099550', 12]] as const)(
+  'transforms the qualified %s cup from its selected right edge and leaves the other front undrilled', (sku, depth) => {
+  const mod: Module = {id:'qa',type:'base',x:0,y:0,width:1000,height:720,depth:580,thick:18,shelves:1,drawers:0,material:'BWR',
+    catalogAccessoryRefs:[{catalogItemId:'built-in:hettich-'+sku,hardwareSku:sku,role:'hinge',qty:1,
+      hingeMounts:[{frontKey:'test-front',side:'right',setbackMm:4,heightMm:125}],
+      hardwareVariant:{typeId:1,sizeId:1,name:'Test fixture',sizeLabel:'8645i',brand:'Hettich',revision:'TEST',
+        documentDigest:'cd'.repeat(32),handedness:'right',targetPart:'Shutter',face:'B',datum:'shutter-back-cup-centre-inward-up-mm',
+        holes:[{xMm:0,yMm:0,diameterMm:35,depthMm:depth},{xMm:5.5,yMm:26,diameterMm:3,depthMm:8}],
+        sheets:[{fileName:'fixture.pdf',url:'/uploads/1/hardware-specs/fixture.pdf'}]}}]};
+  const mark = {sku,frontKey:'test-front',right:true,cupX:428.5,cupY:125,screwX:423};
+  const rows = applyHardwareMachiningToModuleRows([shutterRow({shutterDatum:[mark]}),shutterRow()],mod);
+  expect(parseMachiningOps(rows[0]?.info).bores).toMatchObject([
+    {face:'B',x:428.5,y:125,diameter:35,depth},{face:'B',x:423,y:151,diameter:3,depth:8}]);
+  expect(parseMachiningOps(rows[1]?.info).bores).toHaveLength(0);
+  mod.catalogAccessoryRefs![0]!.hardwareVariant!.documentDigest = undefined;
+  expect(parseMachiningOps(applyHardwareMachiningToModuleRows([shutterRow({shutterDatum:[mark]})],mod)[0]?.info).bores).toHaveLength(0);
 });

@@ -1,3 +1,5 @@
+import { toast } from 'sonner';
+import { usePlaceLight } from '../../../hooks/usePlaceLight';
 import { LightBulbIcon, PlusIcon, TrashIcon } from '@heroicons/react/24/outline';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
@@ -17,7 +19,7 @@ const KINDS: LightFixture['kind'][] = ['recessed', 'pendant', 'spot', 'cove', 'w
  */
 export function LightingPanel() {
   const room = useDesignStore((s) => s.state.rooms.find((r) => r.id === s.selectedRoomId) ?? s.state.rooms[0]);
-  const addLight = useDesignStore((s) => s.addLight);
+  const addLight = usePlaceLight();
   const updateLight = useDesignStore((s) => s.updateLight);
   const removeLight = useDesignStore((s) => s.removeLight);
 
@@ -109,6 +111,7 @@ export function LightingPanel() {
             return (
               <li key={l.id} className="p-2 space-y-1">
                 <div className="flex items-center gap-2">
+                  {l.drawingNumber && <span className="font-mono">L-{String(l.drawingNumber).padStart(2, '0')}</span>}
                   <span className="text-[11px] font-medium uppercase tracking-wider w-20 truncate">{l.kind}</span>
                   <select
                     value={l.iesPreset ?? ''}
@@ -174,20 +177,21 @@ export function LightingPanel() {
   );
 }
 
-/**
- * Inline IES profile URL editor. Accepts any URL — the render worker
- * fetches and substitutes the profile when present, falling back to the
- * `iesPreset` lookup when blank. A built-in file picker uploads the
- * selected `.ies` file as a data URL so designers can iterate without a
- * server round-trip; tiny profiles (<200 KB) are well within the schema's
- * URL length cap.
- */
 function IesUrlField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const onPick = async (file: File | null) => {
     if (!file) return;
-    const buf = await file.arrayBuffer();
-    const b64 = btoa(String.fromCharCode(...new Uint8Array(buf)));
-    onChange(`data:application/octet-stream;base64,${b64}`);
+    if (file.size > 224000) { toast.error('Choose an IES profile under 224 KB.'); return; }
+    try {
+      const text = await file.text();
+      if (!/^IES/i.test(text.trimStart()) || !/^TILT=NONE\s*$/im.test(text)) {
+        toast.error('Choose an LM-63 IES file with TILT=NONE.');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => onChange(String(reader.result));
+      reader.onerror = () => toast.error('Could not read the IES file.');
+      reader.readAsDataURL(file);
+    } catch { toast.error('Could not read the IES file.'); }
   };
   return (
     <div className="flex items-center gap-1">
@@ -198,7 +202,7 @@ function IesUrlField({ value, onChange }: { value: string; onChange: (v: string)
         type="text"
         value={value.startsWith('data:') ? '(uploaded)' : value}
         readOnly={value.startsWith('data:')}
-        placeholder="https://… or upload .ies"
+        placeholder="Preview URL or upload .ies" title="Upload an IES file to include its distribution in the Cycles render."
         onChange={(e) => onChange(e.target.value)}
         className="ws-input h-6 text-[10px] flex-1"
       />

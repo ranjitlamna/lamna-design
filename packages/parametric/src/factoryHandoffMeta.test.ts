@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  pendingReleaseSteps,
   readFactoryHandoffMeta,
   upsertFactoryHandoffMeta,
 } from './factoryHandoffMeta.js';
@@ -51,5 +52,26 @@ describe('factoryHandoffMeta', () => {
       },
     ]);
     expect(readFactoryHandoffMeta(raw)?.cutlistHash).toBe('sha256:fff');
+  });
+
+  it('resumes a release after labels fail and treats a legacy pin as finished', () => {
+    const partial = upsertFactoryHandoffMeta([], {
+      cutlistHash: 'sha256:abc',
+      pinnedRevision: 4,
+      createdAt: '2026-11-20T00:00:00.000Z',
+      releaseKey: 'd1:4:all',
+      steps: { cutlist: true, labels: false, layout: false },
+    });
+    expect(pendingReleaseSteps(readFactoryHandoffMeta(partial), 'sha256:abc')).toEqual({
+      cutlist: false,
+      labels: true,
+      layout: true,
+      complete: false,
+    });
+    expect(pendingReleaseSteps(readFactoryHandoffMeta(partial), 'sha256:other').cutlist).toBe(true);
+    const legacy = readFactoryHandoffMeta([
+      { kind: 'factory_handoff', cutlistHash: 'sha256:abc', pinnedRevision: 4, createdAt: '2026-11-20T00:00:00.000Z' },
+    ]);
+    expect(pendingReleaseSteps(legacy, 'sha256:abc').complete).toBe(true);
   });
 });

@@ -14,7 +14,7 @@ import {
 } from '../../lib/salesFunnel';
 import { planSignOffPack } from '../../lib/publishSignOffPack';
 import { cloneSheetsForDesignStore } from '../../lib/publishDrawingSet';
-import { dispatchKitchenRunPlaced, placeKitchenRunInRoom } from '../../lib/placeKitchenRun';
+import { dispatchKitchenRunPlaced, modulesForKitchenRunCommit, placeKitchenRunInRoom } from '../../lib/placeKitchenRun';
 import { useCreateShareToken, buildQuoteShareUrl } from '../../hooks/useShare';
 import { quotePdfUrl, useQuoteRevisions, useSaveQuoteRevision } from '../../hooks/useQuote';
 
@@ -58,12 +58,14 @@ export function SalesFunnelStrip() {
     }
     const result = placeKitchenRunInRoom(room, useDesignStore.getState().state.kwPrefs);
     if (!result) {
-      toast.error('Draw walls first — need a wall span for the kitchen run');
+      toast.error(room.walls.length ? 'No kitchen run fits the available wall space. Check cabinet widths, openings and existing units.' : 'Draw a wall to place a kitchen run.');
       return;
     }
     setBusy(true);
     try {
-      for (const mod of result.modules) {
+      const modules = modulesForKitchenRunCommit(result);
+      if (!modules) return;
+      for (const mod of modules) {
         addModule(room.id, mod);
       }
       dispatchKitchenRunPlaced();

@@ -1,3 +1,4 @@
+import { StockCoreSchema } from '@lamna/types';
 import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler } from '../../middleware/error-handler.js';
@@ -6,15 +7,19 @@ import { prisma } from '../../db.js';
 import { Unauthorized, BadRequest } from '../../errors.js';
 import {
   LamnaPlusError,
+  listLaminateCatalogue,
+  readLaminateSwatch,
   listProjects,
   listSpacesForProject,
   listMaterialsForProject,
   listEdgeBandingMasters,
   listHardwareForProject,
+  readHardwareSheet,
   createStockModule,
   attachCutlistArtifacts,
   mintDesignLabelBatch,
   listBoqSectionsForProject,
+  fetchOemMachiningZip,
 } from '../../services/lamnaplus-cutlist.service.js';
 import { resolveStationFromLabelQr } from '../../services/label-station-resolve.service.js';
 import {
@@ -30,6 +35,7 @@ import {
   createPlusPaymentLink,
 } from '../../services/lamnaplus-quote.service.js';
 import { resolveEffectiveLpProjectId } from '../../lib/lp-project-id.js';
+import { stampReplaceImportIntent } from '../../services/cutlist-replace-intent.js';
 
 const router = Router();
 
@@ -39,6 +45,14 @@ const ProjectIdQuery = z.object({
 
 const ProjectIdParam = z.object({
   projectId: z.coerce.number().int().min(1),
+});
+
+const LaminateCatalogueQuery = z.object({
+  id: z.coerce.number().int().positive().optional(),
+  purpose: z.enum(['internal', 'external']).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(24),
+  search: z.string().trim().max(120).optional(),
 });
 
 const UpsertMappingBody = z.object({
@@ -69,6 +83,28 @@ function withLpErrors<T>(p: Promise<T>): Promise<T> {
 // ---------------------------------------------------------------------------
 // LamnaPlus passthroughs (require the caller's JWT to be forwarded).
 // ---------------------------------------------------------------------------
+
+router.get(
+  '/laminate-catalogue',
+  validateQuery(LaminateCatalogueQuery),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const catalogue = await withLpErrors(listLaminateCatalogue(user.token, LaminateCatalogueQuery.parse(req.query)));
+    res.set('Cache-Control', 'private, no-store').json(catalogue);
+  })
+);
+
+router.get(
+  '/laminate-catalogue/:id/swatch',
+  validateParams(z.object({ id: z.coerce.number().int().positive() })),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const swatch = await withLpErrors(readLaminateSwatch(user.token, Number(req.params.id)));
+    res.set('Cache-Control', 'private, no-store').type(swatch.type).send(swatch.bytes);
+  })
+);
 
 router.get(
   '/projects',
@@ -181,7 +217,7 @@ router.post(
     const user = req.user;
     if (!user) throw Unauthorized();
     const { qrRaw } = ResolveStationLabelBody.parse(req.body);
-    const result = await resolveStationFromLabelQr(user.orgId, qrRaw);
+    const result = await resolveStationFromLabelQr(user.orgId, qrRaw, user.token);
     res.json(result);
   })
 );
@@ -424,7 +460,7 @@ router.get(
     const user = req.user;
     if (!user?.token) throw Unauthorized();
     const items = await withLpErrors(
-      listEdgeBandingMasters(user.token, Number(req.params.projectId))
+      listEdgeBandingMasters(user.token, Number(req.params.projectId), req.query.projectScoped === 'true')
     );
     res.json({ items });
   })
@@ -640,6 +676,8 @@ const CutlistReplaceBody = z.object({
   lpSpaceId: z.coerce.number().int().min(1),
   lpSpaceItemId: z.coerce.number().int().min(1),
   contentHash: z.string().min(1).max(128),
+  /** Saved design revision these panels belong to. Draft 0 is rejected. */
+  revision: z.number().int().min(1),
   panels: z.array(PanelInputSchema).max(500),
 });
 
@@ -662,6 +700,28 @@ router.post(
       return;
     }
 
+    const issuedRows = await prisma.workOrder.findMany({
+      where: { orgId: user.orgId, designId: body.designId, factoryJobId: { not: null } },
+      select: { pinnedDesignRevision: true },
+    });
+    const issuedRevisions = [
+      ...new Set(
+        issuedRows
+          .map((row) => row.pinnedDesignRevision)
+          .filter((revision): revision is number => typeof revision === 'number'),
+      ),
+    ];
+    if (issuedRevisions.includes(body.revision)) {
+      res.status(409).json({
+        succeeded: false,
+        skipped: true,
+        reason: 'issued',
+        pinnedDesignRevision: body.revision,
+      });
+      return;
+    }
+    const preserveRevisions = issuedRevisions.length > 0 ? issuedRevisions : undefined;
+
     const out = await dispatchOrEnqueue({
       orgId: user.orgId,
       designId: body.designId,
@@ -673,16 +733,11 @@ router.post(
         lpSpaceId: body.lpSpaceId,
         lpSpaceItemId: body.lpSpaceItemId,
         contentHash: body.contentHash,
+        ...(preserveRevisions ? { preserveRevisions } : {}),
         panels: body.panels.map((p) => ({
           ...p,
           importGroupId: p.importGroupId ?? `lamna-design:${body.designId}:${body.moduleId}`,
-          importIntent: {
-            source: 'lamna-design',
-            designId: body.designId,
-            moduleId: body.moduleId,
-            panelKey: p.panel_type,
-            ...(p.importIntent ?? {}),
-          },
+          importIntent: stampReplaceImportIntent(body, p),
         })),
       },
       token: user.token,
@@ -693,8 +748,9 @@ router.post(
 
 const MaterialEnsureBody = z.object({
   lamnaPlusProjectId: z.coerce.number().int().min(1),
-  materialNames: z.array(z.string().min(1).max(200)).min(1).max(200),
-});
+  materialNames: z.array(z.string().min(1).max(200)).min(1).max(200).optional(),
+  stock: z.array(z.object({ material: z.string().min(1).max(200), thick: z.number().positive().finite(), stockCore: StockCoreSchema.optional() })).min(1).max(200).optional(),
+}).refine(v => Boolean(v.stock || v.materialNames), 'Specify the material stock to resolve');
 
 router.post(
   '/materials/ensure',
@@ -704,10 +760,12 @@ router.post(
     if (!user?.token) throw Unauthorized();
     const body = MaterialEnsureBody.parse(req.body);
     const { ensureMaterialsForCutlist } = await import('../../services/lp-material-sync.service.js');
-    const rows = body.materialNames.map((material) => ({
+    const stock = body.stock ?? body.materialNames!.map(material => ({ material, thick: 18, stockCore: undefined }));
+    const rows = stock.map(({ material, thick, stockCore }) => ({
+      stockCore,
       panel: 'ensure',
       copies: 1,
-      thick: 18,
+      thick,
       width: 1,
       length: 1,
       material,
@@ -717,7 +775,9 @@ router.post(
       r: '0',
       info: '',
     }));
-    const result = await ensureMaterialsForCutlist(user.token, body.lamnaPlusProjectId, rows);
+    const result = await ensureMaterialsForCutlist(user.token, body.lamnaPlusProjectId, rows, {
+      orgId: user.orgId,
+    });
     res.json({
       created: result.created,
       stillMissing: result.stillMissing,
@@ -732,8 +792,10 @@ const MaterialCreateBody = z.object({
   name: z.string().min(1).max(200).optional(),
   laminateName: z.string().min(1).max(120).optional(),
   innerLaminateName: z.string().min(1).max(120).optional(),
-  woodType: z.enum(['BWP', 'HDHMR', 'MDF', 'PLY', 'PB', 'BLOCKBOARD', 'PARTICLE']).optional(),
+  woodType: StockCoreSchema.or(z.enum(['PLY', 'PB', 'BLOCKBOARD', 'PARTICLE'])).optional(),
   thickness: z.coerce.number().positive().optional(),
+  sheetSizeMm: z.object({ width: z.number().finite().positive(), length: z.number().finite().positive() }).optional(),
+  hasGrain: z.boolean().optional(),
   edgeBandingMasterId: z.coerce.number().int().min(1).optional(),
   category: z.enum(['laminate', 'inner', 'wood', 'edge_band', 'other']).optional(),
 }).refine(
@@ -760,6 +822,8 @@ router.post(
         innerLaminateName: body.innerLaminateName,
         woodType: body.woodType,
         thickness: body.thickness,
+        boardSize: body.sheetSizeMm && `${body.sheetSizeMm.width}X${body.sheetSizeMm.length}`,
+        hasGrain: body.hasGrain,
         edgeBandingMasterId: body.edgeBandingMasterId,
         category: body.category,
       },
@@ -772,6 +836,13 @@ router.post(
 // ---------------------------------------------------------------------------
 // Hardware passthrough — LP's hinges/runners/handles catalog.
 // ---------------------------------------------------------------------------
+
+router.get('/hardware-sheet', asyncHandler(async (req, res) => {
+  if (!req.user?.token) throw Unauthorized();
+  const path = String(req.query.path ?? '');
+  const file = await withLpErrors(readHardwareSheet(req.user.token, path));
+  res.set('Cache-Control', 'private, no-store').attachment(path.split('/').pop()!).send(file);
+}));
 
 router.get(
   '/projects/:projectId/hardware',
@@ -973,6 +1044,26 @@ router.put(
     }
     res.json({ id: updated.id, lamnaPlusProjectId: updated.lamnaPlusProjectId });
   })
+);
+
+const OemZipQuery = z.object({
+  format: z.enum(['ban', 'tcn', 'xxl']),
+});
+
+router.get(
+  '/projects/:projectId/machining-zip',
+  validateParams(ProjectIdParam),
+  validateQuery(OemZipQuery),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const { projectId } = ProjectIdParam.parse(req.params);
+    const { format } = OemZipQuery.parse(req.query);
+    const zip = await withLpErrors(fetchOemMachiningZip(user.token, projectId, format));
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${zip.filename.replace(/"/g, '')}"`);
+    res.send(zip.bytes);
+  }),
 );
 
 export default router;

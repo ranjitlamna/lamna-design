@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Sheet } from '@lamna/types';
-import { countStaleSheets, isSheetStale, stampSheetsLinkedRevision } from './sheetViewportCache';
+import { drawingRevisionStamp, countStaleSheets, isSheetStale, stampSheetsLinkedRevision } from './sheetViewportCache';
 
 const sheet = (rev?: number): Sheet =>
   ({
@@ -13,6 +13,12 @@ const sheet = (rev?: number): Sheet =>
   }) as Sheet;
 
 describe('sheetViewportCache', () => {
+  it('prints the saved server version after reopen and marks unpersisted edits as drafts', () => {
+    expect(drawingRevisionStamp({ revision: 0, lastSavedRevision: 0, serverRevision: 3 })).toBe('r3');
+    expect(drawingRevisionStamp({ revision: 5, lastSavedRevision: 5, serverRevision: 12 })).toBe('r12');
+    expect(drawingRevisionStamp({ revision: 6, lastSavedRevision: 5, serverRevision: 12 })).toBe('DRAFT');
+    expect(drawingRevisionStamp({ revision: 0, lastSavedRevision: 0, serverRevision: 0 })).toBe('DRAFT');
+  });
   it('marks sheets stale when linked revision differs', () => {
     expect(isSheetStale(sheet(3), 4)).toBe(true);
     expect(isSheetStale(sheet(4), 4)).toBe(false);

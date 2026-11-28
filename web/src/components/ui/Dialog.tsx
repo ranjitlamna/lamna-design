@@ -1,4 +1,4 @@
-import { Dialog as HDialog, DialogBackdrop, DialogPanel } from '@headlessui/react';
+import { Dialog as HDialog, DialogBackdrop, DialogPanel, DialogTitle } from '@headlessui/react';
 import { XMarkIcon } from '@heroicons/react/24/outline';
 import type { ReactNode } from 'react';
 
@@ -19,6 +19,7 @@ interface DialogProps {
   footer?: ReactNode;
   /** Hide the default close (X) button in the header. */
   hideCloseButton?: boolean;
+  fitViewport?: boolean;
   children?: ReactNode;
 }
 
@@ -53,6 +54,7 @@ export function Dialog({
   size = 'md',
   footer,
   hideCloseButton = false,
+  fitViewport = false,
   children,
 }: DialogProps) {
   return (
@@ -66,6 +68,7 @@ export function Dialog({
           transition
           className={[
             'w-full',
+            fitViewport ? 'max-h-[calc(100dvh-2rem)]' : '',
             sizeMaxW[size],
             'flex flex-col rounded-xl bg-[color:var(--card)] text-[color:var(--card-foreground)]',
             'shadow-2xl ring-1 ring-[color:var(--border)]/60 outline-none',
@@ -89,9 +92,9 @@ export function Dialog({
                   {eyebrow}
                 </p>
               )}
-              <h2 className="text-lg font-semibold text-[color:var(--foreground)] leading-tight">
+              <DialogTitle as="h2" className="text-lg font-semibold text-[color:var(--foreground)] leading-tight">
                 {title}
-              </h2>
+              </DialogTitle>
               {description && (
                 <p className="mt-0.5 text-sm text-[color:var(--muted-foreground)]">
                   {description}

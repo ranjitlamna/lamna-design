@@ -54,7 +54,7 @@ export function StageBar() {
     if (cutlistHealth.flagged > 0) {
       return { text: `${cutlistHealth.flagged} need attention`, tone: 'warn' as const };
     }
-    return { text: 'Ready to publish', tone: 'ok' as const };
+    return { text: 'Cutlist rows checked', tone: 'ok' as const };
   }, [cutlistHealth.rowCount, cutlistHealth.publishBlocked, cutlistHealth.flagged]);
 
   const selectStage = (id: WorkspaceStage) => {

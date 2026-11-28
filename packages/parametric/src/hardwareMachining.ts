@@ -1,5 +1,7 @@
 import type { CutlistRow, Module, ModuleStyle } from '@lamna/types';
 import { parseMachiningOps } from '@lamna/cutlist-engine';
+import { isSensysCupBore, sensysArticle } from './manufacturerFittings.js';
+import { hardwareDrillDecision } from './parityPilot.js';
 
 /** Factory hinge table (same bands Plus quotation uses). */
 export function hingeCountForHeightMm(heightMm: number): number {
@@ -30,9 +32,8 @@ function classifyHardwarePanel(name: string): 'shutter' | 'drawer-front' | 'side
   return 'other';
 }
 
-function hingeSideOf(style?: ModuleStyle): 'left' | 'right' {
-  const side = style?.leaves?.[0]?.hingeSide;
-  return side === 'right' ? 'right' : 'left';
+export function rightHandHinge(side: NonNullable<ModuleStyle['leaves']>[number]['hingeSide'] | undefined, index: number): boolean {
+  return side === 'right' || ((!side || side === 'auto') && index === 1);
 }
 
 function appendTokens(info: string, tokens: string[]): string {
@@ -51,27 +52,103 @@ export function applyHardwareMachiningToModuleRows(
   _mod: Module,
   style?: ModuleStyle
 ): CutlistRow[] {
-  const hinge = hingeSideOf(style);
-  const skipHandle = style?.pull?.kind === 'none';
+  let nextFront = 0;
   return rows.map((row) => {
+    if (/^shutter\.(?:subpanel|dado)(?:;|$)/.test(row.info)) return row;
+    if (/^Sliding shutter \d+$/i.test(row.panel)) return row;
     const kind = classifyHardwarePanel(row.panel);
     if (kind === 'other') return row;
+    const numbered = /^(?:Shutter|Drawer Front) (\d+)$/i.exec(row.panel);
+    const index = numbered ? Number(numbered[1]) - 1 : nextFront;
+    const isFront = kind === 'shutter' || kind === 'drawer-front';
+    if (isFront) nextFront++;
+    const leaf = isFront ? style?.leaves?.[index] : undefined;
+    const right = rightHandHinge(leaf?.hingeSide, numbered ? index : 0);
+    const pullKind = leaf?.pull?.kind ?? style?.pull?.kind;
+    const skipHandle = pullKind === 'none' || pullKind === 'finger' || pullKind === 'recessed';
     const parsed = parseMachiningOps(row.info);
     const tokens: string[] = [];
     const height = row.length;
     const width = row.width;
-    if (kind === 'shutter') {
+    const purchasedRole = kind === 'shutter' ? ['hinge'] : kind === 'drawer-front' ? ['runner', 'slide'] : [];
+    const purchasedRefs = (_mod.catalogAccessoryRefs ?? []).filter(item => purchasedRole.includes(item.role ?? ''));
+    const hasSensys = kind === 'shutter' && purchasedRefs.some(ref => sensysArticle({catalogItemId:ref.catalogItemId,sku:ref.hardwareSku,brand:ref.hardwareVariant?.brand}));
+    if (hasSensys) {
+      const marks = row.shutterDatum ?? [];
+      const selected = purchasedRefs.filter(ref => marks.some(m => m.sku === sensysArticle({
+        catalogItemId:ref.catalogItemId,sku:ref.hardwareSku,brand:ref.hardwareVariant?.brand})?.sku));
+      if (!selected.length) return {...row, info:appendTokens(row.info,['Shutter has no bound Sensys drilling datum.'])};
+      for (const ref of selected) {
+        const decision = hardwareDrillDecision(ref);
+        const variant = ref.hardwareVariant;
+        if (decision?.status !== 'qualified' || !variant || variant.targetPart !== row.panel ||
+            variant.face !== 'B' || variant.datum !== 'shutter-back-cup-centre-inward-up-mm' ||
+            !decision.holes.some(h => isSensysCupBore(decision.sku, h))) {
+          tokens.push(decision?.status === 'unresolved' ? decision.reason : 'Signed Sensys cup-centre table required for this shutter back.');
+          continue;
+        }
+        for (const mark of marks.filter(m => m.sku === decision.sku)) {
+          const hand = mark.right ? 'right' : 'left';
+          if (variant.handedness !== 'either' && variant.handedness !== hand) {
+            tokens.push('Signed hinge table requires the other hand.');
+            continue;
+          }
+          const holes = decision.holes.map(h => ({...h,x:mark.cupX+(mark.right?-1:1)*h.xMm,y:mark.cupY+h.yMm}));
+          if (holes.some(h => h.x-h.diameterMm/2<0 || h.x+h.diameterMm/2>width ||
+              h.y-h.diameterMm/2<0 || h.y+h.diameterMm/2>height || h.depthMm>row.thick)) {
+            tokens.push('Signed hinge drilling extends beyond the shutter.');
+            continue;
+          }
+          for (const h of holes) tokens.push('bore B x='+h.x+' y='+h.y+' d='+h.diameterMm+' z='+h.depthMm);
+        }
+      }
+      return {...row,info:appendTokens(row.info,[...new Set(tokens)])};
+    }
+    if (purchasedRefs.length > 1) {
+      tokens.push(`${purchasedRefs.map(item => item.hardwareSku ?? item.catalogItemId).join(', ')} has an ambiguous binding. Drilling stays unresolved.`);
+    }
+    const purchasedRef = purchasedRefs.length === 1 ? purchasedRefs[0] : undefined;
+    const purchased = purchasedRef ? hardwareDrillDecision(purchasedRef, {
+      panel: row.panel,
+      widthMm: width,
+      lengthMm: height,
+      thickMm: row.thick,
+      handedness: right ? 'right' : 'left',
+    }) : undefined;
+    if (purchasedRefs.length > 1) {
+      // The ambiguous line is the only machining this panel may carry.
+    } else if (kind === 'shutter' && purchased?.status === 'qualified') {
+      for (const hole of purchased.holes) {
+        tokens.push(`bore ${purchased.face} x=${hole.xMm} y=${hole.yMm} d=${hole.diameterMm} z=${hole.depthMm}`);
+      }
+    } else if (kind === 'shutter' && purchased?.status === 'unresolved') {
+      if (!row.info.includes('signed manufacturer sheet required') && !row.info.includes('no hole table')) {
+        tokens.push(purchased.reason);
+      }
+    } else if (kind === 'shutter') {
       const hasCups = parsed.bores.some((b) => b.diameter >= 30);
       const hasHandle = parsed.bores.some((b) => b.diameter > 0 && b.diameter <= 8);
-      if (!hasCups) {
-        const hingeX = hinge === 'left' ? 32 : Math.max(32, width - 32);
+      const horizontal = leaf?.hingeSide === 'top' || leaf?.hingeSide === 'bottom';
+      if (!hasCups && !horizontal && leaf?.shutterSystemSku !== 'SYS-SLIDING' && !leaf?.isDrawer) {
+        const hingeX = right ? Math.max(32, width - 32) : 32;
         for (const y of hingeYs(height, hingeCountForHeightMm(height))) {
           tokens.push(`bore F x=${hingeX} y=${Number(y.toFixed(3))} d=35 z=13`);
         }
       }
-      if (!skipHandle && !hasHandle) {
-        const handleX = hinge === 'left' ? Math.max(32, width - 40) : 40;
+      if (horizontal && !hasCups && !row.info.includes('Confirm lift hardware drilling')) {
+        tokens.push('Confirm lift hardware drilling');
+      }
+      if (!horizontal && !skipHandle && !hasHandle) {
+        const handleX = right ? 40 : Math.max(32, width - 40);
         tokens.push(`bore F x=${handleX} y=${Number((height / 2).toFixed(3))} d=5 z=12`);
+      }
+    } else if (kind === 'drawer-front' && purchased?.status === 'unresolved') {
+      if (!row.info.includes('signed manufacturer sheet required')) {
+        tokens.push(purchased.reason);
+      }
+    } else if (kind === 'drawer-front' && purchased?.status === 'qualified') {
+      for (const hole of purchased.holes) {
+        tokens.push(`bore ${purchased.face} x=${hole.xMm} y=${hole.yMm} d=${hole.diameterMm} z=${hole.depthMm}`);
       }
     } else if (kind === 'drawer-front') {
       const hasHandle = parsed.bores.some((b) => b.diameter > 0 && b.diameter <= 8);

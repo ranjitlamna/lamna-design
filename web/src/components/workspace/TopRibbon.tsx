@@ -30,8 +30,10 @@ import { WorkflowLockButton } from './WorkflowLockButton';
 import { applyWorkflowLockBlock } from '../../lib/applyWorkflowLock';
 import { downloadShortcutGuide } from '../../lib/shortcutGuide';
 import { useAutoDesignLock } from '../../hooks/useAutoDesignLock';
+import { useProjectsReturnPath } from '../../hooks/useProjectsReturnPath';
 import { newId } from '../../lib/ids';
 import { commitActiveDrafts } from '../../lib/commitDrafts';
+import { clearLocalDraft, readLocalDraft, writeLocalDraft } from '../../lib/localDesignDraft';
 
 interface TopRibbonProps {
   designId: string;
@@ -40,6 +42,7 @@ interface TopRibbonProps {
 
 export function TopRibbon({ designId, designName }: TopRibbonProps) {
   const navigate = useNavigate();
+  const projectsReturnPath = useProjectsReturnPath();
   const undo = useTemporal((t) => t.undo);
   const redo = useTemporal((t) => t.redo);
   const pastStates = useTemporal((t) => t.pastStates);
@@ -70,11 +73,11 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
     }
     const dims = autoDimensionRoom(room.walls, room.doors ?? [], room.windows ?? []);
     const next = dims.map((d) => ({ ...d, id: newId('dim') }));
-    replaceRoomLinearDimensions(room.id, next);
+    if (!replaceRoomLinearDimensions(room.id, next)) return;
     if (next.length === 0) toast.message('No dimensions generated (no walls?)');
     else
       toast.success(
-        `Applied ${next.length} wall auto-dimension${next.length === 1 ? '' : 's'} (replaced previous linear dimensions)`
+        `Applied ${next.length} wall auto-dimension${next.length === 1 ? '' : 's'}`
       );
   };
 
@@ -98,13 +101,28 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
   const onSave = async () => {
     commitActiveDrafts();
     const snap = useDesignStore.getState();
+    const sentRevision = snap.revision;
+    const sentDraft = readLocalDraft(designId);
     try {
       const updated = await updateDesign.mutateAsync({
         id: designId,
         state: snap.state,
         expectedRevision: snap.serverRevision,
       });
-      markSaved(updated.currentRevision);
+      markSaved(updated.currentRevision, sentRevision);
+      const after = useDesignStore.getState();
+      if (after.revision === after.lastSavedRevision) {
+        if (sentDraft && readLocalDraft(designId)?.savedAt === sentDraft.savedAt && JSON.stringify(sentDraft.state) === JSON.stringify(snap.state)) clearLocalDraft(designId);
+      }
+      else {
+        writeLocalDraft({
+          designId,
+          serverRevision: after.serverRevision,
+          clientRevision: after.revision,
+          state: after.state,
+          savedAt: new Date().toISOString(),
+        });
+      }
       toast.success('Saved');
     } catch (err) {
        
@@ -123,8 +141,15 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
     try {
       const r = await publishToFactory.mutateAsync({ mode: handoffMode });
       if (r.release) {
+        const plusOrigin = import.meta.env.VITE_LAMNAPLUS_WEB_URL || (import.meta.env.DEV ? 'https://localhost:5180' : '');
+        const run = r.release.layoutRun?.layoutRunId;
+        const project = r.release.lamnaPlusProjectId;
+        const factoryUrl = plusOrigin && run && project
+          ? new URL('/cutlist/production?projectId=' + project + '&runId=' + run, plusOrigin).href
+          : undefined;
         toast.success(
-          `Published to factory — WO …${r.release.workOrderId.slice(-6)} · ${r.release.labelCount} labels`
+          `Published to factory — WO …${r.release.workOrderId.slice(-6)} · ${r.release.labelCount} labels`,
+          factoryUrl ? { action: { label: 'Open factory cutlist', onClick: () => window.open(factoryUrl, '_blank', 'noopener,noreferrer') } } : undefined,
         );
       } else if (r.releaseError) {
         toast.warning(`Handoff queued, but Plus release failed: ${r.releaseError}`);
@@ -149,6 +174,8 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
     }
     commitActiveDrafts();
     const snap = useDesignStore.getState();
+    const sentRevision = snap.revision;
+    const sentDraft = readLocalDraft(designId);
     try {
       const updated = await updateDesign.mutateAsync({
         id: designId,
@@ -157,7 +184,11 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
         versionLabel: label,
         message: versionNote.trim() || undefined,
       });
-      markSaved(updated.currentRevision);
+      markSaved(updated.currentRevision, sentRevision);
+      const after = useDesignStore.getState();
+      if (after.revision === after.lastSavedRevision) {
+        if (sentDraft && readLocalDraft(designId)?.savedAt === sentDraft.savedAt && JSON.stringify(sentDraft.state) === JSON.stringify(snap.state)) clearLocalDraft(designId);
+      }
       setSaveVersionOpen(false);
       setVersionName('');
       setVersionNote('');
@@ -181,7 +212,7 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
         <div className="flex min-w-0 shrink items-center gap-2">
           <PortalSwitcher compact tone="workspace" />
           <button
-            onClick={() => navigate('/projects')}
+            onClick={() => navigate(projectsReturnPath)}
             className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[color:var(--muted-foreground)] hover:bg-[color:var(--muted)] hover:text-[color:var(--foreground)]"
             title="Back to projects"
           >

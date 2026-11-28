@@ -1,3 +1,4 @@
+import { OpeningGeometryFields } from './OpeningGeometryFields';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
 import { NumberField, SectionHeader, Field } from './Field';
@@ -5,14 +6,13 @@ import { TrashIcon } from '@heroicons/react/24/outline';
 
 export function DoorInspector({ doorId }: { doorId: string }) {
   const roomId = useDesignStore((s) => s.selectedRoomId);
-  const door = useDesignStore((s) =>
-    s.state.rooms.find((r) => r.id === s.selectedRoomId)?.doors?.find((d) => d.id === doorId)
-  );
+  const room = useDesignStore(s => s.state.rooms.find(r => r.id === s.selectedRoomId));
+  const door = room?.doors?.find(o => o.id === doorId);
   const updateDoor = useDesignStore((s) => s.updateDoor);
   const removeDoor = useDesignStore((s) => s.removeDoor);
   const clearSel = useWorkspaceStore((s) => s.clearSelection);
 
-  if (!roomId || !door) {
+  if (!roomId || !room || !door) {
     return <p className="p-4 text-xs text-[color:var(--muted-foreground)]">Door not found.</p>;
   }
 
@@ -37,9 +37,7 @@ export function DoorInspector({ doorId }: { doorId: string }) {
       </header>
 
       <SectionHeader title="Geometry" />
-      <NumberField label="Position" value={door.position} onChange={(position) => updateDoor(roomId, doorId, { position })} min={0} step={50} precision={0} />
-      <NumberField label="Width" value={door.width} onChange={(width) => updateDoor(roomId, doorId, { width })} min={400} max={3000} step={50} precision={0} />
-      <NumberField label="Height" value={door.height} onChange={(height) => updateDoor(roomId, doorId, { height })} min={1500} max={3000} step={50} precision={0} />
+      <OpeningGeometryFields key={door.id} room={room} opening={door} kind="door" update={patch => updateDoor(roomId, doorId, patch)} />
       <NumberField label="Thickness" value={door.thickness ?? 40} onChange={(thickness) => updateDoor(roomId, doorId, { thickness })} min={20} max={80} step={5} precision={0} />
 
       <SectionHeader title="Swing" />

@@ -1,9 +1,11 @@
+import { MetalDrawerProfileSchema } from './metalDrawerProfile.js';
 import { z } from 'zod';
+import { ConstructionMethodSchema, ConstructionMethodTypeDefaultSchema } from './construction-method.js';
+import { ModuleTypeSchema } from './module-type.js';
+export { ModuleTypeSchema, type ModuleType } from './module-type.js';
 
 // All linear units are millimetres. See docs/COORDINATES.md.
 
-export const ModuleTypeSchema = z.enum(['base', 'wall', 'corner', 'open', 'custom', 'massing']);
-export type ModuleType = z.infer<typeof ModuleTypeSchema>;
 
 // Legacy `shelf` is kept for carcass generator; CAD imports may use `shelf_fixed` / `shelf_adjustable`.
 export const PanelTypeSchema = z.enum([
@@ -50,6 +52,8 @@ export const ShutterFaceRegionSchema = z.object({
   id: idString,
   poly: z.array(Point2DSchema).min(2).max(64),
   finishId: z.string().max(120).optional(),
+  cutSeparately: z.boolean().optional(),
+  stockMaterial: z.string().trim().min(1).max(120).optional(),
   depthMm: z.number().min(0).max(80).optional(),
   kind: z.enum(['panel', 'groove', 'inlay']),
 });
@@ -114,13 +118,56 @@ export const CustomModuleParameterSchema = z.object({
 });
 export type CustomModuleParameter = z.infer<typeof CustomModuleParameterSchema>;
 
+export const StockCoreSchema = z.enum(['BWP', 'HDHMR', 'RELWOOD', 'MDF', 'BOARD', 'WPC', 'BWR', 'COMM']);
+export type StockCore = z.infer<typeof StockCoreSchema>;
+
+export const ProjectSheetSchema = z.object({
+  projectId: z.number().int().positive(),
+  materialId: z.number().int().positive(),
+  catalogueName: z.string().min(1).max(1000),
+  finish: safeName,
+  core: StockCoreSchema,
+  thick: z.number().positive(),
+  width: z.number().positive(),
+  length: z.number().positive(),
+  hasGrain: z.boolean(),
+  /** Stable supplier code carried onto the bill, the label, and Plus. */
+  supplierCode: z.string().max(80).optional(),
+  /** Plus withdrew this sheet. Issue must stop and name the affected pieces. */
+  withdrawn: z.boolean().optional(),
+});
+export type ProjectSheet = z.infer<typeof ProjectSheetSchema>;
+
+export function sheetScheduleKey(finish: string, core: StockCore | undefined, thick: number): string {
+  return JSON.stringify([finish.trim().toLowerCase(), core, thick]);
+}
+
+export const ProjectLaminateSchema = z.object({
+  id: z.number().int().positive(),
+  name: z.string().min(1).max(240),
+});
+export const PanelMaterialsSchema = z.object({
+  core: z.string().max(120).optional(),
+  inner: ProjectLaminateSchema.nullable().optional(),
+  outer: ProjectLaminateSchema.nullable().optional(),
+  edgeBandCode: z.string().max(24).nullable().optional(),
+});
 export const CutlistRowSchema = z.object({
+  panelMaterials: PanelMaterialsSchema.optional(),
+  finishCatalogue: z.object({ manufacturer: z.string(), code: z.string(), laminateMasterId: z.number().int().positive().optional() }).optional(),
+  shutterDatum: z.array(z.object({
+    sku: z.string().min(1).max(120), frontKey: z.string().min(1).max(256),
+    cupX: z.number().finite(), cupY: z.number().finite(), screwX: z.number().finite(), right: z.boolean(),
+  })).max(999).optional(),
+  stockSelection: ProjectSheetSchema.optional(),
   panel: z.string().min(1).max(120),
   copies: z.number().int().min(1).max(10_000),
   thick: positiveDim,
   width: positiveDim,
   length: positiveDim,
-  material: z.string().min(1).max(120),
+  material: z.string().min(1).max(160),
+  stockCore: StockCoreSchema.optional(),
+  finishMaterial: z.string().min(1).max(120).optional(),
   f: z.string().max(64),
   b: z.string().max(64),
   l: z.string().max(64),
@@ -156,8 +203,17 @@ export const CutlistRowSchema = z.object({
   notchW: z.number().nonnegative().max(100_000).optional(),
   notchH: z.number().nonnegative().max(100_000).optional(),
   notchCorner: z.enum(['bl', 'br', 'tl', 'tr']).optional(),
+  /** Owning room for a free-standing part such as a scribe filler. */
+  roomId: idString.optional(),
+  /** Design module that produced this row. Labels use it so two cabinets can share a panel name. */
+  moduleId: z.string().min(1).max(128).optional(),
 });
 export type CutlistRow = z.infer<typeof CutlistRowSchema>;
+
+export const CustomCarcassDefaultsSchema = z.object({
+  thick: positiveDim, shelves: z.number().int().min(0).max(100), drawers: z.number().int().min(0).max(100), drawerHeight: positiveDim,
+});
+export type CustomCarcassDefaults = z.infer<typeof CustomCarcassDefaultsSchema>;
 
 export const CustomModuleSchema = z.object({
   id: idString,
@@ -166,6 +222,7 @@ export const CustomModuleSchema = z.object({
   defaultWidth: positiveDim,
   defaultHeight: positiveDim,
   defaultDepth: positiveDim,
+  carcassDefaults: CustomCarcassDefaultsSchema.optional(),
   /** Named numeric params (sliders) for expressions on panels. */
   parameters: z.array(CustomModuleParameterSchema).max(40).optional(),
   createdAt: z.string().optional(),
@@ -173,8 +230,48 @@ export const CustomModuleSchema = z.object({
 export type CustomModule = z.infer<typeof CustomModuleSchema>;
 
 /** Extra catalog SKUs (hinges, finishes, etc.) tied to a placed module for quote/BOM. */
+export const HardwareSheetRefSchema = z.object({
+  fileName: z.string().min(1).max(180),
+  url: z.string().max(500).regex(/^\/uploads\/\d+\/hardware-specs\/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(pdf|png|jpe?g|webp|gif)$/i),
+});
+export type HardwareSheetRef = z.infer<typeof HardwareSheetRefSchema>;
+
 export const CatalogAccessoryRefSchema = z.object({
   catalogItemId: idString,
+  metalDrawerProfile: MetalDrawerProfileSchema.optional(),
+  fittingFamily: z.string().max(120).optional(),
+  hardwareVariant: z.object({
+    nominalSizeMm: z.number().finite().positive().optional(), requiresMinSpaceMm: z.number().finite().positive().optional(),
+    typeId: z.number().int().positive(), sizeId: z.number().int().positive(),
+    name: z.string().min(1).max(160), sizeLabel: z.string().min(1).max(120),
+    brand: z.string().max(120).optional(),
+    revision: z.string().max(40).optional(),
+    datum: z.string().max(80).optional(),
+    /** SHA-256 of the approved sheet. A catalogue name is not this digest. */
+    documentDigest: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
+    handedness: z.enum(['left', 'right', 'either']).optional(),
+    /** Panel name this hole table is allowed to drill. */
+    targetPart: z.string().max(120).optional(),
+    /** Face token written on the bore, such as F. */
+    face: z.string().min(1).max(4).optional(),
+    /** Hole table from the signed sheet. Absent holes are not invented from the SKU. */
+    holes: z.array(z.object({
+      xMm: z.number().finite(),
+      yMm: z.number().finite(),
+      diameterMm: z.number().positive().max(80),
+      depthMm: z.number().positive().max(40),
+    })).max(40).optional(),
+    sheets: z.array(HardwareSheetRefSchema).max(12),
+  }).optional(),
+  qualification: z.enum(['qualified', 'unresolved']).optional(),
+  hingeMounts: z.array(z.object({
+    frontKey: z.string().min(1).max(256),
+    side: z.enum(['left', 'right']),
+    heightMm: z.number().finite().nonnegative(),
+    setbackMm: z.union([z.literal(3), z.literal(4), z.literal(4.5), z.literal(5), z.literal(6), z.literal(7)]),
+  })).max(999).optional(),
+  /** Vendor code captured when a hardware catalog item is attached. */
+  hardwareSku: z.string().trim().min(1).max(120).optional(),
   qty: z.number().int().min(1).max(999).optional(),
   /** Optional UX hint, e.g. `hinge`, `handle-finish`. */
   role: z.string().max(40).optional(),
@@ -211,9 +308,54 @@ export const KwSkirtingPrefsSchema = z.object({
 });
 export type KwSkirtingPrefs = z.infer<typeof KwSkirtingPrefsSchema>;
 
+export const CARCASE_CORE_OPTIONS = [
+  'MR Plywood', 'BWR Plywood', 'BWP Plywood', 'Interior MDF', 'Exterior MDF', 'HDHMR', 'Relwood', 'WPC',
+] as const;
+export const DEFAULT_SHUTTER_CORE = 'HDHMR';
+export const SHUTTER_CORE_OPTIONS = [...CARCASE_CORE_OPTIONS, 'Blockboard'] as const;
+
+export function defaultProjectCarcaseCore(roomCategory: string | undefined, unitType: string): string {
+  if (unitType === 'massing') return '';
+  if (roomCategory === 'kitchen') {
+    if (unitType === 'base' || unitType === 'wall-ro') return 'BWP Plywood';
+    if (['wall', 'loft', 'tall', 'corner'].includes(unitType)) return 'MR Plywood';
+    return '';
+  }
+  if (roomCategory === 'living' || roomCategory === 'bedroom' || roomCategory === 'dining' || roomCategory === 'office') return 'MR Plywood';
+  return roomCategory === 'utility' || roomCategory === 'outdoor' || roomCategory === 'balcony' ? 'BWP Plywood' : '';
+}
+
+export const ProjectMaterialRuleSchema = z.object({
+  roomCategory: z.string().max(60),
+  unitType: z.union([ModuleTypeSchema, z.enum(['wall-ro', 'loft', 'tall'])]),
+  carcassCore: z.string().max(120),
+  shutterCore: z.string().max(120).transform(core => core === 'HDFM' ? DEFAULT_SHUTTER_CORE : core),
+  inner: ProjectLaminateSchema.nullable(),
+  edgeBandCode: z.string().max(24),
+  hingeSku: z.string().max(120),
+  runnerSku: z.string().max(120).optional(),
+  tandemSku: z.string().max(120).optional(),
+});
+export const ProjectSettingsSchema = z.object({
+  rules: z.array(ProjectMaterialRuleSchema).max(100),
+  bands: z.array(z.object({
+    code: z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{1,24}$/),
+    laminate: ProjectLaminateSchema,
+  })).max(200),
+}).refine(value => new Set(value.bands.map(band => band.code)).size === value.bands.length, {
+  message: 'Each edge-band code must be unique within the project',
+}).refine(value => new Set(value.rules.map(rule => rule.roomCategory + ':' + rule.unitType)).size === value.rules.length, {
+  message: 'Each room category and unit type can have one rule',
+});
+export type ProjectSettings = z.infer<typeof ProjectSettingsSchema>;
+export type PanelMaterials = z.infer<typeof PanelMaterialsSchema>;
+
 export const ModuleSchema = z.object({
   id: idString,
   type: ModuleTypeSchema,
+  materialRule: ProjectMaterialRuleSchema.optional(),
+  wallRo: z.boolean().optional(),
+  panelMaterials: z.record(z.string().max(240), PanelMaterialsSchema).optional(),
   x: z.number().finite(),
   y: z.number().finite(),
   width: positiveDim,
@@ -227,11 +369,71 @@ export const ModuleSchema = z.object({
   backOffsetMm: z.number().min(0).max(2000).optional(),
   /** Back board thickness, mm. Default 8. */
   backThickMm: z.number().min(4).max(40).optional(),
+  shutterMounting: z.enum(['full-overlay', 'half-overlay', 'inset']).optional(),
+  /** Sliding wardrobe rear joint, measured from the outside left face. Omit the dimension to centre it on resize. */
+  backJoint: z.object({
+    bays: z.number().int().min(2).max(6).optional(),
+    fromLeftMm: z.number().nonnegative().finite().optional(),
+  }).optional(),
+  /** Installation or fixing reference entered by the designer. */
+  installationDetail: z.string().max(2000).optional(),
+  /** Purchase references for the panel finishes on this unit, captured with the design revision. */
+  finishReferences: z.array(z.object({
+    material: z.string().min(1).max(240),
+    manufacturer: z.string().max(120).optional(),
+    catalogueCode: z.string().max(120).optional(),
+    laminateMasterId: z.number().int().positive().optional(),
+  })).optional(),
+  /** Appliance opening measured from the cabinet's back-left origin. Omitted offsets centre that axis. */
+  worktopCutout: z.object({
+    reference: z.string().trim().min(1).max(120),
+    width: positiveDim,
+    depth: positiveDim,
+    leftMm: nonNegativeDim.optional(),
+    backMm: nonNegativeDim.optional(),
+    radiusMm: nonNegativeDim.optional(),
+  }).optional(),
+  installationImage: z.object({
+    jpeg: z.string().max(220000).regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/),
+    caption: z.string().max(140),
+  }).optional(),
+  /** The designer removed a previously issued installation image. */
+  installationImageRemoved: z.boolean().optional(),
+  /** Decorative face stays on `material` / `faceFinish`. This is the inside face only. */
+  innerFinish: z.string().max(120).optional(),
+  shutterGapMm: z.number().min(0).max(30).optional(),
+  mechanismNote: z.string().max(240).optional(),
+  ventNote: z.string().max(240).optional(),
+  meshDrawer: z.boolean().optional(),
+  /** Height of the underside of a suspended unit above finished floor, mm. */
+  mountBottomMm: z.number().nonnegative().finite().optional(),
   /** Blind-corner door width, mm. The rest of the front is a fixed blind panel. */
   shutterWidthMm: z.number().positive().max(5000).optional(),
+  /** Cabinet-local sliding construction. Track count comes from the wardrobe system. */
+  slidingFront: z.object({
+    doorCount: z.number().int().min(2).max(6).optional(),
+    overlapMm: z.number().min(0).max(100).optional(),
+    trackClearanceMm: z.number().min(0).max(30).optional(),
+    systemSku: z.string().trim().min(1).max(120).optional(),
+  }).optional(),
   shelves: z.number().int().min(0).max(50),
   drawers: z.number().int().min(0).max(50),
+  /** Specified gap between adjacent drawer fronts, mm. Defaults to the cabinet reveal. */
+  drawerFrontGapMm: z.number().min(0).max(20).optional(),
+  hingedShutterCount: z.union([z.literal(1), z.literal(2)]).optional(),
   material: z.string().min(1).max(120),
+  /** Structural grade when the body material is specified by a finish or trade name. */
+  stockCore: StockCoreSchema.optional(),
+  /** Finish of one physical shutter or drawer front, keyed within this cabinet. */
+  frontFinishes: z.record(z.string().min(1).max(240), z.object({
+    material: z.string().min(1).max(120),
+    stockCore: StockCoreSchema.optional(),
+  })).optional(),
+  /** Finish overrides for individual compiled panels, keyed within the module. */
+  panelFinishes: z.record(z.string().min(1).max(240), z.object({
+    material: z.string().min(1).max(120),
+    stockCore: StockCoreSchema.optional(),
+  })).optional(),
   orientation: z.number().min(-360).max(360).optional(),
   /**
    * Pitch / roll for `type === 'massing'` (deg). Plan yaw stays in `orientation`.
@@ -366,6 +568,8 @@ export const ModuleSchema = z.object({
   importMeshSmoothAngleDeg: z.number().min(0).max(180).optional(),
   /** Quick-hide / isolate — omitted from plan + 3D until unhidden. */
   hidden: z.boolean().optional(),
+  /** Keep an alternative editable while omitting it from drawings and procurement. */
+  excludedFromProduction: z.boolean().optional(),
   /** Shop-readable label synced to LamnaPlus SpaceItem.name (falls back to type + dims). */
   displayName: z.string().min(1).max(120).optional(),
   /**
@@ -432,8 +636,11 @@ export const WardrobeInternalSchema = z.object({
   rodHeightFromBottomMm: nonNegativeDim.optional(),
   /** Rod diameter (mm), default 25. */
   rodDiameterMm: positiveDim.optional(),
+  boardDepthMm: positiveDim.optional(),
+  boardThicknessMm: positiveDim.optional(),
   /** Partition / strip body material slug (T-W5b / T-W5c). */
   insertMaterial: z.string().min(1).max(120).optional(),
+  stockCore: StockCoreSchema.optional(),
   /** LED colour temperature (K). T-W5c. */
   ledKelvin: z.number().int().min(2000).max(8000).optional(),
   /** LED output per metre (lm/m). T-W5c. */
@@ -473,6 +680,8 @@ export type WallLayer = z.infer<typeof WallLayerSchema>;
 
 export const WallSchema = z.object({
   id: idString,
+  /** Stable zero-based elevation mark retained when a wall is subdivided. */
+  drawingWallIndex: z.number().int().nonnegative().safe().optional(),
   start: Point2DSchema,
   end: Point2DSchema,
   height: positiveDim,
@@ -709,7 +918,10 @@ export const FalseCeilingSchema = z.object({
 export type FalseCeiling = z.infer<typeof FalseCeilingSchema>;
 
 // Phase 6: planner annotations -- linear dimensions and floor tiling regions.
+const DimensionAnchorSchema = z.object({ wallId: idString, endpoint: z.enum(['start', 'end']) });
 export const DimensionSchema = z.object({
+  autoWallId: idString.optional(),
+  tape: z.object({ start: DimensionAnchorSchema.optional(), end: DimensionAnchorSchema.optional() }).optional(),
   id: idString,
   start: Point2DSchema,
   end: Point2DSchema,
@@ -736,6 +948,8 @@ export type TilingPattern = z.infer<typeof TilingPatternSchema>;
 
 export const FloorTilingSchema = z.object({
   id: idString,
+  /** Intersection of the reference joint axes in plan millimetres. */
+  origin: Point2DSchema.optional(),
   /** Polygon ring (mm) that bounds the tiled area. */
   polygon: z.array(Point2DSchema).min(3).max(64),
   tileWidth: positiveDim,
@@ -856,6 +1070,7 @@ export type Stair = z.infer<typeof StairSchema>;
  * the slab.
  */
 export const LightFixtureSchema = z.object({
+  drawingNumber: z.number().int().positive().safe().optional(),
   id: idString,
   kind: z.enum(['recessed', 'pendant', 'spot', 'cove', 'wall-wash', 'strip', 'track']),
   x: z.number().finite(),
@@ -917,6 +1132,11 @@ export const ConstraintSchema = z.object({
   refs: z.array(idString).min(1).max(4),
   /** Locked length for `lockDim` kind. */
   value: positiveDim.optional(),
+  /**
+   * Which endpoint stays put for `lockDim`. `end` (default) moves the end.
+   * `start` moves the start and keeps the end.
+   */
+  anchor: z.enum(['start', 'end']).optional(),
 });
 export type Constraint = z.infer<typeof ConstraintSchema>;
 
@@ -1003,6 +1223,8 @@ export const ModuleStyleSchema = z.object({
     .optional(),
   /** Optional override of the door reveal/gap, mm. */
   revealMm: z.number().min(0).max(20).optional(),
+  /** Gap between adjoining shutters, independent of their outside perimeter. */
+  shutterGapMm: z.number().min(0).max(20).optional(),
   /** Default pull rendered on every leaf unless overridden in `leaves[i].pull`. */
   pull: PullSchema.partial().optional(),
   /** Per-leaf overrides; `length` should equal the cabinet's leaf count. */
@@ -1130,9 +1352,26 @@ export const WorktopSchema = z.object({
   overhang: nonNegativeDim.default(20),
   /** Edge profile cut around the perimeter. */
   edgeProfile: z.enum(['square', 'eased', 'bullnose', 'mitred', 'ogee']).default('eased'),
+  /** Front water stop height, mm, measured on the issued section. */
+  waterStopMm: z.number().min(0).max(80).optional(),
+  /** Sink inset from the finished front edge, mm. */
+  insetFromFrontMm: z.number().min(0).max(600).optional(),
+  /** Slab retained in front of the bowl, mm. */
+  retainedSlabMm: z.number().min(0).max(600).optional(),
+  fixingInstruction: z.string().max(240).optional(),
   material: z.string().min(1).max(120).default('quartz-white'),
+  /** Clockwise rotation of the supplier sample from its original orientation in plan. */
+  finishRotationDeg: z.number().min(-180).max(180).optional(),
+  /** Physical size of one complete sample image, before rotation in plan. */
+  finishRepeat: z.object({ widthMm: positiveDim, heightMm: positiveDim }).optional(),
   /** Optional seam locations (mm along the polygon perimeter). */
   seams: z.array(positiveDim).max(20).optional(),
+  /** Plan-space holes, such as a sink bowl. Saved with the worktop. */
+  cutouts: z.array(z.array(Point2DSchema).min(3).max(2048)).max(8).optional(),
+  /** Base modules this top was built from. A move of one of them rebuilds the outline. */
+  sourceModuleIds: z.array(idString).max(40).optional(),
+  /** Set when the designer edits the outline. Later cabinet moves leave that outline. */
+  outlineLocked: z.boolean().optional(),
   hidden: z.boolean().optional(),
 });
 export type Worktop = z.infer<typeof WorktopSchema>;
@@ -1253,7 +1492,11 @@ export type Revision = z.infer<typeof RevisionSchema>;
 /** A single viewport (plan / section / elevation / 3D) on a sheet. */
 export const SheetViewportSchema = z.object({
   id: idString,
-  kind: z.enum(['plan', 'section', 'elevation', 'perspective', 'schedule']),
+  kind: z.enum(['plan', 'section', 'elevation', 'perspective', 'schedule', 'assembly']),
+  moduleId: idString.optional(),
+  lightingPlan: z.boolean().optional(),
+  /** Cabinet mark printed on this generated assembly sheet. */
+  drawingUnitNumber: z.number().int().positive().safe().optional(),
   /** Source room / floor / section / schedule id. */
   sourceId: idString.optional(),
   /** Sheet-space position, mm. */
@@ -1265,9 +1508,17 @@ export const SheetViewportSchema = z.object({
   scale: z.number().positive().max(10_000).default(50),
   /** Optional viewport title shown above the frame. */
   title: z.string().max(120).optional(),
+  scheduleRowOffset: z.number().int().nonnegative().optional(),
+  scheduleRoomIds: z.array(idString).optional(),
+  /** Catalogue selections captured when a board procurement sheet was generated. */
+  scheduleMethodSettings: z.object({
+    constructionMethodId: z.string().optional(),
+    productionMethods: z.object({ methods: z.array(ConstructionMethodSchema), typeDefaults: z.array(ConstructionMethodTypeDefaultSchema) }),
+  }).optional(),
+  scheduleStockSelections: z.array(ProjectSheetSchema).max(1000).optional(),
   /** Schedule kind for `kind === 'schedule'`. */
   scheduleKind: z
-    .enum(['door', 'window', 'light', 'module', 'finish', 'filler', 'worktop', 'hardware', 'appliance', 'boq', 'unified-boq'])
+    .enum(['door', 'window', 'opening-setout', 'light', 'module', 'finish', 'board-stock', 'filler', 'worktop', 'hardware', 'appliance', 'furniture-order', 'boq', 'unified-boq'])
     .optional(),
   /**
    * For `kind === 'elevation'`: explicit wall id to elevate. Falls back
@@ -1289,8 +1540,26 @@ export type SheetViewport = z.infer<typeof SheetViewportSchema>;
  * `Module` because decor doesn't participate in the cutlist; it just
  * carries a catalog reference + transform.
  */
+const supplierVariants = z.array(z.string().min(1).max(120)).max(64).optional();
+const decorKindSchema = z.enum(['sofa', 'bed', 'dining', 'chair', 'rug', 'plant', 'art', 'appliance']);
+
 export const DecorInstanceSchema = z.object({
   id: idString,
+  finishReference: z.string().max(160).optional(),
+  supplierVariant: z.string().min(1).max(120).optional(),
+  catalogModel: z.object({
+    variants: supplierVariants,
+    name: safeName, category: z.string().max(60).optional(), decorKind: decorKindSchema,
+    skuCode: z.string().max(80).optional(),
+    modelUrl: z.string().regex(/^\/uploads\/[a-f\d-]{36}\.glb$/i).optional(),
+    defaultWidth: positiveDim, defaultDepth: positiveDim, defaultHeight: positiveDim,
+  }).optional(),
+  sizeFactors: z.object({ width: z.number().positive().max(10), depth: z.number().positive().max(10), height: z.number().positive().max(10) }).optional(),
+  upholstery: z.enum(['woven', 'leather', 'velvet']).optional(),
+  chaiseSide: z.enum(['left', 'right']).optional(),
+  /** Furniture placed before separate drawing prefixes keeps its issued AP mark. */
+  drawingPrefix: z.enum(['AP', 'FF']).optional(),
+  drawingNumber: z.number().int().positive().safe().optional(),
   catalogItemId: idString,
   position: Point2DSchema,
   orientation: z.number().min(-360).max(360).default(0),
@@ -1338,7 +1607,7 @@ export const SheetSchema = z.object({
   paper: z.enum(['A0', 'A1', 'A2', 'A3', 'A4', 'ARCH-D', 'ARCH-E']).default('A2'),
   orientation: z.enum(['landscape', 'portrait']).default('landscape'),
   /** Cover / index pages use dedicated PDF layout (T5.2). */
-  sheetKind: z.enum(['cover', 'index']).optional(),
+  sheetKind: z.enum(['cover', 'index', 'exceptions']).optional(),
   /** Rows for `sheetKind === 'index'`. */
   indexRows: z.array(SheetIndexRowSchema).max(200).optional(),
   titleBlock: TitleBlockSchema.optional(),
@@ -1346,11 +1615,15 @@ export const SheetSchema = z.object({
   viewports: z.array(SheetViewportSchema).max(40),
   /** When set, working-drawing export groups sheets into per-floor ZIP entries (T-W9c). */
   exportTag: z.string().max(80).optional(),
+  /** Identity of an automatically generated sheet within its issue register. */
+  drawingSourceKey: z.string().max(1600).optional(),
   /** LayOut-style scrapbook symbols placed in sheet edit mode (R7-P2.2). */
   /** Design revision this sheet viewport reflects (rev 10 P2 stale detection). */
   linkedModelRevision: z.number().int().min(0).optional(),
   /** Shared identity for one issued sign-off pack (C1). Same on every page of the issue. */
   issueId: z.string().max(64).optional(),
+  /** Original sheet key embedded on every archived page, including continuations. */
+  issuedSheetId: z.string().max(128).optional(),
   symbols: z
     .array(
       z.object({
@@ -1496,11 +1769,22 @@ export const DraftEntitySchema = z.discriminatedUnion('kind', [
 ]);
 export type DraftEntity = z.infer<typeof DraftEntitySchema>;
 
+export const RoomLightingPresetSchema = z.enum([
+  'sunset', 'dawn', 'night', 'apartment', 'city', 'park', 'studio', 'warehouse', 'forest', 'lobby',
+]);
+
 export const SpaceSchema = z.object({
+  projectMaterialRules: z.array(ProjectMaterialRuleSchema).max(100).optional(),
   id: idString,
   name: safeName,
   walls: z.array(WallSchema).max(500),
   modules: z.array(ModuleSchema).max(2000),
+  /** Retain issued marks for removed cabinets so a replacement receives its own number. */
+  drawingUnitNumbers: z.record(idString, z.number().int().positive().safe()).optional(),
+  setoutDatum: z.object({ name: z.string().trim().min(1).max(64), position: Point2DSchema }).optional(),
+  drawingDoorNumbers: z.record(idString, z.number().int().positive().safe()).optional(),
+  openingTypeNumbers: z.record(z.string().max(512), z.number().int().positive().safe()).optional(),
+  drawingWindowNumbers: z.record(idString, z.number().int().positive().safe()).optional(),
   doors: z.array(DoorSchema).max(200).optional(),
   windows: z.array(WindowOpeningSchema).max(200).optional(),
   columns: z.array(ColumnSchema).max(200).optional(),
@@ -1514,6 +1798,16 @@ export const SpaceSchema = z.object({
   // -- Design-capability extensions (2026-04-24) ---------------------------
   stairs: z.array(StairSchema).max(50).optional(),
   lights: z.array(LightFixtureSchema).max(200).optional(),
+  /** Sockets and switches referenced to finished floor. Separate from light fixtures. */
+  servicePoints: z.array(z.object({
+    id: idString,
+    kind: z.enum(['socket', 'switch', 'data']),
+    x: z.number().finite(),
+    y: z.number().finite(),
+    heightAboveFinishedFloorMm: z.number().min(0).max(5000),
+    wallId: idString.optional(),
+    note: z.string().max(240).optional(),
+  })).max(200).optional(),
   constraints: z.array(ConstraintSchema).max(200).optional(),
   moduleFinishes: z.array(ModuleFinishSchema).max(2000).optional(),
   moduleStyles: z.array(ModuleStyleSchema).max(2000).optional(),
@@ -1551,6 +1845,7 @@ export const SpaceSchema = z.object({
       'office',
       'utility',
       'outdoor',
+      'balcony',
       'circulation',
       'other',
     ])
@@ -1564,9 +1859,7 @@ export const SpaceSchema = z.object({
   ibl: z
     .object({
       intensity: z.number().min(0).max(3).default(1),
-      presetOverride: z
-        .enum(['sunset', 'dawn', 'night', 'apartment', 'city', 'park', 'studio', 'warehouse', 'forest', 'lobby'])
-        .optional(),
+      presetOverride: RoomLightingPresetSchema.optional(),
     })
     .partial({ intensity: true })
     .optional(),
@@ -1574,6 +1867,7 @@ export const SpaceSchema = z.object({
   constructionMethodId: idString.optional(),
   /** Finish applied to the room slab (E11). */
   floorFinishId: idString.optional(),
+  floorFinishName: safeName.optional(),
 });
 export type Space = z.infer<typeof SpaceSchema>;
 
@@ -1832,6 +2126,7 @@ export const KitchenWardrobePrefsSchema = z.object({
   carcassMaterial: z.string().max(120).optional(),
   /** Back panel material (often thinner). */
   backMaterial: z.string().max(120).optional(),
+  backThicknessMm: z.number().min(4).max(40).optional(),
   /** External finish slug (laminate / acrylic / paint). */
   extFinish: z.string().max(120).optional(),
   /** Internal finish slug. */
@@ -1935,6 +2230,10 @@ export const DEFAULT_LAYERS: Layer[] = [
 ];
 
 export const DesignStateSchema = z.object({
+  stockSelections: z.array(ProjectSheetSchema).max(1000).refine(
+    sheets => new Set(sheets.map(s => sheetScheduleKey(s.finish, s.core, s.thick))).size === sheets.length,
+    'Choose one sheet per finish, core and thickness.',
+  ).optional(),
   designName: safeName,
   rooms: z.array(SpaceSchema).min(0).max(50),
   /** Optional multi-floor structure. When present, `rooms` is a fallback for
@@ -1964,7 +2263,12 @@ export const DesignStateSchema = z.object({
   /** Reusable dimension styles. The first entry is treated as the default. */
   dimStyles: z.array(DimStyleSchema).max(20).optional(),
   /** Construction-document sheets (multi-page export). */
-  sheets: z.array(SheetSchema).max(40).optional(),
+  sheets: z.array(SheetSchema).max(1000).optional(),
+  /** Project-wide fixture reservations, retained after removal and revision restore. */
+  drawingLightNumbers: z.record(z.string().max(1600), z.number().int().positive().safe()).optional(),
+  drawingApplianceNumbers: z.record(z.string().max(1600), z.number().int().positive().safe()).optional(),
+  openingTypeNumbers: z.record(z.string().max(512), z.number().int().positive().safe()).optional(),
+  drawingSheetNumbers: z.record(z.string().max(1600), z.string().max(80)).optional(),
   /** Saved camera poses for quick "shot" recall. */
   cameraBookmarks: z.array(CameraBookmarkSchema).max(50).optional(),
   /** Compiled design tours (sequences of stitched 360° panoramas). */
@@ -1973,6 +2277,8 @@ export const DesignStateSchema = z.object({
   kwPrefs: z.array(KitchenWardrobePrefsSchema).max(2).optional(),
   /** Site-level metadata for multi-building campus designs. */
   world: WorldSchema.optional(),
+  /** Server-captured rules for reproducible factory output from this saved revision. */
+  productionMethods: z.object({ methods: z.array(ConstructionMethodSchema), typeDefaults: z.array(ConstructionMethodTypeDefaultSchema) }).optional(),
   /** B3 — job-level construction method override (wins over room/type/org). */
   constructionMethodId: idString.optional(),
 });
@@ -2049,6 +2355,7 @@ export const CatalogItemSchema = z.object({
    * Parametric definition copied from a published {@link CustomModuleSchema}
    * so instances can store {@link ModuleSchema.customParameterValues}.
    */
+  defaultDrawerHeight: positiveDim.optional(),
   moduleParameters: z.array(CustomModuleParameterSchema).max(40).optional(),
   /**
    * Snapshot cutlist at publish time for custom-module SKUs (panel graph →
@@ -2099,9 +2406,8 @@ export const CatalogItemSchema = z.object({
    * planter, art). Decor items create `DecorInstance` rows on the active
    * room rather than `Module` rows, so they don't enter the cutlist.
    */
-  decorKind: z
-    .enum(['sofa', 'bed', 'dining', 'chair', 'rug', 'plant', 'art', 'appliance'])
-    .optional(),
+  decorKind: decorKindSchema.optional(),
+  supplierVariants,
   /** BI-C4 — `default` = platform / built-ins; `vendor` = merged hardware vendor JSON. */
   scope: CatalogScopeSchema.optional(),
   /** BI-C4 — custom-module SKU promoted to org-wide (admin). */
@@ -2110,6 +2416,11 @@ export const CatalogItemSchema = z.object({
   ownerUserId: idString.nullish(),
   /** X3 — optional branch; omitted/null = org-wide. */
   businessUnitId: idString.nullish(),
+  /**
+   * Purchasing state for a catalogue variant. Omitted or `qualified` can be placed.
+   * `unresolved` and `retired` stay on historical issues and block a new placement.
+   */
+  purchasingStatus: z.enum(['qualified', 'unresolved', 'retired']).optional(),
 });
 export type CatalogItem = z.infer<typeof CatalogItemSchema>;
 

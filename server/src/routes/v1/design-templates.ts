@@ -236,7 +236,7 @@ router.post(
       // The service expects a `state` blob — we hand it the template's
       // current version state verbatim.
       state: JSON.parse(tmpl.currentVersion.state),
-    } as Parameters<typeof designs.create>[2]);
+    } as Parameters<typeof designs.create>[2], user.token);
     await audit.record({
       orgId: user.orgId,
       actorId: user.id,

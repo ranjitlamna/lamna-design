@@ -48,6 +48,10 @@ export function captureViewportSnapshotDataUrl(format: 'jpeg' | 'png' = 'jpeg'):
   return format === 'png' ? capturePngFn?.() ?? null : captureJpegFn?.() ?? null;
 }
 
+export function getPresentationCapture(): (() => string | null) | null {
+  return captureHiResFn;
+}
+
 export function captureHiResViewportSnapshotDataUrl(): string | null {
   return captureHiResFn?.() ?? capturePngFn?.() ?? null;
 }
@@ -68,4 +72,20 @@ export function waitForPresentationFit(timeoutMs = 8000): Promise<boolean> {
 export function notifyPresentationFitDone(success = true): void {
   presentationFitResolve?.(success);
   presentationFitResolve = null;
+}
+
+const supplierInstances = new Map<string, string>();
+
+export function registerSupplierInstance(id: string, url: string) {
+  supplierInstances.set(id, url);
+  return () => { if (supplierInstances.get(id) === url) supplierInstances.delete(id); };
+}
+
+export async function waitForSupplierInstances(items: { id: string; supplierVariant?: string; catalogModel?: { modelUrl?: string } }[]) {
+  const models = items.filter(item => item.catalogModel?.modelUrl);
+  const until = performance.now() + 15000;
+  while (models.some(item => supplierInstances.get(item.id) !== item.catalogModel?.modelUrl + '#' + (item.supplierVariant ?? ''))) {
+    if (performance.now() >= until) throw new Error('A supplier model has not loaded. Check the catalogue asset and retry the capture.');
+    await waitForAnimationFrames(1);
+  }
 }

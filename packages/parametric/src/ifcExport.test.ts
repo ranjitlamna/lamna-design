@@ -55,6 +55,23 @@ const FIXTURE: DesignState = {
 };
 
 describe('designToIfc + auditIfc4Export', () => {
+  it('exports one partition and one window for opposite room copies but keeps a distinct wall assembly', () => {
+    const kitchen = FIXTURE.rooms[0]!;
+    const east = kitchen.walls[1]!;
+    const reversed = { ...east, id: 'west', start: east.end, end: east.start };
+    const win = kitchen.windows![0]!;
+    const adjoining = {
+      id: 'study', name: 'Study', modules: [], walls: [reversed],
+      windows: [{ ...win, id: 'other-side', wallId: reversed.id, position: 3000 - win.position - win.width }],
+    };
+    const step = designToIfc({ ...FIXTURE, rooms: [kitchen, adjoining] });
+    expect(step.match(/=IFCWALLSTANDARDCASE\(/g)).toHaveLength(4);
+    expect(step.match(/=IFCWINDOW\(/g)).toHaveLength(1);
+    expect(step.match(/=IFCRELVOIDSELEMENT\(/g)).toHaveLength(2);
+    const distinct = designToIfc({ ...FIXTURE, rooms: [kitchen, { ...adjoining, walls: [{ ...reversed, thickness: 180 }] }] });
+    expect(distinct.match(/=IFCWALLSTANDARDCASE\(/g)).toHaveLength(5);
+  });
+
   it('emits IFC4 STEP with required spatial + product entities', () => {
     const step = designToIfc(FIXTURE, 'IFC Audit Kitchen');
     const audit = auditIfc4Export(step);

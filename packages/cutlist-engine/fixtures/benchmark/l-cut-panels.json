@@ -1,0 +1,13 @@
+{
+  "id": "l-cut-panels",
+  "label": "L-cut corner panels (6)",
+  "nestMode": "true-shape",
+  "cleBaselineWastePct": 22.0,
+  "board": { "material": "MDF-18", "thick": 18, "width": 1220, "length": 2440, "kerf": 4 },
+  "nest": { "stockTrim": 5, "rotation": true },
+  "rows": [
+    { "panel": "LC-1", "copies": 2, "thick": 18, "width": 600, "length": 720, "material": "MDF-18", "info": "L-cut 80x120 bl" },
+    { "panel": "LC-2", "copies": 2, "thick": 18, "width": 550, "length": 680, "material": "MDF-18", "info": "L-cut 100x150 br" },
+    { "panel": "RECT-1", "copies": 2, "thick": 18, "width": 400, "length": 500, "material": "MDF-18", "info": "" }
+  ]
+}

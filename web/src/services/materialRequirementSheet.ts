@@ -1,37 +1,43 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { pdfTextLayout } from './pdfTextLayout';
 import type { CutlistRow } from '@lamna/types';
+import { bandedEdgeLengthMm, cutlistPieceCount, namedBoardCore, projectSheetIdentity } from '@lamna/parametric';
 
 export interface MaterialRequirementRow {
   material: string;
+  finish: string;
+  core?: CutlistRow['stockCore'];
   thickMm: number;
   panelCount: number;
   areaM2: number;
   edgeBandM: number;
+  stockSelection?: CutlistRow['stockSelection'];
 }
 
 export function summarizeMaterialRequirements(rows: CutlistRow[]): MaterialRequirementRow[] {
   const byKey = new Map<string, MaterialRequirementRow>();
   for (const r of rows) {
-    const key = `${r.material}|${r.thick}`;
-    const areaMm2 = r.length * r.width;
-    const banded = (code: string) => code.trim().length > 0;
-    const edgeMm =
-      (banded(r.f) ? r.length : 0) +
-      (banded(r.b) ? r.length : 0) +
-      (banded(r.l) ? r.width : 0) +
-      (banded(r.r) ? r.width : 0);
+    const finish = r.finishMaterial ?? r.stockSelection?.finish ?? r.material;
+    const core = r.stockCore ?? r.stockSelection?.core ?? namedBoardCore(r.material);
+    const key = JSON.stringify([r.material, finish, core, r.thick, projectSheetIdentity(r.stockSelection)]);
+    const pieces = cutlistPieceCount(r);
+    const areaMm2 = r.length * r.width * pieces;
+    const edgeMm = (['f', 'b', 'l', 'r'] as const).reduce((length, side) => length + bandedEdgeLengthMm(r, side), 0) * pieces;
     const hit = byKey.get(key);
     if (hit) {
-      hit.panelCount += 1;
+      hit.panelCount += pieces;
       hit.areaM2 += areaMm2 / 1_000_000;
       hit.edgeBandM += edgeMm / 1000;
     } else {
       byKey.set(key, {
         material: r.material,
+        finish,
+        core,
         thickMm: r.thick,
-        panelCount: 1,
+        panelCount: pieces,
         areaM2: areaMm2 / 1_000_000,
         edgeBandM: edgeMm / 1000,
+        stockSelection: r.stockSelection,
       });
     }
   }
@@ -41,57 +47,63 @@ export function summarizeMaterialRequirements(rows: CutlistRow[]): MaterialRequi
 export function materialRequirementCsv(rows: CutlistRow[], designName: string): string {
   const summary = summarizeMaterialRequirements(rows);
   const lines = [
-    `# Material requirement sheet — ${designName}`,
+    `# Material requirement sheet — ${designName.replace(/[\r\n]+/g, ' ')}`,
     `# Generated ${new Date().toISOString()}`,
-    'material,thick_mm,panel_count,area_m2,edge_band_m',
+    'material,thick_mm,panel_count,area_m2,edge_band_m,project_id,project_stock_id,sheet_width_mm,sheet_length_mm,finish,core,catalogue_name,grain',
   ];
   for (const s of summary) {
-    lines.push(
-      `${s.material},${s.thickMm},${s.panelCount},${s.areaM2.toFixed(3)},${s.edgeBandM.toFixed(2)}`
-    );
+    const sheet = s.stockSelection;
+    lines.push([`"${s.material.replaceAll('"', '""')}"`, s.thickMm, s.panelCount, s.areaM2.toFixed(3),
+      s.edgeBandM.toFixed(2), sheet?.projectId, sheet?.materialId, sheet?.width, sheet?.length,
+      `"${s.finish.replaceAll('"', '""')}"`, s.core, sheet && `"${sheet.catalogueName.replaceAll('"', '""')}"`,
+      sheet && (sheet.hasGrain ? 'Grained' : 'No grain')].join(','));
   }
   return lines.join('\n');
 }
 
 export async function buildMaterialRequirementPdf(
   rows: CutlistRow[],
-  options: { designName: string; clientRevision?: number }
+  options: { designName: string; clientRevision?: number; revisionStamp?: string }
 ): Promise<Blob> {
   const summary = summarizeMaterialRequirements(rows);
   const pdf = await PDFDocument.create();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
-  const page = pdf.addPage([595.28, 841.89]);
-  const { height } = page.getSize();
-  let y = height - 48;
-
-  page.drawText('Material requirement sheet', { x: 40, y, size: 16, font: bold, color: rgb(0.1, 0.1, 0.1) });
-  y -= 22;
-  page.drawText(options.designName, { x: 40, y, size: 11, font, color: rgb(0.25, 0.25, 0.25) });
-  y -= 16;
-  if (options.clientRevision != null) {
-    page.drawText(`Revision r${options.clientRevision}`, { x: 40, y, size: 9, font, color: rgb(0.4, 0.4, 0.4) });
-    y -= 20;
-  }
-
-  const headers = ['Material', 'Thick mm', 'Panels', 'Area m²', 'Edge band m'];
-  const cols = [40, 200, 270, 340, 420];
-  headers.forEach((h, i) => page.drawText(h, { x: cols[i]!, y, size: 9, font: bold }));
-  y -= 14;
-  page.drawLine({ start: { x: 40, y }, end: { x: 555, y }, thickness: 0.5, color: rgb(0.7, 0.7, 0.7) });
-  y -= 12;
-
+  const stamp = options.revisionStamp ?? (options.clientRevision == null ? undefined : `r${options.clientRevision}`);
+  const columns = [40, 295, 352, 414, 485];
+  const gray = rgb(0.29, 0.34, 0.35);
+  const { textLine, wrap } = pdfTextLayout(pdf, font);
+  const heading = async () => {
+    const page = pdf.addPage([595.28, 841.89]);
+    page.drawText('Material requirement sheet', { x: 40, y: 797, size: 17, font: bold });
+    page.drawText(`Page ${pdf.getPageCount()}`, { x: 506, y: 797, size: 9, font });
+    let y = 774;
+    for (const title of wrap(options.designName, 11, 510)) {
+      await textLine(title, 11).draw(page, 40, y);
+      y -= 15;
+    }
+    if (stamp) { page.drawText(`Revision ${stamp}`, { x: 40, y, size: 9, font, color: gray }); y -= 16; }
+    y -= 9;
+    ['Material / stock sheet', 'Thick mm', 'Pieces', 'Area m²', 'Edge band m'].forEach((name, i) =>
+      page.drawText(name, { x: columns[i]!, y, size: 9, font: bold }));
+    page.drawLine({ start: { x: 40, y: y - 6 }, end: { x: 555, y: y - 6 }, thickness: 0.6, color: gray });
+    return { page, y: y - 22 };
+  };
+  let { page, y } = await heading();
   for (const s of summary) {
-    if (y < 60) break;
-    const cells = [
-      s.material,
-      String(s.thickMm),
-      String(s.panelCount),
-      s.areaM2.toFixed(2),
-      s.edgeBandM.toFixed(1),
-    ];
-    cells.forEach((c, i) => page.drawText(c, { x: cols[i]!, y, size: 9, font }));
-    y -= 14;
+    const sheet = s.stockSelection;
+    const lines = wrap(s.material, 9, 245);
+    if (s.finish !== s.material) lines.push(...wrap(`Finish: ${s.finish}`, 9, 245));
+    lines.push(`Core: ${s.core ?? 'Unspecified'}`);
+    if (sheet) {
+      lines.push(...wrap(`Project ${sheet.projectId} / sheet #${sheet.materialId}: ${sheet.catalogueName}`, 9, 245));
+      lines.push(`${sheet.width} × ${sheet.length} mm · ${sheet.hasGrain ? 'Grained' : 'No grain'}`);
+    } else lines.push('Project sheet unspecified');
+    if (y - lines.length * 13 < 38) ({ page, y } = await heading());
+    [s.thickMm, s.panelCount, s.areaM2.toFixed(2), s.edgeBandM.toFixed(2)].forEach((value, i) =>
+      page.drawText(String(value), { x: columns[i + 1]!, y, size: 9, font }));
+    for (const line of lines) { await textLine(line, 9).draw(page, 40, y); y -= 13; }
+    y -= 5;
   }
 
   pdf.setTitle(`${options.designName} — material requirement`);

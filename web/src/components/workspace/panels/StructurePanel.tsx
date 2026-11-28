@@ -107,7 +107,7 @@ export function StructurePanel() {
               onClick={() => {
                 const dims = autoDimensionRoom(room.walls, room.doors ?? [], room.windows ?? []);
                 const next = dims.map((d) => ({ ...d, id: newId('dim') }));
-                replaceRoomLinearDimensions(room.id, next);
+                if (!replaceRoomLinearDimensions(room.id, next)) return;
                 if (next.length === 0) {
                   alert('No walls available to dimension.');
                 }
@@ -119,9 +119,8 @@ export function StructurePanel() {
             </button>
           </div>
           <p className="text-[10px] text-[color:var(--muted-foreground)]">
-            Replaces all linear dimensions in the active room with fresh overall +
-            opening + per-opening chains for every wall. Re-run after layout changes
-            to refresh.
+            Refresh wall lengths, opening widths and jamb distances after a layout
+            change. Site measurements and notes stay on the drawing.
           </p>
         </section>
 

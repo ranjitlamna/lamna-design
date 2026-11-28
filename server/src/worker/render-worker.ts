@@ -10,9 +10,12 @@
  * Picks jobs off the `renders` queue and shells out to Blender headless.
  * Requires both `REDIS_URL` and `BLENDER_PATH` to be configured.
  */
+import { QueueEvents, Worker } from 'bullmq';
 import { env } from '../config/env.js';
+import { bullMqConnection } from '../lib/redisConnection.js';
 import { logger } from '../logger.js';
 import { renderWithBlender, blenderEnabled } from '../services/blender-renderer.js';
+import { buildReleaseManifest, renderDonePayload } from '../services/release-manifest.js';
 import { convertWithBlender } from '../services/blender-convert.js';
 import { prisma } from '../db.js';
 import type { Prisma } from '@prisma/client';
@@ -33,49 +36,11 @@ async function main() {
     process.exit(1);
   }
 
-  // @ts-expect-error optional dependency
-  const { Worker, QueueEvents } = await import('bullmq');
-  // @ts-expect-error optional dependency
-  const IORedis = (await import('ioredis')).default;
-  const connection = new IORedis(env.REDIS_URL, { maxRetriesPerRequest: null });
-
-  type WorkerJob = {
-    id: string;
-    data: {
-      jobId: string;
-      designId: string;
-      kind:
-        | 'still_hd'
-        | 'still_fhd'
-        | 'still_4k'
-        | 'panorama_360'
-        | 'import_skp'
-        | 'import_blend'
-        | 'import_ifc'
-        | 'import_obj'
-        | 'import_fbx'
-        | 'export_blend';
-      engine?: 'eevee' | 'cycles-cpu' | 'cycles-gpu';
-      lighting?: {
-        timeOfDay?: 'dawn' | 'noon' | 'dusk' | 'night';
-        hdri?: string;
-        hdriStrength?: number;
-        exposure?: number;
-        sun?: { azimuthDeg: number; elevationDeg: number; strength: number; color?: string };
-      };
-      panoResolution?: '4k' | '6k' | '8k';
-      designVersionId?: string;
-      camera?: { pos: [number, number, number]; target: [number, number, number]; fovDeg: number };
-      /** For converter jobs: absolute path of the upload to convert. */
-      inputPath?: string;
-      /** For converter jobs: filename hint (no directory). */
-      outputBasename?: string;
-    };
-  };
+  const connection = bullMqConnection(env.REDIS_URL);
 
   const worker = new Worker(
     'renders',
-    async (job: WorkerJob) => {
+    async (job) => {
       logger.info({ jobId: job.data.jobId, kind: job.data.kind }, 'render-worker: started');
       await prisma.renderJob
         .update({ where: { id: job.data.jobId }, data: { status: 'running' } })
@@ -98,6 +63,7 @@ async function main() {
           engine: job.data.engine,
           lighting: job.data.lighting,
           panoResolution: job.data.panoResolution,
+          roomId: job.data.roomId,
           camera: job.data.camera,
         }));
 
@@ -132,20 +98,17 @@ async function main() {
         outputUrl = result.outputUrl;
       }
 
+      const workerBuildId = buildReleaseManifest().releaseIdentity;
+      const stored = priorPayload && typeof priorPayload === 'object'
+        ? priorPayload
+        : (await prisma.renderJob.findUnique({ where: { id: job.data.jobId }, select: { payload: true } }))?.payload;
       const finished = await prisma.renderJob
         .update({
           where: { id: job.data.jobId },
           data: {
             status: 'done',
             outputUrl,
-            ...(enhanceMeta
-              ? {
-                  payload: {
-                    ...((priorPayload && typeof priorPayload === 'object' ? priorPayload : {}) as object),
-                    ...enhanceMeta,
-                  } as Prisma.InputJsonValue,
-                }
-              : {}),
+            payload: renderDonePayload(stored, enhanceMeta, workerBuildId, workerBuildId) as Prisma.InputJsonValue,
           },
         })
         .catch(() => null);
@@ -162,6 +125,7 @@ async function main() {
           designId: finished.designId,
           kind: job.data.kind,
           outputUrl,
+          workerBuildId,
         });
       }
       return { outputUrl };

@@ -1,6 +1,7 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { PreviewEnvironment } from './PreviewEnvironment';
 import { Canvas, useThree } from '@react-three/fiber';
-import { OrthographicCamera, Environment } from '@react-three/drei';
+import { OrthographicCamera } from '@react-three/drei';
 import * as THREE from 'three';
 import { useDesignStore } from '../../stores/design.store';
 import {
@@ -172,7 +173,7 @@ export function ElevationView({
             <directionalLight position={view.lightPos} intensity={0.6} />
             <ElevationCamera view={view} />
             <Suspense fallback={null}>
-              <Environment preset="apartment" />
+              <PreviewEnvironment preset="apartment" />
               <RoomScene room={room} />
             </Suspense>
             {import.meta.env.VITE_QA_INSPECTOR === '1' ? <QaSceneProbe canvasId="elevation" /> : null}

@@ -1,0 +1,128 @@
+import { describe, expect, it } from 'vitest';
+import { WorktopSchema, type Module } from '@lamna/types';
+import { buildWorktopFromModules, connectedBaseModules, matchesCutoutTemplate, refreshLinkedWorktops, translateCabinetsWithWorktops } from './worktop.js';
+
+function base(id: string, x: number, y: number, width = 600, depth = 580): Module {
+  return {
+    id,
+    type: 'base',
+    x,
+    y,
+    width,
+    height: 720,
+    depth,
+    thick: 18,
+    shelves: 0,
+    drawers: 0,
+    material: 'BWP',
+    catalogItemId: id.startsWith('sink') ? 'ksink-600' : 'kbase-600',
+  };
+}
+
+function inside(poly: { x: number; y: number }[], x: number, y: number): boolean {
+  let hit = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i]!;
+    const b = poly[j]!;
+    const cross = a.y > y !== b.y > y && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y || Number.EPSILON) + a.x;
+    if (cross) hit = !hit;
+  }
+  return hit;
+}
+
+describe('buildWorktopFromModules', () => {
+  it('rebuilds a continuous slab on a partial cabinet move and rejects a disconnected run', () => {
+    const modules = [base('sink', 0, 0), base('right', 600, 0)];
+    const top = { ...buildWorktopFromModules(modules)!, id: 'top', sourceModuleIds: ['sink','right'] };
+    const room = { id: 'room', name: 'Kitchen', walls: [], modules, worktops: [top] };
+    const partial = translateCabinetsWithWorktops(room, new Set(['right']), 10, 0);
+    if ('error' in partial) throw Error(partial.error);
+    expect(Math.max(...partial.worktops![0]!.polygon.map(p => p.x))).toBe(1230);
+    expect(partial.worktops![0]!.cutouts).toEqual(top.cutouts);
+    expect(translateCabinetsWithWorktops(room, new Set(['right']), 400, 0)).toHaveProperty('error');
+    expect(room.modules[1]!.x).toBe(600);
+  });
+  it('retains a radiused opening referenced to two cabinet edges when the support grows', () => {
+    const spec = { reference: 'R24', width: 482, depth: 372, leftMm: 112, backMm: 71, radiusMm: 24 };
+    const mod = { ...base('sink-offset', 0, 0, 800, 600), orientation: 30, worktopCutout: spec };
+    const hole = buildWorktopFromModules([mod])!.cutouts![0]!;
+    expect(hole.length).toBeGreaterThan(16);
+    expect(buildWorktopFromModules([{ ...mod, width: 900 }])!.cutouts![0]).toEqual(hole);
+    expect(matchesCutoutTemplate([...hole].reverse(), mod)).toBe(true);
+    expect(buildWorktopFromModules([{ ...mod, width: 580 }])).toBeNull();
+    expect(buildWorktopFromModules([{ ...mod, worktopCutout: { ...spec, radiusMm: 200 } }])).toBeNull();
+    expect(WorktopSchema.safeParse({ ...buildWorktopFromModules([mod]), id: 'top' }).success).toBe(true);
+  });
+  it('uses the referenced cut size after rotation and rejects a slab clipped through the appliance', () => {
+    const hob = { ...base('hob', 2000, 1000, 900, 600), orientation: 30,
+      worktopCutout: { reference: 'QA', width: 560, depth: 485 } };
+    const slab = buildWorktopFromModules([hob])!;
+    const opening = slab.cutouts![0]!;
+    expect(matchesCutoutTemplate([...opening.slice(1), opening[0]!].reverse(), hob)).toBe(true);
+    expect(buildWorktopFromModules([{ ...hob, width: 550 }])).toBeNull();
+    const wall = { id: 'wall', start: { x: 1950, y: -1000 }, end: { x: 1950, y: 4000 }, thickness: 120, height: 2600 };
+    expect(buildWorktopFromModules([hob], { room: { walls: [wall] } })).toBeNull();
+  });
+  it('keeps a straight run as one rectangle and an L as six sides', () => {
+    const straight = buildWorktopFromModules([base('a', 0, 0), base('b', 600, 0)]);
+    expect(straight?.polygon).toHaveLength(4);
+    expect(inside(straight!.polygon, 300, 200)).toBe(true);
+
+    const leg = buildWorktopFromModules([base('a', 0, 0), base('c', 0, 580, 580, 600)], { overhang: 0 });
+    expect(leg?.polygon).toHaveLength(6);
+    expect(inside(leg!.polygon, 100, 100)).toBe(true);
+    expect(inside(leg!.polygon, 100, 800)).toBe(true);
+    expect(inside(leg!.polygon, 590, 800)).toBe(false);
+  });
+
+  it.each([0, 30, 90])('preserves the corner return and rotated sink at %i degrees', orientation => {
+    const a = orientation * Math.PI / 180;
+    const world = (x:number,y:number) => [x*Math.cos(a)-y*Math.sin(a), x*Math.sin(a)+y*Math.cos(a)] as const;
+    const corner = { ...base('corner',0,0,1050,900), type: 'corner' as const, orientation, catalogItemId: 'pack:kcorn-base-L-900' };
+    const slab = buildWorktopFromModules([corner])!;
+    expect(slab.polygon).toHaveLength(6);
+    expect(inside(slab.polygon, ...world(610,610))).toBe(false);
+    expect(inside(slab.polygon, ...world(590,610))).toBe(true);
+    const island = { ...base('other',0,0,120,120), orientation, x: world(750,700)[0], y: world(750,700)[1] };
+    expect(connectedBaseModules([corner,island],[corner])).toEqual([corner]);
+    expect(buildWorktopFromModules([corner,island])).toBeNull();
+    const sink = buildWorktopFromModules([{ ...base('sink-A',0,0), orientation }])!;
+    expect(sink.cutouts?.[0]?.[0]?.x).toBeCloseTo(world(80,80)[0],5);
+    expect(sink.cutouts?.[0]?.[0]?.y).toBeCloseTo(world(80,80)[1],5);
+  });
+
+  it('stops the overhang at a wall face and retains it at the exposed return', () => {
+    const mod = { ...base('corner', 4125, 75, 1050, 900), orientation: 90, type: 'corner' as const, catalogItemId: 'pack:kcorn-base-L-900' };
+    const east = { id:'east', start:{x:4200,y:0}, end:{x:4200,y:3000}, thickness:150, height:2700 };
+    const north = { ...east, id:'north', start:{x:0,y:0}, end:east.start };
+    const top = buildWorktopFromModules([mod], { room:{walls:[east,north]} })!;
+    expect(top.polygon).toHaveLength(6);
+    expect(Math.max(...top.polygon.map(p=>p.x))).toBe(4125);
+    expect(Math.min(...top.polygon.map(p=>p.y))).toBe(75);
+    expect(Math.max(...top.polygon.map(p=>p.y))).toBe(1145);
+  });
+
+  it('saves a sink cutout on a sink base and follows a touching run', () => {
+    const sink = base('sink-1', 0, 0);
+    const mid = base('mid', 600, 0);
+    const far = base('far', 1200, 0);
+    const run = connectedBaseModules([sink, mid, far], [sink]);
+    expect(run.map((m) => m.id).sort()).toEqual(['far', 'mid', 'sink-1']);
+    const wt = buildWorktopFromModules(run);
+    expect(wt?.cutouts).toHaveLength(1);
+    expect(wt?.cutouts?.[0]).toHaveLength(4);
+    const saved = WorktopSchema.parse({ id: 'wt-sink', ...wt });
+    expect(saved.cutouts).toEqual(wt?.cutouts);
+    expect(saved.polygon.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('follows a moved base unless the outline was edited', () => {
+    const a = base('a', 0, 0);
+    const built = buildWorktopFromModules([a], { overhang: 0 });
+    const tops = [{ id: 'wt', ...built!, sourceModuleIds: ['a'] }];
+    const moved = refreshLinkedWorktops(tops, [{ ...a, x: 400 }], 'a');
+    expect(moved?.[0]?.polygon[0]?.x).toBeGreaterThan(300);
+    const locked = refreshLinkedWorktops([{ ...tops[0]!, outlineLocked: true }], [{ ...a, x: 400 }], 'a');
+    expect(locked?.[0]?.polygon[0]?.x).toBe(tops[0]!.polygon[0]!.x);
+  });
+});

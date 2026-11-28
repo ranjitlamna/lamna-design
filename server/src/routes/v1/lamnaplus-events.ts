@@ -7,6 +7,7 @@ import { env } from '../../config/env.js';
 import { logger } from '../../logger.js';
 import { notifyOrg, type NotificationKind } from '../../services/notifications.service.js';
 import { handleLabelScanEvent } from '../../services/label-scan.service.js';
+import { startShopCutting } from '../../services/shop-start.service.js';
 
 /**
  * Phase 0.6 — inbound Plus→Design webhook channel.
@@ -154,6 +155,20 @@ router.post(
 
     const { kind, title, body } = present(event);
 
+    if (event.event === 'jobwork.status') {
+      const status = str(event.data.status)?.toLowerCase();
+      const factoryJobId = str(event.data.factoryJobId);
+      if (factoryJobId && (status === 'cutting' || status === 'shop_start' || status === 'started')) {
+        await Promise.all(
+          [...orgHrefs.keys()].map((orgId) =>
+            startShopCutting(orgId, factoryJobId).catch((err) =>
+              logger.warn({ err, orgId }, 'shop start handler failed'),
+            ),
+          ),
+        );
+      }
+    }
+
     if (event.event === 'label.scan') {
       await Promise.all(
         [...orgHrefs.keys()].map((orgId) =>
@@ -172,7 +187,8 @@ router.post(
             dimension: str(event.data.dimension),
             material: str(event.data.material),
             scanType: str(event.data.scanType),
-          }).catch((err) => logger.warn({ err, orgId }, 'label.scan handler failed'))
+            clientRevision: typeof event.data.clientRevision === 'number' ? event.data.clientRevision : undefined,
+          })
         )
       );
     }

@@ -1,27 +1,33 @@
+import { useDesignMaterials } from '../../../hooks/useMaterials';
+import { useOptionalDesignId } from '../dock/DesignContext';
 import { toast } from 'sonner';
-import type { Module } from '@lamna/types';
-import { autoDimensionRoom, DEFAULT_STYLEPACKS, getStylepack, roomSheetDims, stylepackModulePatch } from '@lamna/parametric';
+import { drawingSetoutDatum } from '@lamna/parametric';
+import { RoomLightingPresetSchema, type Module } from '@lamna/types';
+import { autoDimensionRoom, DEFAULT_STYLEPACKS, getStylepack, rectangleLockTargets, roomSheetDims, stylepackModulePatch } from '@lamna/parametric';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
 import { TextField, SectionHeader, ToggleField, ColorField, NumberField } from './Field';
 import { TrashIcon, HomeIcon, ArrowsPointingOutIcon } from '@heroicons/react/24/outline';
 import { newId } from '../../../lib/ids';
 import { buildDecorRowAlongLongestWall } from '../../../lib/decorAutoplace';
-import { mergeFalseCeiling, syncCoveLights } from '../../../lib/falseCeilingOps';
+import { mergeFalseCeiling } from '../../../lib/falseCeilingOps';
 import { ROOM_CATEGORIES } from '../../../lib/hierarchyOps';
 
 export function RoomInspector() {
+  const materials = useDesignMaterials(useOptionalDesignId());
   const roomId = useDesignStore((s) => s.selectedRoomId);
   const room = useDesignStore((s) => s.state.rooms.find((r) => r.id === s.selectedRoomId));
   const renameRoom = useDesignStore((s) => s.renameRoom);
+  const setDatum = useDesignStore(s => s.setRoomSetoutDatum);
   const removeRoom = useDesignStore((s) => s.removeRoom);
   const setRoomCategory = useDesignStore((s) => s.setRoomCategory);
   const setRoomFloorFinish = useDesignStore((s) => s.setRoomFloorFinish);
+  const setRoomServicePoints = useDesignStore((s) => s.setRoomServicePoints);
   const setRoomIbl = useDesignStore((s) => s.setRoomIbl);
   const setWallPaint = useDesignStore((s) => s.setWallPaint);
   const setFalseCeiling = useDesignStore((s) => s.setFalseCeiling);
-  const setLights = useDesignStore((s) => s.setLights);
   const replaceRoomLinearDimensions = useDesignStore((s) => s.replaceRoomLinearDimensions);
+  const addConstraint = useDesignStore((s) => s.addConstraint);
   const addModule = useDesignStore((s) => s.addModule);
   const select = useWorkspaceStore((s) => s.select);
   const floors = useDesignStore((s) => s.state.floors);
@@ -31,10 +37,10 @@ export function RoomInspector() {
     if (!room || !roomId) return;
     const dims = autoDimensionRoom(room.walls, room.doors ?? [], room.windows ?? []);
     const next = dims.map((d) => ({ ...d, id: newId('dim') }));
-    replaceRoomLinearDimensions(roomId, next);
+    if (!replaceRoomLinearDimensions(roomId, next)) return;
     if (next.length > 0) {
       toast.success(
-        `Applied ${next.length} wall auto-dimension${next.length === 1 ? '' : 's'} (replaced previous linear dimensions)`
+        `Applied ${next.length} wall auto-dimension${next.length === 1 ? '' : 's'}`
       );
     } else {
       toast.message('No dimensions generated — add walls first');
@@ -52,6 +58,7 @@ export function RoomInspector() {
   const windowCount = room.windows?.length ?? 0;
   const floor = floors?.find((f) => f.id === activeFloorId) ?? floors?.[0];
   const sheet = roomSheetDims(room, floor);
+  const { datum, datumName } = drawingSetoutDatum(room);
 
   return (
     <div className="p-3">
@@ -86,9 +93,80 @@ export function RoomInspector() {
       />
 
       <SectionHeader title="Settings" />
+      <details className="my-2 text-xs">
+        <summary className="cursor-pointer">Drawing set-out datum · {datumName}</summary>
+        <form key={JSON.stringify([roomId, datumName, datum.x, datum.y])} className="mt-2 grid gap-1" onSubmit={e => {
+          e.preventDefault();
+          const values = new FormData(e.currentTarget);
+          const name = String(values.get('name')).trim();
+          if (!name) { toast.error('Enter a site datum name.'); return; }
+          setDatum(roomId, { name, position: { x: Number(values.get('x')), y: Number(values.get('y')) } });
+        }}>
+          <label>Site datum name<input className="ws-input" name="name" required maxLength={64} defaultValue={room.setoutDatum?.name ?? 'Site benchmark'} /></label>
+          {(['x','y'] as const).map(axis => <label key={axis}>Datum model {axis.toUpperCase()} (mm)
+            <input className="ws-input" name={axis} type="number" required step="any" defaultValue={datum[axis]} /></label>)}
+          <button type="submit" className="ws-btn">Apply fixed datum</button>
+          {room.setoutDatum && <button type="button" className="ws-btn" onClick={() => setDatum(roomId, undefined)}>Restore automatic datum</button>}
+        </form>
+      </details>
       <p className="font-mono text-[10px] tabular-nums text-[color:var(--muted-foreground)]" data-testid="room-sheet-dims">
-        {Math.round(sheet.widthMm)} × {Math.round(sheet.depthMm)} × {Math.round(sheet.heightMm)} mm
+        {Math.round(sheet.widthMm)} × {Math.round(sheet.depthMm)} × {Math.round(sheet.heightMm)} mm centreline
       </p>
+      {(() => {
+        const locks = rectangleLockTargets(room.walls);
+        if (!locks) return null;
+        return (
+          <>
+            <NumberField
+              label="Inside width (mm)"
+              value={locks.insideWidth} precision={3}
+              min={50}
+              max={50000}
+              step={10}
+              onChange={(inside) => {
+                addConstraint(roomId, {
+                  id: newId('con'),
+                  kind: 'lockDim',
+                  refs: [locks.widthWallId],
+                  value: inside + locks.axisWidth - locks.insideWidth,
+                  anchor: 'end',
+                });
+              }}
+            />
+            <NumberField
+              label="Inside depth (mm)"
+              value={locks.insideDepth} precision={3}
+              min={50}
+              max={50000}
+              step={10}
+              onChange={(inside) => {
+                addConstraint(roomId, {
+                  id: newId('con'),
+                  kind: 'lockDim',
+                  refs: [locks.depthWallId],
+                  value: inside + locks.axisDepth - locks.insideDepth,
+                  anchor: 'end',
+                });
+              }}
+            />
+            <p className="text-[10px] text-[color:var(--muted-foreground)] -mt-1 mb-1">
+              Finished faces. A 3600 × 3000 clear room with 150 mm walls uses 3750 × 3150 mm centrelines.
+            </p>
+          </>
+        );
+      })()}
+      <label className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-0.5">
+        Floor material
+        <select className="ws-input" aria-label="Floor material" value={room.floorFinishId ?? ''} onChange={event => {
+          const material = materials.data?.find(m => m.id === event.target.value);
+          setRoomFloorFinish(roomId, material?.id, material?.name);
+        }}>
+          <option value="">Room default</option>
+          {room.floorFinishId && !materials.data?.some(m => m.id === room.floorFinishId) &&
+            <option value={room.floorFinishId}>{room.floorFinishName ?? room.floorFinishId}</option>}
+          {materials.data?.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+        </select>
+      </label>
       <TextField
         label="Floor finish id"
         testId="room-floor-finish"
@@ -112,6 +190,16 @@ export function RoomInspector() {
               {c}
             </option>
           ))}
+        </select>
+      </label>
+      <label className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-0.5">
+        <span className="text-[11px] text-[color:var(--muted-foreground)]">Preview lighting</span>
+        <select aria-label="Preview lighting" className="ws-input h-7 text-[11px] w-[112px]" value={room.ibl?.presetOverride ?? ''}
+          onChange={e => setRoomIbl(roomId, { ...room.ibl,
+            presetOverride: e.target.value ? RoomLightingPresetSchema.parse(e.target.value) : undefined })}>
+          <option value="">Room default</option>
+          {RoomLightingPresetSchema.options.map(preset =>
+            <option key={preset} value={preset}>{preset[0]!.toUpperCase() + preset.slice(1)}</option>)}
         </select>
       </label>
       <NumberField
@@ -144,7 +232,7 @@ export function RoomInspector() {
         type="button"
         onClick={handleAutoDimension}
         className="my-1 inline-flex w-full items-center justify-center gap-1 rounded-md border border-[color:var(--border)] bg-[color:var(--card)] px-2 py-1.5 text-[11px] font-medium hover:bg-[color:var(--muted)]"
-        title="Replace all linear dimensions with fresh chains for every wall (overall + opening + per-opening)"
+        title="Refresh wall and opening dimensions while keeping site measurements and notes"
       >
         <ArrowsPointingOutIcon className="size-3.5" />
         Auto-dimension walls
@@ -209,19 +297,46 @@ export function RoomInspector() {
         Suggest decor row (longest wall)
       </button>
 
+      <SectionHeader title="Service points" />
+      <form className="grid gap-1" data-testid="service-point-form" onSubmit={event => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        const note = String(data.get('note') ?? '').trim();
+        setRoomServicePoints(roomId, [...(room.servicePoints ?? []), {
+          id: newId('sp'),
+          kind: String(data.get('kind') ?? 'socket') as 'socket' | 'switch' | 'data',
+          x: 0,
+          y: 0,
+          heightAboveFinishedFloorMm: Number(data.get('height') ?? 300),
+          ...(note ? { note } : {}),
+        }]);
+        event.currentTarget.reset();
+      }}>
+        <label className="text-[11px]">Kind
+          <select name="kind" className="ws-input w-full" aria-label="Service kind">
+            <option value="socket">socket</option>
+            <option value="switch">switch</option>
+            <option value="data">data</option>
+          </select>
+        </label>
+        <label className="text-[11px]">Height above finished floor (mm)
+          <input name="height" type="number" min="0" max="5000" defaultValue={300} className="ws-input w-full" aria-label="Service height" />
+        </label>
+        <label className="text-[11px]">Note
+          <input name="note" maxLength={240} className="ws-input w-full" aria-label="Service note" />
+        </label>
+        <button type="submit" className="ws-button">Add service point</button>
+      </form>
+      {(room.servicePoints ?? []).map(point => (
+        <p key={point.id} className="text-[11px]">{point.kind} {point.id} at {point.heightAboveFinishedFloorMm} mm{point.note ? `. ${point.note}` : ''}</p>
+      ))}
+
       <SectionHeader title="False ceiling" />
       <ToggleField
         label="Enabled"
         testId="false-ceiling-enabled"
         value={!!fc?.enabled}
-        onChange={(v) => {
-          if (!v) {
-            setFalseCeiling(roomId, null);
-            setLights(roomId, syncCoveLights(room.lights, []));
-            return;
-          }
-          setFalseCeiling(roomId, mergeFalseCeiling(fc, { enabled: true }));
-        }}
+        onChange={enabled => setFalseCeiling(roomId, mergeFalseCeiling(fc, { enabled }))}
       />
       {!!fc?.enabled && (
         <button

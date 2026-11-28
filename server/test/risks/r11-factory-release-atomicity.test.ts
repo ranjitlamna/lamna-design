@@ -7,7 +7,7 @@
  *   - `after`:  Plus applies request N but the response is lost (503).
  *   - local:    the machine-queue step throws after all Plus writes.
  * After a failed attempt the same release is retried. Convergence means:
- *   - exactly one WorkOrder, no local WO left behind by a failed attempt;
+ *   - one completed order, with any acknowledged partial delivery resumed on its tracked order;
  *   - Plus cutlist rows for the design == one clean push, all tracked locally;
  *   - Plus labels for the design/revision == one physical-panel set;
  *   - at most one Plus layout run, and it is the one the machine queue uses.
@@ -67,6 +67,8 @@ let baseline: Baseline;
 async function freshDesign(): Promise<string> {
   await resetDatabase();
   stub.reset();
+  stub.state.materials.push(...[8,18].map(thickness => ({ id: 100 + thickness, project_id: LP_PROJECT, name: 'White Laminate', thickness })));
+  stub.state.spaces.push({ id: LP_SPACE, project_id: LP_PROJECT, name: 'Kitchen' });
   localFaults.machineQueue = 0;
   user = await ensureUser({ id: 'r11-user', orgId: 'r11-org', roles: ['admin'] });
   const created = await request(app)
@@ -137,10 +139,13 @@ async function failThenRetry(n: number, mode: FailMode) {
   stub.clearFailure();
   const problems: string[] = [];
   if (first.status >= 400) {
-    const leftover = await prisma.workOrder.count({ where: { designId } });
-    if (leftover !== 0) problems.push(`failed attempt left ${leftover} local work order(s)`);
+    const pending = await prisma.workOrder.findMany({ where: { designId } });
+    if (pending.length > 1 || pending.some(wo => !wo.releaseKey || !wo.factoryJobId || !wo.artifacts?.includes('"receipt":"failed"'))) {
+      problems.push('Failed attempt left an untracked factory order');
+    }
     const retry = await release(designId);
-    if (retry.status !== 201) problems.push(`retry status ${retry.status}: ${JSON.stringify(retry.body)}`);
+    if (pending.length && retry.body.workOrderId !== pending[0]!.id) problems.push('Retry replaced the pending order');
+    if (![200,201].includes(retry.status)) problems.push(`retry status ${retry.status}: ${JSON.stringify(retry.body)}`);
   } else if (first.status !== 201) {
     problems.push(`first attempt status ${first.status}`);
   }
@@ -155,7 +160,7 @@ beforeAll(async () => {
 
   const designId = await freshDesign();
   const res = await release(designId);
-  expect(res.status).toBe(201);
+  expect(res.status, JSON.stringify({ body: res.body, requests: stub.requests.map(r => r.path) })).toBe(201);
   baseline = {
     requests: stub.requests.map((r) => ({ method: r.method, path: r.path })),
     cutlistRows: stub.state.cutlistRows.length,
@@ -202,30 +207,30 @@ describe('R-11 factory release against stub LamnaPlus', () => {
     expect(report).toEqual([]);
   }, 120_000);
 
-  // Known bug R-11: rows created by a POST /cutlists whose response was lost are never tracked, so retry duplicates them.
   it('Plus applies POST /cutlists but the response is lost: retry does not duplicate rows', async () => {
     const { problems } = await failThenRetry(stepIndex('POST', '/cutlists'), 'after');
     expect(problems).toEqual([]);
   });
 
-  // Known bug R-11: label mint has no idempotency key; a lost response + retry appends a second label set in Plus.
   it('Plus applies label mint but the response is lost: retry does not mint a second label set', async () => {
     const { problems } = await failThenRetry(stepIndex('POST', '/cutlists/labels/design-batch'), 'after');
     expect(problems).toEqual([]);
   });
 
-  // Known bug R-11: a local failure after Plus writes deletes the WO without compensating Plus labels/layout run.
   it('local failure after all Plus writes: retry leaves no orphan labels or layout runs', async () => {
     const designId = await freshDesign();
     localFaults.machineQueue = 1;
     const first = await release(designId);
     expect(first.status).toBeGreaterThanOrEqual(400);
-    expect(await prisma.workOrder.count({ where: { designId } })).toBe(0);
-    expect((await release(designId)).status).toBe(201);
+    const pending = await prisma.workOrder.findMany({ where: { designId } });
+    expect(pending).toHaveLength(1);
+    expect(pending[0]!.artifacts).toContain('"receipt":"failed"');
+    const retry = await release(designId);
+    expect(retry.status).toBe(200);
+    expect(retry.body.workOrderId).toBe(pending[0]!.id);
     expect(await violations(designId)).toEqual([]);
   });
 
-  // Known bug R-11: idempotent re-release (same revision) re-mints labels and creates another Plus layout run.
   it('re-releasing the same revision is idempotent in Plus as well as locally', async () => {
     const designId = await freshDesign();
     expect((await release(designId)).status).toBe(201);

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   pickCreatedSpaceItem,
   pickNewestNamedSpaceItem,
+  spaceItemsForModule,
   toPlusSpaceItemCreateBody,
 } from './lamnaplus-cutlist.service.js';
 
@@ -27,6 +28,21 @@ describe('pickCreatedSpaceItem', () => {
 
   it('falls back to the last row', () => {
     expect(pickCreatedSpaceItem([{ id: 2, name: 'A' }], 'Missing')).toEqual({ id: 2, name: 'A' });
+  });
+});
+
+describe('spaceItemsForModule', () => {
+  it('keeps the cabinet that carries this module id and ignores a same-width neighbour', () => {
+    const rows = spaceItemsForModule(
+      [
+        { id: 1, description: 'mod-600 base 600×720×580mm' },
+        { id: 2, description: 'mod-6000 wall 600×720×350mm' },
+        { id: 3, description: 'mod-600 base 650×720×580mm' },
+        { id: 4, description: 'other cabinet' },
+      ],
+      'mod-600',
+    );
+    expect(rows.map((row) => row.id)).toEqual([1, 3]);
   });
 });
 

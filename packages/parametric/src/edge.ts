@@ -1,4 +1,5 @@
 // Edge-banding rules. Pure data + helpers; no DOM, no fetch.
+export { knownEdgeTapeGaugeMm, parseEdgeTape, type EdgeTape } from '@lamna/cutlist-engine';
 
 export const DEFAULT_EDGE = 'C1*0.8*22';
 

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OSI version="1.0" source="lamnaplus">
+  <Job code="KITCHEN-BASE" name="Kitchen Baseline" pattern="1"/>
+  <Boards>
+    <Board number="1" code="A1" material="PLY-WBP-18" width="1220.0" length="2440.0" thickness="18.0">
+      <Cuts>
+        <Cut number="1" nc500="4" position="560.0" length="2440.0" partIndex="0"/>
+        <Cut number="2" nc500="5" position="560.0" length="400.0" partIndex="2"/>
+        <Cut number="3" nc500="5" position="720.0" length="560.0" partIndex="1"/>
+        <Cut number="4" nc500="5" position="400.0" length="300.0" partIndex="3"/>
+      </Cuts>
+    </Board>
+  </Boards>
+</OSI>

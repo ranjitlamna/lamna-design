@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { DesignState, Module } from '@lamna/types';
 import { generateCutlistFromState } from './engine.js';
+import { firstDrawingGeometryIssue } from './layoutConflicts.js';
+import { buildWorktopFromModules } from './worktop.js';
 import { expandCutlistQtyForFactory, filterStateByWorkscope, modulesInWorkscope, resolveWorkscopeRooms } from './workscope.js';
 import { buildDoorSchedule, unifiedBoqSchedule } from './schedules.js';
 
@@ -38,6 +40,21 @@ function threeRoomState(): DesignState {
 }
 
 describe('workscopes + orderQuantity (A5)', () => {
+  it('keeps cabinet alternatives editable and requires an explicit decision for a shared worktop', () => {
+    const state = threeRoomState();
+    const room = state.rooms[0]!;
+    const option = { ...cab('option', 600), excludedFromProduction: true };
+    room.modules.push(option);
+    const slab = buildWorktopFromModules(room.modules)!;
+    room.worktops = [{ ...slab, id: 'shared', sourceModuleIds: ['k1', 'option'] },
+      { ...slab, id: 'option-only', sourceModuleIds: ['option'] }];
+    const ordered = resolveWorkscopeRooms(state);
+    expect(ordered[0]!.modules.map(m => m.id)).toEqual(['k1']);
+    expect(ordered[0]!.worktops?.map(t => t.id)).toEqual(['shared']);
+    expect(firstDrawingGeometryIssue(ordered)).toContain('support outside the order');
+    expect(room.modules).toHaveLength(2);
+    expect(room.worktops).toHaveLength(2);
+  });
   it('Kitchen-only cutlist from a 3-room design; row identity stable vs all-rooms', () => {
     const state = threeRoomState();
     const kitchen = generateCutlistFromState(state);
@@ -65,6 +82,7 @@ describe('workscopes + orderQuantity (A5)', () => {
     const factory = expandCutlistQtyForFactory(rows);
     const fLeft = factory.find((r) => r.panel === 'Left Panel');
     expect(fLeft?.copies).toBe(4);
+    expect(expandCutlistQtyForFactory(factory)).toEqual(factory);
     expect(factory.filter((r) => r.panel === 'Left Panel')).toHaveLength(1);
   });
 });

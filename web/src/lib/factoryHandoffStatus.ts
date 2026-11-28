@@ -109,8 +109,8 @@ export function resolveFactoryHandoffStatus(input: {
   }
   return {
     id: 'idle',
-    label: 'Ready to publish',
-    detail: 'Plus linked. Publish a handoff when the cutlist is clear.',
+    label: 'Awaiting factory checks',
+    detail: 'Plus is linked. Stock, tape, labels and board layout are verified during handoff.',
     tone: 'neutral',
   };
 }

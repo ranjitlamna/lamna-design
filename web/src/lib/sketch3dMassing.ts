@@ -7,6 +7,21 @@ function v3(t: [number, number, number]): THREE.Vector3 {
   return new THREE.Vector3(t[0], t[1], t[2]);
 }
 
+/** Resize the authored outline about its local origin, including designs with stale nominal dimensions. */
+export function resizedSketchProfile(mod: Module, patch: Partial<Module>): Module['massingProfile'] {
+  const profile = mod.massingProfile;
+  if (mod.type !== 'massing' || !profile?.uvPoints.length || mod.importMeshGeometry ||
+      'massingProfile' in patch || 'importMeshGeometry' in patch ||
+      (patch.width == null && patch.depth == null)) return undefined;
+  const bounds = polygonBounds(profile.uvPoints.map(p => ({ x: p.u, y: p.v })));
+  const width = bounds.maxX - bounds.minX;
+  const depth = bounds.maxY - bounds.minY;
+  const sx = patch.width != null && patch.width > 0 && width > 0 && Math.abs(width - patch.width) > 0.001 ? patch.width / width : 1;
+  const sz = patch.depth != null && patch.depth > 0 && depth > 0 && Math.abs(depth - patch.depth) > 0.001 ? patch.depth / depth : 1;
+  if (sx === 1 && sz === 1) return undefined;
+  return { ...profile, uvPoints: profile.uvPoints.map(p => ({ u: p.u * sx, v: p.v * sz })) };
+}
+
 function toDeg(r: number): number {
   return (r * 180) / Math.PI;
 }

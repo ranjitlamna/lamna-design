@@ -135,10 +135,11 @@ export function ComponentDesignerPanel() {
     [draft, paramOverrides]
   );
 
-  const resolvedPanels = useMemo(
-    () => (draft.panels.length ? resolveAllPanels(draft.panels, resolvedEnv) : []),
-    [draft.panels, resolvedEnv]
-  );
+  const resolution = useMemo(() => {
+    try { return { panels: resolveAllPanels(draft.panels, resolvedEnv, true) }; }
+    catch (err) { return { panels: [], error: err instanceof Error ? err.message : 'Invalid panel formula' }; }
+  }, [draft.panels, resolvedEnv]);
+  const resolvedPanels = resolution.panels;
 
   const stats = useMemo(() => carcassStats(resolvedPanels), [resolvedPanels]);
 
@@ -240,7 +241,8 @@ export function ComponentDesignerPanel() {
       await createMut.mutateAsync({
         name: draft.name.trim(),
         panels: draft.panels,
-        parameters: draft.parameters.length ? draft.parameters : undefined,
+        parameters: draft.parameters.map(p => ({ ...p, default: resolvedEnv[p.name] ?? p.default })),
+        carcassDefaults: { thick: draft.thick, shelves: draft.shelves, drawers: draft.drawers, drawerHeight: draft.drawerHeight },
         defaultWidth: draft.width,
         defaultHeight: draft.height,
         defaultDepth: draft.depth,
@@ -287,6 +289,7 @@ export function ComponentDesignerPanel() {
         .reduce((n, p) => n + (p.copies ?? 1), 0),
       drawers: m.panels.find((p) => p.type === 'drawer_front')?.copies ?? 0,
       drawerHeight: m.panels.find((p) => p.type === 'drawer_front')?.length ?? 85,
+      ...m.carcassDefaults,
       material: m.panels[0]?.material ?? 'MDF18',
       panels: m.panels.map((p) => ({ ...p, id: p.id || newId('p') })),
       parameters: m.parameters ?? [],
@@ -362,7 +365,7 @@ export function ComponentDesignerPanel() {
           Parameters
         </legend>
         <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug">
-          Use names in panel expressions (e.g. <code className="rounded bg-slate-800 px-0.5">width - 2*thick - clearance</code>).
+          Use names in panel expressions (e.g. <code className="rounded bg-slate-800 px-0.5">min(width - 2*thick, 900) - clearance</code>).
         </p>
         {draft.parameters.map((p) => (
           <div key={p.name} className="flex flex-wrap items-end gap-1 rounded border border-[color:var(--border)] p-1.5">
@@ -404,11 +407,11 @@ export function ComponentDesignerPanel() {
         </button>
       </fieldset>
 
-      <ComponentDesignerPreview3D
+      {resolution.error ? <p role="alert" className="text-xs text-red-600">{resolution.error}</p> : <ComponentDesignerPreview3D
         module={previewModule}
         selectedSolidId={selectedSolidId}
         onSelectSolid={(id) => setSelectedSolidId(id || null)}
-      />
+      />}
       <p className="text-[10px] text-[color:var(--muted-foreground)]">
         Click a solid to edit its width expression. Same panels as cutlist — no GLB bake-off.
       </p>
@@ -577,7 +580,7 @@ export function ComponentDesignerPanel() {
         <button
           type="button"
           onClick={handleSave}
-          disabled={createMut.isPending}
+          disabled={createMut.isPending || !!resolution.error}
           className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-[color:var(--primary)] px-2 py-1.5 text-[11px] font-medium text-[color:var(--primary-foreground)] disabled:opacity-50"
         >
           <ArrowDownTrayIcon className="size-3.5" />
@@ -585,7 +588,7 @@ export function ComponentDesignerPanel() {
         </button>
         <button
           type="button"
-          onClick={handlePushToFloor}
+          onClick={handlePushToFloor} disabled={!!resolution.error}
           title="Sketch-3D push/pull: drop the current carcass on the active room as a custom module"
           className="inline-flex items-center justify-center gap-1 rounded-md border border-[color:var(--border)] bg-[color:var(--card)] px-2 py-1.5 text-[11px] font-medium hover:bg-[color:var(--muted)]"
         >

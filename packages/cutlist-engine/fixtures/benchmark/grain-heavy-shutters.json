@@ -1,0 +1,18 @@
+{
+  "id": "grain-heavy-shutters",
+  "label": "Grain-heavy shutter bank (12 fronts)",
+  "nestMode": "guillotine",
+  "cleBaselineWastePct": 14.5,
+  "board": { "material": "PLY-WBP-18", "thick": 18, "width": 1220, "length": 2440, "kerf": 4 },
+  "nest": { "stockTrim": 5, "grainMatching": true, "rotation": false, "autoStrategy": true },
+  "rows": [
+    { "panel": "SF-01", "copies": 1, "thick": 18, "width": 597, "length": 716, "material": "PLY-WBP-18", "grain": "length", "info": "__lamna:{\"gm\":\"gm:base|PLY-WBP-18\",\"gs\":0,\"desc\":\"Shutter 1\"}__" },
+    { "panel": "SF-02", "copies": 1, "thick": 18, "width": 597, "length": 716, "material": "PLY-WBP-18", "grain": "length", "info": "__lamna:{\"gm\":\"gm:base|PLY-WBP-18\",\"gs\":1,\"desc\":\"Shutter 2\"}__" },
+    { "panel": "SF-03", "copies": 1, "thick": 18, "width": 597, "length": 716, "material": "PLY-WBP-18", "grain": "length", "info": "__lamna:{\"gm\":\"gm:base|PLY-WBP-18\",\"gs\":2,\"desc\":\"Shutter 3\"}__" },
+    { "panel": "SF-04", "copies": 1, "thick": 18, "width": 597, "length": 716, "material": "PLY-WBP-18", "grain": "length", "info": "__lamna:{\"gm\":\"gm:base|PLY-WBP-18\",\"gs\":3,\"desc\":\"Shutter 4\"}__" },
+    { "panel": "SF-05", "copies": 1, "thick": 18, "width": 597, "length": 716, "material": "PLY-WBP-18", "grain": "length", "info": "__lamna:{\"gm\":\"gm:base|PLY-WBP-18\",\"gs\":4,\"desc\":\"Shutter 5\"}__" },
+    { "panel": "SF-06", "copies": 1, "thick": 18, "width": 597, "length": 716, "material": "PLY-WBP-18", "grain": "length", "info": "__lamna:{\"gm\":\"gm:base|PLY-WBP-18\",\"gs\":5,\"desc\":\"Shutter 6\"}__" },
+    { "panel": "IN-01", "copies": 4, "thick": 18, "width": 564, "length": 580, "material": "PLY-WBP-18", "grain": "none", "info": "" },
+    { "panel": "IN-02", "copies": 2, "thick": 18, "width": 400, "length": 560, "material": "PLY-WBP-18", "grain": "none", "info": "" }
+  ]
+}

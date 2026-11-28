@@ -11,10 +11,12 @@ const EnvSchema = z.object({
   JWT_ALGORITHM: z.enum(['HS256', 'HS384', 'HS512']).default('HS256'),
 
   DATABASE_URL: z.string().min(1),
+  HARDWARE_CATALOG_PUBLISHER_IDS: z.string().default(''),
 
   CORS_ORIGINS: z.string().default('http://localhost:5173'),
 
-  RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(10_000).default(120),
+  RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(10_000).default(300),
+  RATE_LIMIT_WRITE_MAX: z.coerce.number().int().min(1).max(10_000).default(120),
   /** Stricter ceiling for anonymous share-token routes (`/api/v1/share/designs/*`). */
   RATE_LIMIT_SHARE_MAX: z.coerce.number().int().min(1).max(2000).default(45),
   /** Per-minute ceiling for `Bearer lmk_…` integrator keys (X1). */

@@ -23,6 +23,7 @@ export const tileTool: ToolHandler = {
       ds.addFloorTiling(ctx.roomId, {
         id: newId('tile'),
         polygon: polygon.slice(),
+        origin: { ...polygon[0]! },
         tileWidth: 600,
         tileHeight: 600,
         grout: 3,

@@ -3,9 +3,12 @@ import { Line, Circle, Text } from 'react-konva';
 import { useDesignStore } from '../../../stores/design.store';
 import { newId } from '../../../lib/ids';
 import type { ToolHandler, WorldPoint } from './types';
+import { snapHudFromResult } from '../../../lib/planSnaps';
+import type { Dimension } from '@lamna/types';
 import { distance, angleDeg } from './geometry';
 
 let start: WorldPoint | null = null;
+let firstAnchor: NonNullable<Dimension['tape']>['start'];
 let cursor: WorldPoint | null = null;
 const listeners = new Set<() => void>();
 function emit() {
@@ -20,7 +23,13 @@ export const measureTool: ToolHandler = {
   cursor: 'crosshair',
   onPointerDown: (world, ctx) => {
     const ds = useDesignStore.getState();
+    const snap = ctx.snapDetail(world);
+    world = snap.point;
+    const wall = snap.kind === 'endpoint' && ds.state.rooms.find(r => r.id === ctx.roomId)?.walls.find(w => w.id === snap.refs[0]);
+    const endpoint = wall && (['start', 'end'] as const).find(k => wall[k].x === world.x && wall[k].y === world.y);
+    const anchor = wall && endpoint ? { wallId: wall.id, endpoint } : undefined;
     if (start === null) {
+      firstAnchor = anchor;
       start = world;
       cursor = world;
       emit();
@@ -35,6 +44,7 @@ export const measureTool: ToolHandler = {
       id: newId('dim'),
       start: { ...start },
       end: { ...world },
+      tape: { start: firstAnchor, end: anchor },
       offset: 200,
     });
     start = null;
@@ -43,10 +53,9 @@ export const measureTool: ToolHandler = {
     emit();
   },
   onPointerMove: (world, ctx) => {
-    cursor = world;
-    if (start) {
-      ctx.setHud({ length: distance(start, world), angle: angleDeg(start, world), snap: null, snapBadge: null });
-    }
+    const snap = ctx.snapDetail(world);
+    cursor = snap.point;
+    ctx.setHud({ length: start && distance(start, cursor), angle: start && angleDeg(start, cursor), ...snapHudFromResult(snap) });
     emit();
   },
   renderOverlay: () => <MeasureOverlay />,

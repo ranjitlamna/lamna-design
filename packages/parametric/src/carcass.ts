@@ -1,19 +1,23 @@
 import type { PanelDefinition, PanelType } from '@lamna/types';
 import {
   backLayout,
+  buildShopBoards,
   drawerPack,
+  isSlidingWardrobe,
   isSink,
   shelfLayout,
   sideDepthMm,
   topSpanMm,
   TOP_RAIL_DEPTH_MM,
-  TWO_LEAF_MIN_WIDTH_MM,
+  hingedFrontLayout,
   wantsDoor,
   SHUTTER_GAP_MM,
   DRAWER_BOTTOM_EXT_MM,
   DRAWER_BOTTOM_THICK_MM,
   type ConstructionModule,
 } from './carcassConstruction.js';
+import { resolveCabinetStack } from './cabinetStack.js';
+import { panelsOf } from './panelsOf.js';
 
 /**
  * Component-Designer carcass generator.
@@ -52,6 +56,8 @@ export interface CarcassInput {
   backThickMm?: number;
   /** Catalog id so sink rails, sliding extras, and blind doors match the placed module. */
   catalogItemId?: string;
+  slidingFront?: ConstructionModule['slidingFront'];
+  backJoint?: ConstructionModule['backJoint'];
   /** Optional id prefix so two carcasses in the same module don't collide. */
   idPrefix?: string;
 }
@@ -108,6 +114,12 @@ export function buildStandardCarcass(input: CarcassInput): PanelDefinition[] {
   if (height <= 2 * thick) throw new Error('Carcass height must exceed 2 × thickness');
   if (depth <= 60) throw new Error('Carcass depth must exceed the shelf front and back clearances');
   if (shelves < 0 || drawers < 0) throw new Error('shelves / drawers must be non-negative');
+  if (input.backJoint && isSlidingWardrobe(input)) {
+    return panelsOf({ id: idPrefix, type: 'base', x: 0, y: 0, width, height, depth, thick, shelves, drawers,
+      material, catalogItemId, backOffsetMm: backInset, backThickMm, slidingFront: input.slidingFront,
+      backJoint: input.backJoint }).map(s => panel(s.id, s.type, s.name, s.width, s.length,
+        s.thick, s.material, { f: s.f, b: s.b, l: s.l, r: s.r }));
+  }
 
   const spec: ConstructionModule = {
     type: 'base',
@@ -119,6 +131,7 @@ export function buildStandardCarcass(input: CarcassInput): PanelDefinition[] {
     drawers,
     catalogItemId,
     backOffsetMm: backInset,
+    slidingFront: input.slidingFront,
     backThickMm,
   };
   const interiorHeight = height - 2 * thick;
@@ -164,6 +177,14 @@ export function buildStandardCarcass(input: CarcassInput): PanelDefinition[] {
     throw new Error('Stacked drawer fronts exceed interior height');
   }
 
+  if (isSlidingWardrobe(spec)) {
+    const boards = buildShopBoards(spec, resolveCabinetStack({ type: 'base', height, depth, catalogItemId }));
+    for (const b of boards) {
+      out.push(panel(idPrefix + '-' + b.idSuffix, b.type, b.name, b.width, b.length, b.thick, material,
+        { f: ALL_EDGES, b: ALL_EDGES, l: ALL_EDGES, r: ALL_EDGES }));
+    }
+    return out;
+  }
   const pack = drawerPack(spec, drawerHeight);
   if (pack) {
     const frontW = Math.round(width - 2 * SHUTTER_GAP_MM);
@@ -227,11 +248,7 @@ export function buildStandardCarcass(input: CarcassInput): PanelDefinition[] {
   }
 
   if (drawers === 0 && wantsDoor(spec)) {
-    const leaves = width > TWO_LEAF_MIN_WIDTH_MM ? 2 : 1;
-    const leafW =
-      leaves === 1
-        ? Math.round(width - 2 * SHUTTER_GAP_MM)
-        : Math.round((width - 3 * SHUTTER_GAP_MM) / 2);
+    const { count: leaves, width: leafW } = hingedFrontLayout(width);
     out.push(
       panel(
         `${idPrefix}-shutter`,

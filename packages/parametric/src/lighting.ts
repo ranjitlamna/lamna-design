@@ -109,3 +109,19 @@ export function toBlenderLights(fixtures: LightFixture[]): BlenderLight[] {
       };
     });
 }
+
+export function kelvinToRgbHex(k: number): number {
+  const t = Math.max(1000, Math.min(40000, k)) / 100;
+  let r: number, g: number, b: number;
+  if (t <= 66) {
+    r = 255;
+    g = 99.4708 * Math.log(t) - 161.1196;
+    b = t <= 19 ? 0 : 138.5177 * Math.log(t - 10) - 305.0448;
+  } else {
+    r = 329.6987 * Math.pow(t - 60, -0.1332);
+    g = 288.1222 * Math.pow(t - 60, -0.0755);
+    b = 255;
+  }
+  const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+  return (clamp(r) << 16) | (clamp(g) << 8) | clamp(b);
+}

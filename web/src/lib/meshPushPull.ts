@@ -40,7 +40,7 @@ export function importMeshToBufferGeometry(
   const pos = new Float32Array(data.positions);
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   if (data.index?.length) {
-    const max = Math.max(...data.index);
+    const max = data.index.reduce((largest, vertex) => Math.max(largest, vertex), 0);
     const IndexArray = max < 65536 ? Uint16Array : Uint32Array;
     g.setIndex(new THREE.BufferAttribute(new IndexArray(data.index), 1));
   }

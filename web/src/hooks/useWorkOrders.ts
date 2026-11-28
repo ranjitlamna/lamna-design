@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { WORK_ORDER_STATES, WORK_ORDER_TRANSITIONS, type WorkOrderState } from '@lamna/parametric';
+import type { HardwareScheduleTypedRow } from '@lamna/parametric';
+import type { CutlistRow, HardwareSheetRef } from '@lamna/types';
 import { designApi } from '../lib/api';
 
 /**
@@ -105,7 +107,22 @@ export type WorkOrderCoverageEnrichedRow = {
   appliedRules?: string[];
 };
 
+interface RevisionHardwarePick {
+  room: string;
+  unit: string;
+  sku: string;
+  role: string;
+  qty: number;
+  sheets: HardwareSheetRef[];
+}
+
 export interface WorkOrderCoverage {
+  labelRows?: CutlistRow[];
+  labelRoomLocations?: Record<string, string>;
+  hardwareChanges?: Array<{ key: string; issued?: RevisionHardwarePick; live?: RevisionHardwarePick }>;
+  hardwareSchedule?: HardwareScheduleTypedRow[];
+  hardwareSheets?: Array<{ room: string; moduleId: string; sku: string; sheet: HardwareSheetRef }>;
+  worktops?: Array<{ roomId: string; topId: string; label: string; material: string; thickness: number; openings: number }>;
   /** Design revision frozen on this work order (null on legacy rows). */
   pinnedRevision?: number | null;
   /** Head revision on the design today. */
@@ -113,6 +130,7 @@ export interface WorkOrderCoverage {
   /** True when live revision differs from the pinned snapshot. */
   drift?: boolean;
   /** When `drift` is true: quick counts from the live head (not full rows). */
+  liveScopeMissing?: boolean;
   liveSummary?: {
     rowCount: number;
     flaggedCount: number;
@@ -133,6 +151,8 @@ export interface WorkOrderCoverage {
   /** Panel row keys marked cut on the shop floor (MES ledger). */
   cutPanelKeys?: string[];
   cutCount?: number;
+  pieceCount?: number;
+  pieceCutCount?: number;
   drillPanelKeys?: string[];
   qcPanelKeys?: string[];
   packedPanelKeys?: string[];
@@ -167,7 +187,7 @@ export function useWorkOrderCoverage(id: string | null) {
 export function useResyncWorkOrder(id: string | null) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (body?: { expectedLiveRevision?: number }) => {
+    mutationFn: async (body?: { expectedLiveRevision?: number; disposition?: 'keep-issued' | 'accept-live' }) => {
       if (!id) throw new Error('Missing work order id');
       const res = await designApi.post<WorkOrder>(`/work-orders/${id}/resync`, body ?? {});
       return res.data;

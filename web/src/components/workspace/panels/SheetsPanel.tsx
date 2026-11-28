@@ -1,8 +1,10 @@
 import { useState, useEffect, useMemo, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { ArrowDownTrayIcon, DocumentDuplicateIcon, PlusIcon, TrashIcon } from '@heroicons/react/24/outline';
 import { toast } from 'sonner';
+import { useQuery } from '@tanstack/react-query';
+import { downloadOriginalIssue, exportStoredSheets, listDrawingIssues } from '../../../lib/issuedDrawingPdf';
 import { SCRAPBOOK_SYMBOL_KINDS, SCRAPBOOK_SYMBOL_LABELS, importScrapbookLibrary } from '../../../lib/scrapbookSymbols';
-import { countStaleSheets, isSheetStale, stampSheetsLinkedRevision } from '../../../lib/sheetViewportCache';
+import { drawingRevisionStamp, countStaleSheets, isSheetStale, stampSheetsLinkedRevision } from '../../../lib/sheetViewportCache';
 import { mergeRegeneratedSheets, mergeSingleRegeneratedSheet, type SheetRegenDiff } from '../../../lib/regenerateStaleSheets';
 import { formatSheetDimLabel, extendSheetDimension, trimSheetDimension, sheetDimLengthMm } from '../../../lib/sheetDimension';
 import { pickElevationWall, projectElevationScene, wallLen } from '../../../lib/elevationProjection';
@@ -10,7 +12,7 @@ import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
 import { newId } from '../../../lib/ids';
 import {
-  applyMfgRules,
+  ruledCutlistFromState,
   buildApplianceSchedule,
   buildDoorSchedule,
   buildHardwareSchedule,
@@ -19,8 +21,8 @@ import {
   buildWindowSchedule,
   buildWorkingDrawingSheets,
   collectAllUniqueRooms,
-  generateCutlistFromState,
   resolveWorkscopeRooms,
+  schedulePageCapacity,
   type ScheduleRequest,
   type ScheduleRow,
 } from '@lamna/parametric';
@@ -44,9 +46,11 @@ const SCHEDULE_CSV_KINDS: ScheduleRequest['kind'][] = [
   'window',
   'hardware',
   'appliance',
+  'furniture-order',
   'light',
   'module',
   'filler',
+  'board-stock',
   'worktop',
   'unified-boq',
 ];
@@ -55,7 +59,9 @@ function downloadScheduleCsv(
   kind: ScheduleRequest['kind'],
   rooms: Space[],
   baseName: string,
-  extraHeader?: { designId: string; clientRev: number; serverRev: number }
+  extraHeader?: { designId: string; clientRev: number; serverRev: number },
+  stockSelections?: ScheduleRequest['stockSelections'],
+  methodSettings?: ScheduleRequest['methodSettings'],
 ) {
   const prefix = extraHeader
     ? [
@@ -66,7 +72,7 @@ function downloadScheduleCsv(
         .map((l) => `# ${l}`)
         .join('\n') + '\n'
     : '';
-  const csv = prefix + buildScheduleCsvContent({ kind, rooms });
+  const csv = prefix + buildScheduleCsvContent({ kind, rooms, stockSelections, methodSettings });
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -96,15 +102,21 @@ export function SheetsPanel() {
   const sheetsRaw = useDesignStore((s) => s.state.sheets);
   const sheets = sheetsRaw ?? EMPTY_SHEETS;
   const revision = useDesignStore((s) => s.revision);
-  // resolveWorkscopeRooms always allocates a new array — must not be a zustand selector.
-  const rooms = useMemo(
-    () => resolveWorkscopeRooms(useDesignStore.getState().state),
-    [revision]
-  );
+  const designState = useDesignStore(s => s.state);
+  const rooms = useMemo(() => resolveWorkscopeRooms(designState), [designState]);
   const serverRevision = useDesignStore((s) => s.serverRevision);
   const addSheet = useDesignStore((s) => s.addSheet);
   const replaceAllSheets = useDesignStore((s) => s.replaceAllSheets);
   const designId = useOptionalDesignId();
+  const [showIssues, setShowIssues] = useState(false);
+  const issues = useQuery({
+    queryKey: ['drawing-issues', designId, sheets.find(sheet => sheet.issueId)?.issueId],
+    queryFn: () => listDrawingIssues(designId!),
+    enabled: showIssues && !!designId,
+  });
+  const exportSaved = (selection: Sheet[], filename: string) =>
+    void exportStoredSheets(designId ?? undefined, selection, rooms, filename).catch(error =>
+      toast.error(error instanceof Error ? error.message : 'Drawing export failed.'));
   const updateSheet = useDesignStore((s) => s.updateSheet);
   const removeSheet = useDesignStore((s) => s.removeSheet);
   const branding = useBranding();
@@ -113,7 +125,7 @@ export function SheetsPanel() {
   const [genOrient, setGenOrient] = useState<Sheet['orientation']>('landscape');
   const [genScale, setGenScale] = useState(50);
   const [appendGenerated, setAppendGenerated] = useState(false);
-  const defaultTemplate = TITLE_BLOCK_TEMPLATES[1]!;
+  const defaultTemplate = TITLE_BLOCK_TEMPLATES[0]!;
   const [genTitleTemplate, setGenTitleTemplate] = useState(defaultTemplate.id);
   const [genClientName, setGenClientName] = useState(defaultTemplate.fields.clientName ?? '');
   const [genDrawnBy, setGenDrawnBy] = useState(defaultTemplate.fields.drawnBy ?? '');
@@ -125,7 +137,7 @@ export function SheetsPanel() {
 
   useEffect(() => {
     const live = useDesignStore.getState();
-    const r = maybeResampleSignOffOnOpen(live.state, live.revision, live.state.sheets ?? []);
+    const r = maybeResampleSignOffOnOpen(live.state, live.revision, live.state.sheets ?? [], drawingRevisionStamp(live));
     setOpenBanner((prev) => (prev === r.banner ? prev : r.banner));
     if (r.resampled) live.replaceAllSheets(r.sheets, { bumpRevision: false });
   }, [revision]);
@@ -152,7 +164,8 @@ export function SheetsPanel() {
   };
 
   const buildAutoSheets = async (): Promise<{ sheets: Sheet[]; allRooms: Space[] }> => {
-    const st = useDesignStore.getState().state;
+    const snapshot = useDesignStore.getState();
+    const st = snapshot.state;
     const allRooms = collectAllUniqueRooms(st);
     const logoDataUrl = await resolveImageToDataUrl(branding.data?.logoUrl);
     const built: Sheet[] = buildWorkingDrawingSheets(st, {
@@ -160,7 +173,7 @@ export function SheetsPanel() {
       paper: genPaper,
       orientation: genOrient,
       planScale: genScale,
-      currentRevision: revision,
+      revisionStamp: drawingRevisionStamp(snapshot),
       clientName: genClientName || st.sheets?.[0]?.titleBlock?.clientName,
       drawnBy: genDrawnBy || st.sheets?.[0]?.titleBlock?.drawnBy,
       projectCode: genProjectCode || st.sheets?.[0]?.titleBlock?.projectCode,
@@ -283,9 +296,9 @@ export function SheetsPanel() {
           toast.error('No valid scrapbook symbols in file');
           return;
         }
-        const target = sheets[0];
+        const target = sheets.find(sheet => !sheet.issueId);
         if (!target) {
-          toast.error('Add a sheet first');
+          toast.error('Add a working sheet before importing symbols.');
           return;
         }
         updateSheet(target.id, {
@@ -354,8 +367,7 @@ export function SheetsPanel() {
         return;
       }
       const ds = useDesignStore.getState();
-      const base = generateCutlistFromState(ds.state);
-      const rows = applyMfgRules(base, ds.state.mfgRules ?? []);
+      const rows = ruledCutlistFromState(ds.state);
       downloadPresentationDeckPdf({
         state: ds.state,
         designId,
@@ -391,14 +403,14 @@ export function SheetsPanel() {
           data-testid="generate-sheet-set"
           onClick={() => setGenOpen((o) => !o)}
           className="inline-flex items-center gap-1 rounded-md border border-emerald-600/40 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-800 hover:bg-emerald-500/20"
-          title="Auto-build plans → elevations → sections → schedules"
+          title="Generate plans, elevations, sections, schedules and cabinet assembly details"
         >
           Generate sheet set
         </button>
         {sheets.length > 0 && (
           <button
             type="button"
-            onClick={() => exportSheetsToPdf(sheets, rooms, 'sheet-set')}
+            onClick={() => exportSaved(sheets, 'sheet-set')}
             className="inline-flex items-center gap-1 rounded-md border border-[color:var(--border)] px-1.5 py-0.5 text-[10px] hover:bg-[color:var(--muted)]"
             title="Export the entire sheet set as one PDF"
           >
@@ -422,7 +434,7 @@ export function SheetsPanel() {
         </button>
         <label
           className="inline-flex items-center gap-1 rounded-md border border-[color:var(--border)] px-1.5 py-0.5 text-[10px] hover:bg-[color:var(--muted)] cursor-pointer"
-          title="Import org scrapbook JSON onto first sheet"
+          title="Import scrapbook symbols onto the first working sheet"
         >
           Import scrapbook
           <input
@@ -438,6 +450,24 @@ export function SheetsPanel() {
           />
         </label>
       </header>
+      {designId && (
+        <div className="border-b px-3 py-2">
+          <button type="button" aria-expanded={showIssues} onClick={() => setShowIssues(!showIssues)}>Drawing issue history</button>
+          {showIssues && (
+            <div className="mt-2 space-y-1" aria-live="polite">
+              {issues.isLoading && <p>Loading issued PDFs…</p>}
+              {issues.isError && <button type="button" onClick={() => void issues.refetch()}>Retry loading issued PDFs</button>}
+              {issues.data?.length === 0 && <p>No archived issues.</p>}
+              {issues.data?.map(row => (
+                <button key={row.id} type="button" data-testid={'download-issue-' + row.id}
+                  className="block text-left underline" onClick={() => void downloadOriginalIssue(designId, row).catch(() => toast.error('Could not download the archived PDF.'))}>
+                  Original PDF · r{row.revision} · {row.pageCount} pages · {new Date(row.issuedAt).toLocaleString()} · {row.id.slice(0, 8)}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       {openBanner === 'updated-from-model' && (
         <div
           className="border-b border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[10px] text-emerald-950 dark:text-emerald-100"
@@ -512,7 +542,7 @@ export function SheetsPanel() {
             key={k}
             type="button"
             onClick={() =>
-              downloadScheduleCsv(k, rooms, 'design', designId ? { designId, clientRev: revision, serverRev: serverRevision } : undefined)
+              downloadScheduleCsv(k, rooms, 'design', designId ? { designId, clientRev: revision, serverRev: serverRevision } : undefined, designState.stockSelections, designState)
             }
             className="rounded border border-[color:var(--border)] px-1.5 py-0.5 text-[10px] hover:bg-[color:var(--muted)] capitalize"
             title={`Download ${k} schedule as CSV`}
@@ -524,7 +554,7 @@ export function SheetsPanel() {
       {genOpen && (
         <div className="border-b border-[color:var(--border)] px-3 py-2 space-y-2 bg-[color:var(--muted)]/30">
           <div className="text-[10px] text-[color:var(--muted-foreground)]">
-            Cover + index → floor plans → elevations → sections → schedules. Title block uses org logo
+            Plans, elevations, sections, schedules and cabinet assembly details are included. The title block uses the logo
             from Share branding when available.
           </div>
           <div className="flex flex-wrap gap-2 items-center">
@@ -635,7 +665,14 @@ export function SheetsPanel() {
         </p>
       ) : (
         <ul className="flex-1 overflow-auto divide-y divide-[color:var(--border)]">
-          {sheets.map((sh) => (
+          {sheets.map((sh) => sh.issueId ? (
+            <li key={sh.id} className="flex items-center justify-between gap-2 p-3">
+              <span>{sh.titleBlock?.sheetNumber} · {sh.name} · {sh.titleBlock?.revisionStamp}</span>
+              <button title="Export this sheet as PDF" type="button" onClick={() => exportSaved([sh], sh.name)}>
+                <ArrowDownTrayIcon className="size-3.5" />
+              </button>
+            </li>
+          ) : (
             <SheetRow
               key={sh.id}
               sheet={sh}
@@ -1014,12 +1051,15 @@ function SheetRow({
               [
                 'door',
                 'window',
+                'opening-setout',
                 'light',
                 'module',
+                'finish',
                 'filler',
                 'worktop',
                 'hardware',
                 'appliance',
+                'furniture-order',
                 'boq',
                 'unified-boq',
               ] as const
@@ -1128,7 +1168,7 @@ function PlanThumb({ room }: { room: Space }) {
 function ElevationThumb({ room, wallId }: { room: Space; wallId?: string }) {
   if (room.walls.length === 0) return <span className="px-0.5 truncate">elev: empty</span>;
   const wall = pickElevationWall(room, wallId);
-  if (!wall) return <span className="px-0.5 truncate">elev: empty</span>;
+  if (!wall) return <span className="px-0.5 truncate">Elevation wall missing</span>;
   const wallL = wallLen(wall);
   const wallH = wall.height || 2700;
   const { features, dims } = projectElevationScene(room, wall);
@@ -1145,7 +1185,11 @@ function ElevationThumb({ room, wallId }: { room: Space; wallId?: string }) {
       data-testid="elevation-thumb"
     >
       <rect x={0} y={0} width={wallL} height={wallH} fill="rgba(255,255,255,0.6)" stroke="#1f2937" strokeWidth={Math.max(wallL, wallH) / 80} />
-      {features.map((f, i) => (
+       {features.map((f, i) => f.path ? (
+        <path key={i} data-kind={f.kind} fill="none"
+          stroke={f.kind === 'inlay' ? '#005a57' : '#414141'} strokeWidth={f.strokeMm ?? stroke}
+          d={f.path.map(([u,z], j) => (j ? 'L' : 'M') + u + ' ' + (wallH - z)).join(' ') + (f.kind === 'inlay' ? ' Z' : '')} />
+      ) : (
         <rect
           key={`${f.kind}-${f.moduleId ?? f.name}-${i}`}
           data-kind={f.kind}
@@ -1574,17 +1618,21 @@ function SchedulePreview({
     <div className="space-y-1">
       {scheduleVps.map((vp) => {
         const sk = vp.scheduleKind;
-        if (!sk || sk === 'finish') {
+        if (!sk) {
           return (
             <div key={vp.id} className="rounded border border-[color:var(--border)] p-1 text-[10px] text-[color:var(--muted-foreground)]">
               {vp.title ?? 'Schedule'}
             </div>
           );
         }
+        const selectedRooms = vp.scheduleRoomIds ? rooms.filter(room => vp.scheduleRoomIds!.includes(room.id)) : rooms;
+        const start = vp.scheduleRowOffset ?? 0;
+        const end = vp.scheduleRowOffset === undefined ? undefined : start + schedulePageCapacity(vp.height);
         const rows: ScheduleRow[] = buildSchedule({
           kind: sk as ScheduleRequest['kind'],
-          rooms,
-        });
+          rooms: selectedRooms,
+          stockSelections: vp.scheduleStockSelections, methodSettings: vp.scheduleMethodSettings,
+        }).slice(start, end);
         const tagCell = (tag: string, onClick?: () => void) =>
           onClick ? (
             <button
@@ -1599,7 +1647,7 @@ function SchedulePreview({
             <span className="font-mono">{tag}</span>
           );
         if (sk === 'hardware') {
-          const hwRows = buildHardwareSchedule(rooms);
+          const hwRows = buildHardwareSchedule(selectedRooms, vp.scheduleMethodSettings, 'assembly').slice(start, end);
           return (
             <div key={vp.id} className="rounded border border-[color:var(--border)] p-1">
               <div className="text-[10px] font-semibold mb-0.5">{vp.title}</div>
@@ -1610,7 +1658,7 @@ function SchedulePreview({
                   </div>
                 ) : (
                   <ScheduleTypedTable
-                    headers={['Tag', 'Qty', 'SKU', 'Role', 'Rooms', 'Modules']}
+                    headers={['Tag', 'Qty', 'SKU', 'Role', 'Rooms', 'Assembly', 'Units', 'Qty/unit', 'Drilling reference']}
                     slice={hwRows.slice(0, 6)}
                     renderRow={(row) => (
                       <tr key={row.tag}>
@@ -1628,9 +1676,10 @@ function SchedulePreview({
                         <td className="max-w-[3rem] truncate" title={row.roomNames}>
                           {row.roomNames}
                         </td>
-                        <td className="max-w-[4rem] truncate" title={row.sourceModuleIds.join(',')}>
-                          {row.sourceModuleIds.length} mod
-                        </td>
+                        <td>{row.assembly}</td>
+                        <td>{row.orderedUnits}</td>
+                        <td>{row.qty / (row.orderedUnits ?? 1)}</td>
+                        <td>{row.sheetBinding}</td>
                       </tr>
                     )}
                     moreCount={Math.max(0, hwRows.length - 6)}
@@ -1648,7 +1697,7 @@ function SchedulePreview({
             ) : sk === 'door' ? (
               <ScheduleTypedTable
                 headers={['Tag', ...rows[0]!.cells.map((c) => c.key)]}
-                slice={buildDoorSchedule(rooms).slice(0, 6)}
+                slice={buildDoorSchedule(selectedRooms).slice(start, end).slice(0, 6)}
                 renderRow={(row) => (
                   <tr key={row.tag}>
                     <td className="align-top">
@@ -1665,14 +1714,16 @@ function SchedulePreview({
                     <td>{row.thicknessMm ?? ''}</td>
                     <td>{row.swing}</td>
                     <td>{row.frameThicknessMm ?? ''}</td>
+                    <td>{row.headerMm}</td>
+                    <td>{row.jambDepthMm == null ? '' : Number(row.jambDepthMm.toFixed(3))}</td>
                   </tr>
                 )}
-                moreCount={Math.max(0, buildDoorSchedule(rooms).length - 6)}
+                moreCount={Math.max(0, buildDoorSchedule(selectedRooms).slice(start, end).length - 6)}
               />
             ) : sk === 'window' ? (
               <ScheduleTypedTable
                 headers={['Tag', ...rows[0]!.cells.map((c) => c.key)]}
-                slice={buildWindowSchedule(rooms).slice(0, 6)}
+                slice={buildWindowSchedule(selectedRooms).slice(start, end).slice(0, 6)}
                 renderRow={(row) => (
                   <tr key={row.tag}>
                     <td className="align-top">
@@ -1686,16 +1737,19 @@ function SchedulePreview({
                     </td>
                     <td>{row.widthMm}</td>
                     <td>{row.heightMm}</td>
-                    <td>{row.sillMm ?? ''}</td>
-                    <td>{row.headerMm ?? ''}</td>
+                    <td>{row.sillMm}</td>
+                    <td>{row.headerMm}</td>
+                    <td>{row.frameMm}</td>
+                    <td>{row.jambDepthMm == null ? '' : Number(row.jambDepthMm.toFixed(3))}</td>
+                    <td>{row.sillProjectionMm}</td>
                   </tr>
                 )}
-                moreCount={Math.max(0, buildWindowSchedule(rooms).length - 6)}
+                moreCount={Math.max(0, buildWindowSchedule(selectedRooms).slice(start, end).length - 6)}
               />
             ) : sk === 'appliance' ? (
               <ScheduleTypedTable
                 headers={['Tag', ...rows[0]!.cells.map((c) => c.key)]}
-                slice={buildApplianceSchedule(rooms).slice(0, 6)}
+                slice={buildApplianceSchedule(selectedRooms, rooms).slice(start, end).slice(0, 6)}
                 renderRow={(row) => (
                   <tr key={row.tag}>
                     <td className="align-top">
@@ -1705,21 +1759,30 @@ function SchedulePreview({
                       })}
                     </td>
                     <td className="max-w-[4rem] truncate" title={row.catalogItemId}>
-                      {row.catalogItemId}
+                      {row.description}
                     </td>
+                    <td className="max-w-[4rem] truncate" title={row.catalogItemId}>{row.catalogItemId}</td>
                     <td>{row.roomName}</td>
-                    <td>{row.xMm}</td>
-                    <td>{row.yMm}</td>
+                    <td>{row.datumName}</td>
+                    <td>{row.dx}</td>
+                    <td>{row.dy}</td>
+                    <td>{row.zMm}</td>
                     <td>{row.orientationDeg}</td>
+                    <td>{row.cutoutNote}</td>
+                    <td>{row.finishReference}</td>
+                    <td>{row.upholstery}</td>
+                    <td>{row.finishColour}</td>
+                    <td>{row.modelSize}</td>
+                    <td>{row.supplierSku}</td><td>{row.nominalSize}</td><td>{row.sizeCheck}</td>
                   </tr>
                 )}
-                moreCount={Math.max(0, buildApplianceSchedule(rooms).length - 6)}
+                moreCount={Math.max(0, buildApplianceSchedule(selectedRooms).slice(start, end).length - 6)}
               />
             ) : (
               <table className="w-full text-[9px]">
                 <thead className="text-[color:var(--muted-foreground)]">
                   <tr>
-                    <th className="text-left">Tag</th>
+                    {sk !== 'board-stock' && <th className="text-left">Tag</th>}
                     {rows[0]!.cells.map((c) => (
                       <th key={c.key} className="text-left">
                         {c.key}
@@ -1728,9 +1791,9 @@ function SchedulePreview({
                   </tr>
                 </thead>
                 <tbody className="font-mono">
-                  {rows.slice(0, 6).map((r) => (
-                    <tr key={r.tag}>
-                      <td>{r.tag}</td>
+                  {rows.slice(0, 6).map((r, i) => (
+                    <tr key={r.tag + '-' + i}>
+                      {sk !== 'board-stock' && <td>{r.tag}</td>}
                       {r.cells.map((c) => (
                         <td key={c.key}>{String(c.value)}</td>
                       ))}

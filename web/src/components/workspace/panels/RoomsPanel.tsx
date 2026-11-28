@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import type { Space } from '@lamna/types';
 import { useDesignStore } from '../../../stores/design.store';
 import { getEmptySpace } from '../../../services/mock-data';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
@@ -19,10 +21,17 @@ export function RoomsPanel() {
   const setRoomIbl = useDesignStore((s) => s.setRoomIbl);
   const select = useWorkspaceStore((s) => s.select);
 
-  const onAdd = () => addRoom(getEmptySpace(`Room ${rooms.length + 1}`));
+  const [category, setCategory] = useState<Space['category']>('kitchen');
+  const onAdd = () => addRoom({ ...getEmptySpace(`Room ${rooms.length + 1}`), category });
 
   return (
     <div className="p-2 space-y-1">
+      <label className="block text-xs">New room type
+        <select className="ws-input w-full" value={category} onChange={event => setCategory(event.target.value as Space['category'])}>
+          {['kitchen', 'bedroom', 'living', 'bath', 'dining', 'office', 'utility', 'outdoor', 'balcony', 'other'].map(value =>
+            <option key={value}>{value}</option>)}
+        </select>
+      </label>
       <button
         type="button"
         onClick={onAdd}
@@ -68,7 +77,7 @@ export function RoomsPanel() {
                 onChange={(e) =>
                   setRoomCategory(
                     r.id,
-                    (e.target.value || undefined) as 'living' | 'kitchen' | 'bath' | 'bedroom' | 'dining' | 'office' | 'utility' | 'outdoor' | 'circulation' | 'other' | undefined
+                    (e.target.value || undefined) as 'living' | 'kitchen' | 'bath' | 'bedroom' | 'dining' | 'office' | 'utility' | 'outdoor' | 'balcony' | 'circulation' | 'other' | undefined
                   )
                 }
                 className="ws-input h-5 text-[10px] max-w-[88px]"
@@ -83,6 +92,7 @@ export function RoomsPanel() {
                 <option value="office">Office</option>
                 <option value="utility">Utility</option>
                 <option value="outdoor">Outdoor</option>
+                <option value="balcony">Balcony</option>
                 <option value="circulation">Circulation</option>
                 <option value="other">Other</option>
               </select>

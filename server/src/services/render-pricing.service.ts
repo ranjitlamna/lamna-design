@@ -9,6 +9,24 @@ export const RENDER_ENGINE_MULTIPLIER: Record<'eevee' | 'cycles-cpu' | 'cycles-g
 
 export type RenderEngine = keyof typeof RENDER_ENGINE_MULTIPLIER;
 
+/** A queued or finished job already paid. Only a failed job may be charged again. */
+export function retryChargesAgain(status: string): boolean {
+  return status === 'failed';
+}
+
+export function retryReplacementKey(failedJobId: string): string {
+  return `retry:${failedJobId}`;
+}
+
+/** A live replacement already paid. A second click or a lost response must not debit again. */
+export function retryAlreadyReplaced(
+  prior: { status: string; retryOf?: string } | undefined,
+  failedJobId: string,
+): boolean {
+  if (!prior || prior.retryOf !== failedJobId) return false;
+  return prior.status === 'queued' || prior.status === 'running' || prior.status === 'done';
+}
+
 export function computeRenderCreditCost(params: {
   kind: StillRenderKind | 'panorama_360';
   engine: RenderEngine;

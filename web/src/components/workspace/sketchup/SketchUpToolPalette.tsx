@@ -5,6 +5,7 @@ import {
   SuFollowMe,
   SuLine,
   SuMove,
+  SuPaint,
   SuOrbit,
   SuPan,
   SuPushPull,
@@ -17,7 +18,7 @@ import {
 import { sanitizeToolForView } from '../../../lib/toolContext';
 
 interface PaletteTool {
-  id: Tool | 'orbit-nav' | 'zoom-extents';
+  id: Tool | 'materials' | 'orbit-nav' | 'zoom-extents';
   label: string;
   Icon: React.ComponentType<{ className?: string }>;
   /** SketchUp key hint shown in the tooltip (sketchup keymap). */
@@ -25,34 +26,32 @@ interface PaletteTool {
 }
 
 /** SketchUp "Large Tool Set" — two-column vertical palette. */
-const PALETTE: PaletteTool[][] = [
-  [
+const PALETTE: { group: string; tools: PaletteTool[] }[] = [
+  { group: 'Select and finish', tools: [
     { id: 'select', label: 'Select', Icon: SuSelect, hint: 'Space' },
+    { id: 'materials', label: 'Materials', Icon: SuPaint, hint: 'B' },
+  ] },
+  { group: 'Draw', tools: [
     { id: 'wall', label: 'Line (wall)', Icon: SuLine, hint: 'L' },
-    { id: 'arc-wall', label: 'Arc wall', Icon: SuArc, hint: '3-pt' },
-  ],
-  [
+    { id: 'arc-wall', label: 'Arc wall', Icon: SuArc },
+  ] },
+  { group: 'Model', tools: [
     { id: 'move', label: 'Move', Icon: SuMove, hint: 'M' },
-    { id: 'rotate', label: 'Rotate', Icon: SuRotate, hint: 'Q' },
-  ],
-  [
-    { id: 'scale', label: 'Scale', Icon: SuScale, hint: 'S' },
     { id: 'massing', label: 'Push/Pull', Icon: SuPushPull, hint: 'P' },
-  ],
-  [
-    { id: 'measure', label: 'Tape measure', Icon: SuTape, hint: 'T' },
+    { id: 'rotate', label: 'Rotate', Icon: SuRotate, hint: 'Q' },
+    { id: 'sweep', label: 'Follow Me', Icon: SuFollowMe },
+    { id: 'scale', label: 'Scale', Icon: SuScale, hint: 'S' },
     { id: 'furnish', label: 'Components', Icon: SuComponent, hint: 'R' },
-  ],
-  [
-    { id: 'pan', label: 'Pan', Icon: SuPan, hint: 'H' },
+  ] },
+  { group: 'Measure', tools: [
+    { id: 'measure', label: 'Tape measure', Icon: SuTape, hint: 'T' },
+  ] },
+  { group: 'Navigate', tools: [
     { id: 'orbit-nav', label: 'Orbit', Icon: SuOrbit, hint: 'O' },
-  ],
-  [
-    { id: 'zoom-extents', label: 'Zoom extents', Icon: SuZoomExtents, hint: 'Z' },
-    { id: 'sweep', label: 'Follow Me', Icon: SuFollowMe, hint: 'F' },
-  ],
+    { id: 'pan', label: 'Pan', Icon: SuPan, hint: 'H' },
+    { id: 'zoom-extents', label: 'Zoom extents', Icon: SuZoomExtents },
+  ] },
 ];
-
 export function SketchUpToolPalette() {
   const active = useWorkspace((s) => s.activeTool);
   const orbitNav = useWorkspace((s) => s.orbitNavActive);
@@ -63,6 +62,7 @@ export function SketchUpToolPalette() {
   const requestZoomExtents = useWorkspaceStore((s) => s.requestZoomExtents);
 
   const pick = (t: PaletteTool) => {
+    if (t.id === 'materials') { useWorkspaceStore.getState().openPanel('materials'); return; }
     if (t.id === 'zoom-extents') {
       requestZoomExtents();
       return;
@@ -84,12 +84,12 @@ export function SketchUpToolPalette() {
 
   return (
     <div
-      className="flex flex-col gap-1 border-r border-[color:var(--border)] bg-[color:var(--card)] px-1.5 py-2"
+      className="flex shrink-0 flex-col gap-1 overflow-y-auto border-r border-[color:var(--border)] bg-[color:var(--card)] px-1.5 py-2"
       data-tour="sketchup-palette"
     >
-      {PALETTE.map((row, i) => (
-        <div key={i} className="grid grid-cols-2 gap-1">
-          {row.map((t) => (
+      {PALETTE.map(({ group, tools }) => (
+        <div key={group} role="group" aria-label={group} className="grid grid-cols-2 gap-0.5 border-b border-[color:var(--border)] pb-1 last:border-0">
+          {tools.map((t) => (
             <button
               key={t.id}
               type="button"
@@ -101,7 +101,7 @@ export function SketchUpToolPalette() {
                   : 'border-transparent text-[color:var(--muted-foreground)] hover:border-[color:var(--border)] hover:bg-[color:var(--muted)] hover:text-[color:var(--foreground)]'
               }`}
             >
-              <t.Icon className="size-5" />
+              <t.Icon className="size-6" />
             </button>
           ))}
         </div>

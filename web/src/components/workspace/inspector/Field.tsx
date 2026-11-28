@@ -23,6 +23,9 @@ interface NumberFieldProps {
    * Does not snap to `step`.
    */
   precision?: number;
+  validate?: (v: number) => string | undefined;
+  compact?: boolean;
+  reviewSharedChanges?: boolean;
 }
 
 /**
@@ -41,24 +44,39 @@ export function NumberField({
   unit = 'mm',
   disabled = false,
   precision,
+  validate,
+  compact = false,
+  reviewSharedChanges = false,
 }: NumberFieldProps) {
   const format = useCallback(
     (n: number) => (precision == null ? String(n) : String(roundToPrecision(n, precision))),
     [precision]
   );
   const [draft, setDraft] = useState<string>(() => format(value));
+  const [error, setError] = useState('');
+  const [draftBase, setDraftBase] = useState<number | null>(null);
+  const needsReview = reviewSharedChanges && draftBase !== null && draftBase !== value
+    && draft.trim() !== '' && Number.isFinite(Number(draft)) && Number(draft) !== value;
   const focused = useRef(false);
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
   useEffect(() => {
-    if (!focused.current) setDraft(format(value));
-  }, [format, value]);
+    if (draftBase === null) setDraft(format(value));
+  }, [format, value, draftBase]);
+  useEffect(() => { setError(''); }, [value]);
 
   const commit = useCallback(
     (v: string) => {
+      setDraftBase(null);
       const n = Number(v);
-      if (!Number.isFinite(n)) {
+      if (!v.trim() || !Number.isFinite(n) || v === format(value)) {
+        setDraft(format(value));
+        return;
+      }
+      const message = validate?.(n);
+      setError(message ?? '');
+      if (message) {
         setDraft(format(value));
         return;
       }
@@ -67,10 +85,13 @@ export function NumberField({
       onChange(next);
       setDraft(format(next));
     },
-    [format, max, min, onChange, precision, value]
+    [format, max, min, onChange, precision, validate, value]
   );
-  const commitRef = useRef(commit);
-  commitRef.current = commit;
+  const finish = (v: string) => {
+    if (draftBase !== null && !needsReview) commit(v);
+  };
+  const commitRef = useRef(finish);
+  commitRef.current = finish;
 
   useEffect(() => {
     const onCommit = () => {
@@ -94,7 +115,10 @@ export function NumberField({
         const next = startValue + dx * sens;
         const clamped = Math.min(max, Math.max(min, next));
         const snapped = Math.round(clamped / step) * step;
-        onChange(snapped);
+        const result = Math.min(max, Math.max(min, snapped));
+        const message = validate?.(result);
+        setError(message ?? '');
+        if (!message) onChange(result);
       };
       const handleUp = () => {
         window.removeEventListener('pointermove', handleMove);
@@ -103,38 +127,58 @@ export function NumberField({
       window.addEventListener('pointermove', handleMove);
       window.addEventListener('pointerup', handleUp);
     },
-    [disabled, max, min, onChange, scrubSensitivity, step, value]
+    [disabled, max, min, onChange, scrubSensitivity, step, validate, value]
   );
 
-  return (
-    <Field label={label} unit={unit} onScrubStart={onScrubStart}>
+  const input = (
       <input
+        aria-label={compact ? label : undefined}
         type="number"
         value={draft}
         min={min}
         max={max}
         step={step}
         disabled={disabled}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => {
+          focused.current = true;
+          setDraftBase(base => base ?? value);
+          setError('');
+          setDraft(e.target.value);
+        }}
         onFocus={(e) => {
           focused.current = true;
           e.target.select();
         }}
         onBlur={(e) => {
+          if (!focused.current) return;
           focused.current = false;
-          commit(e.target.value);
+          finish(e.target.value);
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
           if (e.key === 'Escape') {
+            focused.current = false;
+            setDraftBase(null);
             setDraft(format(value));
             (e.currentTarget as HTMLInputElement).blur();
           }
         }}
-        className="ws-input text-right tabular-nums"
+        className={compact
+          ? 'w-full min-w-0 rounded bg-transparent px-0.5 py-1 text-center text-xs tabular-nums outline-cyan-600 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none'
+          : 'ws-input text-right tabular-nums'}
       />
-    </Field>
   );
+  return <>
+    {compact ? <label title={label} className="flex items-center gap-1">
+      {input}<span className="text-[10px]">{unit}</span>
+    </label> : <Field label={label} unit={unit} onScrubStart={onScrubStart}>{input}</Field>}
+    {error && <p role="alert" className={compact ? 'absolute mt-1 w-40 rounded bg-white p-1 text-xs text-red-700 shadow' : 'text-xs text-red-600'}>{error}</p>}
+    {needsReview && <div role="group" aria-label={`Review ${label.toLowerCase()} change`} className="my-1 space-y-1 rounded border p-2 text-xs">
+      <p aria-live="polite">{label} changed while you were editing. Shared value: {format(value)} {unit}. Your entry: {draft} {unit}.</p>
+      <button type="button" className="mr-3 underline" onClick={() => { setDraftBase(null); setDraft(format(value)); }}>Keep shared value</button>
+      <button type="button" className="underline" onClick={() => commit(draft)}>Use my value</button>
+    </div>}
+  </>;
 }
 
 interface FieldProps {
@@ -146,9 +190,9 @@ interface FieldProps {
 
 export function Field({ label, unit, children, onScrubStart }: FieldProps) {
   return (
-    <label className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-0.5">
+    <label className="inspector-field grid grid-cols-[minmax(0,1fr)_minmax(0,min(50%,112px))] items-center gap-2 py-1">
       <span
-        className={`text-[11px] text-[color:var(--muted-foreground)] truncate ${
+        className={`text-[11px] text-[color:var(--muted-foreground)] break-words leading-snug ${
           onScrubStart ? 'cursor-ew-resize select-none' : ''
         }`}
         onPointerDown={onScrubStart}
@@ -156,10 +200,10 @@ export function Field({ label, unit, children, onScrubStart }: FieldProps) {
       >
         {label}
       </span>
-      <span className="flex items-center gap-1 w-[112px]">
+      <span className="flex min-w-0 items-center gap-1 [&>input]:min-w-0">
         {children}
         {unit && (
-          <span className="text-[10px] text-[color:var(--muted-foreground)] w-6">{unit}</span>
+          <span className="text-[10px] text-[color:var(--muted-foreground)] w-5 shrink-0">{unit}</span>
         )}
       </span>
     </label>
@@ -171,12 +215,14 @@ export function TextField({
   value,
   onChange,
   placeholder,
+  onBlur,
   testId,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   placeholder?: string;
+  onBlur?: () => void;
   testId?: string;
 }) {
   return (
@@ -186,11 +232,53 @@ export function TextField({
         data-testid={testId}
         value={value}
         onChange={(e) => onChange(e.target.value)}
+        onBlur={onBlur}
         placeholder={placeholder}
         className="ws-input"
       />
     </Field>
   );
+}
+
+/** Keep a written site instruction together as one edit, including spaces and line breaks. */
+export function DrawingNoteField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const pending = useRef<string | null>(null);
+  const write = useRef(onChange);
+  write.current = onChange;
+  const commit = useCallback(() => {
+    if (pending.current === null) return;
+    const text = pending.current.trim();
+    pending.current = null;
+    write.current(text);
+    setDraft(null);
+  }, []);
+  useEffect(() => {
+    // Autosave can fire between words. Flush to the model without replacing the
+    // focused textarea or moving its caret. Blur finalises the edit.
+    const flush = () => {
+      if (pending.current !== null) write.current(pending.current.trim());
+    };
+    window.addEventListener(COMMIT_DRAFTS_EVENT, flush);
+    return () => {
+      window.removeEventListener(COMMIT_DRAFTS_EVENT, flush);
+      if (pending.current !== null) write.current(pending.current.trim());
+    };
+  }, [commit]);
+  return <label className="mb-2 block text-xs">
+    Installation detail / drawing reference
+    <textarea rows={4} maxLength={2000} className="ws-input mt-1 block w-full resize-y" value={draft ?? value}
+      onChange={e => { pending.current = e.target.value; setDraft(e.target.value); }}
+      onBlur={commit}
+      onKeyDown={e => {
+        if (e.key === 'Escape') {
+          pending.current = null;
+          setDraft(null);
+          e.currentTarget.blur();
+        }
+      }} />
+    <span className="text-[color:var(--muted-foreground)]" aria-hidden="true">{(draft ?? value).length} / 2000</span>
+  </label>;
 }
 
 export function ColorField({

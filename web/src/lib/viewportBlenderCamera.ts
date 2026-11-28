@@ -6,7 +6,7 @@ export type BlenderRenderCamera = {
   fovDeg: number;
 };
 
-/** Three.js Y-up (plan Y → z) → Blender Z-up metres. */
+/** Serialized render camera uses plan x, plan depth, height in metres. */
 export function viewportPoseToBlenderCamera(pose: PreviewCameraPose): BlenderRenderCamera {
   const toB = (p: [number, number, number]): [number, number, number] => [p[0], p[2], p[1]];
   return {

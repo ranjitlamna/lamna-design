@@ -1,7 +1,9 @@
+import { labelRoomLocations } from '@lamna/parametric';
 import { useMemo, useState, type ReactNode } from 'react';
+import { roomIssueConflicts, resolveWorkscopeRooms as scopedIssueRooms } from '@lamna/parametric';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
-import { applyMfgRules, generateCutlistFromState, summariseRuleApplication, reconcileQuoteVsBoq, sawGroupedQty, edgeBandPerEdge, getLabelTemplate, LABEL_TEMPLATE_PRESETS, stockSheetsFromCatalog, type LabelTemplateId } from '@lamna/parametric';
+import { summariseRuleApplication, reconcileQuoteVsBoq, sawGroupedQty, edgeBandPerEdge, getLabelTemplate, LABEL_TEMPLATE_PRESETS, stockSheetsFromCatalog, type LabelTemplateId } from '@lamna/parametric';
 import {
   ArchiveBoxIcon,
   ArrowDownTrayIcon,
@@ -15,14 +17,14 @@ import {
   ShieldCheckIcon,
   WrenchScrewdriverIcon,
 } from '@heroicons/react/24/outline';
-import type { CutlistRow, Sheet, Workscope } from '@lamna/types';
+import type { Sheet, Workscope } from '@lamna/types';
 import { useLpDesignLinks, useLpSyncStatus } from '../../../hooks/useLamnaPlus';
 import { useNotifications } from '../../../hooks/useNotifications';
 import { formatFactoryPinLine, resolveFactoryHandoffStatus } from '../../../lib/factoryHandoffStatus';
 import { readFactoryHandoffMeta } from '@lamna/parametric';
 import { useOptionalDesignId } from '../dock/DesignContext';
 import { newId } from '../../../lib/ids';
-import { useDesignStore, moduleSignature } from '../../../stores/design.store';
+import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
 import { useCutlistRuleHealth } from '../../../hooks/useCutlistRuleHealth';
 import { workOrderFocusUrl } from '../../../services/workOrders';
@@ -44,7 +46,7 @@ import { publishDrawingSetWithToast, publishShopPackageWithToast } from '../../.
 import { planSignOffPack, applySignOffOrgTemplate, brandingToSignOffTemplate } from '../../../lib/publishSignOffPack';
 import { useBranding } from '../../../hooks/useBranding';
 import { cloneSheetsForDesignStore } from '../../../lib/publishDrawingSet';
-import { countStaleSheets } from '../../../lib/sheetViewportCache';
+import { countStaleSheets, drawingRevisionStamp } from '../../../lib/sheetViewportCache';
 import {
   plusOfflineBannerLines,
   plusOfflineCapabilities,
@@ -110,8 +112,10 @@ export function OutputsHubPanel() {
   const canProduction = useAuthStore((s) => s.hasRole('production'));
 
   const displayLengthUnit = useWorkspaceStore((s) => s.displayLengthUnit);
-  const signature = useDesignStore((s) => moduleSignature(s.state));
-  const mfgRules = useDesignStore((s) => s.state.mfgRules);
+  const designState = useDesignStore(s => s.state);
+  const issueRooms = useMemo(() => scopedIssueRooms(designState), [designState]);
+  const layoutIssues = useMemo(() => issueRooms.flatMap(room => roomIssueConflicts(room)), [issueRooms]);
+  const referenceSolids = issueRooms.reduce((count, room) => count + room.modules.filter(mod => mod.type === 'massing' && !mod.hidden).length, 0);
   const workscopes = useDesignStore((s) => s.state.workscopes ?? EMPTY_WORKSCOPES);
   const activeWorkscopeId = useDesignStore((s) => s.state.activeWorkscopeId);
   const setActiveWorkscopeId = useDesignStore((s) => s.setActiveWorkscopeId);
@@ -136,21 +140,12 @@ export function OutputsHubPanel() {
     return n;
   }, [room]);
 
+  const packRows = cutlistHealth.rows;
   const cutlistSummary = useMemo(() => {
-    void signature;
-    const base = generateCutlistFromState(useDesignStore.getState().state);
-    const rows = applyMfgRules(base, mfgRules ?? []);
-    const cov = summariseRuleApplication(rows);
+    const cov = summariseRuleApplication(packRows);
     const ruleHits = Object.values(cov).reduce((a, n) => a + n, 0);
-    const flagged = rows.filter((r) => r.reviewFlags && r.reviewFlags.length > 0).length;
-    return `${rows.length} rows · ${ruleHits} rule row-hits · ${flagged} flagged`;
-  }, [signature, mfgRules]);
-
-  const packRows: CutlistRow[] = useMemo(() => {
-    void signature;
-    const base = generateCutlistFromState(useDesignStore.getState().state);
-    return applyMfgRules(base, mfgRules ?? []);
-  }, [signature, mfgRules]);
+    return `${packRows.length} rows · ${ruleHits} rule row-hits · ${cutlistHealth.flagged} flagged`;
+  }, [packRows, cutlistHealth.flagged]);
 
   const matsQ = useMaterials();
   const sawPreview = useMemo(() => sawGroupedQty(packRows), [packRows]);
@@ -300,12 +295,13 @@ export function OutputsHubPanel() {
     pendingVerify: !!pendingPd,
     released: !!verifiedPd || wosForDesign.length > 0,
     hasBlocker: hasFactoryBlocker,
-    publishBlocked: cutlistHealth.publishBlocked,
+    publishBlocked: cutlistHealth.publishBlocked + layoutIssues.length,
     drifted: pinDrift || handoffDrift,
     pinnedRevision,
     liveRevision: liveRevision > 0 ? liveRevision : null,
   });
   const releaseDisabled =
+    packRows.length === 0 ||
     factoryStatus.id === 'unlinked' ||
     factoryStatus.id === 'plus_down' ||
     factoryStatus.id === 'blocker' ||
@@ -320,6 +316,7 @@ export function OutputsHubPanel() {
   });
 
   const passFailLine = useMemo(() => {
+    if (layoutIssues.length) return { ok: false, line: layoutIssues[0]! };
     if (cutlistHealth.rowCount === 0) return { ok: null as boolean | null, line: 'No cutlist rows yet.' };
     if (cutlistHealth.publishBlocked > 0) {
       return { ok: false, line: `${cutlistHealth.publishBlocked} row(s) block publish` };
@@ -328,9 +325,10 @@ export function OutputsHubPanel() {
       return { ok: false, line: `${cutlistHealth.flagged} row(s) need review` };
     }
     return { ok: true, line: 'All scanned rows pass' };
-  }, [cutlistHealth.rowCount, cutlistHealth.publishBlocked, cutlistHealth.flagged]);
+  }, [layoutIssues, cutlistHealth.rowCount, cutlistHealth.publishBlocked, cutlistHealth.flagged]);
 
   const designCheckSummary = useMemo(() => {
+    if (layoutIssues.length) return `Resolve ${layoutIssues.length} layout conflict(s) in the active scope before factory handoff.`;
     if (cutlistHealth.rowCount === 0) {
       return 'Add cabinet modules to preview how manufacturing rules apply to this draft.';
     }
@@ -341,7 +339,7 @@ export function OutputsHubPanel() {
       return `Flagged rows are a heads-up for the shop. You can still send a handoff, but resolve flags before verify if your process requires it.`;
     }
     return `${cutlistHealth.rowCount} cutlist row(s) look clear against your rules — a good sign before you publish a handoff.`;
-  }, [cutlistHealth.rowCount, cutlistHealth.publishBlocked, cutlistHealth.flagged]);
+  }, [layoutIssues, cutlistHealth.rowCount, cutlistHealth.publishBlocked, cutlistHealth.flagged]);
 
   const openMfgRulesToFirstIssue = () => {
     if (cutlistHealth.firstRuleId) setMfgRulesHighlightRuleId(cutlistHealth.firstRuleId);
@@ -640,33 +638,33 @@ export function OutputsHubPanel() {
         </p>
         <button
           type="button"
-          disabled={packBusy || cutlistHealth.rowCount === 0 || !designId}
+          disabled={packBusy || matsQ.isLoading || cutlistHealth.rowCount === 0 || !designId}
           onClick={() => {
             void (async () => {
               if (!designId) return;
               setPackBusy(true);
               setPackProgress(null);
               try {
+                if (layoutIssues.length) throw new Error('Resolve design conflicts before downloading the production pack. ' + layoutIssues.join('. '));
                 const result = await downloadProductionPackZip({
                   rows: packRows,
+                  roomLocations: labelRoomLocations(designState),
                   designId,
                   designName: designName || designId,
                   clientRevision: revision,
                   serverRevision,
+                  lastSavedRevision,
+                  catalog: matsQ.data,
                   displayUnit: displayLengthUnit,
                   onProgress: setPackProgress,
                   plusLinked: plusLinkState === 'linked',
                 });
                 const util =
                   result.utilizationPct != null ? ` · ${result.utilizationPct.toFixed(1)}% sheet use` : '';
-                const labelsNote = result.includedLabels ? '' : ' · labels skipped (link LamnaPlus)';
-                const warn =
-                  result.unplacedCount > 0 ? ` · ${result.unplacedCount} panel(s) unplaced` : '';
-                const sourceNote =
-                  result.source === 'local' ? ' (local nest preview — Plus offline)' : '';
-                toast.success(
-                  `Production pack downloaded — ${result.boardCount} board(s)${util}${labelsNote}${warn}${sourceNote}`
-                );
+                const sourceNote = result.source === 'local' ? ' · local nesting preview' : '';
+                const title = `Production pack downloaded — ${result.boardCount} board(s)${util}${sourceNote}`;
+                if (result.labelMessage) toast.warning(title + ' · labels missing', { description: result.labelMessage });
+                else toast.success(title);
               } catch (err) {
                 toast.error(formatUserFacingError(err, 'Production pack failed'));
               } finally {
@@ -735,14 +733,21 @@ export function OutputsHubPanel() {
                 data-testid="publish-sign-off-pack"
                 disabled={drawingSetBusy || shopPackageBusy}
                 onClick={() => {
-                  setDrawingSetBusy(true);
                   const live = useDesignStore.getState();
-                  const planned = planSignOffPack(live.state, live.revision, live.state.sheets ?? EMPTY_SHEETS);
-                  replaceAllSheets(cloneSheetsForDesignStore(planned.sheets));
+                  const stamp = drawingRevisionStamp(live);
+                  if (stamp === 'DRAFT') {
+                    toast.message('Save the design before issuing a sign-off pack.');
+                    return;
+                  }
+                  setDrawingSetBusy(true);
+                  const planned = planSignOffPack(live.state, live.revision, live.state.sheets ?? EMPTY_SHEETS, stamp);
                   void publishShopPackageWithToast({
                     designName: designName || designId,
-                    currentRevision: live.revision,
-                  }).finally(() => setDrawingSetBusy(false));
+                    issuedSheets: planned.sheets,
+                    designId: designId ?? undefined,
+                  }).then(() => {
+                    if (useDesignStore.getState().state === live.state) replaceAllSheets(cloneSheetsForDesignStore(planned.sheets));
+                  }).catch(() => {}).finally(() => setDrawingSetBusy(false));
                 }}
                 className="rounded border border-[color:var(--border)] bg-[color:var(--card)] px-2 py-1 text-[11px] font-medium hover:bg-[color:var(--muted)] disabled:opacity-50"
               >
@@ -760,7 +765,8 @@ export function OutputsHubPanel() {
               <button
                 type="button"
                 data-testid="apply-org-sign-off-template"
-                disabled={drawingSetBusy || shopPackageBusy || sheets.length === 0}
+                disabled={drawingSetBusy || shopPackageBusy || !sheets.some(sheet => !sheet.issueId)}
+                title="Apply the organisation title block to working sheets"
                 onClick={() => {
                   const live = useDesignStore.getState();
                   const current = live.state.sheets ?? EMPTY_SHEETS;
@@ -772,8 +778,8 @@ export function OutputsHubPanel() {
                     current,
                     brandingToSignOffTemplate(brandingQ.data ?? {})
                   );
-                  replaceAllSheets(cloneSheetsForDesignStore(next));
-                  toast.success('Org branding applied — viewports unchanged');
+                  replaceAllSheets(next.map((sheet, i) => current[i]!.issueId ? current[i]! : sheet));
+                  toast.success('Organisation branding applied to working sheets.');
                 }}
                 className="rounded border border-[color:var(--border)] bg-[color:var(--card)] px-2 py-1 text-[11px] font-medium hover:bg-[color:var(--muted)] disabled:opacity-50"
               >
@@ -794,6 +800,7 @@ export function OutputsHubPanel() {
                 onClick={() => {
                   setDrawingSetBusy(true);
                   void publishDrawingSetWithToast({ designName: designName || designId })
+                    .catch(() => { /* The publish helper displayed the specific drawing issue. */ })
                     .finally(() => setDrawingSetBusy(false));
                 }}
                 className="rounded border border-[color:var(--border)] bg-[color:var(--card)] px-2 py-1 text-[11px] font-medium hover:bg-[color:var(--muted)] disabled:opacity-50"
@@ -808,8 +815,8 @@ export function OutputsHubPanel() {
                   setShopPackageBusy(true);
                   void publishShopPackageWithToast({
                     designName: designName || designId,
-                    currentRevision: revision,
-                  }).finally(() => setShopPackageBusy(false));
+                  }).catch(() => { /* The publish helper displayed the specific shop issue. */ })
+                    .finally(() => setShopPackageBusy(false));
                 }}
                 className="rounded border border-[color:var(--border)] bg-[color:var(--card)] px-2 py-1 text-[11px] font-medium hover:bg-[color:var(--muted)] disabled:opacity-50"
               >
@@ -894,7 +901,7 @@ export function OutputsHubPanel() {
               onClick={() => {
                 void (async () => {
                   try {
-                    const r = await verifyMut.mutateAsync({ id: pendingPd.id });
+                    const r = await verifyMut.mutateAsync({ id: pendingPd.id, expectedRevision: pendingPd.pinnedRevision });
                     setLastVerify({
                       coverage: r.coverage,
                       flaggedCount: r.flaggedCount,
@@ -1003,11 +1010,15 @@ export function OutputsHubPanel() {
           </div>
         )}
         <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug">
+          {referenceSolids > 0 && <span className="block" data-testid="reference-solid-note">
+            {referenceSolids} {referenceSolids === 1 ? 'reference solid is' : 'reference solids are'} excluded from the saw cutlist. Model the fabrication panels for shop-built pieces.
+          </span>}
           One action: pin a Production snapshot, push cutlist to LamnaPlus, mint labels, and create/update the work
           order. Production verify still runs in the portal for rule gates.
         </p>
         <button
           type="button"
+          title={packRows.length ? undefined : 'Add fabrication panels to this scope before publishing.'}
           data-testid="publish-to-factory"
           disabled={
             !designId ||

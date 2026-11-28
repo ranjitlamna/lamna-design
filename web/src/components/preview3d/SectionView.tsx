@@ -1,8 +1,9 @@
 import { Suspense, useMemo, useState } from 'react';
-import { Canvas } from '@react-three/fiber';
-import { OrthographicCamera, Environment } from '@react-three/drei';
+import { PreviewEnvironment } from './PreviewEnvironment';
+import { Canvas, useThree } from '@react-three/fiber';
+import { OrthographicCamera } from '@react-three/drei';
 import * as THREE from 'three';
-import { computeSection, getHatchPattern, rasteriseHatch, type SectionGeometry } from '@lamna/parametric';
+import { computeSection, planExtents, getHatchPattern, rasteriseHatch, type SectionGeometry } from '@lamna/parametric';
 import { useDesignStore } from '../../stores/design.store';
 import { roomPolygon } from '../../lib/geometry';
 import { RoomScene } from './Preview3D';
@@ -15,8 +16,7 @@ const M = 0.001;
  * Orthographic viewport driven by user-defined `SectionPlane`s. Picks a plane
  * from the active room (UI selector at top), runs `computeSection` to get a
  * camera pose + frustum sized to the cut, and reuses `RoomScene` for the
- * shaded geometry. The plane itself is **not** drawn — Three's frustum
- * effectively "cuts" the scene by clipping anything behind the camera.
+ * shaded geometry. The near clipping plane exposes the selected cross-section.
  *
  * If the user hasn't authored any planes yet we show a friendly empty state
  * pointing them at the Structure panel.
@@ -43,19 +43,25 @@ export function SectionView({ label }: { label?: string }) {
       active,
       room.walls.filter((w) => !w.hidden),
       room.modules.filter((m) => !m.hidden),
-      roomHeightMm
+      roomHeightMm, room.moduleStyles, room.doors, room.windows
     );
   }, [room, active, roomHeightMm]);
   const view = useMemo(() => {
-    if (!sectionG) return null;
+    if (!sectionG || !room) return null;
     const pose = sectionG.cameraPose;
+    const bounds = planExtents(room);
+    const depth = Math.hypot(
+      Math.max(Math.abs(bounds.minX - pose.target.x), Math.abs(bounds.minX + bounds.width - pose.target.x)),
+      Math.max(Math.abs(bounds.minY - pose.target.y), Math.abs(bounds.minY + bounds.height - pose.target.y))
+    ) * M;
     return {
+      depth,
       cameraPos: [pose.position.x * M, pose.position.z * M, pose.position.y * M] as [number, number, number],
       lookAt: new THREE.Vector3(pose.target.x * M, pose.target.z * M, pose.target.y * M),
       frustum: { halfW: pose.halfW * M, halfH: pose.halfH * M },
       crossings: sectionG.wallSegments.length + sectionG.moduleSegments.length,
     };
-  }, [sectionG]);
+  }, [sectionG, room]);
 
   if (!room) {
     return (
@@ -115,25 +121,10 @@ export function SectionView({ label }: { label?: string }) {
           >
             <ambientLight intensity={0.85} />
             <directionalLight position={[view.cameraPos[0] + 2, view.cameraPos[1] + 4, view.cameraPos[2] + 2]} intensity={0.6} />
-            <OrthographicCamera
-              makeDefault
-              position={view.cameraPos}
-              up={[0, 1, 0]}
-              zoom={1}
-              near={-50}
-              far={50}
-              left={-view.frustum.halfW}
-              right={view.frustum.halfW}
-              top={view.frustum.halfH}
-              bottom={-view.frustum.halfH}
-              onUpdate={(self) => {
-                self.lookAt(view.lookAt);
-                self.updateProjectionMatrix();
-              }}
-            />
+            <SectionCamera view={view} />
             <Suspense fallback={null}>
-              <Environment preset="apartment" />
-              <RoomScene room={room} />
+              <PreviewEnvironment preset="apartment" />
+              <RoomScene room={room} localCoordinates />
               {sectionG && active && room && (
                 <CutHatchLayer plane={active} g={sectionG} walls={room.walls} />
               )}
@@ -157,6 +148,31 @@ export function SectionView({ label }: { label?: string }) {
         </>
       )}
     </div>
+  );
+}
+
+function SectionCamera({ view }: { view: {
+  cameraPos: [number, number, number];
+  lookAt: THREE.Vector3;
+  frustum: { halfW: number; halfH: number };
+  depth: number;
+} }) {
+  const size = useThree(state => state.size);
+  const aspect = Math.max(1, size.width) / Math.max(1, size.height);
+  const halfH = Math.max(view.frustum.halfH, view.frustum.halfW / aspect);
+  const halfW = halfH * aspect;
+  const distance = Math.hypot(view.cameraPos[0] - view.lookAt.x, view.cameraPos[2] - view.lookAt.z);
+  return (
+    <OrthographicCamera
+      manual makeDefault position={view.cameraPos} up={[0, 1, 0]}
+      left={-halfW} right={halfW} top={halfH} bottom={-halfH}
+      // Keep the camera-facing surface of the 5 mm section hatch.
+      near={distance - 0.003} far={distance + view.depth + 1}
+      onUpdate={self => {
+        self.lookAt(view.lookAt);
+        self.updateProjectionMatrix();
+      }}
+    />
   );
 }
 
@@ -216,46 +232,23 @@ function CutHatchLayer({
           const h = (s.top - s.bottom) * M;
           const yc = ((s.top + s.bottom) / 2) * M;
           const wall = wallById.get(s.wallId);
-          // Multi-layer wall: emit one slab per layer, stacked across the
-          // wall thickness. Layer 0 sits on the negative-x edge, last layer
-          // on the positive-x edge of the cut slab.
-          if (wall?.layers && wall.layers.length > 0) {
-            const totalT = wall.layers.reduce((acc, l) => acc + l.thickness, 0);
-            let cursor = -totalT / 2;
-            return wall.layers.map((layer, li) => {
-              const slug = layer.hatch ?? 'concrete';
-              let m = layerMatCache.get(slug);
-              if (!m) {
-                m = new THREE.MeshStandardMaterial({
-                  map: hatchTexture(slug),
-                  color: '#ffffff',
-                  roughness: 0.9,
-                  metalness: 0,
-                  transparent: true,
-                  opacity: 0.95,
-                });
-                layerMatCache.set(slug, m);
-              }
-              const offset = cursor + layer.thickness / 2;
-              cursor += layer.thickness;
-              return (
-                <mesh
-                  key={`w-${i}-l-${li}`}
-                  position={[s.at.x * M + offset * M, yc, s.at.y * M]}
-                  rotation={[0, yaw, 0]}
-                  material={m}
-                >
-                  <boxGeometry args={[layer.thickness * M, h, 0.005]} />
-                </mesh>
-              );
+          const layer = s.layerIndex === undefined ? undefined : wall?.layers?.[s.layerIndex];
+          let material = wallMat;
+          if (layer) {
+            const slug = layer.hatch ?? 'concrete';
+            const cached = layerMatCache.get(slug);
+            material = cached ?? new THREE.MeshStandardMaterial({
+              map: hatchTexture(slug), color: '#ffffff', roughness: 0.9,
+              transparent: true, opacity: 0.95,
             });
+            if (!cached) layerMatCache.set(slug, material);
           }
           return (
             <mesh
               key={`w-${i}`}
               position={[s.at.x * M, yc, s.at.y * M]}
               rotation={[0, yaw, 0]}
-              material={wallMat}
+              material={material}
             >
               <boxGeometry args={[s.thickness * M, h, 0.005]} />
             </mesh>

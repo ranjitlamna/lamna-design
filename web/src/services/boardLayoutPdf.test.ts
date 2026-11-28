@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { nestPanelsGuillotine, type GuillotineBoardLayout } from '@lamna/parametric';
 import { buildBoardLayoutPdf } from './boardLayoutPdf';
+import { PDFDocument } from 'pdf-lib';
 
 describe('buildBoardLayoutPdf', () => {
   let layouts: GuillotineBoardLayout[];
@@ -68,6 +69,20 @@ describe('buildBoardLayoutPdf', () => {
 
   it('throws when no cuts exist', async () => {
     const empty = [{ ...layouts[0]!, cuts: [] }];
-    await expect(buildBoardLayoutPdf(empty)).rejects.toThrow(/No guillotine cuts/);
+    await expect(buildBoardLayoutPdf(empty)).rejects.toThrow(/Saw sheet withheld/);
+  });
+
+  it('adds continuation pages for a dense sheet with long piece references', async () => {
+    const board = layouts[0]!.board;
+    const result = nestPanelsGuillotine([{ panel: 'Fluted shelf for reading niche', length: 185.25, width: 110.5,
+      material: board.material, thick: board.thick, copies: 65, grain: 'length', f: '', b: '', l: '', r: '', info: '' }], [board]);
+    const blob = await buildBoardLayoutPdf([{ ...result.boards[0]!, boardId: 'A110' }]);
+    const bytes = await new Promise<ArrayBuffer>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as ArrayBuffer);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsArrayBuffer(blob);
+    });
+    expect((await PDFDocument.load(bytes)).getPageCount()).toBeGreaterThan(2);
   });
 });

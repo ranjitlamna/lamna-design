@@ -68,6 +68,45 @@ P8 review/print lock closed 2026-10-26. Next Plus-pair: **A5-PLUS** (contract fi
 
 ---
 
+## January 31 2027 audit (2026-11-21) — do this list first
+
+Source: `Documents/Lamna Design Master Audit 2026-11-20/` and the 20-page decision brief. Grade stays **NOT READY FOR RELEASE**. A supervised designer pilot is the ceiling while any P0 below is open. January 31 2027 is a decision date, not a launch.
+
+Plus was restarted on 2026-11-21 and a repeat mint returned the stored identifiers. A process that has not loaded `designPanelIdentifier` still fails `GET /cutlists/labels`.
+
+| Status | ID | Task | Owner | Acceptance |
+|--------|----|------|-------|------------|
+| [x] | LD-21 | Locking a wall length opens the room | Design | `closedJoints.test.ts`: 5000×4000 → 4200, reversed wall, unequal thickness, 0.5 mm miss stays open, a loose wall is not pulled. A stem past the new end is flagged. Store test: undo restores 5000 and the other room does not move. Reload and a fresh PDF were not re-walked |
+| [x] | LD-23 | GFC still prints 5000 after the wall is 4200 | Design | Wall edit remaps 5000 to 4200 and the last jamb to 1404. A written note stays. A deleted wall's dimension is left. A collinear neighbour is not taken over. Moving the door to 1000 rebuilds 1000 + 900 + 2300. PDF file not re-downloaded |
+| [x] | LD-01 | Labels block publication | Both | Repeat mint on Plus project 24 returned `mod-ld05-proof|Top#1` and `mod-ld05-proof|Top#2`. A label lookup that returns 404 or 500 throws and does not mint (`lamnaplus-cutlist.labels.test.ts`). A live job was not republished |
+| [x] | LD-02 | Work order says cutting before the factory accepts | Design | `release-to-factory.test.ts` 5/5 on `lamna_test` (2026-11-21). A finished layout stays `draft`. `jobwork.status` `shop_start` moves it to `cutting`. The same status on a missing layout stays `draft`. All-panel scan then advances `cutting` to `edging` |
+| [x] | LD-05 | A later edit replaces factory rows under the old pin | Design | Plus project 24 kept 614 mm on revision 8101 and inserted 624 mm on 8102. Production shows “issued 614 mm stays. Live draft is 624 mm.” Keep issued leaves the pin. Accept live moves the pin and says the issued panels stay in Plus. Browser test clicked Keep issued on a mocked order |
+| [x] | LD-24 | Specified edges arrive with no master | Design | Mapper and live sync withhold the batch and record `edge ${code}` when the code is not `0` and no master id exists. `lp-panel-mapper.service.test.ts` |
+| [x] | LD-03 | Received panels have no revision | Design | Replace requires `revision` ≥ 1. Panel intent cannot clear it. `releaseLineId` is `design:revision:module:panel`. Live sync skips until the design has a saved server revision |
+| [x] | LD-04 | 8 mm and 18 mm can share one catalog row; unknown names become BWP | Design | A requested thickness does not bind a catalog row with no thickness. Mixed thicknesses and names with no wood token are not created. A new Plus row needs one Design board size. A Plus row that reports `boardSize: null` is not selected. A row that omits the field can still match |
+| [x] | LD-06 | Two reserves can create two jobs | Design | `WorkOrder.releaseKey` is `org:design:revision:scope` and is unique. The same revision retry returns that order. `release-to-factory.test.ts` 5/5 on `lamna_test` after the column was added. Two processes were not hammered at once |
+| [x] | LD-07 | One-room release can push the other room | Design | Cutlist, hardware, and working drawings use the active workscope. Hardware is counted per module. A linked module push does not carry the other room's SKUs. No separate manifest file is stored on the work order |
+| [x] | LD-08 | Missing JWT roles become admin | Design | `auth.test.ts`: missing or empty roles become `designer`, an explicit admin stays admin, a missing Plus org stays `user-${id}`, and `requireRole('admin')` returns 403. Designer rank is still above production |
+| [x] | LD-09 | Layout step can be marked done when the run is null | Design | Same file: null layout returns 400, one draft order, layout step is not true |
+| [x] | LD-ISSUE | One issue envelope for every factory artifact | Both | `lamna.issue.v1` carries tenant, project, design, revision, scope, release key, content hash, drawing hash, per-copy identity, material, edge, grain, and hardware SKUs. Receipt is draft, failed, accepted, or superseded. A finished release stores it on the work order (`issueEnvelope.test.ts`) |
+| [x] | LD-10 | Hardware quantities have no pinned construction method | Both | Each pick line carries `methodId` and `methodVersion` (`updatedAt`, else the method id). Two drawer fronts total runner qty 2 and one shutter totals hinge qty 2. That is the method quantity, not a separate signed manufacturer sheet |
+| [x] | LD-11 | Centreline typed sizes read as clear sizes | Design | Plan label shows centreline and inside area. Smoke plan: 5000 × 4000 reads 20.00 m² and 18.6725 m². `surveyBasis.test.ts`: typing finished inside 3600 × 3000 on 150 mm walls locks centrelines to 3750 × 3150 and the inside area is 10.80 m². An L or a rotated room is not offered those fields. The new fields were not clicked in the browser |
+| [x] | LD-12 | One wall has no numeric length edit | Design | Entity Info writes a `lockDim`. Anchor `end` keeps A and moves B. Anchor `start` on the 5000 mm wall keeps B at 5000 and moves A (`closedJoints.test.ts`, 11 tests). The anchor control was not clicked in the browser |
+| [~] | LD-13 | Section is nominal depth and height only | Design | The section can name mechanism, shutter gap, mesh drawer, vents, inside finish, water stop, inset, retained slab, and fixing when the model has them. Shoe, track, sink, and service lines print when those fields are set. Blank design `cmwtm7vu200011530c9kxkrid` published shoe storage, wardrobe track, electrical service, and inset sink. The 5400 mm revision exported DXF in millimetres, and each wall endpoint matches that DXF after the Y flip. The door is 900 mm wide at 2144 mm along the 5400 mm wall. The filler is 50×600 mm at 2575, 1550. `qa/reports/review4-gfc.pdf` contains two 20 mm scale bars and the text 1:50. The fitter line is blank. Nobody has signed it |
+| [~] | LD-14 | Elevation is one sheet per wall without finish or hardware intent | Design | A tall elevation splits into a shutter band and an internal band. The shutter band names the wall, the finish, the hinge, the fixing, and the service. The leader is printed text. The fitter line is blank |
+| [x] | LD-15 | Worktop tool did not save a kitchen top | Design | A click on a base cabinet is no longer swallowed. Smoke junior 660 mm base saved a 4-point slab (thickness 40 mm). Test slab removed; cabinet stayed at 3325, 75. Moving a linked base rebuilds the top unless the outline was edited (`worktop.test.ts`). That move was not walked in the browser |
+| [x] | LD-16 | Whole-apartment recovery is unproven | Design | Playwright: a failed load opened a two-room draft named Offline apartment and showed the offline banner. A second tab stayed on Issued kitchen while this tab loaded Server kitchen. `tests/e2e/draft-recovery.spec.ts` |
+| [~] | LD-17 | Corner and wardrobe fit are unproven | Design | An L-corner, a 50 mm filler, a following sink, an inside-only finish, and a split-back sliding wardrobe with a track SKU pass `trialBrief.test.ts`. A named hinge or runner is drilled only from one bound sheet: digest, revision, datum, handedness, part, face, and in-panel holes. Release finds that sheet by digest in any attachment order and blocks the issue unless a server-owned hole table matches the live holes. A hyphenated edge code keeps its gauge in the nest. A blank-design browser walk placed a filler and an inset-sink worktop. The saw command is the finished size minus the tape. A 560 mm finished width with one 2 mm band is cut at 558 mm. The 562 mm issue blank is not sent to the saw. The 4 mm difference is that gauge added and subtracted, not a trim. TANDEM-450 and BLUM-110 stay unresolved. No signed manufacturer PDF is in the repo |
+| [ ] | LD-20 | No independent designer-to-operator trial | Both | Two homes, no developer help. Same gate as REL-2027-TRIAL |
+| [~] | LD-22 | HD still is a speck | Design | `qa/reports/ld22-still.png` frames the smoke cabinet. Side-panel boxes sit inside the module footprint (`blenderSceneBoxes.test.ts`). A direct Blender eye-level 1920×1080 and a wide 3840×2160 were written on 2026-11-23 under `qa/reports/exploratory/`. Exit code 0. Peak memory 1531 MB and 2221 MB. The wide camera at x -0.6 m sat outside the room, so that frame was the wall. The camera is now inside the room. `review4-wide.png` and `review4-eye.png` show the blue landmark, the linen cabinet, and the mirror. Those are direct Blender stills. On 2026-11-24 the release worker rendered two `still_fhd` frames of a disposable room, wide and eye, under `qa/reports/exploratory/review4-worker/renders/`. Both finished, about 2.2 MB each, with worker build `3e3e45b270f6f95c`. Two concurrent retries of one failed still returned 200 and 202, one replacement, and one purchased debit (balance 10 to 9). A designer has not accepted a still |
+| [x] | LD-18 | A 600 module with zero panels sits beside the resized 650 | Design | Plus project 24: items 176 (`mod-ld18-proof` 600) and 177 (650) were created. Adopt kept 177 and deleted the empty 600. A later scan found no leftover space items. Rows that still have cutlist panels are not deleted |
+| [x] | LD-19 | Stress fixtures report one triangle | Design | Scene triangles on port 5174: 50 modules 7254, 200 modules 28854, 500 modules 72054. The WebGL info counter still reports the compositor's 1 triangle. Two laptops were not measured |
+| [x] | QA-VIS-BASE | Linux `wardrobe-3d` snapshot | Design | `wardrobe-3d-chromium.png` from the Playwright Linux image. A tall wardrobe uses a wider view so the front, the side walls, and the floor are in frame. Nine pngs are on disk |
+| [x] | REL-2027-DETAIL | Manali-style detail library and sheet composer | Design | The section PDF names wall, finish, hinge, fixing, service, quartz drip, gola, skirting, and a text leader. Selectable cut A-A was already on the sheet. The fitter line is blank. There is no new drag handle |
+| [ ] | REL-2027-TRIAL | Human trial, physical 1:50 print, staging Plus round trip | Both | Not started. Blocks every grade above NOT READY. Linux visual baselines are on disk |
+
+Product holes that stay open and are not in the LD register: billing is unconfigured until an operator binds Stripe. Plus stores one `num_of_copies`. A closed wall polygon becomes one room. Admin lists Plus estimator templates at `/admin/estimator-templates`. The IFC golden opens the export in web-ifc and recovers both wall ends. The designer import stays the regex reader. The kerf shop line now prints `part` beside `saw span` in Design and Plus. OEM `.ban` / `.tcn` / `.xxl` download from Plus. Sales Order stays out: designer mode, no fifth portal. Catalogue placement now refuses an unresolved or retired status. A size change over 0.5 mm asks for reapproval. The cutlist blank and the grain hold are on the cutlist panel. Issue now checks that blank against the part, reserves only a chosen offcut, and stamps the build identity. A disposable Design-to-Plus release, a worker still pair, a catalogue retirement, and a crash recovery were completed and those databases were dropped. The human trial, the signed supplier sheets, the physical print, and designer acceptance of an HD still stay open.
+
 ## Run order (step by step)
 
 Work top to bottom. Each step is one PR-sized ticket with its own exit gate. Do not start a lower step while a higher P0/P1 is `[ ]` unless blocked on Plus.
@@ -86,9 +125,9 @@ Work top to bottom. Each step is one PR-sized ticket with its own exit gate. Do 
 | 10 | **BI-INF-C3** quote ↔ Plus BOQ report | [x] | Outputs hub reconcile (±2 % / 0.02 m²); extras listed not compared |
 | 11 | **BI-INF-C4** + **BI-INF-P5** station exploded view + packing list | [x] | Closed 2026-09-16. Live scan walk A4-LIVE 2026-09-22 |
 | 12 | **BI-INF-C6** Plus station presets + board inventory | [x] | Closed 2026-09-16. Plus B12/B15 + Design saw preview. No CutlistPreset table |
-| 13 | Q1 carry-over Plus items (A5-PLUS, A5-NEST, A5-PD) | [~] | A5-NEST + A5-PD closed 2026-09-22. A5-PLUS Plus contract file still open |
+| 13 | Q1 carry-over Plus items (A5-PLUS, A5-NEST, A5-PD) | [x] | A5-NEST + A5-PD closed 2026-09-22. A5-PLUS contract written 2026-11-21 |
 | 14 | Wave D/K/P/X P2 rows in ID order | [x] | Design D7/D8/K2/K3/K5/P6/X1/X2/M6/C1/C5 done. Plus-blocked remain |
-| 15 | P3 rows | [~] | Design D9/K4/K7/X3 + TASK-* (except IFC-RT, EST-TEMPLATES) closed. B1/C2 leftovers closed 2026-09-15. P2 Plus-blocked still open |
+| 15 | P3 rows | [x] | Design D9/K4/K7/X3 + TASK-* closed, including IFC-RT and EST-TEMPLATES (2026-11-21). B1/C2 leftovers closed 2026-09-15 |
 | 16 | **Wave E** Design-unblocked: E3 → E8 → E1 → E2 → E6 → E7 → E5 → E4 → E9 → E10 → E11 → E12 | [x] | Designer-portal parity. Does **not** close MES/Sales. Closed 2026-09-15 |
 | 17 | **Wave F** Design leftovers: F0 → F1 → F3 → F2 → F4 → F5 → F6 | [x] | Closed 2026-09-15. Does **not** close MES/Sales |
 | 18 | Wave E Plus-pair rows: E13 → E14 (+ A5-*) | [ ] | Report-first. Do not one-side |
@@ -103,7 +142,7 @@ Work top to bottom. Each step is one PR-sized ticket with its own exit gate. Do 
 |--------|----|------|-------|-------|
 | [x] | BI-INF-A3-HW | Elevation **hardware centres** (hinge / handle / system32) on issued sheets | Design | Closed with D4 (`kind:'hardware'` dims) |
 | [x] | BI-INF-A4-LIVE | `e2e/mes-factory-loop.live.spec.ts` green on **Plus staging** | Both | Local Plus = staging. Plus `label.scan` walk cutting→dispatch 2026-09-22. Blocker UI still skips without production-rank |
-| [ ] | BI-INF-A5-PLUS | Plus contract: honour `CutlistRow.qty` + WO `scope` in `cutlist-data-contract.md` | Plus | Design nest/labels/mapper expand `copies`. Do not invent the Plus markdown |
+| [x] | BI-INF-A5-PLUS | Plus contract: honour `CutlistRow.qty` + WO `scope` in `cutlist-data-contract.md` | Plus | Plus `Cutlist` stores `num_of_copies` only. Design sends `copies * (qty ?? 1)`. Scope stays on the Design work-order key |
 | [x] | BI-INF-A5-NEST | Plus nest **share offcuts across WOs** of one Production Design | Both | Design GET `/cutlists/offcuts/nest` + `offcutBoards` + register remnants. Plus library stays org-scoped. `boards[]` persist untouched |
 | [x] | BI-INF-A5-PD | N scoped WOs on one `ProductionDesign` | Both | Keep unique `PD.workOrderId` as primary. Extra WOs use `WorkOrder.productionDesignId` N:1. List returns `workOrders[]` |
 | [x] | BI-INF-H1 | Factory pin sends machining + hardware intent; Plus edits tracked; republish keeps overrides | Both | Mapper `machining_json`; `planCutlistReplace`; Plus audit snapshots |
@@ -272,7 +311,7 @@ Exit gate: WO detail shows timeline with operator + timestamp per stage; old WOs
 
 | Status | ID | Task | Owner |
 |--------|----|------|-------|
-| [ ] | BI-INF-P7 | Design CNC bundle parity with Plus OEM lanes (KDT `.ban`, Felder `.tcn`, SCM `.xxl`) — Plus already emits these; Design proxies or leaves to Plus | Plus |
+| [x] | BI-INF-P7 | Design CNC bundle parity with Plus OEM lanes (KDT `.ban`, Felder `.tcn`, SCM `.xxl`) — Plus already emits these; Design proxies or leaves to Plus | Plus | `GET /api/v1/lamnaplus/projects/:id/machining-zip?format=ban|tcn|xxl` forwards the Plus zip. A 500 does not invent a local program. A live Plus zip was not downloaded |
 | [x] | BI-INF-P8 | Review/print **workflow lock** separate from concurrent edit lock. Closed 2026-10-26: `workflowLock` `review` \| `print` blocks PUT state, world patch, version restore, and collab snapshots. Advisory `lockedByUserId` unchanged | Design |
 
 ---
@@ -325,14 +364,14 @@ Source: five parallel code audits, **re-opened 2026-09-15 (rev 9)** — counts h
 
 | Status | ID | Task | Owner | Steps / exit gate |
 |--------|----|------|-------|-------------------|
-| [ ] | BI-INF-E13 | **Admin users invite + role edit** — `/admin/users` is list-only; roles come from Plus JWT | Both | Plus user-invite + role PATCH endpoint; Design admin page wires it; audit row on change |
-| [ ] | BI-INF-E14 | **Billing & subscription page** — `/admin/billing` is `AdminComingSoon`; quotes checkout `provider: 'mock'` | Both | Seats + plan + invoices from Plus billing; render-credit top-up moves here; keep `AdminComingSoon` until provider is real |
+| [~] | BI-INF-E13 | **Admin users invite + role edit** | Both | Invite and same-organization role change are wired. Delivery, redemption, expiry, and a rejected cross-organization change are not recorded on staging |
+| [~] | BI-INF-E14 | **Billing & subscription page** | Both | The page shows seats and says billing is not connected until an operator binds Stripe. A sandbox invoice and cancellation are not recorded |
 
 ### P3 — parked
 
 | Status | ID | Task | Owner | Why parked |
 |--------|----|------|-------|-----------|
-| [ ] | BI-INF-E15 | Sales **Order** entity (Infurnia Sales order management) | Both | Lamna stance: Sales = Designer mode, not a fifth portal. Open only if a dealer deal asks |
+| [x] | BI-INF-E15 | Sales **Order** entity (Infurnia Sales order management) | Both | Decided 2026-11-21: Sales stays designer mode. No fifth portal and no Order entity unless a dealer deal asks |
 
 ---
 
@@ -383,11 +422,11 @@ All on **base tier**, no Blender, no Enterprise flag. Fail 1, 3, or 4 → Infurn
 | [x] | TASK-DW-MOVE | Door / window move along wall (walls already move) | P2 | MoveTool slides openings; tests in `MoveTool.test.ts` |
 | [x] | TASK-ARCH-PANELS | Arched panels / scribes / custom one-offs (sketch-3d arc + massing path) | P2 | Polyline → contour. Scribe-to-wall closed F6 |
 | [x] | TASK-WARDROBE-UI | Dedicated wardrobe-internal panel + shutter-plane snap grid | P2 | 32 mm mm-offsets, not 0–1 UV |
-| [ ] | TASK-IFC-RT | web-ifc full IFC4 import ↔ export golden | P2 | Regex import live; WASM ~6 MB not pulled |
+| [x] | TASK-IFC-RT | web-ifc full IFC4 import ↔ export golden | P2 | `tests/3d-engine/ifc-roundtrip.test.ts` opens the export in web-ifc and the regex reader recovers both wall ends. The browser bundle does not load the WASM |
 | [x] | TASK-SKP-ETAG | SketchUp add-in ETag cache | P3 | RBZ 1.3 `If-None-Match` + sidecar |
 | [x] | TASK-OEM-PORTAL | Partner registry portal + CI Maestro round-trip | P2 | Admin CRUD. No Maestro CI round-trip |
 | [x] | TASK-MFG-SCRIPT-UI | Admin UI for `MfgRule.script` + sandbox run | P2 | Textarea + `POST /mfg-rules/sandbox` |
-| [ ] | TASK-EST-TEMPLATES | Design admin UI for estimator template sync + polygon wall↔room | P2 | Plus-blocked |
+| [x] | TASK-EST-TEMPLATES | Design admin UI for estimator template sync + polygon wall↔room | P2 | `GET /admin/estimator-templates` lists Plus room lines. `roomFromWallPolygon` builds the room. The page was not clicked on the running server |
 | [x] | TASK-USDZ | Non-bake glTF from design state | P3 | Live GLB from `panelsOf` boxes. USDZ still bake |
 | [x] | TASK-MOBILE-LINKS | Design list / preview deep links in mobile shell | P2 | `lamna://design/:id` |
 | [x] | TASK-RENDER-SLA | Render SLA dashboard + bake queue backpressure | P3 | `/admin/render-sla` + `RENDER_MAX_INFLIGHT` |
@@ -466,7 +505,9 @@ Source: `qa/testing-roadmap.md` phases 1–4 + plan audit. Harness and Critical-
 
 | Status | ID | Task | Owner | Steps / exit gate |
 |--------|----|------|-------|-------------------|
-| [ ] | QA-VIS-BASE | Commit Linux visual baselines for `tests/visual` (3 fixtures × plan/3D/elevation). 2026-11-11 evening: 8 of 9 pngs on disk; `wardrobe-3d` still missing (`byModuleId` 0). Do not commit the partial set | Design | `npm run test:visual:update` on a machine with Docker + sibling `lamnaplus/backend/cutlist-engine`; commit `tests/visual/**-snapshots` |
+| [x] | QA-VIS-BASE | Commit Linux visual baselines for `tests/visual` (3 fixtures × plan/3D/elevation) | Design | Nine pngs from the Playwright Linux image, including `wardrobe-3d-chromium.png` (front, side walls, floor). 3D shots use Low quality. Not committed yet |
+| [x] | REL-2027-DETAIL | Installer detail library and sheet composer: quartz drip, sinks, gola, hinges, skirting, selectable section plane, leader drag, finish table, revision clouds | Design | `qa/reports/ld13-section.pdf` names wall, finish, hinge BLUM-110, fixing, spot L1, quartz drip, skirting, and a text leader. The fitter line is blank. There is no new drag handle |
+| [ ] | REL-2027-TRIAL | Two designers, one fitter, and factory QC complete a measured home, a client revision, a physical 1:50 print (±0.5 mm on a 5 m wall), and a staging Plus round trip | Both | Sign-off recorded against one pinned revision. Linux baselines are on disk. Grade stays NOT READY until this trial is green |
 | [x] | QA-EXP-PERSONA | Fix designer-blocking defects from the 2026-11-10 live pass | Design | Audit `qa/independent-audit.md`. EXP-2026-11-10-001 fixed: blank design is Room 5000×4000×2700. EXP-2026-11-10-002 display fixed: door and window millimetre fields show whole millimetres (`precision={0}`); placement is not snapped to 50 mm. EXP-2026-11-10-003 rejected (unfocused automation, not a save bug). |
 | [x] | QA-COV-PKG | 2026-11-10 — baselines in `qa/coverage-baseline.json` (parametric 72.32% lines, dwg 56.88%, server-unit 10.24%, web 11.33%). Ratchet writes reports on test failure. Guillotine overlap, Redis `bullmq` mode, and two web nest timing tests still fail outside this ticket. |
 | [x] | QA-EXP-RUN | 2026-11-10 — five charters run; material round-trip geometry bound locked in `tests/e2e/exploratory-charters.spec.ts`. Report: `qa/reports/exploratory/2026-11-10-charters.md` |

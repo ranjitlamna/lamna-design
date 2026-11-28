@@ -1882,6 +1882,19 @@
         }
       }
     },
+    "/lamnaplus/projects/{projectId}/machining-zip": {
+      "get": {
+        "summary": "lamnaplus: GET /lamnaplus/projects/:projectId/machining-zip",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/admin/overview": {
       "get": {
         "summary": "admin: GET /admin/overview",
@@ -1948,6 +1961,19 @@
     "/admin/mes-usage": {
       "get": {
         "summary": "admin: GET /admin/mes-usage",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/estimator-templates": {
+      "get": {
+        "summary": "admin: GET /admin/estimator-templates",
         "responses": {
           "200": {
             "description": "OK"

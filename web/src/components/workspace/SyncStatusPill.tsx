@@ -19,6 +19,7 @@ import {
 } from '@heroicons/react/24/outline';
 import {
   useLpDesignLinks,
+  useLpMaterials,
   useLpRetryFailed,
   useLpSyncStatus,
 } from '../../hooks/useLamnaPlus';
@@ -36,6 +37,7 @@ export function SyncStatusPill({ designId }: Props) {
   const setPanelCollapsed = useWorkspaceStore((s) => s.setPanelCollapsed);
 
   const lpProjectId = linksQ.data?.design?.lamnaPlusProjectId ?? null;
+  const materials = useLpMaterials(lpProjectId ? Number(lpProjectId) : null);
   const lastSyncAt = linksQ.data?.design?.lamnaPlusLastSyncAt;
 
   const view = useMemo(() => {
@@ -51,6 +53,19 @@ export function SyncStatusPill({ designId }: Props) {
           (s.lastError ? `${s.lastError.kind}: ${s.lastError.message}` : 'One or more sync writes failed.') +
           ' — click to retry',
       };
+    }
+    if (materials.isError || statusQ.isError) {
+      return {
+        kind: 'unavailable' as const, icon: ExclamationTriangleIcon,
+        label: materials.isError ? 'Plus materials unavailable' : 'Plus sync status unavailable',
+        color: 'text-amber-800 bg-amber-500/10 border-amber-500/30',
+        title: materials.isError ? 'Project stock could not be loaded. Click to retry the material list.'
+          : 'The sync status could not be checked. Click to retry.',
+      };
+    }
+    if (materials.isPending || statusQ.isPending) {
+      return { kind: 'syncing' as const, icon: ArrowPathIcon, label: 'Checking LamnaPlus',
+        color: 'text-[color:var(--muted-foreground)] border-[color:var(--border)]', title: 'Checking project materials and sync status' };
     }
     if (s && (s.pending > 0 || s.inflight > 0)) {
       const total = s.pending + s.inflight;
@@ -79,7 +94,7 @@ export function SyncStatusPill({ designId }: Props) {
         'text-[color:var(--muted-foreground)] bg-[color:var(--muted)]/40 border-[color:var(--border)]',
       title: 'LamnaPlus linked. Sync runs automatically as you design.',
     };
-  }, [lpProjectId, statusQ.data, lastSyncAt]);
+  }, [lpProjectId, statusQ.data, statusQ.isError, statusQ.isPending, materials.isError, materials.isPending, lastSyncAt]);
 
   if (!view) return null;
   const v = view;
@@ -92,6 +107,11 @@ export function SyncStatusPill({ designId }: Props) {
     setPanelCollapsed('lamnaplus', false);
   }
   function onClick() {
+    if (v.kind === 'unavailable') {
+      if (materials.isError) void materials.refetch();
+      if (statusQ.isError) void statusQ.refetch();
+      return;
+    }
     if (v.kind === 'failed') {
       retry.mutate();
       return;

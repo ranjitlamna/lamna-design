@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { designApi } from '../lib/api';
+import { useSavedDesignSnapshot } from './useSavedDesignSnapshot';
 
 export type RenderEngineId = 'eevee' | 'cycles-cpu' | 'cycles-gpu';
 
@@ -131,6 +132,7 @@ export interface RenderLightingInput {
 
 export function useEnqueueRender() {
   const qc = useQueryClient();
+  const captureSnapshot = useSavedDesignSnapshot();
   return useMutation({
     mutationFn: async (input: {
       designId: string;
@@ -141,9 +143,11 @@ export function useEnqueueRender() {
       useProjectMaterials?: boolean;
       stylePrompt?: string;
       referenceImageDataUrl?: string;
+      roomId?: string;
       camera?: { pos: [number, number, number]; target: [number, number, number]; fovDeg: number };
     }) => {
-      const res = await designApi.post<RenderJob>('/render', input);
+      const { designRevision } = await captureSnapshot(input.designId);
+      const res = await designApi.post<RenderJob>('/render', { ...input, designRevision });
       return res.data;
     },
     onSuccess: () => {

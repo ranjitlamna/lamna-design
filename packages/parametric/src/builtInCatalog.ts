@@ -4,7 +4,7 @@ import { defaultCabinetLibrary, type DefaultCabinetItem } from './defaultCabinet
 import { DECOR_SEED } from './decorCatalog.js';
 import { BUILTIN_SUPPLY_CATALOG } from './builtInSupplyCatalog.js';
 
-export { BUILTIN_SUPPLY_CATALOG, SHUTTER_SYSTEM_SKUS } from './builtInSupplyCatalog.js';
+export { BUILTIN_SUPPLY_CATALOG, SHUTTER_SYSTEM_SKUS, MANUFACTURER_LAMINATES, SENSYS_HINGES } from './builtInSupplyCatalog.js';
 
 /**
  * Unified built-in catalog used by the in-app catalog browser before any
@@ -138,7 +138,7 @@ export const BUILTIN_CATALOG_TAXONOMY: CatalogGroup[] = [
         label: 'Kitchen',
         icon: 'FireIcon',
         categories: [
-          { slug: 'kitchen-base', label: 'Base cabinets' },
+          { slug: 'kitchen-base', label: 'Kitchen base unit' },
           { slug: 'kitchen-wall', label: 'Wall cabinets' },
           { slug: 'kitchen-tall', label: 'Tall / pantry' },
           { slug: 'kitchen-corner', label: 'Corner units' },
@@ -191,6 +191,8 @@ export const BUILTIN_CATALOG_TAXONOMY: CatalogGroup[] = [
         icon: 'Square2StackIcon',
         categories: [{ slug: 'partition', label: 'Partition work' }],
       },
+      { slug: 'custom-components', label: 'Component designer', icon: 'Squares2X2Icon',
+        categories: [{ slug: 'custom-cabinets', label: 'Custom cabinets' }] },
     ],
   },
   {
@@ -328,6 +330,18 @@ export const BUILTIN_CATALOG_TAXONOMY: CatalogGroup[] = [
         label: 'Lift & flap',
         icon: 'ArrowUpIcon',
         categories: [{ slug: 'hw-lift', label: 'Lift stays · flap fittings' }],
+      },
+      {
+        slug: 'kitchen-storage',
+        label: 'Kitchen storage',
+        icon: 'Squares2X2Icon',
+        categories: [
+          { slug: 'hw-corner', label: 'Magic corner' },
+          { slug: 'hw-bottle', label: 'Bottle pull-outs' },
+          { slug: 'hw-spice', label: 'Spice & side pull-outs' },
+          { slug: 'hw-pantry', label: 'Pantry & larder' },
+          { slug: 'hw-pullout', label: 'Other pull-outs & fitted options' },
+        ],
       },
       {
         slug: 'wardrobe-hardware',

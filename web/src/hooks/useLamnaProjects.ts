@@ -45,3 +45,13 @@ export function useLamnaProjects(opts: Options = {}) {
     placeholderData: (prev) => prev,
   });
 }
+
+export function useLamnaProject(id: string | null, enabled: boolean) {
+  return useQuery({
+    queryKey: ['lamna-project', id],
+    enabled: !!id && enabled,
+    queryFn: async ({ signal }) => (await authApi.get<LamnaProject>('/projects/' + id, { signal })).data,
+    staleTime: 30_000,
+    retry: false,
+  });
+}

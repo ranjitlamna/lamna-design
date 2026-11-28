@@ -1,0 +1,15 @@
+{
+  "id": "mixed-materials",
+  "label": "Mixed thickness batch",
+  "nestMode": "guillotine",
+  "cleBaselineWastePct": 18.0,
+  "board": { "material": "PLY-WBP-18", "thick": 18, "width": 1220, "length": 2440, "kerf": 4 },
+  "nest": { "stockTrim": 5, "rotation": true, "autoStrategy": true },
+  "rows": [
+    { "panel": "G-1", "copies": 2, "thick": 18, "width": 560, "length": 720, "material": "PLY-WBP-18", "grain": "length", "info": "" },
+    { "panel": "G-2", "copies": 1, "thick": 18, "width": 400, "length": 600, "material": "PLY-WBP-18", "grain": "length", "info": "" },
+    { "panel": "S-1", "copies": 3, "thick": 18, "width": 300, "length": 400, "material": "PLY-WBP-18", "info": "" },
+    { "panel": "S-2", "copies": 2, "thick": 18, "width": 250, "length": 350, "material": "PLY-WBP-18", "info": "" },
+    { "panel": "W-1", "copies": 1, "thick": 18, "width": 900, "length": 100, "material": "PLY-WBP-18", "info": "" }
+  ]
+}

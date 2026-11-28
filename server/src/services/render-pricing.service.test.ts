@@ -4,6 +4,9 @@ import {
   computeRenderCreditCost,
   refundablePurchasedDebit,
   remainingFreeCredits,
+  retryChargesAgain,
+  retryAlreadyReplaced,
+  retryReplacementKey,
   splitRenderCharge,
 } from './render-pricing.service.js';
 
@@ -28,6 +31,25 @@ describe('refundablePurchasedDebit', () => {
     expect(refundablePurchasedDebit({})).toBe(0);
     expect(refundablePurchasedDebit(null)).toBe(0);
     expect(refundablePurchasedDebit({ purchasedDebit: '4' })).toBe(0);
+  });
+});
+
+describe('retryChargesAgain', () => {
+  it('keeps the original charge unless the job failed', () => {
+    expect(retryChargesAgain('queued')).toBe(false);
+    expect(retryChargesAgain('running')).toBe(false);
+    expect(retryChargesAgain('done')).toBe(false);
+    expect(retryChargesAgain('failed')).toBe(true);
+  });
+
+  it('charges the first retry and keeps the replacement when the response is lost', () => {
+    expect(retryAlreadyReplaced(undefined, 'job-1')).toBe(false);
+    const queued = { status: 'queued', retryOf: 'job-1' };
+    expect(retryAlreadyReplaced(queued, 'job-1')).toBe(true);
+    expect(retryAlreadyReplaced({ status: 'done', retryOf: 'job-1' }, 'job-1')).toBe(true);
+    expect(retryAlreadyReplaced({ status: 'failed', retryOf: 'job-1' }, 'job-1')).toBe(false);
+    expect(retryAlreadyReplaced(queued, 'job-2')).toBe(false);
+    expect(retryReplacementKey('job-1')).toBe('retry:job-1');
   });
 });
 

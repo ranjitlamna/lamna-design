@@ -2,6 +2,21 @@ import { describe, expect, it } from 'vitest';
 import { composeEnhancePrompt, summarizeMaterialsFromStateJson } from './render-material-summary.service.js';
 
 describe('summarizeMaterialsFromStateJson', () => {
+  it('includes the furniture sample reference and selected colour in the enhancement brief', () => {
+    const summary = summarizeMaterialsFromStateJson(JSON.stringify({ rooms: [{ decor: [
+      { finishReference: 'Terracotta linen TL-482', tint: '#b8553d' }, { id: 'unspecified' },
+    ] }] }));
+    expect(summary).toBe('Use these project materials accurately: Terracotta linen TL-482 #b8553d.');
+  });
+  it('drops finishes and worktops owned only by a rejected option', () => {
+    const json = JSON.stringify({ rooms: [{
+      modules: [{ id: 'A', material: 'Oak' }, { id: 'B', material: 'Pine', excludedFromProduction: true }],
+      moduleFinishes: [{ moduleId: 'B', front: { material: 'Walnut' } }],
+      wardrobeInternals: [{ moduleId: 'B', insertMaterial: 'Glass' }],
+      worktops: [{ material: 'Quartz', sourceModuleIds: ['B'] }, { material: 'Slate', sourceModuleIds: ['A', 'B'] }],
+    }] });
+    expect(summarizeMaterialsFromStateJson(json)).toBe('Use these project materials accurately: Oak, Slate.');
+  });
   it('collects module body + face override + kw prefs slugs', () => {
     const state = JSON.stringify({
       rooms: [
@@ -22,6 +37,22 @@ describe('summarizeMaterialsFromStateJson', () => {
 
   it('returns empty for missing materials', () => {
     expect(summarizeMaterialsFromStateJson(JSON.stringify({ rooms: [{ modules: [] }] }))).toBe('');
+  });
+
+  it('reads saved panel finishes, inserts and structured kitchen materials', () => {
+    const json = JSON.stringify({
+      rooms: [{
+        modules: [{ material: 'Linen', faceFinish: { left: ' Moss ', front: 'Linen' } }],
+        moduleFinishes: [{ moduleId: 'ignore-id', back: { material: 'Oak' } }],
+        wardrobeInternals: [{ insertMaterial: 'Glass' }],
+        worktops: [{ material: 'Quartz' }],
+      }],
+      kwPrefs: [{ extFinish: 'Ash', intFinish: 'Cream', countertop: 'Unused',
+        countertopSpec: { material: 'Quartz' }, skirtingSpec: { material: 'Black' } }],
+    });
+    expect(summarizeMaterialsFromStateJson(json)).toBe(
+      'Use these project materials accurately: Ash, Black, Cream, Glass, Linen, Moss, Oak, Quartz.'
+    );
   });
 });
 

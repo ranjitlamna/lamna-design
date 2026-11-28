@@ -12,6 +12,9 @@ import { env } from '../../config/env.js';
 import {
   computeRenderCreditCost,
   renderCreditsPricingMatrix,
+  retryChargesAgain,
+  retryAlreadyReplaced,
+  retryReplacementKey,
   type RenderEngine,
   utcMonthStart,
   remainingFreeCredits,
@@ -47,6 +50,7 @@ const LightingSchema = z
 
 const CreateSchema = z.object({
   designId: z.string().min(1).max(128),
+  designRevision: z.number().int().positive().optional(),
   kind: z.enum(['still_hd', 'still_fhd', 'still_4k', 'panorama_360']),
   engine: z.enum(['eevee', 'cycles-cpu', 'cycles-gpu']).optional(),
   lighting: LightingSchema,
@@ -58,6 +62,7 @@ const CreateSchema = z.object({
   stylePrompt: z.string().max(500).optional(),
   /** Reference mood-board image as data URL (JPEG/PNG, max ~400 KB). */
   referenceImageDataUrl: z.string().max(500_000).optional(),
+  roomId: z.string().min(1).max(128).optional(),
   /** Viewport pose from Preview3D (metres, Blender Z-up after client convert). */
   camera: z
     .object({
@@ -70,6 +75,7 @@ const CreateSchema = z.object({
 
 /** Persisted on `RenderJob.payload` for retry. */
 const RenderPayloadSchema = z.object({
+  roomId: z.string().min(1).max(128).optional(),
   kind: z.enum(['still_hd', 'still_fhd', 'still_4k', 'panorama_360']),
   engine: z.enum(['eevee', 'cycles-cpu', 'cycles-gpu']).default('eevee'),
   lighting: LightingSchema.optional(),
@@ -88,18 +94,11 @@ const RenderPayloadSchema = z.object({
   designVersionId: z.string().min(1).max(128).optional(),
   /** Purchased-pool portion of `creditCost`. Refunds return only this amount. */
   purchasedDebit: z.number().int().min(0).optional(),
+  /** Failed job this replacement pays for. A second retry of the same job returns this row. */
+  retryOf: z.string().min(1).max(128).optional(),
 });
 
 const RENDER_KINDS_FOR_FREE = ['still_hd', 'still_fhd', 'still_4k', 'panorama_360', 'ai_viewport'] as const;
-
-async function latestDesignVersionId(designId: string): Promise<string | undefined> {
-  const version = await prisma.designVersion.findFirst({
-    where: { designId },
-    orderBy: { createdAt: 'desc' },
-    select: { id: true },
-  });
-  return version?.id;
-}
 
 async function purchasedDebitOrThrow(orgId: string, userId: string, cost: number): Promise<number> {
   const credits =
@@ -192,6 +191,7 @@ router.get(
 
 const AiViewportSchema = z.object({
   designId: z.string().min(1).max(128),
+  designRevision: z.number().int().positive().optional(),
   viewportImageDataUrl: z.string().max(4_000_000),
   useProjectMaterials: z.boolean().optional(),
   stylePrompt: z.string().max(500).optional(),
@@ -211,15 +211,26 @@ router.post(
     const body = AiViewportSchema.parse(req.body);
     const design = await prisma.design.findFirst({
       where: { id: body.designId, orgId: user.orgId },
-      select: { id: true },
+      select: { id: true, currentVersionId: true },
     });
     if (!design) throw NotFound('Design not found');
 
-    const intent = body.intent === 'enhance' ? 'enhance' : 'preview';
+    const intent: 'preview' | 'enhance' = body.intent === 'enhance' ? 'enhance' : 'preview';
     if (intent === 'enhance' && !aiEnhanceReady()) {
       throw UnprocessableEntity(
         'AI enhance needs RENDER_AI_ENHANCE, LAMNAPLUS_WEBHOOK_SECRET, and a provider other than sharp',
       );
+    }
+    let designVersionId = design.currentVersionId;
+    if (intent === 'enhance' && body.useProjectMaterials !== false) {
+      if (body.designRevision !== undefined) {
+        const version = await prisma.designVersion.findUnique({
+          where: { designId_revision: { designId: design.id, revision: body.designRevision } },
+          select: { id: true },
+        });
+        designVersionId = version?.id ?? null;
+      }
+      if (!designVersionId) throw Conflict('Save the design before enhancing it with project materials');
     }
     const cost = intent === 'enhance' ? computeAiViewportCreditCost() : 0;
     const fromPurchased = await purchasedDebitOrThrow(user.orgId, user.id, cost);
@@ -227,6 +238,7 @@ router.post(
     const payload = {
       kind: 'ai_viewport' as const,
       intent,
+      ...(designVersionId ? { designVersionId } : {}),
       useProjectMaterials: body.useProjectMaterials ?? true,
       stylePrompt: body.stylePrompt,
       referenceImageDataUrl: body.referenceImageDataUrl,
@@ -291,9 +303,15 @@ router.post(
     const body = CreateSchema.parse(req.body);
     const design = await prisma.design.findFirst({
       where: { id: body.designId, orgId: user.orgId },
-      select: { id: true },
+      select: { id: true, currentVersionId: true },
     });
     if (!design) throw NotFound('Design not found');
+    const versionId = body.designRevision === undefined ? design.currentVersionId :
+      (await prisma.designVersion.findUnique({
+        where: { designId_revision: { designId: design.id, revision: body.designRevision } },
+        select: { id: true },
+      }))?.id;
+    if (!versionId) throw Conflict('The saved design revision for this render is unavailable');
 
     const engine: RenderEngine = body.engine ?? 'eevee';
     const panoResolution =
@@ -315,8 +333,9 @@ router.post(
       useProjectMaterials: body.useProjectMaterials ?? true,
       stylePrompt: body.stylePrompt,
       referenceImageDataUrl: body.referenceImageDataUrl,
+      roomId: body.roomId,
       camera: body.camera,
-      designVersionId: await latestDesignVersionId(design.id),
+      designVersionId: versionId,
       purchasedDebit: fromPurchased,
     });
 
@@ -348,6 +367,7 @@ router.post(
       engine,
       lighting: body.lighting,
       panoResolution,
+      roomId: body.roomId,
       camera: body.camera,
     });
     await audit.record({
@@ -396,7 +416,7 @@ router.post(
       where: { id: req.params.id, orgId: user.orgId },
     });
     if (!old) throw NotFound('Render job not found');
-    if (old.status !== 'failed') throw BadRequest('Only failed jobs can be retried');
+    if (!retryChargesAgain(old.status)) throw BadRequest('Only failed jobs can be retried');
 
     const raw = old.payload;
     const parsed = RenderPayloadSchema.safeParse(raw);
@@ -415,26 +435,42 @@ router.post(
       engine,
       ...(panoResolution ? { panoResolution } : {}),
     });
-    const fromPurchased = await purchasedDebitOrThrow(user.orgId, user.id, cost);
     await reapStaleRenderJobs(user.orgId);
     await assertOrgRenderCapacity(user.orgId);
 
-    const payload = RenderPayloadSchema.parse({
-      ...p,
-      engine,
-      panoResolution,
-      purchasedDebit: fromPurchased,
-      designVersionId: p.designVersionId,
-    });
-
-    const job = await prisma.$transaction(async (tx) => {
+    const outcome = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(112209, hashtext(${retryReplacementKey(old.id)}))`;
+      const prior = await tx.renderJob.findFirst({
+        where: {
+          orgId: user.orgId,
+          designId: old.designId,
+          status: { in: ['queued', 'running', 'done'] },
+          payload: { path: ['retryOf'], equals: old.id },
+        },
+      });
+      const priorRetryOf =
+        prior?.payload && typeof prior.payload === 'object' && !Array.isArray(prior.payload)
+          ? (prior.payload as { retryOf?: string }).retryOf
+          : undefined;
+      if (prior && retryAlreadyReplaced({ status: prior.status, retryOf: priorRetryOf }, old.id)) {
+        return { job: prior, created: false as const };
+      }
+      const fromPurchased = await purchasedDebitOrThrow(user.orgId, user.id, cost);
+      const payload = RenderPayloadSchema.parse({
+        ...p,
+        engine,
+        panoResolution,
+        purchasedDebit: fromPurchased,
+        designVersionId: p.designVersionId,
+        retryOf: old.id,
+      });
       if (fromPurchased > 0) {
         await tx.renderCredits.update({
           where: { orgId: user.orgId },
           data: { balance: { decrement: fromPurchased } },
         });
       }
-      return tx.renderJob.create({
+      const job = await tx.renderJob.create({
         data: {
           orgId: user.orgId,
           designId: old.designId,
@@ -445,16 +481,24 @@ router.post(
           createdByUserId: user.id,
         },
       });
+      return { job, created: true as const };
     });
+
+    if (!outcome.created) {
+      res.status(200).json(outcome.job);
+      return;
+    }
+    const job = outcome.job;
 
     await enqueueRender({
       jobId: job.id,
       kind: p.kind,
       designId: old.designId,
-      designVersionId: payload.designVersionId,
+      designVersionId: p.designVersionId,
       engine,
       lighting: p.lighting,
       panoResolution,
+      roomId: p.roomId,
       camera: p.camera,
     });
     await audit.record({

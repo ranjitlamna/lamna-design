@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { DesignState, Module, Space, SweepSolid, WardrobeInternal } from '@lamna/types';
 import { aggregateRows, generateCutlist, generateCutlistFromState, moduleToCutlist, shutterSystemsToCutlist, sweepSolidToCutlistRow, wardrobeInternalsToCutlist } from './engine.js';
+import { moduleFittingPlacements, sensysPlatePreviews } from './manufacturerFittings.js';
+import { panelsOf, panelSolidToCutlistRow } from './panelsOf.js';
 
 const baseModule: Module = {
   id: 'm1',
@@ -17,6 +19,31 @@ const baseModule: Module = {
 };
 
 describe('moduleToCutlist', () => {
+  it('keeps project tape codes compatible with factory edge dimensions', () => {
+    const [panel] = panelsOf(baseModule);
+    expect(panelSolidToCutlistRow({
+      ...panel!, panelMaterials: { edgeBandCode: 'IN' },
+      f: '0.8', b: 'OLD*2*25', l: '0', r: 'bare',
+    })).toMatchObject({ f: 'IN*0.8*22', b: 'IN*2*25', l: '0', r: 'bare' });
+  });
+
+  it.each(['left', 'right'] as const)('mounts the Sensys plate against the %s structural side', side => {
+    const mod = { ...baseModule, drawers: 0 };
+    const frontKey = panelsOf(mod).find(panel => panel.role === 'shutter')!.frontKey!;
+    mod.catalogAccessoryRefs = [
+      { catalogItemId: 'built-in:hettich-9071205', role: 'hinge', qty: 1, hingeMounts: [{ frontKey, side, heightMm: 125, setbackMm: 4 }] },
+      { catalogItemId: 'built-in:hettich-9071577', qty: 1 },
+    ];
+    const panels = panelsOf(mod);
+    const hinges = moduleFittingPlacements(mod.catalogAccessoryRefs, panels);
+    const [plate] = sensysPlatePreviews(mod.catalogAccessoryRefs, panels, hinges);
+    const gable = panels.find(panel => panel.type === side)!;
+    expect(plate).toMatchObject({ sku: '9071577', panelId: gable.id, right: side === 'right' });
+    expect(plate!.position).toEqual([side === 'right' ? 282 : -282, hinges[0]!.y, 253]);
+    const notes = moduleToCutlist(mod).filter(row => row.info.includes('9071577 D3 plate'));
+    expect(notes.map(row => row.panel)).toEqual([gable.name]);
+  });
+
   it('emits the expected panels for a base unit', () => {
     const rows = moduleToCutlist(baseModule);
     expect(rows.map((r) => r.panel)).toEqual([
@@ -43,6 +70,19 @@ describe('moduleToCutlist', () => {
       'Right Skirting',
       'Back Skirting',
     ]);
+  });
+
+  it('keeps the specified core under an applied finish, with independent back-board stock', () => {
+    const m = { ...baseModule, material: 'bwr-ply-18',
+      faceFinish:{front:'Walnut',back:'hdhmr-6'}, backThickMm:6 };
+    const rows = moduleToCutlist(m);
+    const front = rows.find(r=>r.panel.startsWith('Drawer Front'))!;
+    expect(front).toMatchObject({material:'Walnut / BWR',finishMaterial:'Walnut',stockCore:'BWR',thick:18});
+    expect(rows.find(r=>r.panel==='Back Panel')).toMatchObject({material:'hdhmr-6',stockCore:'HDHMR',thick:6});
+    expect(moduleToCutlist({...m, material:'Studio walnut', stockCore:'MDF'}).find(r=>r.panel.startsWith('Drawer Front')))
+      .toMatchObject({material:'Walnut / MDF', finishMaterial:'Walnut', stockCore:'MDF'});
+    const other = {...front,stockCore:'MDF' as const};
+    expect(aggregateRows([front,other])).toHaveLength(2);
   });
 
   it('uses faceFinish override on drawer fronts', () => {
@@ -125,6 +165,23 @@ describe('moduleToCutlist', () => {
     const out = aggregateRows([a, b]);
     expect(out).toHaveLength(2);
   });
+});
+it('keeps massing in the design without inventing cabinet boards', () => {
+  const mass = { x: 0, y: 0, width: 900, height: 850, depth: 700, thick: 18, shelves: 0, drawers: 0, material: 'Walnut', id: 'display-plinth', type: 'massing' as const };
+  expect(moduleToCutlist(mass)).toEqual([]);
+});
+
+it('keeps different order multipliers on otherwise identical parts when aggregating a schedule', () => {
+  const state: DesignState = { designName: 'mixed order', rooms: [{ id: 'r', name: 'Room', walls: [],
+    modules: [baseModule, { ...baseModule, id: 'b', orderQuantity: 3 }] }] };
+  const rows = generateCutlistFromState(state).filter(r => r.panel === 'Left Panel');
+  expect(rows.reduce((n,r)=>n+r.copies*(r.qty ?? 1),0)).toBe(4);
+});
+
+it('produces a shelf board with a real depth independent of its former elevation placeholder', () => {
+  const rows = wardrobeInternalsToCutlist([{ id:'fixed', moduleId:baseModule.id, kind:'shelf', anchor:'shutter',
+    u:0, v:32, height:1800, width:490, boardDepthMm:400, boardThicknessMm:19 }], [baseModule]);
+  expect(rows[0]).toMatchObject({width:490, length:400, thick:19});
 });
 
 describe('wardrobeInternalsToCutlist', () => {

@@ -12,8 +12,14 @@ import {
 } from '../../../lib/previewCameraBookmark';
 import { TRAY_TABS, type SketchUpTraySection } from './SketchUpToolbar';
 
+import { ModuleInspector, type ModuleSection } from '../inspector/ModuleInspector';
+import { resolveModuleInDesign } from '../../../lib/resolveModuleSelection';
+
 const SECTION_PANEL: Record<SketchUpTraySection, PanelId> = {
   entity: 'inspector',
+  construction: 'inspector',
+  fronts: 'inspector',
+  geometry: 'inspector',
   materials: 'materials',
   tags: 'layers',
   scenes: 'scenes',
@@ -178,6 +184,20 @@ export function SketchUpTray() {
   const trayCollapsed = useWorkspace((s) => s.trayCollapsed);
   const toggleTrayCollapsed = useWorkspaceStore((s) => s.toggleTrayCollapsed);
 
+  const selection = useWorkspace(s => s.selection);
+  const multiple = useWorkspace(s => s.selectionMulti.length > 1);
+  const cabinet = useDesignStore(s => {
+    if (multiple || !['none', 'module', 'module-face', 'module-panel', 'module-door-leaf', 'wardrobe-internal'].includes(selection.kind)) return;
+    return resolveModuleInDesign(s.state, selection.kind === 'module' ? selection.id : s.selectedModuleId)?.module;
+  });
+  const tabs = TRAY_TABS.filter(t => cabinet || !['construction', 'fronts', 'geometry'].includes(t.id));
+  const summaries: Partial<Record<SketchUpTraySection, string>> = cabinet ? {
+    entity: [cabinet.width, cabinet.height, cabinet.depth].join(' × ') + ' mm',
+    construction: cabinet.shelves + ' shelves · ' + cabinet.drawers + ' drawers',
+    materials: cabinet.materialRule?.carcassCore || cabinet.material,
+    fronts: cabinet.catalogAccessoryRefs?.find(ref => ref.hardwareSku)?.hardwareSku,
+    geometry: 'X ' + cabinet.x + ' · Y ' + cabinet.y + ' mm',
+  } : {};
   const toggleSection = (id: SketchUpTraySection) => toggleTraySection(id);
 
   return (
@@ -195,7 +215,7 @@ export function SketchUpTray() {
       </button>
       {trayCollapsed ? (
         <div className="flex flex-col items-center gap-1 pt-2">
-          {TRAY_TABS.map((t) => (
+          {tabs.map((t) => (
             <button
               key={t.id}
               type="button"
@@ -215,7 +235,7 @@ export function SketchUpTray() {
           <div className="border-b border-[color:var(--border)] px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--muted-foreground)]">
             Default Tray
           </div>
-          {TRAY_TABS.map((t) => {
+          {tabs.map((t) => {
             const isOpen = open.has(t.id);
             const panelId = SECTION_PANEL[t.id];
             const panel = panelRegistry.get(panelId);
@@ -235,11 +255,11 @@ export function SketchUpTray() {
                     <ChevronRightIcon className="size-3 shrink-0" />
                   )}
                   <t.Icon className="size-3.5 shrink-0 text-[color:var(--muted-foreground)]" />
-                  {t.label}
+                  {t.label}{!isOpen && summaries[t.id] && <span className="ml-auto truncate text-[10px] font-normal">{summaries[t.id]}</span>}
                 </button>
                 {isOpen ? (
-                  <div className="max-h-[340px] overflow-y-auto bg-[color:var(--background)]">
-                    <PanelBody id={panelId} />
+                  <div className="design-tray-body max-h-[340px] overflow-y-auto bg-[color:var(--background)]">
+                    {cabinet && panelId === 'inspector' ? <ModuleInspector key={cabinet.id} section={t.id as ModuleSection} /> : <PanelBody id={panelId} />}
                   </div>
                 ) : null}
               </section>

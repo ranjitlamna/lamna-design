@@ -2,7 +2,11 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler } from '../../middleware/error-handler.js';
 import { validateBody, validateParams, validateQuery } from '../../middleware/validate.js';
-import { Unauthorized } from '../../errors.js';
+import { Conflict, NotFound, Unauthorized } from '../../errors.js';
+import { prisma } from '../../db.js';
+import { createHash } from 'node:crypto';
+import { factoryDrawingArchiveKey, factoryDrawingIssueId } from '@lamna/parametric';
+import type { DesignState } from '@lamna/types';
 import { requireRole } from '../../middleware/auth.js';
 import {
   listProductionDesigns,
@@ -17,9 +21,23 @@ const ListQuery = z.object({
 });
 
 const VerifyBody = z.object({
+  expectedRevision: z.number().int().positive().optional(),
   force: z.boolean().optional(),
   workOrderId: z.string().min(1).max(128).optional(),
 });
+
+router.get('/:id/drawing-source', validateParams(IdParam), asyncHandler(async (req, res) => {
+  if (!req.user) throw Unauthorized();
+  const row = await prisma.productionDesign.findFirst({ where: { id: req.params.id, orgId: req.user.orgId },
+    select: { designId: true, version: { select: { id: true, revision: true, state: true } } } });
+  if (!row) throw NotFound('Production handoff not found');
+  if (String(row.version.revision) !== req.query.revision) throw Conflict('The production drawing revision changed.');
+  const state = JSON.parse(row.version.state) as DesignState;
+  const key = factoryDrawingArchiveKey(row.designId, row.version.revision, state.activeWorkscopeId ?? 'all');
+  const issueId = factoryDrawingIssueId(createHash('sha256').update(key).digest());
+  const archived = await prisma.drawingIssue.findFirst({ where: { id: issueId, versionId: row.version.id }, select: { id: true } });
+  res.set('Cache-Control', 'private, no-store').json({ designId: row.designId, issueId, state: archived ? null : state });
+}));
 
 router.get(
   '/',

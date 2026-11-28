@@ -4,7 +4,7 @@ import { extractPanelManifest, manifestToCustomModule } from './panelManifest.js
 
 export interface ParsedDxf {
   /** Lines on a wall layer, ready to become Walls. */
-  walls: Array<{ start: { x: number; y: number }; end: { x: number; y: number }; layer: string }>;
+  walls: Array<Pick<Wall, 'start' | 'end' | 'shape' | 'arc'> & { layer: string }>;
   /** Closed polylines on a cabinet layer, projected to AABB. */
   modules: Array<{ x: number; y: number; width: number; depth: number; layer: string }>;
   /** Generic stray lines that didn't match a known Lamna layer. */
@@ -27,6 +27,10 @@ export interface ParsedDxf {
   dimensionHints: Array<{ start: { x: number; y: number }; end: { x: number; y: number }; label?: string }>;
   /** Solid / pattern hatch boundaries (plan mm). */
   hatchLoops: Array<{ layer: string; points: Array<{ x: number; y: number }> }>;
+  /** Entities the reader does not convert. The designer sees these instead of a silent drop. */
+  unsupported: Array<{ type: string; layer: string }>;
+  /** DXF $INSUNITS. Lamna treats coordinates as millimetres either way. */
+  unitAssumption: string;
 }
 
 /**
@@ -47,6 +51,8 @@ export function parseDxf(text: string): ParsedDxf {
     dimSegments: [],
     dimensionHints: [],
     hatchLoops: [],
+    unsupported: [],
+    unitAssumption: dxfUnitAssumption(text),
   };
   const layerSet = new Set<string>();
 
@@ -54,10 +60,23 @@ export function parseDxf(text: string): ParsedDxf {
   let inEntities = false;
   let inLayerTable = false;
   let current: { type: string; tags: Array<{ code: number; value: string }> } | null = null;
+  let polyline: Array<{ code: number; value: string }> | null = null;
 
   const flush = () => {
     if (!current) return;
-    if (inEntities) handleEntity(current.type, current.tags, result, layerSet);
+    if (inEntities) {
+      if (current.type === 'POLYLINE') {
+        polyline = current.tags.filter(t => t.code === 8 || t.code === 70);
+      } else if (polyline && current.type === 'VERTEX') {
+        polyline.push(...current.tags.filter(t => t.code === 10 || t.code === 20 || t.code === 42));
+      } else if (polyline && current.type === 'SEQEND') {
+        handleEntity('LWPOLYLINE', polyline, result, layerSet);
+        polyline = null;
+      } else {
+        polyline = null;
+        handleEntity(current.type, current.tags, result, layerSet);
+      }
+    }
     if (inLayerTable && current.type === 'LAYER') {
       const name = current.tags.find((t) => t.code === 2)?.value;
       if (name) layerSet.add(name);
@@ -123,6 +142,10 @@ function handleEntity(
 ): void {
   const layer = tags.find((t) => t.code === 8)?.value ?? '0';
   layerSet.add(layer);
+  if (!SUPPORTED_DXF.has(type)) {
+    out.unsupported.push({ type, layer });
+    return;
+  }
 
   if (type === 'TEXT') {
     const val = tags.find((t) => t.code === 1)?.value ?? '';
@@ -201,17 +224,19 @@ function handleEntity(
   }
 
   if (type === 'LWPOLYLINE') {
+    const bulges: number[] = [];
     const xs: number[] = [];
     const ys: number[] = [];
     for (const t of tags) {
       if (t.code === 10) xs.push(Number(t.value));
       if (t.code === 20) ys.push(Number(t.value));
+      if (t.code === 42 && xs.length) bulges[xs.length - 1] = Number(t.value);
     }
-    if (xs.length < 3 || xs.length !== ys.length) return;
+    if (xs.length < 2 || xs.length !== ys.length) return;
     const flipped = ys.map((y) => -y);
     const flags = numTag(tags, 70);
     const closed = flags !== null && (Math.floor(flags) & 1) === 1;
-    if (closed && isSitePlotLayer(layer)) {
+    if (closed && xs.length >= 3 && isSitePlotLayer(layer)) {
       const points = xs.map((x, i) => {
         const y = flipped[i]!;
         return { x: +x, y: y || 0 };
@@ -222,19 +247,21 @@ function handleEntity(
     const maxX = Math.max(...xs);
     const minY = Math.min(...flipped);
     const maxY = Math.max(...flipped);
-    if (isCabinetLayer(layer)) {
+    if (xs.length >= 3 && isCabinetLayer(layer)) {
       out.modules.push({ x: minX, y: minY, width: maxX - minX, depth: maxY - minY, layer });
     }
     // Decompose polyline into per-edge stray lines so wall imports can
     // pick them up too when authors draw with polylines.
-    for (let i = 0; i < xs.length; i += 1) {
+    for (let i = 0; i < (closed ? xs.length : xs.length - 1); i += 1) {
       const next = (i + 1) % xs.length;
       const x1 = xs[i]!;
       const y1 = flipped[i]!;
       const x2 = xs[next]!;
       const y2 = flipped[next]!;
       if (isWallLayer(layer)) {
-        out.walls.push({ start: { x: x1, y: y1 }, end: { x: x2, y: y2 }, layer });
+        const sagitta = (bulges[i] ?? 0) * Math.hypot(x2 - x1, y2 - y1) / 2;
+        out.walls.push({ start: { x: x1, y: y1 }, end: { x: x2, y: y2 }, layer,
+          ...(sagitta && Number.isFinite(sagitta) ? { shape: 'arc' as const, arc: { bulge: sagitta } } : {}) });
       }
     }
   }
@@ -260,6 +287,16 @@ function finalizeDimensionHints(out: ParsedDxf): void {
     out.dimensionHints.push({ start: seg.start, end: seg.end, label });
   }
   out.dimSegments = [];
+}
+
+const SUPPORTED_DXF = new Set(['TEXT', 'MTEXT', 'HATCH', 'LINE', 'LWPOLYLINE']);
+
+/** Group 70 under $INSUNITS. 4 is millimetres. Missing or other values stay visible. */
+export function dxfUnitAssumption(text: string): string {
+  const match = text.match(/\$INSUNITS[\s\S]{0,80}?\n\s*70\s*\n\s*(\d+)/);
+  if (!match) return 'No $INSUNITS header. Coordinates are treated as millimetres.';
+  if (match[1] === '4') return 'Coordinates are millimetres ($INSUNITS 4).';
+  return `$INSUNITS ${match[1]} is not millimetres. Coordinates are still treated as millimetres.`;
 }
 
 function numTag(tags: Array<{ code: number; value: string }>, code: number): number | null {
@@ -312,6 +349,7 @@ export function dxfToRoomPatch(
     id: opts.idFactory(),
     start: w.start,
     end: w.end,
+    ...(w.shape === 'arc' ? { shape: w.shape, arc: w.arc } : {}),
     height: opts.wallHeight ?? 2700,
     thickness: opts.wallThickness ?? 100,
   }));

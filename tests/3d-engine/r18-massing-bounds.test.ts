@@ -11,10 +11,8 @@ import { openIfc, topFacePlanTriangles, type IfcModel } from './oracles/ifc';
  * R-18 — non-box massing / imported modules must not degrade to their AABB.
  * Oracle: exported plan footprint area vs the true (circular) footprint.
  *
- * AABB fallbacks recorded by this suite:
- *  - `blenderSceneBoxes.moduleToBlenderBoxes` → `aabbBox()` for massing + importMeshGeometry.
- *  - `designStateMeshBoxes` (client GLB) → `panelsOf()` carcass boxes, ignoring massingProfile / importMeshGeometry.
- * Non-AABB paths: `ifcExport` (IfcArbitraryClosedProfileDef / IfcTriangulatedFaceSet).
+ * Count boundary vertices and measure the diameter independently of area. An equal-area
+ * square previously passed the footprint test in both Blender and the client GLB.
  */
 
 const R = 500; // mm
@@ -105,18 +103,27 @@ describe.each([
     expect(relErr(area)).toBeLessThan(FOOTPRINT_TOL);
   });
 
-  // Known bug R-18: moduleToBlenderBoxes returns a single width×depth AABB for massing/imported meshes.
-  it('Blender scene footprint is not inflated to the AABB', () => {
-    const boxes = moduleToBlenderBoxes(mod);
-    const area = boxes.reduce((s, b) => s + b.width * b.depth, 0);
-    expect(relErr(area)).toBeLessThan(FOOTPRINT_TOL);
+  it('worker receives the complete circular outline and full diameter', () => {
+    const [body] = moduleToBlenderBoxes(mod);
+    const positions = body!.geometry!.positions;
+    const rim = new Set<string>();
+    const xs: number[] = [];
+    for (let i = 0; i < positions.length; i += 3) {
+      const x = positions[i]!, z = positions[i + 2]!;
+      if (Math.hypot(x, z) < 0.001) continue;
+      rim.add(x.toFixed(6) + ',' + z.toFixed(6));
+      xs.push(x);
+    }
+    expect(rim.size).toBe(N);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(2 * R / 1000, 6);
   });
 
-  // Known bug R-18: client GLB emits panelsOf() carcass boxes, so the circular footprint becomes a square.
   it('client GLB footprint is not inflated to the AABB', async () => {
     const blob = await designStateToGlbBlob(stateWith(mod));
     const glb = parseGlb(await blob.arrayBuffer());
     const areaMm2 = topPlanArea(glb, glb.meshNodes) * 1e6;
     expect(relErr(areaMm2)).toBeLessThan(FOOTPRINT_TOL);
+    const node = glb.meshNodes[0]!;
+    expect(node.max[0] - node.min[0]).toBeCloseTo(2 * R / 1000, 5);
   });
 });

@@ -9,7 +9,7 @@ export type PersistedDesign = {
 };
 
 /** Stateful mock for save/load persistence specs (register after auth + fallback). */
-export async function mockPersistedDesign(page: Page, designId: string, initial: DesignState): Promise<PersistedDesign> {
+export async function mockPersistedDesign(page: Page, designId: string, initial: DesignState, projectId?: string): Promise<PersistedDesign> {
   const store: PersistedDesign = {
     revision: 1,
     state: structuredClone(initial),
@@ -27,7 +27,7 @@ export async function mockPersistedDesign(page: Page, designId: string, initial:
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify(designApiPayload(designId, store.state, store.revision)),
+        body: JSON.stringify({ ...designApiPayload(designId, store.state, store.revision), projectId }),
       });
       return;
     }
@@ -50,7 +50,7 @@ export async function mockPersistedDesign(page: Page, designId: string, initial:
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify(designApiPayload(designId, store.state, store.revision)),
+        body: JSON.stringify({ ...designApiPayload(designId, store.state, store.revision), projectId }),
       });
       return;
     }

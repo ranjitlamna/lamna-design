@@ -1,9 +1,11 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { pdfTextLayout } from './pdfTextLayout';
 import type { GuillotineBoardLayout } from '@lamna/parametric';
 import {
   guillotineCutListForBoard,
   renderGuillotineBoardSvg,
   nestBoardId,
+  sawLayoutError,
 } from '@lamna/parametric';
 
 const A4 = { w: 595.28, h: 841.89 };
@@ -60,7 +62,7 @@ export interface BoardLayoutPdfOptions {
   designName?: string;
 }
 
-/** One A4 page per guillotine board — diagram PNG + numbered cut list. */
+/** A4 diagram and complete numbered cut sequence for each guillotine board. */
 export async function buildBoardLayoutPdf(
   layouts: GuillotineBoardLayout[],
   options: BoardLayoutPdfOptions = {}
@@ -72,14 +74,18 @@ export async function buildBoardLayoutPdf(
   const pdf = await PDFDocument.create();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   const fontBold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const body = pdfTextLayout(pdf, font);
+  const heading = pdfTextLayout(pdf, fontBold, rgb(0.06, 0.09, 0.16));
 
   if (options.title) pdf.setTitle(options.title);
   pdf.setProducer('Lamna Design');
   pdf.setCreator('Lamna Design');
 
   for (let i = 0; i < layouts.length; i++) {
-    const layout = layouts[i]!;
-    if (!layout.cuts?.length) continue;
+    const boardCode = layouts[i]!.boardId?.trim() || nestBoardId(i);
+    const layout = { ...layouts[i]!, boardId: boardCode };
+    const problem = sawLayoutError(layout, 'panel-saw');
+    if (problem) throw Error('Saw sheet withheld. ' + problem);
 
     const svg = renderGuillotineBoardSvg(layout);
     const vb = parseSvgViewBox(svg);
@@ -87,69 +93,46 @@ export async function buildBoardLayoutPdf(
     const pngBytes = await svgMarkupToPngBytes(svg, vb.w * scale, vb.h * scale);
     const png = await pdf.embedPng(pngBytes);
 
-    const page = pdf.addPage([A4.w, A4.h]);
-    let y = A4.h - MARGIN;
+    const header = options.designName ? `${options.designName} — ${boardCode}` : boardCode;
+    const stock = `${layout.board.material} · ${layout.board.thick} mm · ${layout.board.length} × ${layout.board.width} mm · ${layout.placed.length} pieces`;
+    const pageWidth = A4.w - 2 * MARGIN;
+    const startPage = async (continued: boolean) => {
+      const page = pdf.addPage([A4.w, A4.h]);
+      let y = A4.h - MARGIN;
+      for (const line of heading.wrap(header, 12, pageWidth)) {
+        await heading.textLine(line, 12).draw(page, MARGIN, y);
+        y -= 16;
+      }
+      for (const line of body.wrap(stock, 9, pageWidth)) {
+        await body.textLine(line, 9).draw(page, MARGIN, y);
+        y -= 13;
+      }
+      if (!continued) {
+        const imgScale = Math.min(pageWidth / png.width, A4.h * 0.55 / png.height);
+        const height = png.height * imgScale;
+        page.drawImage(png, { x: MARGIN, y: y - height, width: png.width * imgScale, height });
+        y -= height + 16;
+      }
+      page.drawText(continued ? 'Cut sequence (continued)' : 'Cut sequence', { x: MARGIN, y, size: 10, font: fontBold });
+      page.drawText(`Page ${pdf.getPageCount()}`, { x: MARGIN, y: 19, size: 8, font });
+      return { page, y: y - 15 };
+    };
 
-    // Installed cutlist-engine typings predate optional `boardId`; the field is stamped at runtime.
-    const boardCode = (layout as { boardId?: string }).boardId?.trim() || nestBoardId(i);
-    const header =
-      options.designName != null
-        ? `${options.designName} — ${boardCode}`
-        : boardCode;
-    page.drawText(header, {
-      x: MARGIN,
-      y: y,
-      size: 12,
-      font: fontBold,
-      color: rgb(0.06, 0.09, 0.16),
-    });
-    y -= 16;
-
-    const sub = `${layout.board.material} · ${layout.board.thick}mm · ${(layout.utilization * 100).toFixed(1)}% util · ${layout.placed.length} panel(s)`;
-    page.drawText(sub, {
-      x: MARGIN,
-      y: y,
-      size: 9,
-      font,
-      color: rgb(0.35, 0.4, 0.45),
-    });
-    y -= 14;
-
-    const maxImgW = A4.w - MARGIN * 2;
-    const maxImgH = A4.h * 0.55;
-    const imgScale = Math.min(maxImgW / png.width, maxImgH / png.height);
-    const drawW = png.width * imgScale;
-    const drawH = png.height * imgScale;
-    page.drawImage(png, {
-      x: MARGIN,
-      y: y - drawH,
-      width: drawW,
-      height: drawH,
-    });
-    y -= drawH + 16;
-
-    page.drawText('Cut sequence', {
-      x: MARGIN,
-      y: y,
-      size: 10,
-      font: fontBold,
-      color: rgb(0.06, 0.09, 0.16),
-    });
-    y -= 14;
-
-    const cuts = guillotineCutListForBoard(layout);
-    const lineH = 11;
-    for (const line of cuts) {
-      if (y < MARGIN + lineH) break;
-      const text = `${line.cutNumber}. ${line.text}`;
-      page.drawText(text.length > 95 ? `${text.slice(0, 92)}…` : text, {
-        x: MARGIN + 8,
-        y: y,
-        size: 8,
-        font,
-        color: rgb(0.2, 0.25, 0.3),
-      });
-      y -= lineH;
+    let { page, y } = await startPage(false);
+    if (!layout.cuts.length) page.drawText('Whole sheet pickup. No saw strokes required.', { x: MARGIN, y, font, size: 9 });
+    for (const cut of guillotineCutListForBoard(layout)) {
+      const lines = body.wrap(`${cut.cutNumber}. ${cut.text}`, 9, pageWidth - 12);
+      if (y - (lines.length - 1) * 12 < MARGIN) ({ page, y } = await startPage(true));
+      for (const line of lines) {
+        if (y < MARGIN) {
+          ({ page, y } = await startPage(true));
+          page.drawText(`Cut ${cut.cutNumber} (continued)`, { x: MARGIN, y, font: fontBold, size: 9 });
+          y -= 14;
+        }
+        await body.textLine(line, 9).draw(page, MARGIN + 6, y);
+        y -= 12;
+      }
+      y -= 4;
     }
   }
 

@@ -1,5 +1,11 @@
 import type { Sheet } from '@lamna/types';
 
+/** Capture this alongside the model, before fetching logos or building a PDF. */
+export function drawingRevisionStamp(snapshot: { serverRevision: number; revision: number; lastSavedRevision: number }) {
+  return snapshot.serverRevision > 0 && snapshot.revision === snapshot.lastSavedRevision
+    ? 'r' + snapshot.serverRevision : 'DRAFT';
+}
+
 /** True when sheet was generated against an older design revision (rev 10 P2). */
 export function isSheetStale(sheet: Sheet, currentRevision: number): boolean {
   const linked = sheet.linkedModelRevision;

@@ -26,12 +26,18 @@ import type {
   WindowOpening,
 } from '@lamna/types';
 import { formatLengthMmCompact } from '../../lib/lengthDisplay';
-import { roomPolygon } from '../../lib/geometry';
+import { catalogPlacementRefusal } from '../../lib/catalogPlacement';
+import { toast } from 'sonner';
+import { roomFaceAreas, roomPolygon } from '../../lib/geometry';
 import { TOOL_HANDLERS, resetAllTools } from './tools';
 import type { ToolContext } from './tools/types';
+import { usePlaceDecor } from '../../hooks/usePlaceLight';
+import { catalogFurnitureOutline, furnishingMark } from '@lamna/parametric';
+import { useFurnishQueue } from './tools/FurnishTool';
 import { SnapGuides } from './overlays/SnapGuides';
 import { PlanSnapChip } from './SnapBadge';
 import { AutoDimensions } from './overlays/AutoDimensions';
+import { OpeningSetout } from './overlays/OpeningSetout';
 import { FloorTilingShape, WallTreatmentShape, FalseCeilingShape } from './Decorations';
 import { DraftLayer } from './DraftLayer';
 import { ModuleJaaliPlanGlyphs } from './ModuleJaaliPlanGlyphs';
@@ -59,10 +65,16 @@ import {
   isArcWall,
   snap as snapEngine,
   lCornerExtents,
-  lCornerPlanPoints,
+  localModuleOutline,
   placementDepthMm,
+  placeCatalogDecor,
+  doorSwingGeometry,
+  drawingUnitLabel,
+  drawingUnitNumbers,
   wallPointAtDistance,
   type SnapKind,
+  panelsOf, rightHandHinge, SHUTTER_GAP_MM,
+  dimensionEndpoints,
 } from '@lamna/parametric';
 import type { Point2D } from '@lamna/types';
 import { snapEnabledForMode } from '../../lib/planSnaps';
@@ -75,8 +87,9 @@ import { ConstraintsLayer } from './ConstraintsLayer';
 import { collectMarqueeSelections, normalizeWorldRect, type WorldRect } from '../../lib/planMarquee';
 import { useAuthStore } from '../../stores/auth.store';
 import { useDesignPresence } from '../collab/DesignPresenceContext';
-import { colorForMaterialName, LAMNA_DESIGN_MATERIAL_MIME } from '../../lib/materialDisplay';
-import { applyMaterialToModuleFace } from '../../lib/facePaint';
+import { colorForMaterialName, LAMNA_DESIGN_MATERIAL_MIME, type LamnaDesignMaterialDragPayload } from '../../lib/materialDisplay';
+import { StockCoreSchema } from '@lamna/types';
+import { applyMaterialToFront, applyMaterialToInsert, applyMaterialToModuleFace, applyMaterialToPanel } from '../../lib/facePaint';
 import { isCabinetFaceKey } from '../../stores/workspace.store';
 
 interface FloorPlanProps {
@@ -158,18 +171,29 @@ function distPointToSegment(
 function tryApplyMaterialDrop(
   room: Space,
   world: { x: number; y: number },
-  materialName: string,
+  material: Pick<LamnaDesignMaterialDragPayload, 'name' | 'stockCore'>,
   layerVisible: (layerId?: string) => boolean
 ): boolean {
   const ds = useDesignStore.getState();
   const ws = useWorkspaceStore.getState();
   const { updateModule, setWallPaint, selectedModuleId } = ds;
+  const materialName = material.name;
+  const board = { material: materialName, ...(material.stockCore && { stockCore: material.stockCore }) };
+  const sel = ws.selection;
+  const applyToPart = () => {
+    if (sel.parentId !== room.id || !selectedModuleId) return false;
+    if (sel.kind === 'module-panel') return applyMaterialToPanel(room.id, selectedModuleId, sel.id, materialName, material.stockCore);
+    if (sel.kind === 'module-door-leaf') return applyMaterialToFront(room.id, selectedModuleId, sel.id, materialName, material.stockCore);
+    if (sel.kind === 'wardrobe-internal') return applyMaterialToInsert(room.id, sel.id, materialName, material.stockCore);
+    return false;
+  };
 
   for (const mod of [...room.modules].reverse()) {
     if (mod.hidden) continue;
     if (!layerVisible(mod.layerId)) continue;
     if (worldPointInModule(world.x, world.y, mod)) {
-      updateModule(room.id, mod.id, { material: materialName });
+      if (mod.id === selectedModuleId && (sel.kind === 'module-panel' || sel.kind === 'module-door-leaf' || sel.kind === 'wardrobe-internal')) return applyToPart();
+      updateModule(room.id, mod.id, board);
       return true;
     }
   }
@@ -195,9 +219,8 @@ function tryApplyMaterialDrop(
     return true;
   }
 
-  const sel = ws.selection;
   if (sel.kind === 'module' && sel.parentId === room.id) {
-    updateModule(room.id, sel.id, { material: materialName });
+    updateModule(room.id, sel.id, board);
     return true;
   }
   if (
@@ -209,10 +232,7 @@ function tryApplyMaterialDrop(
     applyMaterialToModuleFace(room.id, selectedModuleId, sel.id, materialName);
     return true;
   }
-  if (sel.kind === 'wardrobe-internal' && sel.parentId === room.id && selectedModuleId) {
-    updateModule(room.id, selectedModuleId, { material: materialName });
-    return true;
-  }
+  if (sel.kind === 'module-panel' || sel.kind === 'module-door-leaf' || sel.kind === 'wardrobe-internal') return applyToPart();
   if (sel.kind === 'wall' && sel.parentId === room.id) {
     setWallPaint(room.id, sel.id, colorForMaterialName(materialName));
     return true;
@@ -237,11 +257,13 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
     return s.state.rooms.find((r) => r.id === id);
   });
   const selectedModuleId = useDesignStore((s) => s.selectedModuleId);
+  const unitNumbers = useMemo(() => room && drawingUnitNumbers(room), [room]);
   const selectModule = useDesignStore((s) => s.selectModule);
   const updateModule = useDesignStore((s) => s.updateModule);
   const updateStair = useDesignStore((s) => s.updateStair);
   const updateSectionPlane = useDesignStore((s) => s.updateSectionPlane);
   const updateLight = useDesignStore((s) => s.updateLight);
+  const updateDecor = useDesignStore((s) => s.updateDecor);
   const updateLeader = useDesignStore((s) => s.updateLeader);
   const updateAreaTag = useDesignStore((s) => s.updateAreaTag);
   const updateAngularDim = useDesignStore((s) => s.updateAngularDim);
@@ -328,10 +350,12 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
     [snapDetail]
   );
 
+  const placeDecor = usePlaceDecor();
   const ctx = useMemo<ToolContext | null>(() => {
     if (!room) return null;
     return {
       roomId: room.id,
+      placeDecor,
       camera,
       screenToWorld,
       worldToScreen,
@@ -340,7 +364,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
       planSnapModeIndex,
       setHud,
     };
-  }, [room, camera, screenToWorld, worldToScreen, smartSnap, snapDetail, planSnapModeIndex, setHud]);
+  }, [room, camera, screenToWorld, worldToScreen, smartSnap, snapDetail, planSnapModeIndex, setHud, placeDecor]);
 
   // BI-D4 — `S` cycles snap mask; `Tab` resets (only while drawing tools are
   // active so we do not steal Tab from the rest of the app).
@@ -428,7 +452,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
 
   // When the active tool changes, drop any half-built shape.
   useEffect(() => {
-    resetAllTools();
+    resetAllTools({ keepPendingFurnish: activeTool === 'furnish' });
   }, [activeTool]);
 
   const onWheel = useCallback(
@@ -532,7 +556,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
       else if (
         s0.kind === 'wardrobe-internal' ||
         s0.kind === 'module-face' ||
-        s0.kind === 'module-door-leaf'
+        s0.kind === 'module-panel' || s0.kind === 'module-door-leaf'
       ) {
         const mid = useDesignStore.getState().selectedModuleId;
         if (mid) selectModule(mid);
@@ -558,7 +582,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
     if (wsSelection.kind === 'wall' || wsSelection.kind === 'module') {
       sendSelection({ kind: wsSelection.kind, id: wsSelection.id, roomId: room.id });
     } else if (
-      (wsSelection.kind === 'module-face' || wsSelection.kind === 'module-door-leaf') &&
+      (wsSelection.kind === 'module-face' || wsSelection.kind === 'module-panel' || wsSelection.kind === 'module-door-leaf') &&
       useDesignStore.getState().selectedModuleId
     ) {
       const mid = useDesignStore.getState().selectedModuleId!;
@@ -574,7 +598,9 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
       // handle the drag and skip the active tool's pointer-down. Without this
       // gate, clicking an existing cabinet while in Furnish would drop a
       // *new* cabinet on top of the one you were trying to grab.
-      if (e && e.target && e.target !== e.target.getStage()) {
+      const toolHitsPlacedModules = viewerTool === 'worktop' ||
+        (viewerTool === 'furnish' && !!useFurnishQueue.getState().pending?.decorKind);
+      if (e && e.target && e.target !== e.target.getStage() && !toolHitsPlacedModules) {
         let n: Konva.Node | null = e.target;
         while (n && n !== e.target.getStage()) {
           if (n.draggable && n.draggable()) return;
@@ -586,7 +612,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
       if (!w) return;
       handler.onPointerDown(w, ctx);
     },
-    [ctx, handler, getWorld]
+    [ctx, handler, getWorld, viewerTool]
   );
 
   const handlePointerMove = useCallback(() => {
@@ -732,14 +758,15 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
       const matRaw = e.dataTransfer.getData(LAMNA_DESIGN_MATERIAL_MIME);
       if (matRaw) {
         try {
-          const parsed = JSON.parse(matRaw) as { name?: string };
+          const parsed = JSON.parse(matRaw) as { name?: string; stockCore?: unknown };
           if (parsed.name && typeof parsed.name === 'string') {
             const stage = stageRef.current;
             if (stage) {
               const rect = stage.container().getBoundingClientRect();
               const screen = { x: e.clientX - rect.left, y: e.clientY - rect.top };
               const world = snap(screenToWorld(screen));
-              if (tryApplyMaterialDrop(room, world, parsed.name, layerViz.visible)) return;
+              const core = StockCoreSchema.optional().safeParse(parsed.stockCore);
+              if (core.success && tryApplyMaterialDrop(room, world, { name: parsed.name, stockCore: core.data }, layerViz.visible)) return;
             }
           }
         } catch {
@@ -751,6 +778,11 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
       if (!data) return;
       try {
         const item = JSON.parse(data) as CatalogItem;
+        const refusal = catalogPlacementRefusal(item);
+        if (refusal) {
+          toast.error(refusal);
+          return;
+        }
         const stage = stageRef.current;
         if (!stage) return;
         const rect = stage.container().getBoundingClientRect();
@@ -758,6 +790,10 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
         const world = screenToWorld(screen);
         const snapped = snap(world);
         const ds = useDesignStore.getState();
+        if (item.decorKind) {
+          placeDecor(room.id, placeCatalogDecor(item, room, snapped, newId('decor')));
+          return;
+        }
         const cat = categoryForCatalogItem(item);
         const kw = cat ? getKwPrefs(ds.state.kwPrefs, cat) : undefined;
         // Snap to wall + slide past existing modules so HTML5 drops behave
@@ -809,7 +845,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
         // Drag payload wasn't a valid catalog item — ignore silently.
       }
     },
-    [room, screenToWorld, snap, addModule, layerViz]
+    [room, screenToWorld, snap, addModule, layerViz, placeDecor]
   );
 
   const handleDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
@@ -830,6 +866,8 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
     );
   }
 
+  const selectedNote = wsSelection.kind === 'comment' && wsSelection.parentId === room.id
+    ? room.leaders?.find(note => note.id === wsSelection.id && !note.hidden && layerViz.visible(note.layerId)) : undefined;
   const cursor = zoomWindowActive ? 'crosshair' : handler?.cursor ?? (isPanTool ? 'grab' : 'default');
 
   return (
@@ -928,6 +966,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
 
       <Layer>
         <RoomFill polygon={polygon} />
+        <RoomAreaLabel room={room} polygon={polygon} />
         {room.walls
           .filter((w) => !w.hidden && layerViz.visible(w.layerId))
           .map((wall) => {
@@ -962,6 +1001,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
           })
           .map((door) => (
           <DoorShape
+            roomWalls={room.walls}
             key={door.id}
             door={door}
             wall={room.walls.find((w) => w.id === door.wallId)}
@@ -1060,7 +1100,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
             key={n.id}
             note={n}
             onSelect={() => wsSelect({ kind: 'comment', id: n.id, parentId: room.id })}
-            onDrag={activeTool === 'select' ? (patch) => updateLeader(room.id, n.id, patch) : undefined}
+            onDrag={!publicViewerMode && activeTool === 'select' ? (patch) => updateLeader(room.id, n.id, patch) : undefined}
           />
         ))}
         {(room.lights ?? [])
@@ -1079,6 +1119,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
           <ModuleShape
             key={mod.id}
             mod={mod}
+            unitNumber={unitNumbers?.get(mod.id)}
             room={room}
             style={(room.moduleStyles ?? []).find((s) => s.moduleId === mod.id)}
             isSelected={
@@ -1114,6 +1155,21 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
             disabled={publicViewerMode}
           />
         ))}
+        {(room.decor ?? []).map(item => {
+          const outline = catalogFurnitureOutline(item);
+          const movable = !publicViewerMode && activeTool === 'select';
+          return <Group key={item.id} name="catalog-furniture" x={item.position.x} y={item.position.y}
+            listening={movable} draggable={movable} onDragEnd={event => {
+              const position = snap(event.target.position());
+              event.target.position(position);
+              updateDecor(room.id, item.id, { position });
+            }}>
+            {outline.length > 0
+              ? <Line points={outline.flatMap(p => [p.x - item.position.x, p.y - item.position.y])} closed stroke="#634979" strokeWidth={1.5} strokeScaleEnabled={false} fill="rgba(150,115,170,0.13)" />
+              : <Circle radius={25} stroke="#634979" strokeWidth={1} strokeScaleEnabled={false} />}
+            {item.drawingNumber && <Text text={furnishingMark(item.drawingPrefix, item.drawingNumber)} fontSize={65} fill="#533765" />}
+          </Group>;
+        })}
         {showSnap && <SnapGuides />}
         {hudSnapBadge && (
           <PlanSnapChip
@@ -1157,7 +1213,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
         <FillerWorktopLayer roomId={room?.id ?? ''} />
         <CommentPinsLayer roomId={room?.id ?? ''} />
         <ConstraintsLayer roomId={room?.id ?? ''} />
-        <SectionPlanesLayer roomId={room?.id ?? ''} />
+        <SectionPlanesLayer roomId={room?.id ?? ''} scale={camera.scale} />
         <Group listening={false}>
           {presPeers
             .filter((p) => p.userId && p.userId !== myUserId && p.cursor)
@@ -1209,6 +1265,23 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
         </Group>
       </Layer>
     </Stage>
+    {!publicViewerMode && (activeTool === 'select' || activeTool === 'leader') && selectedNote && (
+      <form key={selectedNote.id + selectedNote.text} className="absolute bottom-4 left-4 z-20 grid gap-2 rounded-md border bg-background p-3 shadow"
+        onSubmit={event => {
+          event.preventDefault();
+          const text = String(new FormData(event.currentTarget).get('note') ?? '').trim();
+          if (text) updateLeader(room.id, selectedNote.id, { text });
+        }}>
+        <label className="grid gap-1 text-xs">Installation note
+          <textarea name="note" maxLength={500} required defaultValue={selectedNote.text} rows={3} className="rounded border p-1" />
+        </label>
+        <button type="submit" className="rounded border px-2 py-1 text-xs">Apply note</button>
+      </form>
+    )}
+    {!publicViewerMode && activeTool === 'select' && selectionMulti.length <= 1 && wsSelection.parentId === room.id
+      && (wsSelection.kind === 'door' || wsSelection.kind === 'window') && wsSelection.id && (
+        <OpeningSetout key={wsSelection.id} room={room} id={wsSelection.id} kind={wsSelection.kind} {...{ worldToScreen, width, height }} />
+      )}
     {totalJaaliHolesInRoom(room) > 0 ? (
       <div className="pointer-events-none absolute bottom-3 left-3 z-10 rounded-md border border-sky-500/40 bg-sky-950/80 px-2 py-1 text-[10px] font-mono text-sky-200">
         {totalJaaliHolesInRoom(room)} jaali holes
@@ -1225,7 +1298,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
  * section label printed near the midpoint. Clicking flips the
  * `viewDirection` so designers can re-aim a cut without retyping.
  */
-function SectionPlanesLayer({ roomId }: { roomId: string }) {
+function SectionPlanesLayer({ roomId, scale }: { roomId: string; scale: number }) {
   const room = useDesignStore((s) => s.state.rooms.find((r) => r.id === roomId));
   const updateSectionPlane = useDesignStore((s) => s.updateSectionPlane);
   const removeSectionPlane = useDesignStore((s) => s.removeSectionPlane);
@@ -1250,6 +1323,7 @@ function SectionPlanesLayer({ roomId }: { roomId: string }) {
               points={[sp.start.x, sp.start.y, sp.end.x, sp.end.y]}
               stroke="#0891b2"
               strokeWidth={14}
+              hitStrokeWidth={Math.max(14, 10 / scale)}
               dash={[120, 60, 30, 60]}
               onClick={(e) => {
                 e.cancelBubble = true;
@@ -1333,22 +1407,34 @@ function FillerWorktopLayer({ roomId }: { roomId: string }) {
         const active = selection.kind === 'worktop' && selection.id === w.id;
         const pts = w.polygon.flatMap((p) => [p.x, p.y]);
         return (
-          <Line
-            key={w.id}
-            points={pts}
-            closed
-            fill={active ? 'rgba(56,189,248,0.25)' : 'rgba(56,189,248,0.12)'}
-            stroke={active ? '#0369a1' : '#0284c7'}
-            strokeWidth={active ? 18 : 10}
-            onClick={(e) => {
-              e.cancelBubble = true;
-              select({ kind: 'worktop', id: w.id, parentId: roomId });
-            }}
-            onTap={(e) => {
-              e.cancelBubble = true;
-              select({ kind: 'worktop', id: w.id, parentId: roomId });
-            }}
-          />
+          <Group key={w.id}>
+            <Line
+              points={pts}
+              closed
+              fill={active ? 'rgba(56,189,248,0.25)' : 'rgba(56,189,248,0.12)'}
+              stroke={active ? '#0369a1' : '#0284c7'}
+              strokeWidth={active ? 18 : 10}
+              onClick={(e) => {
+                e.cancelBubble = true;
+                select({ kind: 'worktop', id: w.id, parentId: roomId });
+              }}
+              onTap={(e) => {
+                e.cancelBubble = true;
+                select({ kind: 'worktop', id: w.id, parentId: roomId });
+              }}
+            />
+            {(w.cutouts ?? []).map((ring, index) => (
+              <Line
+                key={`${w.id}-cut-${index}`}
+                points={ring.flatMap((p) => [p.x, p.y])}
+                closed
+                fill="rgba(248,250,252,0.92)"
+                stroke="#0369a1"
+                strokeWidth={8}
+                listening={false}
+              />
+            ))}
+          </Group>
         );
       })}
     </>
@@ -1552,6 +1638,41 @@ function niceRound125(value: number): number {
   return 10 * base;
 }
 
+function formatAreaM2(value: number): string {
+  const rounded = Math.round(value * 10000) / 10000;
+  const [whole, frac = ''] = rounded.toFixed(4).split('.');
+  const trimmed = frac.replace(/0+$/, '');
+  return `${whole}.${trimmed.padEnd(2, '0')}`;
+}
+
+function RoomAreaLabel({
+  room,
+  polygon,
+}: {
+  room: Space;
+  polygon: { x: number; y: number }[];
+}) {
+  if (polygon.length < 3) return null;
+  const areas = roomFaceAreas(room);
+  if (!areas) return null;
+  const cx = polygon.reduce((sum, p) => sum + p.x, 0) / polygon.length;
+  const cy = polygon.reduce((sum, p) => sum + p.y, 0) / polygon.length;
+  return (
+    <Text
+      x={cx}
+      y={cy}
+      width={1400}
+      offsetX={700}
+      offsetY={80}
+      align="center"
+      listening={false}
+      fontSize={120}
+      fill="#334155"
+      text={`${room.name}\nCentreline ${formatAreaM2(areas.centrelineM2)} m²\nInside ${formatAreaM2(areas.insideM2)} m²`}
+    />
+  );
+}
+
 function RoomFill({ polygon }: { polygon: { x: number; y: number }[] }) {
   if (polygon.length < 3) return null;
   const points: number[] = [];
@@ -1610,10 +1731,12 @@ function WallShape({
 }
 
 function DoorShape({
+  roomWalls,
   door,
   wall,
   onSelect,
 }: {
+  roomWalls: Wall[];
   door: Door;
   wall: Wall | undefined;
   onSelect: (shiftKey: boolean) => void;
@@ -1624,6 +1747,11 @@ function DoorShape({
   const cy = mid.y;
   const angle = (mid.tangent * 180) / Math.PI;
   const thickness = (door.thickness ?? 40) + 60;
+  const swing = doorSwingGeometry(door, wall, roomWalls);
+  const local = (p: {x: number; y: number}) => {
+    const dx = p.x - cx, dy = p.y - cy;
+    return [dx * Math.cos(mid.tangent) + dy * Math.sin(mid.tangent), -dx * Math.sin(mid.tangent) + dy * Math.cos(mid.tangent)];
+  };
   return (
     <Group
       name={qaPlanNodeName('door', door.id)}
@@ -1648,13 +1776,8 @@ function DoorShape({
         stroke="#a16207"
         strokeWidth={20}
       />
-      {/* Swing arc — simplified as a straight line */}
-      <Line
-        points={[-door.width / 2, 0, -door.width / 2, -door.width]}
-        stroke="#a16207"
-        strokeWidth={10}
-        dash={[40, 30]}
-      />
+      <Line points={[...local(swing.hinge), ...local(swing.tip)]} stroke="#a16207" strokeWidth={14} />
+      <Line points={swing.arc.flatMap(local)} stroke="#a16207" strokeWidth={8} dash={[40, 30]} />
     </Group>
   );
 }
@@ -1716,17 +1839,9 @@ function DimensionShape({
   onSelect: (shiftKey: boolean) => void;
 }) {
   const displayUnit = useWorkspace((s) => s.displayLengthUnit);
-  const dx = dim.end.x - dim.start.x;
-  const dy = dim.end.y - dim.start.y;
-  const len = Math.hypot(dx, dy);
-  if (len === 0) return null;
-  const nx = -dy / len;
-  const ny = dx / len;
-  const offset = dim.offset ?? 200;
-  const sx = dim.start.x + nx * offset;
-  const sy = dim.start.y + ny * offset;
-  const ex = dim.end.x + nx * offset;
-  const ey = dim.end.y + ny * offset;
+  const line = dimensionEndpoints(dim);
+  if (!line) return null;
+  const { start: { x: sx, y: sy }, end: { x: ex, y: ey }, length: len } = line;
   const cx = (sx + ex) / 2;
   const cy = (sy + ey) / 2;
   const stroke = isSelected ? '#0284c7' : '#475569';
@@ -1834,6 +1949,7 @@ function BeamShape({
 
 function ModuleShape({
   mod,
+  unitNumber,
   room,
   style,
   isSelected,
@@ -1842,6 +1958,7 @@ function ModuleShape({
   disabled,
 }: {
   mod: Module;
+  unitNumber?: number;
   room: Space;
   style?: ModuleStyle;
   isSelected: boolean;
@@ -1852,7 +1969,7 @@ function ModuleShape({
   const upperBand = planElevationBand(mod.type) === 'upper';
   const inset = upperBand ? UPPER_BAND_PLAN_INSET_MM : 0;
   const lExt = lCornerExtents(mod);
-  const lPoints = lExt ? lCornerPlanPoints(mod) : null;
+  const outlinePoints = localModuleOutline(mod);
   return (
     <Group
       name={qaPlanNodeName('module', mod.id)}
@@ -1873,9 +1990,9 @@ function ModuleShape({
         onDragEnd({ x: node.x(), y: node.y() });
       }}
     >
-      {lPoints ? (
+      {outlinePoints ? (
         <Line
-          points={lPoints}
+          points={outlinePoints}
           closed
           fill={isSelected ? 'rgba(0,143,163,0.18)' : '#fff7ed'}
           stroke={isSelected ? '#008fa3' : '#9a8866'}
@@ -1894,7 +2011,7 @@ function ModuleShape({
           cornerRadius={20}
         />
       )}
-      {style?.toeKick && style.toeKick.enabled !== false && !lPoints && (
+      {style?.toeKick && style.toeKick.enabled !== false && !outlinePoints && (
         <Line
           points={[
             0,
@@ -1908,13 +2025,15 @@ function ModuleShape({
           listening={false}
         />
       )}
-      {style && !lPoints && <ModuleDoorSwings width={mod.width} depth={mod.depth} style={style} />}
+      {!outlinePoints && <ModuleDoorSwings mod={mod} style={style} />}
       <ModuleJaaliPlanGlyphs mod={mod} room={room} />
       <Text
         x={40}
         y={40}
-        text={`${lExt ? 'L' : mod.type} ${lExt ? lExt.spanX : mod.width}×${lExt ? lExt.spanY : mod.depth}${upperBand ? ' ↑1400' : ''}`}
-        fontSize={90}
+        width={Math.max(1, (lExt?.spanX ?? mod.width) - 70)}
+        wrap="none"
+        text={`${unitNumber && mod.type !== 'massing' ? drawingUnitLabel(unitNumber) : mod.type}\n${lExt ? lExt.spanX : mod.width}×${lExt ? lExt.spanY : mod.depth}`}
+        fontSize={Math.min(90, Math.max(15, ((lExt?.spanX ?? mod.width) - 70) / 5))}
         fill="#1f2937"
         listening={false}
       />
@@ -1929,19 +2048,13 @@ function ModuleShape({
  * `open` shelving we draw a dashed front-face line instead so the cabinet
  * still reads as having a face.
  */
-function ModuleDoorSwings({
-  width,
-  depth,
-  style,
-}: {
-  width: number;
-  depth: number;
-  style: ModuleStyle;
-}) {
-  const reveal = style.revealMm ?? 2;
-  const leafCount = style.leaves?.length ?? (width > 800 ? 2 : 1);
-  const leafW = (width - reveal * (leafCount + 1)) / leafCount;
-  if (style.doorStyle === 'open') {
+function ModuleDoorSwings({ mod, style }: { mod: Module; style?: ModuleStyle }) {
+  const { width, depth } = mod;
+  const panels = useMemo(() => panelsOf(mod, undefined, { style }), [mod, style]);
+  const fronts = panels.filter(p => p.frontKey);
+  const partitions = mod.backJoint ? panels.filter(p => p.id.startsWith(mod.id + '-joint-partition-')) : [];
+  const reveal = style?.revealMm ?? SHUTTER_GAP_MM;
+  if (style?.doorStyle === 'open') {
     return (
       <Line
         points={[reveal, depth - reveal, width - reveal, depth - reveal]}
@@ -1952,15 +2065,25 @@ function ModuleDoorSwings({
       />
     );
   }
-  const stroke = style.doorStyle === 'glass' ? '#0ea5e9' : '#9a8866';
+  if (!fronts.length) return null;
+  const stroke = style?.doorStyle === 'glass' ? '#0ea5e9' : '#9a8866';
   return (
     <>
-      {Array.from({ length: leafCount }, (_, i) => {
-        const leaf = style.leaves?.[i];
-        // Drawer fronts get a small pull-bar glyph instead of a swing arc.
-        if (leaf?.isDrawer) {
+      {partitions.map(partition => <Rect key={partition.id} x={(width - partition.boxSize[0]) / 2 + partition.origin[0]}
+        y={(depth - partition.boxSize[2]) / 2 + partition.origin[2]}
+        width={partition.boxSize[0]} height={partition.boxSize[2]} fill={stroke} listening={false} />)}
+      {fronts.map((panel, i) => {
+        const leaf = style?.leaves?.[i];
+        const leafW = panel.boxSize[0];
+        const xStart = width / 2 + panel.origin[0] - leafW / 2;
+        if (panel.frontKey?.startsWith('sliding-')) {
+          const trackY = depth / 2 + panel.origin[2];
+          return <Line key={panel.frontKey} points={[xStart, trackY, xStart + leafW, trackY]}
+            stroke={stroke} strokeWidth={panel.boxSize[2]} listening={false} />;
+        }
+        if (panel.role === 'drawer-front' || leaf?.isDrawer || leaf?.shutterSystemSku === 'SYS-SLIDING' ||
+            leaf?.hingeSide === 'top' || leaf?.hingeSide === 'bottom') {
           const yLine = depth - reveal - 30;
-          const xStart = reveal + i * (leafW + reveal);
           return (
             <Line
               key={`drawer-${i}`}
@@ -1972,18 +2095,15 @@ function ModuleDoorSwings({
           );
         }
         // Pick hinge side: per-leaf override > auto (outer edges).
-        const auto = i === 0 ? 'left' : i === leafCount - 1 ? 'right' : 'left';
-        const hinge = leaf?.hingeSide && leaf.hingeSide !== 'auto' ? leaf.hingeSide : auto;
-        const hingeOnLeft = hinge === 'left';
-        const xStart = reveal + i * (leafW + reveal);
+        const hingeOnLeft = !rightHandHinge(leaf?.hingeSide, i);
         const x = hingeOnLeft ? xStart : xStart + leafW;
-        const rotation = hingeOnLeft ? 270 : 180;
+        const rotation = hingeOnLeft ? 0 : 90;
         return (
           <Arc
             key={i}
             x={x}
             y={depth - reveal}
-            innerRadius={leafW - 5}
+            innerRadius={Math.max(0, leafW - 5)}
             outerRadius={leafW + 5}
             angle={90}
             rotation={rotation}

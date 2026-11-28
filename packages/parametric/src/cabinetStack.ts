@@ -1,4 +1,5 @@
 import type { Module, Point2D } from '@lamna/types';
+import { modulePlanCorners } from './planDrawScale.js';
 import { pointInPolygon } from './placementWarnings.js';
 
 /**
@@ -71,7 +72,7 @@ export function cabinetCategoryFromCatalogId(catalogItemId?: string): string | u
   return undefined;
 }
 
-function wallMounted(
+export function wallMounted(
   mod: Pick<Module, 'type' | 'catalogItemId'>,
   category?: string | null
 ): boolean {
@@ -241,11 +242,11 @@ export function resolveCabinetStack(
  * Wall units hang with their bottom at 1400 mm. Floor units use the carcass centre.
  */
 export function moduleStatedHeightCenterYMm(
-  mod: Pick<Module, 'type' | 'height' | 'depth' | 'catalogItemId' | 'countertopSpec'>,
+  mod: Pick<Module, 'type' | 'height' | 'depth' | 'catalogItemId' | 'countertopSpec' | 'mountBottomMm'>,
   style?: CabinetStackStyle,
   category?: string | null
 ): number {
-  if (wallMounted(mod, category)) return 1400 + mod.height / 2;
+  if (wallMounted(mod, category)) return (mod.mountBottomMm ?? 1400) + mod.height / 2;
   const stack = resolveCabinetStack(mod, style, category);
   if (stack.rule === 'as-entered') return mod.height / 2;
   return stack.carcassBottomMm + stack.carcassMm / 2;
@@ -253,11 +254,11 @@ export function moduleStatedHeightCenterYMm(
 
 /** World Y of the carcass bbox centre, mm. Wall units stay at the 1400 mm mount. */
 export function moduleCarcassCenterYMm(
-  mod: Pick<Module, 'type' | 'height' | 'depth' | 'catalogItemId' | 'countertopSpec'>,
+  mod: Pick<Module, 'type' | 'height' | 'depth' | 'catalogItemId' | 'countertopSpec' | 'mountBottomMm'>,
   style?: CabinetStackStyle,
   category?: string | null
 ): number {
-  if (wallMounted(mod, category)) return 1400 + mod.height / 2;
+  if (wallMounted(mod, category)) return (mod.mountBottomMm ?? 1400) + mod.height / 2;
   const stack = resolveCabinetStack(mod, style, category);
   if (stack.rule === 'as-entered') return mod.height / 2;
   return stack.carcassBottomMm + stack.carcassMm / 2;
@@ -269,8 +270,9 @@ export function moduleCarcassCenterYMm(
  * Wardrobe boxes are the stated height, skirting included, on the tile.
  */
 export function moduleIfcCenterZMm(
-  mod: Pick<Module, 'type' | 'height' | 'depth' | 'catalogItemId' | 'countertopSpec'>
+  mod: Pick<Module, 'type' | 'height' | 'depth' | 'catalogItemId' | 'countertopSpec' | 'mountBottomMm'>
 ): number {
+  if (mod.mountBottomMm != null) return mod.mountBottomMm + mod.height / 2;
   if (mod.type === 'wall' || mod.type === 'massing') return mod.height / 2;
   const stack = resolveCabinetStack(mod);
   if (stack.rule === 'as-entered') return mod.height / 2;
@@ -302,7 +304,8 @@ export function displayWorktopTopZ(
     if (m.hidden) return false;
     const stack = resolveCabinetStack(m, styles?.find((s) => s.moduleId === m.id));
     if (stack.rule !== 'base-excludes-skirt-and-top') return false;
-    return pointInPolygon({ x: m.x + m.width / 2, y: m.y + m.depth / 2 }, worktop.polygon);
+    const [a, , c] = modulePlanCorners(m);
+    return pointInPolygon({ x: (a!.x + c!.x) / 2, y: (a!.y + c!.y) / 2 }, worktop.polygon);
   });
   if (!covered.length) return worktop.topZ;
   const legacy = Math.max(...covered.map((m) => m.height));

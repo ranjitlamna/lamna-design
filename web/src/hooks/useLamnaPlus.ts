@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
 import { designApi } from '../lib/api';
+import type { StockCore } from '@lamna/types';
 
 /**
  * React Query hooks for the lamna-design ↔ LamnaPlus cutlist bridge.
@@ -20,10 +22,54 @@ export interface LpSpace {
 }
 export interface LpMaterial {
   id: number;
+  laminateMasterId?: number;
+  innerLaminateMasterId?: number | null;
+  woodType?: string | null;
+  finishName?: string | null;
+  finishBrand?: string | null;
+  finishCode?: string | null;
+  boardSize?: string | null;
+  hasGrain?: boolean;
   name: string;
   thickness?: number | null;
   edgeBandingMasterId?: number | null;
   pricePerSqm?: number | null;
+}
+
+export interface LpLaminateFinish {
+  id: number;
+  name: string;
+  brand: string | null;
+  code: string | null;
+  subcode: string | null;
+  purpose?: 'internal' | 'external' | null;
+  thickness: number | null;
+  imageUrl: string | null;
+  inStock: number | null;
+}
+
+export function lpLaminateSwatchUrl(finish: LpLaminateFinish): string | undefined {
+  if (!finish.imageUrl) return undefined;
+  if (finish.imageUrl.startsWith('/uploads/')) {
+    return designApi.getUri({url: '/lamnaplus/laminate-catalogue/' + finish.id + '/swatch'});
+  }
+  return finish.imageUrl.startsWith('https://') ? finish.imageUrl : undefined;
+}
+
+export function useLpLaminateCatalogue(search: string, enabled: boolean, purpose?: 'internal' | 'external', page = 1) {
+  const [settledSearch, setSettledSearch] = useState(search);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSettledSearch(search), 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  return useQuery({
+    queryKey: ['lp', 'laminate-catalogue', settledSearch, purpose, page],
+    enabled,
+    queryFn: async ({signal}) => (await designApi.get<{data: LpLaminateFinish[]; total: number}>(
+      '/lamnaplus/laminate-catalogue', {signal, params: {search: settledSearch, pageSize: 100, purpose, page}},
+    )).data,
+  });
 }
 export interface LpMaterialMap {
   id: string;
@@ -76,9 +122,19 @@ export function useLpSpaces(projectId: number | null) {
   });
 }
 
+export function lamnaPlusRetryDelay(attempt: number, error: unknown): number {
+  const response = (error as { response?: { status?: number; headers?: Record<string, unknown> } })?.response;
+  if (response?.status === 429) {
+    const seconds = Number(response.headers?.['retry-after']);
+    return Number.isFinite(seconds) && seconds > 0 ? (seconds + 1) * 1000 : 60000;
+  }
+  return Math.min(1000 * 2 ** attempt, 30000);
+}
+
 export function useLpMaterials(projectId: number | null) {
   return useQuery({
     queryKey: keys.materials(projectId),
+    retryDelay: lamnaPlusRetryDelay,
     enabled: projectId != null,
     queryFn: async () => {
       const res = await designApi.get<{ items: LpMaterial[] }>(
@@ -238,6 +294,8 @@ export interface LpSyncStatus {
 }
 
 export interface LpHardware {
+  sizes?: Array<{ id: number; label: string; sku: string | null; nominalSizeMm?: number; requiresMinSpaceMm?: number }>;
+  specFiles?: import('@lamna/types').HardwareSheetRef[];
   id: number;
   name: string;
   category?: string | null;
@@ -315,13 +373,15 @@ export function useSyncCutlistArtifacts() {
   });
 }
 
-export function useLpEdgeBandingMasters(projectId: number | null) {
+export function useLpEdgeBandingMasters(projectId: number | null, projectScoped = false) {
   return useQuery({
-    queryKey: ['lp', 'edge-banding-masters', projectId],
+    retryDelay: lamnaPlusRetryDelay,
+    queryKey: projectScoped ? ['lp', 'edge-banding-masters', projectId, 'project'] : ['lp', 'edge-banding-masters', projectId],
     enabled: projectId != null,
     queryFn: async () => {
       const res = await designApi.get<{ items: LpEdgeBandingMaster[] }>(
-        `/lamnaplus/projects/${projectId}/edge-banding-masters`
+        `/lamnaplus/projects/${projectId}/edge-banding-masters`,
+        { params: projectScoped ? { projectScoped: true } : undefined },
       );
       return res.data.items;
     },
@@ -422,8 +482,10 @@ export function useCreateLpMaterial() {
       name?: string;
       laminateName?: string;
       innerLaminateName?: string;
-      woodType?: 'BWP' | 'HDHMR' | 'MDF' | 'PLY' | 'PB' | 'BLOCKBOARD' | 'PARTICLE';
+      woodType?: StockCore | 'PLY' | 'PB' | 'BLOCKBOARD' | 'PARTICLE';
       thickness?: number;
+      sheetSizeMm?: { width: number; length: number };
+      hasGrain?: boolean;
       edgeBandingMasterId?: number;
       category?: 'laminate' | 'inner' | 'wood' | 'edge_band' | 'other';
     }) => {
@@ -523,6 +585,7 @@ export const lpSyncApi = {
     lpSpaceId: number;
     lpSpaceItemId: number;
     contentHash: string;
+    revision: number;
     panels: unknown[];
   }): Promise<SyncResult> => {
     const res = await designApi.post<SyncResult>('/lamnaplus/cutlist/replace', vars);

@@ -40,6 +40,10 @@ describe('design.store workflow lock', () => {
       { designName: 'from-server', rooms: [{ ...room, id: 'server' }] },
       4
     );
+    expect(useDesignStore.getState().state.rooms.map((r) => r.id)).toEqual(['r1']);
+    expect(useDesignStore.getState().pendingServerRevision).toBe(4);
+    useDesignStore.getState().applyPendingServerState();
+    expect(useDesignStore.getState().serverRevision).toBe(4);
     expect(useDesignStore.getState().state.rooms.map((r) => r.id)).toEqual(['server']);
     expect(useDesignStore.getState().workflowLocked).toBe(true);
 

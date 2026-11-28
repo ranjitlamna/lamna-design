@@ -3,8 +3,8 @@ import { temporalStore } from '../stores/design.store';
 import { useWorkspaceStore } from '../stores/workspace.store';
 
 /**
- * Pause zundo during a drag gesture; resume + commit once on release.
- * Mirrors ModuleTransformGizmo / SweepTransformGizmo behaviour.
+ * Let the first edit capture the pre-drag document. Subsequent moves belong
+ * to the same undo step, even if the user saves before undoing it.
  */
 export function useTemporalDrag(opts: {
   onLive?: () => void;
@@ -12,13 +12,14 @@ export function useTemporalDrag(opts: {
   onCancel?: () => void;
 }) {
   const dragging = useRef(false);
+  const pausedHere = useRef(false);
   const optsRef = useRef(opts);
   optsRef.current = opts;
 
   useEffect(() => {
     return () => {
       if (dragging.current) {
-        temporalStore.getState().resume();
+        if (pausedHere.current) temporalStore.getState().resume();
         useWorkspaceStore.getState().setGizmoDragging(false);
       }
     };
@@ -27,19 +28,23 @@ export function useTemporalDrag(opts: {
   const onDragStart = useCallback(() => {
     if (dragging.current) return;
     dragging.current = true;
-    temporalStore.getState().pause();
     useWorkspaceStore.getState().setGizmoDragging(true);
   }, []);
 
   const onDragMove = useCallback(() => {
     if (!dragging.current) return;
     optsRef.current.onLive?.();
+    if (temporalStore.getState().isTracking) {
+      temporalStore.getState().pause();
+      pausedHere.current = true;
+    }
   }, []);
 
   const onDragEnd = useCallback(() => {
     if (!dragging.current) return;
     dragging.current = false;
-    temporalStore.getState().resume();
+    if (pausedHere.current) temporalStore.getState().resume();
+    pausedHere.current = false;
     useWorkspaceStore.getState().setGizmoDragging(false);
     optsRef.current.onCommit();
   }, []);
@@ -47,7 +52,8 @@ export function useTemporalDrag(opts: {
   const onDragCancel = useCallback(() => {
     if (!dragging.current) return;
     dragging.current = false;
-    temporalStore.getState().resume();
+    if (pausedHere.current) temporalStore.getState().resume();
+    pausedHere.current = false;
     useWorkspaceStore.getState().setGizmoDragging(false);
     optsRef.current.onCancel?.();
   }, []);

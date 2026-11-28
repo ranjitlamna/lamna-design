@@ -1,0 +1,5 @@
+queue_id,job_code,board_code,board_number,material,thickness_mm,board_width_mm,board_length_mm,cut_number,stage,axis,position_mm,length_mm,released_parts,status
+1,KITCHEN-BASE,A1,1,PLY-WBP-18,18,1220,2440,1,rip,y,560,2440,,PENDING
+2,KITCHEN-BASE,A1,1,PLY-WBP-18,18,1220,2440,2,crosscut,x,560,400,2,PENDING
+3,KITCHEN-BASE,A1,1,PLY-WBP-18,18,1220,2440,3,crosscut,x,720,560,1,PENDING
+4,KITCHEN-BASE,A1,1,PLY-WBP-18,18,1220,2440,4,crosscut,x,400,300,3,PENDING

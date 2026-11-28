@@ -1,4 +1,4 @@
-import { createBrowserRouter, Navigate } from 'react-router-dom';
+import { createBrowserRouter, Navigate, useRouteError } from 'react-router-dom';
 import { lazy, Suspense } from 'react';
 import { RequireAuth } from './routes/RequireAuth';
 
@@ -14,6 +14,7 @@ const AdminSalesChannels = lazy(() => import('./routes/admin-sales-channels'));
 const AdminProjectHub = lazy(() => import('./routes/admin-project-hub'));
 const AdminCatalogPage = lazy(() => import('./routes/admin-catalog-page'));
 const AdminTemplatesPage = lazy(() => import('./routes/admin-templates-page'));
+const AdminEstimatorTemplatesPage = lazy(() => import('./routes/admin-estimator-templates'));
 const AdminWebhooksPage = lazy(() => import('./routes/admin-webhooks-page'));
 const AdminApiKeysPage = lazy(() => import('./routes/admin-api-keys-page'));
 const AdminBusinessUnitsPage = lazy(() => import('./routes/admin-business-units-page'));
@@ -46,11 +47,23 @@ function PageFallback() {
   );
 }
 
+function PageLoadFailure() {
+  const error = useRouteError();
+  const assetFailed = error instanceof Error && /dynamically imported module|module script|loading chunk|load css/i.test(error.message);
+  return (
+    <main className="mx-auto mt-20 max-w-md px-5" role="alert">
+      <h1 className="text-xl font-semibold">{assetFailed ? 'Part of the app could not load' : 'This page could not open'}</h1>
+      <p className="my-4 text-sm">{assetFailed ? 'Check your connection and reload to continue.' : 'Try opening this page again.'}</p>
+      <button className="rounded bg-primary px-4 py-2 text-primary-foreground" onClick={() => window.location.reload()}>Reload page</button>
+    </main>
+  );
+}
+
 function withSuspense(node: React.ReactNode) {
   return <Suspense fallback={<PageFallback />}>{node}</Suspense>;
 }
 
-export const router = createBrowserRouter([
+export const router = createBrowserRouter([{ errorElement: <PageLoadFailure />, children: [
   { path: '/login', element: withSuspense(<LoginRoute />) },
   {
     path: '/projects',
@@ -84,6 +97,7 @@ export const router = createBrowserRouter([
       { path: 'settings', element: withSuspense(<AdminSettingsPage />) },
       { path: 'branding', element: withSuspense(<AdminBrandingPage />) },
       { path: 'templates', element: withSuspense(<AdminTemplatesPage />) },
+      { path: 'estimator-templates', element: withSuspense(<AdminEstimatorTemplatesPage />) },
       { path: 'webhooks', element: withSuspense(<AdminWebhooksPage />) },
       { path: 'api-keys', element: withSuspense(<AdminApiKeysPage />) },
       { path: 'business-units', element: withSuspense(<AdminBusinessUnitsPage />) },
@@ -123,4 +137,4 @@ export const router = createBrowserRouter([
   { path: '/view/:designId', element: withSuspense(<ViewRoute />) },
   { path: '/', element: <Navigate to="/projects" replace /> },
   { path: '*', element: <Navigate to="/projects" replace /> },
-]);
+] }]);

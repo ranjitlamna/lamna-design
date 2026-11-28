@@ -12,7 +12,7 @@ import { blockOnboardingTour, login, setupAuthMocks, setupDesignApiFallback } fr
 import { test, expect } from '../../e2e/support/base-test';
 import { mockDesignState } from '../../e2e/support/fixture-design';
 import { qaCanvases, qaCounts, qaPlan, waitForQaInspector, waitForSceneStable } from '../../e2e/support/inspector';
-import { stabilizeVisualPage, VISUAL_SCREENSHOT_OPTS } from '../../e2e/support/visual';
+import { freezeCanvasForShot, stabilizeVisualPage, VISUAL_SCREENSHOT_OPTS } from '../../e2e/support/visual';
 
 const FIXTURES: { slug: string; state: DesignState }[] = [
   { slug: 'kitchen', state: MODULAR_KITCHEN_STATE },
@@ -75,18 +75,40 @@ test.describe('visual core fixtures', () => {
 
       test(`${fx.slug} 3d @visual`, async ({ page }) => {
         await selectView(page, '3d');
+        // Med quality's SSAO pass washes a single tall face into the sky. Low draws the panels.
+        await page.getByRole('button', { name: /^low$/i }).click();
         await expect.poll(() => qaCanvases(page), { timeout: 30_000 }).toContain('main');
+        const wantTags = fx.slug === 'living' ? 2 : moduleCount(fx.state);
+        await expect
+          .poll(async () => Object.keys((await qaCounts(page, 'main')).byModuleId).length, { timeout: 90_000 })
+          .toBeGreaterThanOrEqual(wantTags);
         await waitForSceneStable(page, 'main', { timeoutMs: 45_000, quietMs: 800 });
         const counts = await qaCounts(page, 'main');
         const tagged = Object.keys(counts.byModuleId).length;
         // Living fixture includes `massing` + non-schema `tall` modules that may omit lamnaModuleId.
         if (fx.slug === 'living') expect(tagged).toBeGreaterThanOrEqual(2);
         else expect(tagged).toBe(moduleCount(fx.state));
+        const moduleId = fx.state.rooms?.[0]?.modules?.[0]?.id;
+        if (moduleId && fx.slug !== 'living') {
+          const point = await page.evaluate((id) => {
+            const qa = (window as unknown as {
+              __lamnaQA?: { scene: { screenPoint: (canvasId: string, id: string) => { x: number; y: number } | null } };
+            }).__lamnaQA;
+            return qa?.scene.screenPoint('main', id) ?? null;
+          }, moduleId);
+          expect(point).not.toBeNull();
+          const box = await page.locator('canvas[data-engine="main"], canvas[data-engine]').first().boundingBox();
+          expect(point!.x).toBeGreaterThan(8);
+          expect(point!.y).toBeGreaterThan(8);
+          expect(point!.x).toBeLessThan((box?.width ?? 0) - 8);
+          expect(point!.y).toBeLessThan((box?.height ?? 0) - 8);
+        }
         if (!onLinux) return;
-        await expect(page.locator('canvas[data-engine]').first()).toHaveScreenshot(
-          `${fx.slug}-3d.png`,
-          VISUAL_SCREENSHOT_OPTS
-        );
+        await freezeCanvasForShot(page);
+        await expect(page.locator('canvas[data-engine]').first()).toHaveScreenshot(`${fx.slug}-3d.png`, {
+          ...VISUAL_SCREENSHOT_OPTS,
+          timeout: 20_000,
+        });
       });
 
       test(`${fx.slug} front elevation @visual`, async ({ page }) => {

@@ -1,0 +1,41 @@
+{
+  "name": "@lamna/cutlist-engine",
+  "version": "0.1.0",
+  "description": "Canonical cutlist engine, vendored from lamnaplus/backend/cutlist-engine so Design CI and Docker builds do not need the sibling checkout.",
+  "license": "Apache-2.0",
+  "author": "Lamna",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "import": "./dist/node.js",
+      "default": "./dist/node.js"
+    }
+  },
+  "files": [
+    "dist",
+    "fixtures",
+    "src",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc -p tsconfig.json --watch",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "regenerate:oem-golden": "npm run build && node scripts/regenerate-oem-golden.mjs",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "~5.8.3",
+    "vitest": "^2.1.0"
+  }
+}

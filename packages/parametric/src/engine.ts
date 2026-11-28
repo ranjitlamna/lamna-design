@@ -1,8 +1,11 @@
 import type { CutlistRow, DesignState, Module, ModuleStyle, Space, SweepSolid, Wall, WardrobeInternal } from '@lamna/types';
-import { aggregateRows } from '@lamna/cutlist-engine';
+import polygonClipping from 'polygon-clipping';
+import { wardrobeBoard } from './wardrobeBoard.js';
+import { applySheetSchedule, issuedStockName } from './boardStock.js';
 import { DEFAULT_PANEL_KEYWORDS } from './edge.js';
-import { panelSolidToCutlistRow, panelsOf } from './panelsOf.js';
-import { shutterFaceExtraDadoRows, shutterFaceSubpanelRows } from './shutterFace.js';
+import { finishedSnapshotRows, panelSolidToCutlistRow, panelsOf } from './panelsOf.js';
+import { cutlistDatum, moduleFittingPlacements, sensysPlatePreviews } from './manufacturerFittings.js';
+import { shutterFaceSubpanelRows } from './shutterFace.js';
 import {
   contouredCutlistRow,
   type ContourOutlineMm,
@@ -11,9 +14,13 @@ import {
 } from './panelShape.js';
 import { pathLengthMm, resolveBoundSweep } from './boundSweep.js';
 import { applyMachineKeepOutsToRows } from './machineKeepOut.js';
-import { resolveActiveWorkscope, roomsInWorkscope } from './workscope.js';
+import { modulesInWorkscope, productionRoom, resolveActiveWorkscope, roomsInWorkscope } from './workscope.js';
+import { applySavedConstructionMethods } from './constructionMethods.js';
+import { applyMfgRules, type EnrichedCutlistRow } from './mfgRules.js';
 import { fillersToCutlist } from './scribeFiller.js';
 import { applyHardwareMachiningToModuleRows } from './hardwareMachining.js';
+import { isSlidingWardrobe } from './carcassConstruction.js';
+import { hafeleBrazilRunnerDepth, runnerArticle } from './builtInSupplyCatalog.js';
 
 /**
  * Generate cutlist rows for a single module. Pure & deterministic.
@@ -33,35 +40,79 @@ export function moduleToCutlist(
   keywords: Record<string, string> = DEFAULT_PANEL_KEYWORDS,
   style?: ModuleStyle
 ): CutlistRow[] {
+  const runnerRefs = mod.catalogAccessoryRefs?.filter(ref => ref.role === 'runner' || ref.role === 'slide');
+  const ref = runnerRefs?.length === 1 ? runnerRefs[0] : undefined;
+  const runner = ref && runnerArticle({ catalogItemId: ref.catalogItemId, sku: ref.hardwareSku, brand: ref.hardwareVariant?.brand });
+  const alternateDepth = runner && hafeleBrazilRunnerDepth(runner.sku);
+  const identify = (row: CutlistRow) => {
+    row.moduleId = mod.id;
+    if (runner && /^Drawer \d+ (Left|Right) Side$/.test(row.panel)) {
+      const reference = runner.brand === 'Blum' ? 'Blum TANDEM 560H planning DQD1XA; drilling template T65.1000.02'
+        : runner.brand === 'Ebco' ? 'Ebco Sleek telescopic drawer slide 45 kg installation sheet'
+        : runner.sku === '433.03.005' ? 'Häfele Matrix Runner UM A25 installation sheet'
+        : 'Häfele Matrix Runner UM A data sheet 20-1079';
+      const depthNote = alternateDepth
+        ? `Häfele ${runner.sku} cabinet minimum depth UK ${runner.depth} mm / Brazil ${alternateDepth} mm. Verify the supplied installation sheet before cutting.`
+        : undefined;
+      row.info = [row.info, `${runner.sku} drilling reference: ${reference}.`, depthNote].filter(Boolean).join(' | ');
+    }
+    const reference = mod.finishReferences?.find(ref => ref.material === (row.finishMaterial ?? row.material));
+    const manufacturer = reference?.manufacturer?.trim();
+    const code = reference?.catalogueCode?.trim();
+    if (manufacturer && code) row.finishCatalogue = { manufacturer, code, ...(reference?.laminateMasterId && { laminateMasterId: reference.laminateMasterId }) };
+  };
   // Baked snapshot rows keep grain / shape / info for Plus identity.
   if (mod.type === 'custom' && !mod.customPanelsRaw?.length && mod.customPanels?.length) {
-    return stampOrderQty(
+    const customRows = stampOrderQty(
       applyHardwareMachiningToModuleRows(
-        mod.customPanels.map((p) => ({ ...p })),
+        finishedSnapshotRows(mod),
         mod,
         style
       ),
       mod
     );
+    for (const row of customRows) identify(row);
+    return customRows;
   }
   const solids = panelsOf(mod, keywords, { style });
-  const rows = solids.map(panelSolidToCutlistRow);
+  const placements = moduleFittingPlacements(mod.catalogAccessoryRefs, solids);
+  const plates = sensysPlatePreviews(mod.catalogAccessoryRefs, solids, placements);
+  const rows = solids.map(solid => {
+    const row = panelSolidToCutlistRow(solid);
+    const datum = placements.filter(p => p.panelId === solid.id).map(cutlistDatum);
+    if (datum.length) row.shutterDatum = datum;
+    const plate = plates.find(placement => placement.panelId === solid.id);
+    if (plate) {
+      row.info = [row.info, `Hettich ${plate.sku} D${plate.height} plate: 37 mm front-edge hole line, 32 mm fixing spacing. Verify shutter overlay and mounting height before drilling.`].filter(Boolean).join(' | ');
+    }
+    return row;
+  });
   for (const s of solids) {
     if (s.shutterFace?.panels.length) {
       rows.push(...shutterFaceSubpanelRows(s, s.shutterFace));
     }
-    if (s.shutterFace?.grooves.length) {
-      rows.push(...shutterFaceExtraDadoRows(s, s.shutterFace, s.width, s.length));
-    }
   }
-  return stampOrderQty(applyHardwareMachiningToModuleRows(rows, mod, style), mod);
+  const stamped = stampOrderQty(applyHardwareMachiningToModuleRows(rows, mod, style), mod);
+  for (const row of stamped) identify(row);
+  return stamped;
 }
 
-// Implementation moved to `@lamna/cutlist-engine` (ADR-0001 / Phase 0.2);
-// re-exported via the import at the top of this file for API stability.
-export { aggregateRows };
+/** Only pool physical panels that can use the same machining and order quantity. */
+export function aggregateRows<T extends CutlistRow>(rows: T[]): T[] {
+  const parts = new Map<string, T>();
+  for (const row of rows) {
+    const key = JSON.stringify([row.panel, row.width, row.length, row.thick, row.material, row.stockCore, row.finishMaterial,
+      row.f, row.b, row.l, row.r, row.qty ?? 1, row.kind ?? 'panel', row.grain ?? 'none',
+      row.cncRotation, row.shape, row.footprint, row.contourVertices, row.shutterDatum, row.finishCatalogue, row.info]);
+    const existing = parts.get(key);
+    if (existing) existing.copies += row.copies;
+    else parts.set(key, { ...row });
+  }
+  return [...parts.values()];
+}
 
 export type GenerateCutlistContext = {
+  preserveOwners?: boolean;
   walls?: Wall[];
   moduleStyles?: ModuleStyle[];
 };
@@ -76,9 +127,20 @@ export function generateCutlist(
   const cutterIds = new Set<string>();
   for (const mod of modules) {
     const style = ctx.moduleStyles?.find((s) => s.moduleId === mod.id);
-    const modRows = moduleToCutlist(mod, keywords, style);
+    let modRows = moduleToCutlist(mod, keywords, style);
     const holes = deriveModuleCutHoles(mod, modules, sweepSolids);
-    if (holes.length) attachHolesToBackPanel(modRows, holes);
+    if (holes.length && mod.backJoint) {
+      const backs = panelsOf(mod, keywords, { style }).filter(s => s.role === 'back');
+      if (backs.length >= 2) {
+        modRows = modRows.flatMap(row => {
+          const back = backs.find(s => s.name === row.panel);
+          if (!back) return [row];
+          const left = (mod.width - back.width) / 2 + back.origin[0];
+          const bottom = (mod.height - back.length) / 2 + back.origin[1];
+          return cutSplitBack(row, holes, left, bottom);
+        });
+      } else attachHolesToBackPanel(modRows, holes);
+    } else if (holes.length) attachHolesToBackPanel(modRows, holes);
     for (const op of mod.csgOps ?? []) {
       if (op.op === 'subtract') cutterIds.add(op.toolRef.entityId);
     }
@@ -90,25 +152,29 @@ export function generateCutlist(
     const row = sweepSolidToCutlistRow(sweep, { modules, walls: ctx.walls ?? [] });
     if (row) rows.push(row);
   }
-  // `aggregateRows` keys on dims/material/edges only — a holed panel must
-  // never merge with (or into) a plain panel of the same size, so shaped
-  // rows aggregate separately with the hole geometry folded into the key.
-  const plain: CutlistRow[] = [];
-  const holed: ShapedCutlistRow[] = [];
-  for (const r of rows) {
-    const s = r as ShapedCutlistRow;
-    if (s.shape?.holesMm?.length) holed.push(s);
-    else plain.push(r);
-  }
-  if (!holed.length) return aggregateRows(rows);
-  const holedAgg = new Map<string, ShapedCutlistRow>();
-  for (const r of holed) {
-    const key = `${r.panel}|${r.thick}|${r.width}|${r.length}|${r.material}|${r.f}|${r.b}|${r.l}|${r.r}|${JSON.stringify(r.shape)}`;
-    const existing = holedAgg.get(key);
-    if (existing) existing.copies += r.copies;
-    else holedAgg.set(key, { ...r });
-  }
-  return [...aggregateRows(plain), ...holedAgg.values()];
+  return ctx.preserveOwners ? rows : aggregateRows(rows);
+}
+
+/** A cutter crossing the joint produces edge notches in two blanks, never duplicate through-holes. */
+function cutSplitBack(row: CutlistRow, holes: ContourOutlineMm[], left: number, bottom: number): CutlistRow[] {
+  const { width, length } = row;
+  const outline: ContourOutlineMm = [[0, 0], [width, 0], [width, length], [0, length]];
+  const cuts = holes.map(ring => ring.map(([x, y]): [number, number] => [x - left, y - bottom]))
+    .filter(ring => Math.min(...ring.map(p => p[0])) < width && Math.max(...ring.map(p => p[0])) > 0
+      && Math.min(...ring.map(p => p[1])) < length && Math.max(...ring.map(p => p[1])) > 0);
+  if (!cuts.length) return [row];
+  const pieces = polygonClipping.difference([outline], ...cuts.map(ring => [ring]));
+  return pieces.map((rings, i): ShapedCutlistRow => {
+    const edge = rings[0]!.slice(0, -1);
+    const x0 = Math.min(...edge.map(p => p[0])), y0 = Math.min(...edge.map(p => p[1]));
+    const local = (ring: ContourOutlineMm): ContourOutlineMm => ring.map(([x, y]) => [x - x0, y - y0]);
+    const vertices = local(edge);
+    return { ...row, panel: pieces.length === 1 ? row.panel : row.panel + ' section ' + (i + 1),
+      width: Math.max(...vertices.map(p => p[0])), length: Math.max(...vertices.map(p => p[1])),
+      footprint: 'contour', contourVertices: vertices,
+      shape: { kind: 'contour', outlineMm: vertices, holesMm: rings.slice(1).map(ring => local(ring.slice(0, -1))) },
+      info: row.info + '; back cutout origin ' + (left + x0) + ',' + (bottom + y0) + ' mm from cabinet lower left' };
+  });
 }
 
 /**
@@ -188,25 +254,43 @@ function attachHolesToBackPanel(rows: CutlistRow[], holes: ContourOutlineMm[]): 
 
 export function generateCutlistFromState(
   state: DesignState,
-  keywords: Record<string, string> = DEFAULT_PANEL_KEYWORDS
+  keywords: Record<string, string> = DEFAULT_PANEL_KEYWORDS,
+  preserveOwners = false
 ): CutlistRow[] {
   const scope = resolveActiveWorkscope(state);
   const rooms = roomsInWorkscope(state, scope);
-  const modules = rooms.flatMap((r) => r.modules ?? []);
-  const sweeps = rooms.flatMap((r) => r.sweepSolids ?? []);
-  const walls = rooms.flatMap((r) => r.walls ?? []);
-  const internals = rooms.flatMap((r) => r.wardrobeInternals ?? []);
-  const fillerRows = rooms.flatMap((r) => fillersToCutlist(r.fillers, r.walls ?? []));
-  const rows = aggregateRows([
-    ...generateCutlist(modules, keywords, sweeps, {
-      walls,
-      moduleStyles: rooms.flatMap((r) => r.moduleStyles ?? []),
-    }),
-    ...wardrobeInternalsToCutlist(internals, modules),
-    ...shutterSystemsToCutlist(rooms),
-    ...fillerRows,
-  ]);
-  return applyMachineKeepOutsToRows(rows, state.machineProfiles);
+  return applySheetSchedule(applyMachineKeepOutsToRows(generateCutlistForRooms(rooms, keywords, preserveOwners), state.machineProfiles), state.stockSelections);
+}
+
+/** Resolve cabinet-dependent rules before panels from different owners are combined. */
+export function ruledCutlistFromState(state: DesignState, rows?: CutlistRow[], preserveOwners = false): EnrichedCutlistRow[] {
+  const rules = state.mfgRules ?? [];
+  const enabled = rules.some(rule => rule.enabled !== false);
+  const source = rows ?? generateCutlistFromState(state, undefined, preserveOwners || enabled || !!state.productionMethods?.methods.length);
+  const owners = new Map((enabled ? modulesInWorkscope(state, resolveActiveWorkscope(state)) : []).map(mod => [mod.id, mod]));
+  const ruled = applyMfgRules(source, rules, { moduleResolver: row => owners.get(row.moduleId ?? '') });
+  if (!state.productionMethods?.methods.length) return ruled;
+  const rooms = roomsInWorkscope(state, resolveActiveWorkscope(state));
+  return applySheetSchedule(applySavedConstructionMethods(ruled, rooms, state).rows, state.stockSelections);
+}
+
+/** The same physical parts feed the issuing room schedules and the factory cutlist. */
+export function generateCutlistForRooms(
+  rooms: Space[],
+  keywords: Record<string, string> = DEFAULT_PANEL_KEYWORDS,
+  preserveOwners = false
+): CutlistRow[] {
+  const rows = rooms.map(productionRoom).flatMap(room => {
+    const modules = room.modules ?? [], walls = room.walls ?? [], styles = room.moduleStyles ?? [];
+    const parts = [
+      ...generateCutlist(modules, keywords, room.sweepSolids ?? [], { walls, preserveOwners: true, moduleStyles: styles }),
+      ...wardrobeInternalsToCutlist(room.wardrobeInternals ?? [], modules, keywords, styles),
+      ...shutterSystemsToCutlist([room]),
+      ...fillersToCutlist(room.fillers, walls),
+    ];
+    return parts.map(part => ({ ...part, roomId: room.id }));
+  });
+  return preserveOwners ? rows : aggregateRows(rows);
 }
 
 function profileCutlistRow(sweep: SweepSolid): CutlistRow {
@@ -221,6 +305,7 @@ function profileCutlistRow(sweep: SweepSolid): CutlistRow {
         : '';
   return {
     panel: bind?.kind === 'wall' ? `Cornice ${sweep.id.slice(0, 8)}` : `Moulding ${sweep.id.slice(0, 8)}`,
+    ...(bind?.kind === 'panel' ? { moduleId: bind.moduleId } : {}),
     copies: 1,
     kind: 'profile',
     thick,
@@ -333,19 +418,22 @@ function wardrobeInsertThick(kind: WardrobeInternal['kind']): number {
 export function wardrobeInternalsToCutlist(
   internals: WardrobeInternal[],
   modules: Module[],
-  _keywords: Record<string, string> = DEFAULT_PANEL_KEYWORDS
+  _keywords: Record<string, string> = DEFAULT_PANEL_KEYWORDS,
+  styles: ModuleStyle[] = []
 ): CutlistRow[] {
-  void _keywords;
-  const modIds = new Set(modules.map((m) => m.id));
+  const hosts = new Map(modules.map(mod => [mod.id, mod]));
   const rows: CutlistRow[] = [];
   for (const wi of internals) {
-    if (!modIds.has(wi.moduleId)) continue;
+    const host = hosts.get(wi.moduleId);
+    if (!host) continue;
+    const owner = { moduleId: host.id, ...(host.orderQuantity ? { qty: host.orderQuantity } : {}) };
     const baseInfo = `wardrobe-internal:${wi.id} module=${wi.moduleId} anchor=${wi.anchor}${wi.hardwareSku ? ` hw=${wi.hardwareSku}` : ''}${wi.tint ? ` tint=${wi.tint}` : ''}`;
 
     if (wi.kind === 'hanger-rod' || wi.kind === 'clothing-rail') {
       const d = Math.round(wi.rodDiameterMm ?? (wi.kind === 'hanger-rod' ? 25 : 20));
       const span = Math.round(wi.width);
       rows.push({
+        ...owner,
         panel: `${wi.kind === 'hanger-rod' ? 'Hanger rod' : 'Clothing rail'} Ø${d}mm × ${span}mm`,
         copies: 1,
         thick: d,
@@ -362,8 +450,10 @@ export function wardrobeInternalsToCutlist(
     }
 
     if (wi.kind === 'vertical-divider' || wi.kind === 'horizontal-partition' || wi.kind === 'shelf') {
-      const mat = wi.insertMaterial ?? wardrobeInsertMaterial(wi.kind);
+      const board = wardrobeBoard(host, wi, styles.find(s => s.moduleId === host.id));
+      if (!board) continue;
       rows.push({
+        ...owner,
         panel:
           wi.kind === 'vertical-divider'
             ? 'Wardrobe vertical divider'
@@ -371,10 +461,11 @@ export function wardrobeInternalsToCutlist(
               ? 'Wardrobe shelf'
               : 'Wardrobe horizontal partition',
         copies: 1,
-        thick: 18,
-        width: Math.round(wi.width),
-        length: Math.round(wi.height),
-        material: mat,
+        thick: board.thick,
+        width: board.cutWidth,
+        length: board.cutLength,
+        material: issuedStockName(board),
+        ...(board.stockCore && { stockCore: board.stockCore, finishMaterial: board.material }),
         f: 'pvc-2mm',
         b: 'pvc-2mm',
         l: 'pvc-2mm',
@@ -386,12 +477,14 @@ export function wardrobeInternalsToCutlist(
 
     if (wi.kind === 'drawer') {
       rows.push({
+        ...owner,
         panel: 'Wardrobe drawer box',
         copies: 1,
         thick: wardrobeInsertThick(wi.kind),
         width: Math.round(wi.width),
         length: Math.round(wi.height),
-        material: wi.insertMaterial ?? wardrobeInsertMaterial(wi.kind),
+        material: issuedStockName({ material: wi.insertMaterial ?? wardrobeInsertMaterial(wi.kind), stockCore: wi.stockCore }),
+        ...(wi.stockCore && { stockCore: wi.stockCore, finishMaterial: wi.insertMaterial }),
         f: 'pvc-2mm',
         b: 'none',
         l: 'pvc-2mm',
@@ -403,12 +496,14 @@ export function wardrobeInternalsToCutlist(
 
     if (wi.kind === 'divisional-shutter') {
       rows.push({
+        ...owner,
         panel: 'Wardrobe divisional shutter',
         copies: 1,
         thick: 18,
         width: Math.round(wi.width),
         length: Math.round(wi.height),
-        material: wi.insertMaterial ?? wardrobeInsertMaterial(wi.kind),
+        material: issuedStockName({ material: wi.insertMaterial ?? wardrobeInsertMaterial(wi.kind), stockCore: wi.stockCore }),
+        ...(wi.stockCore && { stockCore: wi.stockCore, finishMaterial: wi.insertMaterial }),
         f: 'pvc-2mm',
         b: 'none',
         l: 'pvc-2mm',
@@ -421,6 +516,7 @@ export function wardrobeInternalsToCutlist(
     if (wi.kind === 'led-strip') {
       const lm = wi.ledLumensPerM ?? 900;
       rows.push({
+        ...owner,
         panel: `LED strip · ${Math.round(wi.ledKelvin ?? 4000)}K · ${lm} lm/m`,
         copies: 1,
         thick: 2,
@@ -435,6 +531,7 @@ export function wardrobeInternalsToCutlist(
       });
       if (wi.ledDriverSku) {
         rows.push({
+        ...owner,
           panel: `LED driver (${wi.ledDriverSku})`,
           copies: 1,
           thick: 30,
@@ -453,6 +550,7 @@ export function wardrobeInternalsToCutlist(
 
     const label = `Wardrobe insert · ${wi.kind.replace(/-/g, ' ')}`;
     rows.push({
+        ...owner,
       panel: label.slice(0, 120),
       copies: 1,
       thick: wardrobeInsertThick(wi.kind),
@@ -474,11 +572,15 @@ export function shutterSystemsToCutlist(rooms: Space[]): CutlistRow[] {
   const rows: CutlistRow[] = [];
   for (const r of rooms) {
     for (const st of r.moduleStyles ?? []) {
+      const host = r.modules?.find(module => module.id === st.moduleId);
+      if (host && isSlidingWardrobe(host)) continue;
       for (const leaf of st.leaves ?? []) {
         const sku = leaf.shutterSystemSku?.trim();
         if (!sku) continue;
         const sliding = /slid/i.test(sku);
         rows.push({
+          moduleId: st.moduleId,
+          ...(host?.orderQuantity ? { qty: host.orderQuantity } : {}),
           panel: sliding ? `Sliding track / profile (${sku})` : `Hinge system set (${sku})`,
           copies: 1,
           kind: 'profile',

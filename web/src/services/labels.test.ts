@@ -5,7 +5,7 @@ import { LabelsPlusRequiredError, generateLabelsPdf, labelsCutlistFromState } fr
 vi.mock('pdf-lib', () => ({
   PDFDocument: {
     create: vi.fn(async () => ({
-      embedFont: vi.fn(async () => ({})),
+      embedFont: vi.fn(async () => ({ widthOfTextAtSize: (text: string, size: number) => text.length * size / 2 })),
       addPage: vi.fn(() => ({
         drawRectangle: vi.fn(),
         drawImage: vi.fn(),
@@ -23,7 +23,7 @@ vi.mock('pdf-lib', () => ({
 }));
 
 vi.mock('qrcode', () => ({
-  default: { toBuffer: vi.fn(async () => Buffer.from('png')) },
+  default: { toDataURL: vi.fn(async () => 'data:image/png;base64,cG5n') },
 }));
 
 vi.mock('../env', () => ({ env: { designApiUrl: 'http://localhost:3001/v1' } }));

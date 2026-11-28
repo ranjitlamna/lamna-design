@@ -190,3 +190,52 @@ Signed in on Smoke Project only. Opened `QA blank 5x4 2026-11-10` (`cmway40oi001
 | Client jobs | Not opened |
 
 The `3200` value was an audit edit that autosaved before the first undo attempt. It is restored to `3100` on the server. `document.hasFocus()` was false, so Tab and `el.blur()` did not commit the number field. Calling the React `onBlur` prop did. That matches the earlier unfocused-browser note. It is not a new product defect.
+
+## January 31 priority fixes (2026-11-20)
+
+Code defects from `Lamna Design - Priority Fixes for January 31 2027 Release.pdf` that are now in source:
+
+- Server typecheck is clean. BullMQ no longer takes a Redis client from the other ioredis copy. Worker command, healthcheck `PORT`, and web port 8080 match the images.
+- Cutlist engine is vendored at `packages/cutlist-engine` so `npm ci` does not need the LamnaPlus checkout.
+- Autosave acknowledges the sent revision and writes a local draft. Empty-room wall loops stay in that room. Shared partitions and openings follow a length change.
+- Drawings use one scale decision (`SCALE 1:n` or `NTS`) with a 1000 mm bar, plan openings, one elevation per wall, and an exception register instead of empty schedule sheets.
+- Wide kitchen gaps ask before placement. Missing rates are labeled Missing. A release pin records cutlist, label, and layout steps and resumes after a partial failure.
+- Entering 3D uses the interior camera.
+
+**NOT READY FOR RELEASE.** Regression and Linux visual baselines were not re-run after this pass. `wardrobe-3d` is still missing. A hard kill can still drop a collab edit younger than 250 ms. These are not done and block a higher grade: two-designer and fitter trial, physical 1:50 print, detail library, sheet composer, Plus staging round trip, CNC OEM lanes, admin invite, billing, sales Order, full IFC WASM, estimate templates, and the Plus kerf shop line.
+
+## November 21 audit pass (2026-11-21)
+
+The ranked register in `Documents/Lamna Design Master Audit 2026-11-20` is now the backlog section “January 31 2027 audit (2026-11-21)”.
+
+In source, with unit tests: closed-room length lock (LD-21), remapped plan dimensions (LD-23), withheld edges (LD-24), advisory lock on the release key (LD-06).
+
+`server/test/release-to-factory.test.ts` is 5/5 on `lamna_test` port 5432 (2026-11-21). A finished layout stays `draft` until Plus `jobwork.status` `shop_start` sets `cutting` (LD-02). A null layout run stays `draft`, and that status does not start cutting (LD-09). Port 5433 is still closed.
+
+Unit-tested on 2026-11-21, not re-walked in the browser: replace requires a saved revision and stamps `releaseLineId` (LD-03); a Plus row with `boardSize: null` is not selected (LD-04); kitchen workscope hardware and working drawings omit the other room (LD-07); a token with no roles is a designer and cannot pass an admin route (LD-08). Hardware lines carry the method id and version (LD-10).
+
+Browser, smoke project only (2026-11-21): the blank 5×4 plan reads Centreline 20.00 m² and Inside 18.6725 m². The junior kitchen reads Centreline 12.00 m² and Inside 10.9725 m² (LD-11). A worktop click on the 660 mm base saved a 4-point slab, thickness 40 mm (LD-15). That test slab was removed. The cabinet stayed at 3325, 75, width 660. L outline and sink cutout were not drawn in the browser.
+
+`release-to-factory.test.ts` was run again after `WorkOrder.releaseKey` (5/5 on `lamna_test`). The same pinned revision still returns 409. On Plus project 24, revision 8101 kept a 614 mm top and revision 8102 inserted a 624 mm top (LD-05). Those rows were deleted. There is no factory disposition screen.
+
+Plus project 24, 2026-11-21: a repeat label mint returned the same `mod-ld05-proof|Top#1` and `mod-ld05-proof|Top#2` (LD-01). An empty module-id space item was deleted and the 650 mm row remained (LD-18). Lookup 404 and 500 still fall through to mint.
+
+Section draws the slab and the sink gap and ends on a blank fitter line (LD-13). Elevation splits into shutter and internal bands (LD-14). The design route can load the server copy or show the offline draft (LD-16). Those controls were not clicked. Fit messages name TANDEM-450 and BLUM-110 and say they are not a signed sheet (LD-17).
+
+`qa/reports/ld22-still.png` frames the smoke cabinet from a standing distance. Side-panel boxes sit inside the module footprint. A designer has not accepted the file (LD-22). The running render worker keeps the previous camera until `npm run dev` restarts.
+
+Stress on port 5174: scene triangles are 7254, 28854, and 72054. The WebGL info counter still reports the compositor's 1 triangle. Two designer laptops were not measured.
+
+LD-20 stays blocked on named designers and a fitter. No physical 1:50 print, no staging Plus round trip.
+
+A label lookup 404 or 500 does not mint. Production can keep the issued pin or accept the live revision without deleting the issued panels. `qa/reports/ld13-section.pdf` contains the cut, the sink, the service, and a blank fitter line. An offline two-room draft and a second browser tab were exercised (`tests/e2e/draft-recovery.spec.ts`). Scene triangles: 7254 / 28854 / 72054. The compositor counter still says 1 triangle.
+
+A release now carries `lamna.issue.v1`. The section PDF names wall, finish, hinge, fixing, service, drip, and skirting. The fitter line is blank. The shop line prints the finished part beside the saw span. Design forwards Plus `.ban`, `.tcn`, and `.xxl`. Sales stays designer mode, with no Order entity.
+
+A two-wall export opens in web-ifc and the regex reader recovers both ends (`tests/3d-engine/ifc-roundtrip.test.ts`). The designer bundle still does not load the WASM. Plus `Cutlist` stores `num_of_copies` only; the contract is `lamnaplus/docs/architecture/engine-consolidation/cutlist-data-contract.md`. Admin `GET /admin/estimator-templates` lists Plus room lines. A closed polygon becomes one room. That page was not clicked. Billing stays `AdminComingSoon`. Invite stays off this admin list so a second password path is not added.
+
+Linux visual baselines are nine pngs, including `wardrobe-3d-chromium.png` from the Playwright image. The wardrobe front is in frame with the side walls and the floor. 3D baselines use Low quality.
+
+Still blocking any higher grade: LD-13, LD-14, LD-17, LD-20, LD-22, REL-2027-TRIAL, BI-INF-E13, BI-INF-E14.
+
+**NOT READY FOR RELEASE.**

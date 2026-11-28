@@ -1,6 +1,7 @@
 import type { CutlistRow } from '@lamna/types';
 
-const PREFIX = 'lamna-pack-cutlist:';
+// Older snapshots used a session-local edit counter, which cannot identify a saved revision after reopening.
+const PREFIX = 'lamna-pack-saved-revision:';
 
 export interface PackCutlistSnapshot {
   revision: number;

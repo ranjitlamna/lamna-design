@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Module, SweepSolid } from '@lamna/types';
 import { generateCutlist } from './engine.js';
-import { rowToPgmx } from './cncFormats.js';
+import { parseMachiningOps, parsedMachiningToOps, rowToPgmx } from './cncFormats.js';
 import { panelsOf } from './panelsOf.js';
 import { pathLengthMm, resolveBoundSweep } from './boundSweep.js';
 import {
@@ -13,7 +13,6 @@ import {
   setShutterRegionFinish,
   shutterFaceExtraDadoRows,
   shutterFaceFromSplits,
-  shutterFaceSubpanelRows,
 } from './shutterFace.js';
 
 function shutterModule(width: number, face = classicalShakerFace(6)): Module {
@@ -90,15 +89,15 @@ describe('shutter face (D1)', () => {
     expect(b.sort((x, y) => x - y)).toEqual([1164, 2064]);
   });
 
-  it('cutlist shutter row carries 2 groove holes + dado tokens; row count stable across width', () => {
+  it('cutlist shutter row carries two blind routes and no contour holes; row count stable across width', () => {
     const narrowRows = generateCutlist([shutterModule(900)]);
     const wideRows = generateCutlist([shutterModule(1200)]);
     const n = narrowRows.find((r) => r.panel === 'Shutter');
     const w = wideRows.find((r) => r.panel === 'Shutter');
     expect(n).toBeTruthy();
     expect(w).toBeTruthy();
-    expect(n!.shape?.holesMm?.length).toBe(2);
-    expect(w!.shape?.holesMm?.length).toBe(2);
+    expect(n!.shape?.holesMm ?? []).toHaveLength(0);
+    expect(w!.shape?.holesMm ?? []).toHaveLength(0);
     expect(n!.info).toMatch(/groove:2/);
     expect(n!.info).toMatch(/dado F /);
     expect(narrowRows.filter((r) => r.kind !== 'profile').length).toBe(
@@ -106,12 +105,23 @@ describe('shutter face (D1)', () => {
     );
   });
 
-  it('PGMX full emit InnerContour for each shutter groove', () => {
+  it('PGMX emits blind grooves with their widths and depths', () => {
     const row = generateCutlist([shutterModule(900)]).find((r) => r.panel === 'Shutter')!;
     const { contents } = rowToPgmx(row, 0, { pgmxFull: true, project: 'd1' });
-    expect(contents).toContain('<InnerContour');
-    expect((contents.match(/<InnerContour/g) ?? []).length).toBe(2);
+    expect(contents).not.toContain('<InnerContour');
+    expect(contents.match(/<Groove face="F" depth="6.000" width="6.000">/g)).toHaveLength(2);
     expect(contents).toContain('<Groove');
+    expect(contents).toContain('x2="864.000" y2="2064.000"');
+  });
+
+  it('retains every leg of a bent 8 mm groove in the factory machining payload', () => {
+    const face = { grooveWidthMm: 8, regions: [{ id: 'dogleg', kind: 'groove' as const, depthMm: 4,
+      poly: [{ x: 0.25, y: 0.25 }, { x: 0.5, y: 0.25 }, { x: 0.5, y: 0.75 }, { x: 0.75, y: 0.75 }] }] };
+    const row = generateCutlist([shutterModule(900, face)]).find(r => r.panel === 'Shutter')!;
+    const grooves = parsedMachiningToOps(parseMachiningOps(row.info)).filter(op => op.type === 'groove');
+    expect(grooves.map(g => [g.x1, g.y1, g.x2, g.y2, g.width, g.depth])).toEqual([
+      [216, 516, 432, 516, 8, 4], [432, 516, 432, 1548, 8, 4], [432, 1548, 648, 1548, 8, 4],
+    ]);
   });
 
   it('A7 bound moulding still emits one profile row on a grooved shutter', () => {
@@ -127,7 +137,7 @@ describe('shutter face (D1)', () => {
     const solids = panelsOf(shutterModule(900));
     const shutter = solids.find((s) => s.type === 'shutter');
     expect(shutter?.shutterFace?.grooves).toHaveLength(2);
-    expect(shutter?.shape?.holesMm).toHaveLength(2);
+    expect(shutter?.shape?.holesMm ?? []).toHaveLength(0);
   });
 
   it('classifies full-span H/V sketch lines as splits; short strokes stay grooves', () => {
@@ -175,28 +185,31 @@ describe('shutter face (D1)', () => {
     expect(again.regions.filter((r) => r.kind === 'groove' && r.id.startsWith('g-h'))).toHaveLength(1);
   });
 
-  it('cutlist emits one sub-panel row per shutter region; host shutter still carries grooves', () => {
-    const face = setShutterRegionFinish(classicalShakerFace(6), 'p-bl', 'Oak Veneer');
-    const rows = generateCutlist([shutterModule(900, face)]);
-    const host = rows.find((r) => r.panel === 'Shutter');
-    expect(host?.shape?.holesMm?.length).toBe(2);
-    const subs = rows.filter((r) => r.info.includes('shutter.subpanel'));
-    expect(subs).toHaveLength(4);
-    expect(subs.map((r) => r.panel).sort()).toEqual([
-      'Shutter p-bl',
-      'Shutter p-br',
-      'Shutter p-tl',
-      'Shutter p-tr',
-    ]);
-    expect(subs.find((r) => r.panel === 'Shutter p-bl')?.material).toBe('Oak Veneer');
-    const solids = panelsOf(shutterModule(900, face));
-    const shutter = solids.find((s) => s.type === 'shutter')!;
-    const fromHelper = shutterFaceSubpanelRows(shutter, shutter.shutterFace!);
-    expect(fromHelper).toHaveLength(4);
-    expect(fromHelper[0]!.thick).toBe(6);
+  it('preserves existing routes, inlays and untouched identities when adding a split', () => {
+    const face = shutterFaceFromSplits([0.5], []);
+    const bend = { id: 'bent', kind: 'groove' as const, depthMm: 3, poly: [{ x: 0, y: 0.2 }, { x: 0.5, y: 0.7 }, { x: 1, y: 0.2 }] };
+    const triangle = { id: 'insert', kind: 'inlay' as const, cutSeparately: true, poly: [{ x: 0.1, y: 0.2 }, { x: 0.35, y: 0.2 }, { x: 0.35, y: 0.6 }] };
+    face.regions.push(bend, triangle);
+    const split = mergeShutterSplit(face, 'v-split', 0.5);
+    expect(split.regions).toEqual(expect.arrayContaining([bend, triangle, face.regions[2]]));
+    expect(classifyShutterSketchUv(bend.poly).kind).toBe('groove');
+    expect(mergeShutterSplit(split, 'v-split', 0.5)).toBe(split);
+    const row = generateCutlist([shutterModule(900, split)]).find(r => r.panel.endsWith(' insert'));
+    expect(row?.contourVertices).toHaveLength(3);
+    expect(row?.shape?.kind).toBe('contour');
   });
 
-  it('F3 extra non-span dado is a groove class and a shutter.dado cutlist row', () => {
+  it('issues separate stock only for specified tiles and keeps legacy stock quantities', () => {
+    const face = setShutterRegionFinish(classicalShakerFace(6), 'p-bl', 'Oak Veneer');
+    const stock = (f: typeof face) => generateCutlist([shutterModule(900, f)]).filter(row => row.info.includes('shutter.subpanel'));
+    expect(stock(face)).toHaveLength(0);
+    const mixed = { ...face, regions: face.regions.map(r => r.id === 'p-bl' ? { ...r, cutSeparately: true, stockMaterial: 'Birch ply', depthMm: 3.5 } : r) };
+    expect(stock(mixed)).toMatchObject([{ panel: 'Shutter p-bl', material: 'Birch ply', thick: 3.5 }]);
+    expect(stock(mergeShutterSplit(mixed, 'h-split', 0.25))).toHaveLength(2);
+    expect(stock({ ...face, regions: face.regions.map(({ cutSeparately, ...r }) => r) })).toHaveLength(4);
+  });
+
+  it('keeps stopped grooves on the host without a separate stock row', () => {
     const extra: import('@lamna/types').ShutterFaceDesign = {
       grooveWidthMm: 8,
       regions: [
@@ -218,7 +231,7 @@ describe('shutter face (D1)', () => {
     ).toBe('groove');
     const rows = generateCutlist([shutterModule(900, extra)]);
     const dados = rows.filter((r) => r.info.includes('shutter.dado'));
-    expect(dados.length).toBeGreaterThanOrEqual(1);
+    expect(dados).toHaveLength(0);
     const solids = panelsOf(shutterModule(900, extra));
     const shutter = solids.find((s) => s.type === 'shutter')!;
     expect(shutter.shutterFace?.grooves.length).toBeGreaterThanOrEqual(1);

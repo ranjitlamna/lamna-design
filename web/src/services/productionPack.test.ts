@@ -40,7 +40,8 @@ describe('productionPack', () => {
         boards: [
           {
             board: { material: 'MDF', thick: 18, width: 1220, length: 2440, kerf: 4 },
-            placed: [{ panelId: 'MDF|720|560|18|MDF::0', panel: 'Side-L', x: 0, y: 0, w: 560, h: 720, rotated: false }],
+            placed: [0, 1].map(index => ({ panelId: `Side-L|720|560|18|MDF::${index}`, panel: 'Side-L',
+              x: index * 564, y: 0, w: 560, h: 720, rotated: false })),
             utilization: 0.85,
             cuts: [{ kind: 'rip', position: 560 }],
           },
@@ -87,6 +88,21 @@ describe('productionPack', () => {
     ).rejects.toThrow(/no cutlist rows/i);
   });
 
+  it('names an unplaced part and stops before producing a shop ZIP or minting labels', async () => {
+    vi.mocked(designApi.post).mockResolvedValueOnce({ data: {
+      boards: [], unplaced: [{ id: 'b1', panel: 'Back Panel', width: 2364, length: 2264 }],
+    } });
+    await expect(downloadProductionPackZip({ rows: [sampleRow], designId: 'r', designName: 'Bedroom',
+      clientRevision: 3, serverRevision: 3 })).rejects.toThrow(/Back Panel \(2364 × 2264 mm\)/);
+    expect(generateLabelsPdf).not.toHaveBeenCalled();
+  });
+
+  it('blocks a partial repeated order even when the optimizer reports no unplaced pieces', async () => {
+    await expect(downloadProductionPackZip({ rows: [{ ...sampleRow, qty: 3 }], designId: 'r', designName: 'Bedroom',
+      clientRevision: 4 })).rejects.toThrow(/placed 2 of 6 physical pieces/);
+    expect(generateLabelsPdf).not.toHaveBeenCalled();
+  });
+
   it('packages zip with nesting + labels', async () => {
     const click = vi.fn();
     const appendChild = vi.fn();
@@ -114,7 +130,7 @@ describe('productionPack', () => {
     expect(result.includedLabels).toBe(true);
     expect(result.utilizationPct).toBeCloseTo(85, 0);
     expect(designApi.post).toHaveBeenCalledWith('/nesting', expect.objectContaining({ machine: 'cnc-router' }));
-    expect(generateLabelsPdf).toHaveBeenCalled();
+    expect(generateLabelsPdf).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ clientRevision: 2 }));
     expect(click).toHaveBeenCalled();
 
     createElement.mockRestore();

@@ -1,0 +1,60 @@
+import { test, expect } from './support/base-test';
+import { WALKTHROUGH_DESIGN_ID, walkthroughDesignPayload } from './fixtures/walkthrough-design';
+import { blockOnboardingTour, login, openWalkthroughDesign, setupAuthMocks, setupDesignApiFallback, setupWalkthroughDesignMocks } from './helpers/mock-api';
+import { openSketchUpMenu } from './helpers/walkthrough-shell';
+import { setupPresenceWsRelay } from './helpers/presence-ws-mock';
+import { mockPersistedDesign } from './support/persistence-mocks';
+import fs from 'node:fs/promises';
+
+test('set out a kitchen window from the inside face, save, reopen and print', async ({ page, context }, info) => {
+  await setupPresenceWsRelay(context);
+  await blockOnboardingTour(page);
+  await setupAuthMocks(page);
+  await setupDesignApiFallback(page);
+  await setupWalkthroughDesignMocks(page);
+  const state = walkthroughDesignPayload().state;
+  const kitchen = state.rooms[0]!;
+  kitchen.walls[1]!.thickness = 300;
+  kitchen.walls[3]!.thickness = 200;
+  kitchen.windows = [{ id: 'sink-window', wallId: 'w1', position: 1050, width: 1200, height: 1000, sillHeight: 950 }];
+  kitchen.doors = [{ id: 'kitchen-door', wallId: 'w1', position: 240, width: 800, height: 2100 }];
+  const saved = await mockPersistedDesign(page, WALKTHROUGH_DESIGN_ID, state);
+  await login(page);
+  await openWalkthroughDesign(page);
+  const selectWindow = async () => {
+    await page.getByRole('button', { name: 'Save', exact: true }).waitFor();
+    if (!await page.getByRole('button', { name: /Windows 1/ }).isVisible()) {
+      await page.getByRole('button', { name: /^Plan( \(1\))?$/i }).click();
+    }
+    await page.getByRole('button', { name: /Windows 1/ }).click();
+  };
+  await selectWindow();
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+  const end = page.getByRole('spinbutton', { name: /From inside end/ });
+  await expect(end).toHaveValue('1600');
+  const start = page.getByRole('spinbutton', { name: /From inside start/ });
+  await start.fill('3990');
+  await start.press('Tab');
+  await expect(page.getByRole('alert').filter({ hasText: 'extends beyond' })).toBeVisible();
+  const planStart = page.getByRole('spinbutton', { name: 'Plan distance from inside start' });
+  await planStart.fill('350');
+  await planStart.press('Enter');
+  await expect(page.getByRole('alert').filter({ hasText: 'overlaps door' })).toBeVisible();
+  const planEnd = page.getByRole('spinbutton', { name: 'Plan distance from inside end' });
+  await planEnd.fill('327.5');
+  await save.click();
+  await expect.poll(() => saved.state.rooms[0]?.windows?.[0]?.position).toBe(2322.5);
+  await page.reload();
+  await selectWindow();
+  await expect(end).toHaveValue('327.5');
+  await expect(planEnd).toHaveValue('327.5');
+  await expect(start).toHaveValue('2222.5');
+  await page.screenshot({ path: info.outputPath('opening-reopened.png') });
+  expect(saved.state.rooms[0]?.doors?.[0]?.position).toBe(240);
+  await openSketchUpMenu(page, 'outputs');
+  await page.getByRole('button', { name: /Outputs hub/i }).click();
+  const [pdf] = await Promise.all([page.waitForEvent('download'), page.getByTestId('publish-drawing-set').click()]);
+  const path = info.outputPath('kitchen-setout.pdf');
+  await pdf.saveAs(path);
+  expect((await fs.readFile(path)).subarray(0, 5).toString()).toBe('%PDF-');
+});

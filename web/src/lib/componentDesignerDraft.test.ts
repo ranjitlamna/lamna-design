@@ -54,7 +54,7 @@ describe('draftToCustomModule', () => {
     const mod = draftToCustomModule(draft, { mid: 1100 }, 'cd-1');
     expect(mod.type).toBe('custom');
     expect(mod.customPanelsRaw).toEqual(draft.panels);
-    expect(mod.customParameterValues).toEqual({ mid: 1100 });
+    expect(mod.customParameterValues).toEqual({ drawerHeight: draft.drawerHeight, mid: 1100 });
 
     const env = buildCarcassParamEnv({
       width: draft.width,

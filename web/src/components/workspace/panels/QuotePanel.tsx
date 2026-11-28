@@ -20,7 +20,7 @@ import {
   type QuoteAddon,
 } from '../../../hooks/useQuote';
 import { newId } from '../../../lib/ids';
-import { useDesignStore, moduleSignature } from '../../../stores/design.store';
+import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
 import { PredicateEditor } from '../mfg/MfgPredicateEditor';
 import { QuoteRuleNodesPanel } from './QuoteRuleNodesPanel';
@@ -78,7 +78,7 @@ export function QuotePanel() {
   }, [designId, designDetail.data?.salesChannelId]);
   const paymentSession = usePaymentSession(designId, paymentSessionId);
 
-  const signature = useDesignStore((s) => moduleSignature(s.state));
+  const rooms = useDesignStore(s => s.state.rooms);
   const selectedModuleId = useDesignStore((s) => s.selectedModuleId);
   const selectedRoomId = useDesignStore((s) => s.selectedRoomId);
   const mfgRules = useDesignStore((s) => s.state.mfgRules);
@@ -122,14 +122,12 @@ export function QuotePanel() {
   const diff = useQuoteDiff(designId, diffFrom, diffTo);
 
   const selectedMod = useMemo(() => {
-    void signature;
     if (!designId || !selectedModuleId || !selectedRoomId) return null;
-    const room = useDesignStore.getState().state.rooms.find((r) => r.id === selectedRoomId);
-    return room?.modules.find((m) => m.id === selectedModuleId) ?? null;
-  }, [designId, signature, selectedModuleId, selectedRoomId]);
+    const room = rooms.find((r) => r.id === selectedRoomId);
+    return room?.modules.find((m) => m.id === selectedModuleId && !m.excludedFromProduction) ?? null;
+  }, [designId, rooms, selectedModuleId, selectedRoomId]);
 
   const rulePreview = useMemo(() => {
-    void signature;
     const list = (mfgRules ?? []) as MfgRule[];
     if (!selectedMod) return [];
     const rows = generateCutlist([selectedMod]);
@@ -139,7 +137,7 @@ export function QuotePanel() {
     return list
       .filter((r) => r.enabled !== false)
       .map((r) => ({ id: r.id, name: r.name, hit: evaluatePredicate(r.when, ctx) }));
-  }, [selectedMod, mfgRules, signature]);
+  }, [selectedMod, mfgRules]);
 
   if (!designId) {
     return <p className="p-3 text-xs text-[color:var(--muted-foreground)]">Open a design to build a quote.</p>;

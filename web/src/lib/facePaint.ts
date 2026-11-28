@@ -1,5 +1,54 @@
 import type { CabinetFaceKey } from '../stores/workspace.store';
 import { useDesignStore } from '../stores/design.store';
+import { isFinishableWardrobeInsert, namedBoardCore, panelFinishKey, panelsOf } from '@lamna/parametric';
+import type { StockCore } from '@lamna/types';
+
+export function applyMaterialToFront(roomId: string, moduleId: string, id: string, material: string, stockCore?: StockCore): boolean {
+  const ds = useDesignStore.getState();
+  const room = ds.state.rooms.find(r => r.id === roomId);
+  const mod = room?.modules.find(m => m.id === moduleId);
+  if (!mod) return false;
+  const style = room?.moduleStyles?.find(s => s.moduleId === moduleId);
+  const fronts = panelsOf(mod, undefined, { style }).filter(s => s.frontKey);
+  const part = /^\d+$/.test(id) ? fronts[Number(id)] : fronts.find(s => s.frontKey === id);
+  if (!part?.frontKey) return false;
+  const prior = mod.frontFinishes?.[part.frontKey];
+  const core = stockCore ?? namedBoardCore(material) ?? prior?.stockCore;
+  if (prior?.material === material && prior.stockCore === core) return true;
+  ds.updateModule(roomId, moduleId, { frontFinishes: {
+    ...mod.frontFinishes, [part.frontKey]: { material, ...(core && { stockCore: core }) },
+  } });
+  return true;
+}
+
+export function applyMaterialToPanel(roomId: string, moduleId: string, id: string, material: string, stockCore?: StockCore): boolean {
+  const ds = useDesignStore.getState();
+  const room = ds.state.rooms.find(r => r.id === roomId);
+  const mod = room?.modules.find(m => m.id === moduleId);
+  if (!mod) return false;
+  const style = room?.moduleStyles?.find(s => s.moduleId === moduleId);
+  const panel = panelsOf(mod, undefined, { style }).find(s => s.id === id);
+  if (!panel) return false;
+  if (panel.frontKey) return applyMaterialToFront(roomId, moduleId, panel.frontKey, material, stockCore);
+  const key = panelFinishKey(panel);
+  const prior = mod.panelFinishes?.[key];
+  const core = stockCore ?? namedBoardCore(material) ?? prior?.stockCore;
+  if (prior?.material === material && prior.stockCore === core) return true;
+  ds.updateModule(roomId, moduleId, {
+    panelFinishes: { ...mod.panelFinishes, [key]: { material, ...(core && { stockCore: core }) } },
+  });
+  return true;
+}
+
+export function applyMaterialToInsert(roomId: string, id: string, material: string, core?: StockCore): boolean {
+  const ds = useDesignStore.getState();
+  const insert = ds.state.rooms.find(r => r.id === roomId)?.wardrobeInternals?.find(w => w.id === id);
+  if (!insert || !isFinishableWardrobeInsert(insert.kind)) return false;
+  const stockCore = core ?? namedBoardCore(material) ?? insert.stockCore ?? namedBoardCore(insert.insertMaterial ?? '');
+  if (insert.insertMaterial === material && insert.stockCore === stockCore) return true;
+  ds.updateWardrobeInternal(roomId, id, { insertMaterial: material, stockCore });
+  return true;
+}
 
 /** Apply a material slug to one carcass face on a module (undoable via design store). */
 export function applyMaterialToModuleFace(

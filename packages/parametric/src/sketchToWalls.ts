@@ -1,4 +1,4 @@
-import type { Wall } from '@lamna/types';
+import type { Space, Wall } from '@lamna/types';
 import { newId } from './ids.js';
 
 /**
@@ -39,6 +39,29 @@ export function sketchToWallsFromPolyline2D(
     }
   }
   return walls;
+}
+
+/** Closed wall loop back to the polygon corners. A gap over 2 mm is not one room. */
+export function polygonFromWalls(walls: Wall[]): [number, number][] | null {
+  if (walls.length < 3) return null;
+  const points: [number, number][] = [];
+  for (let i = 0; i < walls.length; i += 1) {
+    const wall = walls[i]!;
+    const next = walls[(i + 1) % walls.length]!;
+    if (Math.hypot(wall.end.x - next.start.x, wall.end.y - next.start.y) > 2) return null;
+    points.push([wall.start.x, wall.start.y]);
+  }
+  return points;
+}
+
+/** A closed polygon becomes one room. The wall ids are new. */
+export function roomFromWallPolygon(
+  pointsMm: [number, number][],
+  opts: { id: string; name: string },
+): Space | null {
+  const walls = sketchToWallsFromPolyline2D(pointsMm, opts.id, { closed: true });
+  if (polygonFromWalls(walls) == null) return null;
+  return { id: opts.id, name: opts.name, walls, modules: [] };
 }
 
 /** Parse vision LLM JSON blob into mm vertices (shared with Plus sketchToWallsVisionService). */

@@ -1,6 +1,6 @@
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
-import { NumberField, SectionHeader } from './Field';
+import { NumberField, SectionHeader, TextField } from './Field';
 import { TrashIcon } from '@heroicons/react/24/outline';
 
 export function DimensionInspector({ dimensionId }: { dimensionId: string }) {
@@ -46,7 +46,8 @@ export function DimensionInspector({ dimensionId }: { dimensionId: string }) {
       <NumberField label="End Y" value={dim.end.y} onChange={(y) => updateDimension(roomId, dimensionId, { end: { ...dim.end, y } })} step={10} />
 
       <SectionHeader title="Style" />
-      <NumberField label="Offset" value={dim.offset ?? 200} onChange={(offset) => updateDimension(roomId, dimensionId, { offset })} min={0} max={2000} step={10} />
+      <TextField label="Dimension label" placeholder="Measured length" value={dim.label ?? ''} onChange={(label) => updateDimension(roomId, dimensionId, { label: label || undefined })} />
+      <NumberField label="Offset" value={dim.offset ?? 200} onChange={(offset) => updateDimension(roomId, dimensionId, { offset })} min={-2000} max={2000} step={10} />
     </div>
   );
 }

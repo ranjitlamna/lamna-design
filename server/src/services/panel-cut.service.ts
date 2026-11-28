@@ -1,3 +1,4 @@
+import { withFactoryReleaseLock } from './factory-release-lock.js';
 /**
  * Per-panel shop-floor acknowledgment for MES (cut / drill / qc / pack).
  * Status is derived from `MesUsageRecord` rows rather than a separate table.
@@ -61,6 +62,8 @@ export interface MarkPanelStageInput {
   panel?: string;
   actorId?: string;
   quantity?: number;
+  batchKey?: string;
+  copyKeys?: string[];
 }
 
 export interface MarkPanelStageResult {
@@ -72,36 +75,20 @@ export interface MarkPanelStageResult {
 }
 
 export async function markPanelStage(input: MarkPanelStageInput): Promise<MarkPanelStageResult> {
-  const existing = await listPanelKeysByKind(input.orgId, input.workOrderId, input.kind);
-  if (existing.includes(input.panelKey)) {
-    return {
-      panelKey: input.panelKey,
-      kind: input.kind,
-      already: true,
-      mesUsageId: null,
-      keys: existing,
-    };
-  }
-
-  const mesUsageId = await recordMesUsage({
-    orgId: input.orgId,
-    kind: input.kind,
-    subjectId: input.workOrderId,
-    quantity: input.quantity ?? 1,
-    meta: {
-      panelKey: input.panelKey,
-      panel: input.panel,
-      actorId: input.actorId,
-    },
+  return withFactoryReleaseLock(JSON.stringify(['mes-stage', input.orgId, input.workOrderId, input.kind]), async () => {
+    const existing = await listPanelKeysByKind(input.orgId, input.workOrderId, input.kind);
+    const keys = new Set(existing);
+    const remaining = input.copyKeys?.filter(key => !keys.has(key)).length ?? input.quantity ?? 1;
+    if (!remaining || keys.has(input.panelKey) || (input.batchKey && keys.has(input.batchKey))) {
+      return { panelKey: input.panelKey, kind: input.kind, already: true, mesUsageId: null, keys: existing };
+    }
+    const mesUsageId = await recordMesUsage({
+      orgId: input.orgId, kind: input.kind, subjectId: input.workOrderId, quantity: remaining,
+      meta: { panelKey: input.panelKey, panel: input.panel, actorId: input.actorId },
+    });
+    if (!mesUsageId) throw new Error('The panel acknowledgement could not be saved. Retry this operation.');
+    return { panelKey: input.panelKey, kind: input.kind, already: false, mesUsageId, keys: [...existing, input.panelKey] };
   });
-
-  return {
-    panelKey: input.panelKey,
-    kind: input.kind,
-    already: false,
-    mesUsageId,
-    keys: [...existing, input.panelKey],
-  };
 }
 
 export interface MarkPanelCutInput {
@@ -111,6 +98,8 @@ export interface MarkPanelCutInput {
   panel?: string;
   actorId?: string;
   quantity?: number;
+  batchKey?: string;
+  copyKeys?: string[];
 }
 
 export interface MarkPanelCutResult {

@@ -143,14 +143,14 @@ function kitchenBase(): DefaultCabinetItem[] {
   }
   // Drawer banks (2 / 3 / 4 drawer pots-and-pans).
   for (const w of [300, 400, 450, 500, 600, 700, 800, 900, 1000, 1200]) {
-    out.push(item('kbase-2dr', 'kitchen-base', 'Drawer bank', 'base', w, 720, 580, 0, 2,
-      `Drawer bank ${w} mm · 2-drawer`, LAM, '2dr', ['runner:tandem-box']));
-    out.push(item('kbase-3dr', 'kitchen-base', 'Drawer bank', 'base', w, 720, 580, 0, 3,
-      `Drawer bank ${w} mm · 3-drawer`, LAM, '3dr', ['runner:tandem-box']));
+    out.push(item('kbase-2dr', 'kitchen-base', 'Drawer base', 'base', w, 720, 580, 0, 2,
+      '2 drawers', LAM, '2dr', ['runner:tandem-box']));
+    out.push(item('kbase-3dr', 'kitchen-base', 'Drawer base', 'base', w, 720, 580, 0, 3,
+      '3 drawers', LAM, '3dr', ['runner:tandem-box']));
   }
   for (const w of [600, 800, 900, 1200]) {
-    out.push(item('kbase-4dr', 'kitchen-base', 'Drawer bank', 'base', w, 720, 580, 0, 4,
-      `Drawer bank ${w} mm · 4-drawer (deep pots)`, LAM, '4dr', ['runner:tandem-box']));
+    out.push(item('kbase-4dr', 'kitchen-base', 'Drawer base', 'base', w, 720, 580, 0, 4,
+      '4 drawers', LAM, '4dr', ['runner:tandem-box']));
   }
   // Drawer-on-door (door under, 1 top drawer).
   for (const w of [400, 500, 600, 800, 900]) {
@@ -181,8 +181,13 @@ function kitchenBase(): DefaultCabinetItem[] {
     'Cargo pullout 450 mm (5 baskets)', LAM, '5b', ['Kessebohmer']));
   out.push(item('kpull-cargo', 'kitchen-base', 'Special pullout', 'base', 600, 720, 580, 0, 0,
     'Cargo pullout 600 mm (5 baskets)', LAM, '6b', ['Kessebohmer']));
-  out.push(item('kpull-bottle', 'kitchen-base', 'Special pullout', 'base', 150, 720, 580, 0, 0,
-    'Bottle pullout 150 mm', LAM, undefined, ['narrow']));
+  out.push(item('kpull-bottle', 'kitchen-base', 'Bottle pull-outs', 'base', 150, 720, 580, 0, 0,
+    'Bottle pull-out, wire basket', LAM, undefined, ['narrow']));
+
+  out.push(item('kpull-bottle-tandem', 'kitchen-base', 'Bottle pull-outs', 'base', 200, 720, 580, 0, 0,
+    'Bottle pull-out, tandem', LAM, undefined, ['metal box']));
+  for (const count of [2, 3, 4]) out.push(item('ktandem-base', 'kitchen-base', 'Tandem base', 'base', 600, 720, 580, 0, count,
+    count + ' tandem drawers', LAM, count + 'dr', ['metal box']));
 
   // Infurnia default base is 720 × 560 (9662030). Stock matrix above stays 580.
   out.push(item('kbase-1d', 'kitchen-base', 'Single-door base', 'base', 600, 720, 560, 1, 0,

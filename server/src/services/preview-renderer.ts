@@ -14,10 +14,11 @@ import { PNG } from 'pngjs';
 import { prisma } from '../db.js';
 import { env } from '../config/env.js';
 import { logger } from '../logger.js';
-import { projectStateToScene, type BlenderScene } from './blender-renderer.js';
+import { projectStateToScene, selectRenderRoom, type BlenderScene } from './blender-renderer.js';
 import { requireDesignVersionId } from './pinned-design-version.js';
 
 interface Box {
+  geometry?: import('@lamna/parametric').CustomBodyMesh;
   /** Center in plan, mm. */
   cx: number;
   cz: number;
@@ -64,12 +65,12 @@ function sceneToBoxes(scene: BlenderScene): { boxes: Box[]; floor: Box | null } 
       boxes.push({
         cx: (w.x + ex) / 2,
         cz: (w.z + ez) / 2,
-        y0: 0,
-        y1: room.height || 2700,
+        y0: w.bottom ?? 0,
+        y1: (w.bottom ?? 0) + (w.height ?? room.height ?? 2700),
         hx: w.length / 2,
         hz: Math.max(40, w.thickness / 2),
         rot: rad,
-        color: [0.88, 0.87, 0.84],
+        color: hexToRgb(w.color, [0.88, 0.87, 0.84]),
       });
     }
     for (const m of room.modules) {
@@ -77,10 +78,11 @@ function sceneToBoxes(scene: BlenderScene): { boxes: Box[]; floor: Box | null } 
       grow(m.x, m.z);
       grow(m.x + m.width, m.z + m.depth);
       boxes.push({
+        geometry: m.geometry,
         cx: m.x + m.width / 2,
         cz: m.z + m.depth / 2,
-        y0: 0,
-        y1: m.height,
+        y0: (m.y ?? m.height / 2) - m.height / 2,
+        y1: (m.y ?? m.height / 2) + m.height / 2,
         hx: m.width / 2,
         hz: m.depth / 2,
         rot: rad,
@@ -106,6 +108,13 @@ function sceneToBoxes(scene: BlenderScene): { boxes: Box[]; floor: Box | null } 
 
 /** 8 corners of an oriented box (y-up world, mm). */
 function boxCorners(b: Box): number[][] {
+  if (b.geometry) {
+    const vertices: number[][] = [];
+    const p = b.geometry.positions;
+    const cy = (b.y0 + b.y1) / 2;
+    for (let i = 0; i < p.length; i += 3) vertices.push([b.cx + 1000 * p[i]!, cy + 1000 * p[i + 1]!, b.cz + 1000 * p[i + 2]!]);
+    return vertices;
+  }
   const c = Math.cos(b.rot);
   const s = Math.sin(b.rot);
   const out: number[][] = [];
@@ -251,12 +260,10 @@ export function renderScenePreviewPng(
 
   all.forEach((box, bi) => {
     const corners = projected[bi]!.map(toScreen);
-    for (const face of BOX_FACES) {
-      const [i0, i1, i2, i3] = face as [number, number, number, number];
+    const drawFace = (i0: number, i1: number, i2: number, i3?: number) => {
       const a = corners[i0]!;
       const b = corners[i1]!;
       const c = corners[i2]!;
-      const d = corners[i3]!;
       // Face normal in view space (screen y is flipped; use projected coords pre-flip via z for depth only).
       const ux = b[0] - a[0];
       const uy = b[1] - a[1];
@@ -272,11 +279,19 @@ export function renderScenePreviewPng(
       ny /= nLen;
       nz /= nLen;
       // Backface: camera looks down +z in view space; skip faces pointing away.
-      if (nz > 0) continue;
+      if (nz > 0 && !box.geometry) return;
+      if (nz > 0) { nx = -nx; ny = -ny; nz = -nz; }
       const lambert = Math.max(0, nx * L[0]! + -ny * L[1]! + -nz * L[2]!);
       const shade = 0.45 + 0.55 * lambert;
       drawTri(a, b, c, box.color, shade);
-      drawTri(a, c, d, box.color, shade);
+      if (i3 != null) drawTri(a, c, corners[i3]!, box.color, shade);
+    };
+    if (box.geometry) {
+      const indices = box.geometry.index;
+      const count = indices?.length ?? corners.length;
+      for (let i = 0; i + 2 < count; i += 3) drawFace(indices?.[i] ?? i, indices?.[i + 1] ?? i + 1, indices?.[i + 2] ?? i + 2);
+    } else {
+      for (const f of BOX_FACES) drawFace(f[0]!, f[1]!, f[2]!, f[3]!);
     }
   });
 
@@ -288,6 +303,7 @@ export function renderScenePreviewPng(
  * Blender pipeline would have. Returns the public URL of the real artifact.
  */
 export async function renderPreviewForJob(params: {
+  roomId?: string;
   jobId: string;
   designId: string;
   designVersionId?: string;
@@ -305,6 +321,7 @@ export async function renderPreviewForJob(params: {
     throw new Error(`No DesignVersion for design ${params.designId} — nothing to render`);
   }
   const scene = projectStateToScene(version.state, params.camera);
+  selectRenderRoom(scene, params.roomId);
   const buf = renderScenePreviewPng(scene);
 
   const renderDir = path.join(path.resolve(env.UPLOAD_DIR), 'renders');

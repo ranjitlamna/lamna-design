@@ -1,6 +1,8 @@
+import { Queue } from 'bullmq';
 import { env } from '../config/env.js';
 import { blenderEnabled } from './blender-renderer.js';
 import { detectBlenderPath } from '../lib/blender-path.js';
+import { openRedis } from '../lib/redisConnection.js';
 
 export type RenderQueueMode = 'bullmq' | 'inline-blender' | 'cpu-preview';
 
@@ -36,13 +38,9 @@ export async function countBullMqWorkers(): Promise<number> {
   if (!env.REDIS_URL) return 0;
   let connection: { quit: () => Promise<unknown> } | undefined;
   try {
-    // @ts-expect-error optional dependency
-    const { Queue } = await import('bullmq');
-    // @ts-expect-error optional dependency
-    const IORedis = (await import('ioredis')).default;
     // Fail fast. The worker process uses its own long-lived connection.
     // A dead Redis must not hang health checks or still enqueue.
-    connection = new IORedis(env.REDIS_URL, {
+    connection = openRedis(env.REDIS_URL, {
       maxRetriesPerRequest: 1,
       connectTimeout: 1000,
       enableOfflineQueue: false,

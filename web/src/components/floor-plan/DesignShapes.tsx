@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { Arc, Circle, Group, Line, Rect, Text, Wedge } from 'react-konva';
-import { arcGeometry, computeStair, isArcWall } from '@lamna/parametric';
+import { leaderNoteLayout, angularDimensionGeometry, arcGeometry, computeStair, isArcWall } from '@lamna/parametric';
 import type {
   AngularDimension,
   AreaTag,
@@ -249,15 +249,7 @@ export function AngularDimShape({
   onSelect?: () => void;
   onDrag?: (patch: Partial<AngularDimension>) => void;
 }) {
-  const a1 = Math.atan2(dim.from.y - dim.vertex.y, dim.from.x - dim.vertex.x);
-  const a2 = Math.atan2(dim.to.y - dim.vertex.y, dim.to.x - dim.vertex.x);
-  const radius = dim.radius ?? 600;
-  let sweep = ((a2 - a1) * 180) / Math.PI;
-  if (sweep < 0) sweep += 360;
-  const labelAngle = a1 + ((a2 - a1) / 2);
-  const labelX = dim.vertex.x + Math.cos(labelAngle) * (radius + 200);
-  const labelY = dim.vertex.y + Math.sin(labelAngle) * (radius + 200);
-  const text = dim.label ?? `${sweep.toFixed(1)}°`;
+  const { arc, sweep, labelPoint, text, defined } = angularDimensionGeometry(dim);
   return (
     <Group onClick={onSelect} onTap={onSelect}>
       <Line points={[dim.vertex.x, dim.vertex.y, dim.from.x, dim.from.y]} stroke="#475569" strokeWidth={6} />
@@ -265,14 +257,15 @@ export function AngularDimShape({
       <Wedge
         x={dim.vertex.x}
         y={dim.vertex.y}
-        radius={radius}
+        visible={defined}
+        radius={arc.radius}
         angle={sweep}
-        rotation={(a1 * 180) / Math.PI}
+        rotation={arc.startAngle}
         fill="rgba(71, 85, 105, 0.14)"
         stroke="#475569"
         strokeWidth={6}
       />
-      <Text x={labelX} y={labelY} text={text} fontSize={120} fill="#1e293b" listening={false} />
+      <Text visible={defined} x={labelPoint.x} y={labelPoint.y} text={text} fontSize={120} fill="#1e293b" listening={false} />
       {/* Three handles: vertex / from / to. The vertex drag translates the
           entire dimension (preserving the leg vectors) so users get the
           intuitive "move the angle" behaviour. */}
@@ -412,17 +405,7 @@ export function LeaderNoteShape({
   onSelect?: () => void;
   onDrag?: (patch: Partial<LeaderNote>) => void;
 }) {
-  const dx = note.textPos.x - note.anchor.x;
-  const dy = note.textPos.y - note.anchor.y;
-  const len = Math.hypot(dx, dy) || 1;
-  const ux = dx / len;
-  const uy = dy / len;
-  // Arrow head 80mm long
-  const headLen = 120;
-  const ax = note.anchor.x + ux * headLen;
-  const ay = note.anchor.y + uy * headLen;
-  const perpX = -uy;
-  const perpY = ux;
+  const { left, right, box, lines } = leaderNoteLayout(note);
   return (
     <Group onClick={onSelect} onTap={onSelect}>
       <Line
@@ -434,19 +417,13 @@ export function LeaderNoteShape({
         points={[
           note.anchor.x,
           note.anchor.y,
-          ax + perpX * 50,
-          ay + perpY * 50,
-          ax - perpX * 50,
-          ay - perpY * 50,
+          left.x, left.y, right.x, right.y,
         ]}
         closed
         fill="#1e293b"
       />
       <Rect
-        x={note.textPos.x - 20}
-        y={note.textPos.y - 90}
-        width={Math.max(220, note.text.length * 60)}
-        height={150}
+        {...box}
         cornerRadius={20}
         fill="rgba(254, 252, 232, 0.95)"
         stroke="#1e293b"
@@ -455,7 +432,9 @@ export function LeaderNoteShape({
       <Text
         x={note.textPos.x}
         y={note.textPos.y - 60}
-        text={note.text}
+        text={lines.join('\n')}
+        fontFamily="monospace"
+        lineHeight={1.2}
         fontSize={110}
         fill="#1e293b"
         listening={false}

@@ -1,4 +1,5 @@
 import * as Y from 'yjs';
+import { applyRoomEntityMaps, DELETED_ROOM_MAP, ROOM_FLOOR_MAP, roomEntityCollections, entityEditFields } from '@lamna/types';
 import type { Building, Floor, Space } from '@lamna/types';
 
 export const YJS_ROOMS_MAP = 'rooms';
@@ -152,11 +153,79 @@ export function publishBuildings(
   return n;
 }
 
+function publishEntities<T extends { id: string }>(
+  doc: Y.Doc, roomId: string, entities: T[], previous: T[],
+  recordsName: (roomId: string) => string, fieldsName: (roomId: string, id: string) => string,
+  splitFields: boolean | 'decor',
+) {
+  if (entities === previous) return;
+  const records = doc.getMap<T | null>(recordsName(roomId));
+  const old = new Map(previous.map(entity => [entity.id, entity]));
+  for (const entity of entities) {
+    const before = old.get(entity.id);
+    if (!before) {
+      const name = fieldsName(roomId, entity.id);
+      if (doc.share.has(name)) doc.getMap(name).clear();
+      records.set(entity.id, JSON.parse(JSON.stringify(entity)));
+    } else if (entity !== before) {
+      const fields = doc.getMap(fieldsName(roomId, entity.id));
+      const prior = entityEditFields(before, splitFields);
+      const next = entityEditFields(entity, splitFields);
+      for (const field of new Set([...Object.keys(prior), ...Object.keys(next)])) {
+        if (next[field] === prior[field]) continue;
+        const encoded = JSON.stringify(next[field]);
+        if (encoded !== JSON.stringify(prior[field])) {
+          fields.set(field, encoded === undefined ? [] : [JSON.parse(encoded)]);
+        }
+      }
+    }
+    old.delete(entity.id);
+  }
+  for (const id of old.keys()) records.set(id, null);
+}
+
+function roomStructure(room: Space) {
+  const structure: Record<string, unknown> = { ...room };
+  for (const [key] of roomEntityCollections) structure[key] = room[key]?.map(entity => entity.id);
+  return JSON.stringify(structure);
+}
+
+export function publishRoomEdits(doc: Y.Doc, rooms: Space[], previous: Space[], sameFloor = true, floorId?: string) {
+  const prior = new Map(previous.map(room => [room.id, room]));
+  doc.transact(() => {
+    const deleted = doc.getMap<boolean>(DELETED_ROOM_MAP);
+    const owners = doc.getMap<string>(ROOM_FLOOR_MAP);
+    for (const room of rooms) {
+      if (floorId && owners.get(room.id) !== floorId) owners.set(room.id, floorId);
+      if (!sameFloor && getRoomsMap(doc).has(room.id)) continue;
+      const before = prior.get(room.id);
+      prior.delete(room.id);
+      if (sameFloor && !before && deleted.has(room.id)) deleted.delete(room.id);
+      if (room === before) continue;
+      for (const [key, recordsName, fieldsName] of roomEntityCollections) {
+        publishEntities<{ id: string }>(doc, room.id, room[key] ?? [], before?.[key] ?? [], recordsName, fieldsName, key === 'decor' ? 'decor' : key === 'worktops');
+      }
+      if (!before || !getRoomsMap(doc).has(room.id) || roomStructure(room) !== roomStructure(before)) {
+        publishRoom(doc, room);
+      }
+    }
+    if (sameFloor) for (const id of prior.keys()) deleted.set(id, true);
+  }, YJS_LOCAL_ORIGIN);
+}
+
 export function roomsFromDoc(doc: Y.Doc): Space[] {
   const out: Space[] = [];
-  getRoomsMap(doc).forEach((raw) => {
+  const deleted = doc.getMap<boolean>(DELETED_ROOM_MAP);
+  getRoomsMap(doc).forEach((raw, id) => {
+    if (deleted.has(id)) return;
     const room = parseRoom(raw);
-    if (room) out.push(room);
+    if (room) {
+      room.modules ??= [];
+      applyRoomEntityMaps(room, room.id,
+        name => doc.getMap<{ id: string } | null>(name),
+        name => doc.share.has(name) ? doc.getMap(name) : undefined);
+      out.push(room);
+    }
   });
   return out;
 }

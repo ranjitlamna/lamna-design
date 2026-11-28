@@ -34,7 +34,7 @@ export function draftToCustomModule(
     drawers: draft.drawers,
     material: draft.material,
     customPanelsRaw: draft.panels,
-    customParameterValues: { ...paramOverrides },
+    customParameterValues: { drawerHeight: draft.drawerHeight, ...Object.fromEntries(draft.parameters.map(p => [p.name, p.default])), ...paramOverrides },
   };
 }
 

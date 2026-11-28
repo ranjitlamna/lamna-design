@@ -1,5 +1,6 @@
+import { factoryCopies, packingKey } from '@lamna/parametric';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
   ArrowLeftIcon,
@@ -24,17 +25,21 @@ import {
 import { PortalSwitcher } from '../components/layout/PortalSwitcher';
 import { useComments } from '../hooks/useComments';
 import { designApi } from '../lib/api';
+import { FactoryDrawingButton } from '../components/workspace/FactoryDrawingButton';
 
-async function resolveQrToWorkOrderId(qrRaw: string): Promise<{ id: string | null; message?: string }> {
+interface ScanResult {
+  workOrderId?: string;
+  reason?: string;
+  panel?: { copyId: string; batchKey: string; name: string; copy: number; cabinet?: string; unit?: string; location?: string; dimensions: string; board?: string };
+  candidates?: { id: string; scope: string }[];
+}
+
+async function resolveQrToWorkOrderId(qrRaw: string): Promise<ScanResult> {
   try {
-    const res = await designApi.post<{
-      workOrderId?: string;
-      reason?: string;
-    }>('/lamnaplus/labels/resolve-station', { qrRaw });
-    if (res.data.workOrderId) return { id: res.data.workOrderId };
-    return { id: null, message: res.data.reason ?? 'Could not resolve work order from this label.' };
+    const res = await designApi.post<ScanResult>('/lamnaplus/labels/resolve-station', { qrRaw });
+    return res.data;
   } catch {
-    return { id: null, message: 'Label resolve failed — try entering the work-order id manually.' };
+    return { reason: 'Label lookup failed. Retry or enter the work-order ID from the job card.' };
   }
 }
 
@@ -61,6 +66,8 @@ export default function StationRoute() {
 }
 
 function StationView({ id }: { id: string }) {
+  const scanned = useLocation().state as { orderId?: string; panel?: ScanResult['panel'] } | null;
+  const panel = scanned?.orderId === id ? scanned.panel : undefined;
   const woQ = useWorkOrder(id);
   const coverageQ = useWorkOrderCoverage(id);
   const commentsQ = useComments(woQ.data?.designId ?? null);
@@ -70,6 +77,10 @@ function StationView({ id }: { id: string }) {
   const navigate = useNavigate();
   const [showDrift, setShowDrift] = useState(false);
 
+  const [piecePage, setPiecePage] = useState(0);
+  const pieces = useMemo(() => Array.from(factoryCopies(coverageQ.data?.labelRows ?? [])), [coverageQ.data?.labelRows]);
+  const pages = Math.ceil(pieces.length / 50);
+  const page = Math.min(piecePage, Math.max(0, pages - 1));
   const wo = woQ.data;
   const artifacts = useMemo(() => parseArtifacts(wo?.artifacts), [wo?.artifacts]);
   const next = wo ? TRANSITIONS[wo.state] : [];
@@ -78,6 +89,9 @@ function StationView({ id }: { id: string }) {
   const drillKeys = new Set(coverageQ.data?.drillPanelKeys ?? []);
   const qcKeys = new Set(coverageQ.data?.qcPanelKeys ?? []);
   const packedKeys = new Set(coverageQ.data?.packedPanelKeys ?? []);
+  const stage = markKindFor(wo?.state ?? 'draft');
+  const stageKeys = { 'panel.cut': cutKeys, 'panel.drill': drillKeys, 'panel.qc': qcKeys, 'panel.pack': packedKeys }[stage];
+  const scannedDone = panel && (stageKeys.has(panel.copyId) || stageKeys.has(panel.batchKey));
   const missingCut = new Set(coverageQ.data?.missingCutKeys ?? []);
   const designCommentByPanel = useMemo(() => {
     const map = new Map<string, number>();
@@ -202,6 +216,19 @@ function StationView({ id }: { id: string }) {
       )}
 
       <main className="max-w-3xl mx-auto px-4 py-6 space-y-6">
+        {panel && <section data-testid="scanned-panel" className="rounded-lg border border-slate-200 bg-white p-4">
+          <h2 className="text-xs font-semibold uppercase text-slate-500">Scanned panel</h2>
+          <p className="text-lg font-semibold">{panel.name} · Copy {panel.copy}</p>
+          <p>{[panel.location, panel.unit, panel.cabinet].filter(Boolean).join(' · ')}</p>
+          <p className="text-sm">{panel.dimensions.split('x').join(' × ')} mm{panel.board && ' · Board ' + panel.board}</p>
+          {scannedDone ? <p role="status">Recorded {stage.slice(6)}</p> : <button type="button"
+            className="mt-3 rounded-md bg-slate-900 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
+            disabled={!coverageQ.data || markCut.isPending || markStage.isPending || wo.state === 'shipped'}
+            onClick={() => void onMarkStage(panel.copyId, panel.name, stage)}>
+            Mark this copy {stage.slice(6)}
+          </button>}
+        </section>}
+        <FactoryDrawingButton key={wo.id} order={wo} />
         <Section title="Stage">
           <div className="flex items-center justify-between gap-2 overflow-x-auto">
             {WORK_ORDER_STATES.map((s, i) => (
@@ -308,23 +335,16 @@ function StationView({ id }: { id: string }) {
           )}
         </Section>
 
-            {coverageQ.data && coverageQ.data.enriched.length > 0 && (
+            {coverageQ.data && pieces.length > 0 && (
           <Section
-            title={`Panels (${coverageQ.data.cutCount ?? 0}/${coverageQ.data.rowCount} cut)`}
+            title={`Panels (${coverageQ.data.pieceCutCount ?? coverageQ.data.cutCount ?? 0}/${coverageQ.data.pieceCount ?? coverageQ.data.rowCount} cut)`}
           >
             <ul className="divide-y divide-slate-200 rounded-md border border-slate-200 overflow-hidden bg-white max-h-80 overflow-y-auto">
-              {coverageQ.data.enriched.map((r) => {
-                const key = r.panelId ?? `${r.panel}|${r.length}|${r.width}|${r.thick}|${r.material}`;
-                const kind = markKindFor(wo.state);
-                const done =
-                  kind === 'panel.cut'
-                    ? cutKeys.has(key)
-                    : kind === 'panel.drill'
-                      ? drillKeys.has(key)
-                      : kind === 'panel.qc'
-                        ? qcKeys.has(key)
-                        : packedKeys.has(key);
-                const neverCut = missingCut.has(key);
+              {pieces.slice(page * 50, page * 50 + 50).map(({ row: r, copyId: key, copyIndex }) => {
+                const batchKey = packingKey(r);
+                const kind = stage;
+                const done = stageKeys.has(key) || stageKeys.has(batchKey);
+                const neverCut = !cutKeys.has(key) && !cutKeys.has(batchKey);
                 return (
                   <li
                     key={key}
@@ -332,7 +352,7 @@ function StationView({ id }: { id: string }) {
                   >
                     <div className="flex-1 min-w-0">
                       <div className="text-sm font-medium truncate flex items-center gap-2">
-                        {r.panel}
+                        {r.panel} · Copy {copyIndex}
                         {neverCut && (wo.state === 'dispatch' || wo.state === 'qc') ? (
                           <span className="shrink-0 rounded-full bg-rose-100 text-rose-800 px-2 py-0.5 text-[10px] font-semibold">
                             Missing cut
@@ -349,7 +369,7 @@ function StationView({ id }: { id: string }) {
                         ) : null}
                       </div>
                       <div className="text-[11px] text-slate-500 font-mono truncate">
-                        {r.length}×{r.width}×{r.thick} · {r.material} · ×{r.copies}
+                        {r.length}×{r.width}×{r.thick} · {r.material} · {[r.roomId && coverageQ.data?.labelRoomLocations?.[r.roomId], r.moduleId].filter(Boolean).join(' · ')}
                       </div>
                     </div>
                     {done ? (
@@ -370,6 +390,11 @@ function StationView({ id }: { id: string }) {
                 );
               })}
             </ul>
+            {pages > 1 && <nav aria-label="Panel pages" className="flex items-center justify-between py-2">
+              <button disabled={page === 0} onClick={() => setPiecePage(page - 1)}>Previous</button>
+              <span>Page {page + 1} of {pages}</span>
+              <button disabled={page + 1 === pages} onClick={() => setPiecePage(page + 1)}>Next</button>
+            </nav>}
           </Section>
         )}
 
@@ -421,6 +446,7 @@ function ScannerLanding() {
   const navigate = useNavigate();
   const [manualId, setManualId] = useState('');
   const [scanError, setScanError] = useState<string | null>(null);
+  const [choices, setChoices] = useState<ScanResult | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [scanning, setScanning] = useState(false);
 
@@ -455,13 +481,16 @@ function ScannerLanding() {
           try {
             const codes = await detector.detect(v);
             if (codes && codes[0]?.rawValue) {
-              const { id, message } = await resolveQrToWorkOrderId(codes[0].rawValue);
-              if (id) {
-                cancelled = true;
-                navigate(`/station/${id}`);
-                return;
+              const result = await resolveQrToWorkOrderId(codes[0].rawValue);
+              if (cancelled) return;
+              setScanning(false);
+              if (result.workOrderId) {
+                navigate('/station/' + result.workOrderId, { state: { orderId: result.workOrderId, panel: result.panel } });
+              } else {
+                setChoices(result);
+                setScanError(result.reason ?? 'Could not resolve the scanned label.');
               }
-              if (message) setScanError(message);
+              return;
             }
           } catch {
             /* swallow per-frame errors */
@@ -485,16 +514,13 @@ function ScannerLanding() {
     e.preventDefault();
     const raw = manualId.trim();
     if (!raw) return;
-    const { id, message } = await resolveQrToWorkOrderId(raw);
-    if (id) {
-      navigate(`/station/${id}`);
+    const result = await resolveQrToWorkOrderId(raw);
+    if (result.workOrderId) {
+      navigate('/station/' + result.workOrderId, { state: { orderId: result.workOrderId, panel: result.panel } });
       return;
     }
-    if (/^[a-z0-9_-]{6,}$/i.test(raw)) {
-      navigate(`/station/${raw}`);
-      return;
-    }
-    setScanError(message ?? 'Enter a work-order id or scan a released panel label.');
+    setChoices(result);
+    setScanError(result.reason ?? 'Enter a work-order id or scan a released panel label.');
   };
 
   return (
@@ -548,6 +574,11 @@ function ScannerLanding() {
           </div>
         )}
 
+        {choices?.candidates?.map(order => <button key={order.id} type="button"
+          className="block w-full rounded-md bg-slate-800 px-4 py-3 text-left"
+          onClick={() => navigate('/station/' + order.id, { state: { orderId: order.id, panel: choices.panel } })}>
+          {order.scope} · {order.id}
+        </button>)}
         <form onSubmit={onManualSubmit} className="space-y-2">
           <label className="block text-xs uppercase tracking-wider text-slate-400">
             Manual entry
@@ -556,7 +587,7 @@ function ScannerLanding() {
             <input
               type="text"
               value={manualId}
-              onChange={(e) => setManualId(e.target.value)}
+              onChange={(e) => { setManualId(e.target.value); setChoices(null); setScanError(null); }}
               placeholder="Work order id or QR payload"
               className="flex-1 rounded-md bg-slate-800 border border-slate-700 px-3 py-2 text-sm font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
             />

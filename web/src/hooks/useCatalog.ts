@@ -285,6 +285,18 @@ export function useDeleteCatalogItem() {
   });
 }
 
+export function usePatchCatalogPurchasing() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { id: string; purchasingStatus: 'qualified' | 'unresolved' | 'retired' }) => {
+      await designApi.patch(`/catalog/${input.id}`, { purchasingStatus: input.purchasingStatus });
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['catalog'] });
+    },
+  });
+}
+
 export function useUploadCatalogItem() {
   const qc = useQueryClient();
   return useMutation({

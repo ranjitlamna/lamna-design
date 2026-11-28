@@ -1,4 +1,5 @@
 import type { CutlistRow } from '@lamna/types';
+import { projectSheetIdentity } from '@lamna/parametric';
 
 export type CutlistRowDiff = {
   added: CutlistRow[];
@@ -7,7 +8,7 @@ export type CutlistRowDiff = {
 };
 
 function rowKey(r: CutlistRow): string {
-  return `${r.panel}|${r.material}|${r.thick}|${r.width}|${r.length}`;
+  return JSON.stringify([r.moduleId, r.panel, r.material, r.thick, r.width, r.length]);
 }
 
 /** Delta between two cutlist snapshots for factory revision packs (rev 10 P3). */
@@ -24,7 +25,8 @@ export function diffCutlistRows(before: CutlistRow[], after: CutlistRow[]): Cutl
       added.push(row);
       continue;
     }
-    if (prev.copies !== row.copies || prev.f !== row.f || prev.b !== row.b || prev.l !== row.l || prev.r !== row.r) {
+    if (prev.copies !== row.copies || prev.f !== row.f || prev.b !== row.b || prev.l !== row.l || prev.r !== row.r ||
+        projectSheetIdentity(prev.stockSelection) !== projectSheetIdentity(row.stockSelection)) {
       changed.push({ before: prev, after: row });
     }
   }
@@ -37,18 +39,21 @@ export function diffCutlistRows(before: CutlistRow[], after: CutlistRow[]): Cutl
 export function cutlistDiffToCsv(diff: CutlistRowDiff, fromRevision: number, toRevision: number): string {
   const lines = [
     `# revision-diff from r${fromRevision} to r${toRevision}`,
-    'action,panel,material,thick,width,length,copies',
+    'action,panel,material,thick,width,length,copies,previous_sheet,current_sheet',
   ];
-  for (const r of diff.added) {
-    lines.push(`added,${r.panel},${r.material},${r.thick},${r.width},${r.length},${r.copies}`);
-  }
-  for (const r of diff.removed) {
-    lines.push(`removed,${r.panel},${r.material},${r.thick},${r.width},${r.length},${r.copies}`);
-  }
+  const sheetLabel = (sheet: CutlistRow['stockSelection']) => sheet
+    ? `Project ${sheet.projectId} #${sheet.materialId} ${sheet.catalogueName} ${sheet.thick}mm ${sheet.width}x${sheet.length} ${sheet.hasGrain ? 'grained' : 'no grain'}` : '';
+  const append = (action: string, row: CutlistRow, copies: string | number, before?: CutlistRow, after?: CutlistRow) => {
+    lines.push([action, row.panel, row.material, row.thick, row.width, row.length, copies,
+      sheetLabel(before?.stockSelection), sheetLabel(after?.stockSelection)].map(field => {
+      const value = String(field);
+      return /[",\r\n]/.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value;
+    }).join(','));
+  };
+  for (const row of diff.added) append('added', row, row.copies, undefined, row);
+  for (const row of diff.removed) append('removed', row, row.copies, row);
   for (const { before, after } of diff.changed) {
-    lines.push(
-      `changed,${after.panel},${after.material},${after.thick},${after.width},${after.length},${before.copies}->${after.copies}`
-    );
+    append('changed', after, `${before.copies}->${after.copies}`, before, after);
   }
   return lines.join('\n');
 }

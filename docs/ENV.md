@@ -24,7 +24,8 @@ In production builds (`MODE === 'production'`) any missing required `VITE_*` var
 | `JWT_ALGORITHM`         | no       | `HS256`                                   | Default `HS256`                        |
 | `DATABASE_URL`          | yes      | `file:./dev.db` or `postgres://...`       | Prisma connection string               |
 | `CORS_ORIGINS`          | yes      | `https://design.lamna.com,http://localhost:5173` | Comma-separated allowlist        |
-| `RATE_LIMIT_MAX`        | no       | `120`                                     | Requests per IP per minute             |
+| `RATE_LIMIT_MAX`        | no       | `300`                                     | General requests per IP per minute |
+| `RATE_LIMIT_WRITE_MAX` | no | `120` | Additional limit on general API writes per IP per minute |
 | `RATE_LIMIT_API_KEY_MAX`| no       | `60`                                      | Per `lmk_` API key per minute (X1)     |
 | `BODY_LIMIT`            | no       | `5mb`                                     | Max JSON body size                     |
 | `LOG_LEVEL`             | no       | `info`                                    | pino level                             |
@@ -45,3 +46,11 @@ In production builds (`MODE === 'production'`) any missing required `VITE_*` var
 |-------------------------|----------|-----------------------------------------|
 | `DATABASE_URL`          | yes      | Set to `file:./test.db` for CI          |
 | `JWT_SECRET`            | yes      | Random 32 bytes per run                 |
+
+### Organization billing and designer invitations
+
+The organization administrator uses the existing Plus Designer role and account email to invite designers. Configure the existing Plus SMTP transport and FRONTEND_BASE_URL for the password setup link. The API reports delivery failures and the same email and phone can be retried before enrollment.
+
+The optional Stripe billing adapter runs in the Plus backend. Set DESIGN_BILLING_STRIPE_KEY to a platform billing key permitted to read subscriptions and invoices and to create customer portal sessions. Set DESIGN_BILLING_CUSTOMERS to a server-owned JSON object mapping each Plus organization ID to its Stripe customer ID. Each customer must have a unique organization. DESIGN_BILLING_RETURN_URL can specify the absolute Design billing page. Configure the customer portal in Stripe and verify it in test mode before connecting live customers.
+
+The seat count and cap come from Plus. Changing the billed quantity through the provider currently requires the platform operator to reconcile the Plus seat cap. With no provider configured, the billing page shows the existing seat count and an explicit connection status.

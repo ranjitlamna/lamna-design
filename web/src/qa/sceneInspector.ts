@@ -154,6 +154,19 @@ export function sceneObjectCounts(scene: THREE.Scene): QaCounts {
   };
 }
 
+/** Triangles on visible meshes. The WebGL info counter often only sees the last compositor pass. */
+export function sceneTriangles(scene: THREE.Scene): number {
+  let tris = 0;
+  scene.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh) || !obj.visible) return;
+    const geo = obj.geometry;
+    if (!geo) return;
+    if (geo.index) tris += geo.index.count / 3;
+    else if (geo.attributes.position) tris += geo.attributes.position.count / 3;
+  });
+  return Math.round(tris);
+}
+
 export function rendererStats(gl: WebGLRenderer): {
   geometries: number;
   textures: number;

@@ -20,6 +20,8 @@ import type { DesignTour } from '@lamna/types';
 import { SaveViewButton } from './SaveViewButton';
 import { runClientRenderFlow } from '../../lib/clientRenderFlow';
 import { enqueueClientRender } from '../../lib/clientRenderOneClick';
+import { formatUserFacingError } from '../../lib/apiErrors';
+import { useSavedDesignSnapshot } from '../../hooks/useSavedDesignSnapshot';
 import { useWorkspaceStore } from '../../stores/workspace.store';
 import { useMobileLayout } from '../../hooks/useMobileLayout';
 import { RenderModelCompare } from './RenderModelCompare';
@@ -70,6 +72,7 @@ export function RenderPanel({ designId }: Props) {
   const workerHealth = useRenderWorkerHealth();
   const jobs = useRenderJobs(designId);
   const enqueue = useEnqueueRender();
+  const captureSnapshot = useSavedDesignSnapshot();
   const retryJob = useRetryRenderJob();
   const refineJob = useRefineRenderJob();
   const acceptRefine = useAcceptRenderRefine();
@@ -108,14 +111,18 @@ export function RenderPanel({ designId }: Props) {
   const canAffordPano = balance >= panoCost;
   const canAffordAiViewport = balance >= aiViewportCost;
 
-  const buildPayload = (kind: 'still_hd' | 'still_fhd' | 'still_4k' | 'panorama_360') => ({
-    designId,
-    kind,
+  const renderSettings = {
     engine,
     lighting: { timeOfDay, exposure },
     useProjectMaterials,
     ...(stylePrompt.trim() ? { stylePrompt: stylePrompt.trim() } : {}),
     ...(referenceImageDataUrl ? { referenceImageDataUrl } : {}),
+  };
+  const buildPayload = (kind: 'still_hd' | 'still_fhd' | 'still_4k' | 'panorama_360') => ({
+    designId,
+    roomId: useDesignStore.getState().selectedRoomId ?? undefined,
+    kind,
+    ...renderSettings,
     ...(kind === 'panorama_360' ? { panoResolution: panoRes } : {}),
     ...(kind !== 'panorama_360'
       ? (() => {
@@ -125,15 +132,15 @@ export function RenderPanel({ designId }: Props) {
       : {}),
   });
 
-  const onEnqueue = (kind: 'still_hd' | 'still_fhd' | 'still_4k' | 'panorama_360') =>
-    enqueue.mutate(buildPayload(kind), {
-      onSuccess: () => toast.success('Render queued'),
-       
-      onError: (err: any) => {
-        if (err?.response?.status === 409) toast.error('Insufficient render credits');
-        else toast.error('Failed to enqueue render');
-      },
-    });
+  const onEnqueue = async (kind: 'still_hd' | 'still_fhd' | 'still_4k' | 'panorama_360') => {
+    const payload = buildPayload(kind);
+    try {
+      await enqueue.mutateAsync(payload);
+      toast.success('Render queued');
+    } catch (error) {
+      toast.error(formatUserFacingError(error, 'Failed to enqueue render'));
+    }
+  };
 
   const onViewport = (intent: 'preview' | 'enhance') => {
     setAiRenderBusy(true);
@@ -157,15 +164,16 @@ export function RenderPanel({ designId }: Props) {
 
   const onHdStill = () => {
     setClientRenderBusy(true);
-    setViewMode('3d');
-    requestZoomExtents();
-    void enqueueClientRender({ designId, requestZoomExtents, setViewMode })
+    void enqueueClientRender({
+      designId, captureSnapshot, setViewMode,
+      settings: renderSettings,
+    })
       .then(async (job) => {
         await jobs.refetch();
         await credits.refetch();
         toast.success(`HD still queued — job ${job.id.slice(-8)}`);
       })
-      .catch((err) => toast.error(err instanceof Error ? err.message : 'Render failed'))
+      .catch((err) => toast.error(formatUserFacingError(err, 'Render failed')))
       .finally(() => setClientRenderBusy(false));
   };
 
@@ -180,20 +188,13 @@ export function RenderPanel({ designId }: Props) {
     applyPreset(preset);
     enqueue.mutate(
       {
-        designId,
-        kind: 'still_4k',
+        ...buildPayload('still_4k'),
         engine: preset.engine,
         lighting: { timeOfDay: preset.timeOfDay, exposure: preset.exposure },
-        useProjectMaterials,
-        ...(stylePrompt.trim() ? { stylePrompt: stylePrompt.trim() } : {}),
-        ...(referenceImageDataUrl ? { referenceImageDataUrl } : {}),
       },
       {
         onSuccess: () => toast.success(`${preset.label} render queued`),
-        onError: (err: any) => {
-          if (err?.response?.status === 409) toast.error('Insufficient render credits');
-          else toast.error('Failed to enqueue render');
-        },
+        onError: (err) => toast.error(formatUserFacingError(err, 'Failed to enqueue render')),
       }
     );
   };
@@ -653,23 +654,26 @@ export function RenderPanel({ designId }: Props) {
       <div className="mb-3">
         <p className="text-[11px] text-slate-500 mb-1">Presets — one click queues a 4K still</p>
         <div className="flex flex-wrap gap-1">
-          {RENDER_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              data-testid={`render-preset-${preset.id}`}
-              onClick={() => queuePresetStill(preset)}
-              disabled={enqueue.isPending || !canAffordStill}
-              className={`rounded border px-2 py-1 text-[11px] ${
-                activePresetId === preset.id
-                  ? 'border-blue-600 bg-blue-600 text-white'
-                  : 'border-slate-200 text-slate-700 hover:bg-slate-50'
-              } disabled:opacity-50`}
-              title={`${preset.label} · ${preset.engine} · ${preset.timeOfDay}`}
-            >
-              {preset.label}
-            </button>
-          ))}
+          {RENDER_PRESETS.map((preset) => {
+            const cost = credits.data?.pricing?.still[preset.engine];
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                data-testid={`render-preset-${preset.id}`}
+                onClick={() => queuePresetStill(preset)}
+                disabled={enqueue.isPending || cost == null || balance < cost}
+                className={`rounded border px-2 py-1 text-[11px] ${
+                  activePresetId === preset.id
+                    ? 'border-blue-600 bg-blue-600 text-white'
+                    : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                } disabled:opacity-50`}
+                title={`${preset.label} · ${preset.engine} · ${preset.timeOfDay}`}
+              >
+                {preset.label}{cost != null && ` (${fmtCr(cost)})`}
+              </button>
+            );
+          })}
         </div>
       </div>
 

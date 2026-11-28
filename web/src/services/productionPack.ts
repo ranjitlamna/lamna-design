@@ -1,9 +1,15 @@
-import type { CutlistRow } from '@lamna/types';
+import { StockCoreSchema, type CutlistRow } from '@lamna/types';
 import type { BoardSpec, GuillotineBoardLayout } from '@lamna/parametric';
 import {
   cutlistToCsv,
+  cutlistPieceCount,
+  sawLayoutError,
+  expandCutlistQtyForFactory,
   boardSpecsFromCatalog,
   FALLBACK_BOARD_SIZE,
+  resolveRowStock,
+  sheetDimensions,
+  unresolvedStockDescription,
   boardIdsForCutlistRows,
   type BoardCatalogEntry,
 } from '@lamna/parametric';
@@ -20,6 +26,8 @@ import { resolvePackRevisionDiffInput, savePackCutlistSnapshot } from '../lib/pa
 import { runLocalNest, type NestingMachine, type NestingRunResult } from '../hooks/useNesting';
 import { designApi } from '../lib/api';
 import type { DisplayLengthUnit } from '../lib/lengthDisplay';
+import type { LpDesignLinks, LpMaterial } from '../hooks/useLamnaPlus';
+import { normalizeMaterialName, resolveLpMaterial } from '../lib/lpMaterialResolve';
 
 export const FALLBACK_BOARD_SIZE_WEB = FALLBACK_BOARD_SIZE;
 
@@ -34,18 +42,28 @@ export function boardSpecsFromCutlist(
 async function runNestForPack(
   rows: CutlistRow[],
   boards: BoardSpec[],
-  machine: NestingMachine
+  machine: NestingMachine,
+  requireFactory: boolean,
 ): Promise<NestingRunResult> {
   try {
     const res = await designApi.post<NestingRunResult>('/nesting', { rows, boards, machine });
     return { ...res.data, source: 'server', machine };
   } catch (err) {
-    const status = (err as { response?: { status?: number } })?.response?.status;
+    const response = (err as { response?: { status?: number; data?: { error?: { code?: string; message?: string } } } })?.response;
+    const status = response?.status;
+    if (response?.data?.error?.code === 'INVALID_SAW_SEQUENCE') {
+      throw new Error('Production pack blocked. ' + (response.data.error.message || 'The saw sequence failed stock replay.')
+        + ' Recalculate with the updated LamnaPlus optimizer before issuing this pack.');
+    }
+    if (requireFactory) {
+      const message = status ? `LamnaPlus nesting returned HTTP ${status}` : 'LamnaPlus nesting is unavailable';
+      throw new Error(`Production pack blocked. ${message}. Retry the factory optimizer or use Cutlist for a local nesting preview.`);
+    }
     const local = runLocalNest(rows, boards, machine);
     const reason =
       status && status >= 400 && status < 500
         ? `Server nesting rejected (${status}) — used local engine instead.`
-        : 'Nesting service unreachable — used local engine instead.';
+        : 'No usable layout from the nesting service. This pack uses the local nesting engine.';
     return {
       ...local,
       source: 'local',
@@ -56,10 +74,12 @@ async function runNestForPack(
 
 export interface ProductionPackOptions {
   rows: CutlistRow[];
+  roomLocations?: Record<string, string>;
   designId: string;
   designName: string;
   clientRevision: number;
   serverRevision?: number | null;
+  lastSavedRevision?: number;
   displayUnit?: DisplayLengthUnit;
   machine?: NestingMachine;
   boardSize?: { width: number; length: number; kerf?: number };
@@ -79,13 +99,36 @@ export interface ProductionPackResult {
   utilizationPct: number | null;
   unplacedCount: number;
   includedLabels: boolean;
+  labelMessage?: string;
+}
+
+async function projectStockForPack(rows: CutlistRow[], designId: string): Promise<CutlistRow[]> {
+  const links = await designApi.get<LpDesignLinks>(`/lamnaplus/designs/${designId}/links`);
+  const projectId = Number(links.data.design?.lamnaPlusProjectId);
+  if (!projectId) throw new Error('Production pack blocked. Link the design to the project that supplies its specified sheets.');
+  const { data } = await designApi.get<{ items: LpMaterial[] }>(`/lamnaplus/projects/${projectId}/materials`);
+  const index = new Map(data.items.map(item => [normalizeMaterialName(item.name) + '\u0000' + item.id, item]));
+  return rows.map(row => {
+    const item = resolveRowStock(index, row, projectId, resolveLpMaterial);
+    const size = sheetDimensions(item?.boardSize);
+    const core = StockCoreSchema.safeParse(item?.woodType);
+    if (!item || !size || !core.success || item.hasGrain == null) {
+      const reason = row.stockSelection || row.finishCatalogue ? unresolvedStockDescription(row) :
+        `${row.panel}: specify a project sheet for ${row.finishMaterial ?? row.material} (${row.thick} mm) in Materials.`;
+      throw new Error('Production pack blocked. ' + reason);
+    }
+    return { ...row, stockSelection: row.stockSelection ?? {
+      projectId, materialId: item.id, catalogueName: item.name, finish: item.finishName ?? item.name, core: core.data,
+      thick: row.thick, ...size, hasGrain: item.hasGrain,
+    }};
+  });
 }
 
 export async function downloadProductionPackZip(
   options: ProductionPackOptions
 ): Promise<ProductionPackResult> {
   const {
-    rows,
+    rows: designRows,
     designId,
     designName,
     clientRevision,
@@ -101,20 +144,26 @@ export async function downloadProductionPackZip(
     previousRevision,
   } = options;
 
-  if (rows.length === 0) {
+  const savedRevision = serverRevision && serverRevision > 0 &&
+    (options.lastSavedRevision === undefined || options.lastSavedRevision === clientRevision) ? serverRevision : undefined;
+  const revisionStamp = savedRevision === undefined ? 'DRAFT' : 'r' + savedRevision;
+  if (designRows.length === 0) {
     throw new Error('No cutlist rows — add cabinet modules first.');
   }
+  const requireFactory = plusLinked === true || designRows.some(row => row.stockSelection);
+  const rows = requireFactory
+    ? await projectStockForPack(designRows, designId) : designRows;
 
   const safeName = (designName || designId).replace(/[^\w-]+/g, '_');
   const zipName = `${safeName}-production-pack`;
 
-  const diffInput = resolvePackRevisionDiffInput(designId, clientRevision, {
+  const diffInput = savedRevision === undefined ? {} : resolvePackRevisionDiffInput(designId, savedRevision, {
     previousRows,
     previousRevision,
   });
 
   onProgress?.('Building part list…');
-  const csv = cutlistToCsv(rows, 'machine', {
+  const csv = cutlistToCsv(expandCutlistQtyForFactory(rows), 'machine', {
     headerPrefixLines: [
       `designId=${designId}`,
       `clientRevision=${clientRevision}`,
@@ -124,18 +173,41 @@ export async function downloadProductionPackZip(
 
   onProgress?.('Running nesting…');
   const boards = boardSpecsFromCutlist(rows, boardSize, catalog);
-  const nest = await runNestForPack(rows, boards, machine);
+  const nest = await runNestForPack(rows, boards, machine, requireFactory);
+  if (nest.unplaced.length) {
+    const parts = new Set(nest.unplaced.map(part => {
+      const size = Number.isFinite(part.width) && Number.isFinite(part.length)
+        ? ` (${part.width} × ${part.length} mm)` : '';
+      return part.panel + size;
+    }));
+    throw new Error(`Production pack blocked. ${nest.unplaced.length} unplaced part(s): ${[...parts].slice(0, 5).join(', ')}. Check stock sheet sizes or revise the design before exporting.`);
+  }
 
+  const requested = rows.reduce((count, row) => count + cutlistPieceCount(row), 0);
+  const placed = nest.boards.reduce((count, board) => count + board.placed.length, 0);
+  if (placed !== requested) throw new Error(`Production pack blocked. Nesting placed ${placed} of ${requested} physical pieces.`);
+
+  if (machine === 'beam-saw' || machine === 'panel-saw') {
+    for (const layout of nest.boards) {
+      const error = sawLayoutError(layout, machine);
+      if (error) throw Error('Production pack blocked. Saw sequence failed stock replay. ' + error);
+    }
+  }
   const JSZip = (await import('jszip')).default;
   const zip = new JSZip();
 
   zip.file('part-list.csv', csv);
+  if (rows.some(row => row.stockSelection)) {
+    zip.file('project-stock.json', JSON.stringify(rows.map(row => ({
+      panel: row.panel, moduleId: row.moduleId, quantity: row.copies * (row.qty ?? 1), sheet: row.stockSelection,
+    })), null, 2));
+  }
 
-  if (diffInput.previousRows?.length && diffInput.previousRevision != null && diffInput.previousRevision !== clientRevision) {
+  if (savedRevision !== undefined && diffInput.previousRows?.length && diffInput.previousRevision != null && diffInput.previousRevision < savedRevision) {
     const diff = diffCutlistRows(diffInput.previousRows, rows);
     zip.file(
       'revision-diff.csv',
-      cutlistDiffToCsv(diff, diffInput.previousRevision, clientRevision)
+      cutlistDiffToCsv(diff, diffInput.previousRevision, savedRevision)
     );
   }
 
@@ -144,7 +216,7 @@ export async function downloadProductionPackZip(
   try {
     const mrsPdf = await buildMaterialRequirementPdf(rows, {
       designName,
-      clientRevision,
+      revisionStamp,
     });
     zip.file('material-requirement.pdf', mrsPdf);
   } catch {
@@ -166,6 +238,8 @@ export async function downloadProductionPackZip(
       boardId: (b as { boardId?: string }).boardId ?? `A${i + 1}`,
       material: b.board.material,
       thickMm: b.board.thick,
+      widthMm: b.board.width,
+      lengthMm: b.board.length,
       utilization: b.utilization,
       placedCount: b.placed.length,
     })),
@@ -174,7 +248,7 @@ export async function downloadProductionPackZip(
 
   if (machine === 'beam-saw' || machine === 'panel-saw') {
     const layouts = nest.boards as GuillotineBoardLayout[];
-    if (layouts.some((l) => l.cuts?.length)) {
+    if (layouts.length) {
       try {
         zip.file('cut-sheets.html', buildGuillotineCutSheetHtml(layouts));
       } catch {
@@ -200,7 +274,11 @@ export async function downloadProductionPackZip(
   }
 
   let includedLabels = false;
-  if (!skipLabels) {
+  let labelMessage: string | undefined;
+  if (!skipLabels && savedRevision === undefined) {
+    labelMessage = 'Save this design revision before minting factory labels.';
+    zip.file('labels-SKIPPED.txt', labelMessage);
+  } else if (!skipLabels) {
     onProgress?.('Minting labels (LamnaPlus)…');
     try {
       let panelBoardIds: Array<string | undefined> | undefined;
@@ -214,7 +292,8 @@ export async function downloadProductionPackZip(
         title: `${designName} labels`,
         displayUnit,
         designId,
-        clientRevision,
+        clientRevision: savedRevision,
+        roomLocations: options.roomLocations,
         panelBoardIds,
       });
       zip.file('labels.pdf', labelsBlob);
@@ -226,9 +305,12 @@ export async function downloadProductionPackZip(
           : err instanceof Error
             ? err.message
             : 'Label PDF generation failed';
+      labelMessage = msg;
       zip.file(
         'labels-SKIPPED.txt',
-        `${msg}\n\nLink this design to LamnaPlus and re-download the pack for scannable QR labels.`
+        err instanceof LabelsPlusRequiredError
+          ? `${msg}\n\nCheck the LamnaPlus connection and retry label export.`
+          : `${msg}\n\nLabel PDF creation failed. Retry label export before issuing this pack.`
       );
     }
   }
@@ -247,6 +329,7 @@ export async function downloadProductionPackZip(
   const readme = [
     `Lamna production pack — ${designName}`,
     `Design ID: ${designId}`,
+    `Drawing revision: ${revisionStamp}`,
     `Revision: client r${clientRevision}${serverRevision != null ? ` / server r${serverRevision}` : ''}`,
     `Generated: ${new Date().toISOString()}`,
     '',
@@ -266,9 +349,6 @@ export async function downloadProductionPackZip(
       : []),
     '',
     `Nesting: ${nest.boards.length} board(s)${utilPct != null ? `, ${utilPct.toFixed(1)}% utilization` : ''}`,
-    nest.unplaced.length > 0
-      ? `WARNING: ${nest.unplaced.length} panel(s) did not fit — adjust board sizes.`
-      : '',
     nest.source === 'local'
       ? `NOTE: ${nest.fallbackReason ?? 'Local nesting preview — re-run when Plus optimizer is online.'}`
       : 'Nesting source: LamnaPlus optimizer (factory record).',
@@ -281,7 +361,7 @@ export async function downloadProductionPackZip(
 
   onProgress?.('Packaging ZIP…');
   const blob = await zip.generateAsync({ type: 'blob' });
-  savePackCutlistSnapshot(designId, clientRevision, rows);
+  if (savedRevision !== undefined) savePackCutlistSnapshot(designId, savedRevision, rows);
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -297,6 +377,7 @@ export async function downloadProductionPackZip(
     utilizationPct: utilPct,
     unplacedCount: nest.unplaced.length,
     includedLabels,
+    labelMessage,
   };
 }
 

@@ -1,46 +1,47 @@
-import { prisma } from '../db.js';
+import type { KitchenWardrobePrefs, Module, Space } from '@lamna/types';
+import { productionSelection } from '@lamna/parametric';
+import { loadPinnedDesignState } from './pinned-design-version.js';
 
-async function loadLatestStateJson(designId: string): Promise<string | null> {
-  const v = await prisma.designVersion.findFirst({
-    where: { designId },
-    orderBy: { createdAt: 'desc' },
-    select: { state: true },
-  });
-  return v?.state ?? null;
-}
+type SavedModule = Partial<Module> & { faceOverrides?: Array<{ material?: string }> };
+type SavedSpace = Partial<Omit<Space, 'modules'>> & { modules?: SavedModule[] };
+type SavedPreferences = Partial<KitchenWardrobePrefs> & { shutterMaterial?: string; worktopMaterial?: string };
 
 /** Collect unique material slugs from design state for render enhance prompts (T11.3). */
 export function summarizeMaterialsFromStateJson(stateJson: string | null | undefined): string {
   if (!stateJson?.trim()) return '';
   try {
     const parsed = JSON.parse(stateJson) as {
-      rooms?: Array<{
-        modules?: Array<{
-          material?: string;
-          faceOverrides?: Array<{ material?: string }>;
-        }>;
-      }>;
-      kwPrefs?: Array<{
-        carcassMaterial?: string;
-        shutterMaterial?: string;
-        worktopMaterial?: string;
-        skirtingMaterial?: string;
-      }>;
+      rooms?: SavedSpace[];
+      kwPrefs?: SavedPreferences[];
     };
     const slugs = new Set<string>();
+    const add = (value: string | undefined) => {
+      if (typeof value === 'string' && value.trim()) slugs.add(value.trim());
+    };
     for (const room of parsed.rooms ?? []) {
+      const selection = productionSelection(room.modules ?? []);
       for (const mod of room.modules ?? []) {
-        if (mod.material?.trim()) slugs.add(mod.material.trim());
-        for (const fo of mod.faceOverrides ?? []) {
-          if (fo.material?.trim()) slugs.add(fo.material.trim());
-        }
+        if (mod.excludedFromProduction) continue;
+        add(mod.material);
+        Object.values(mod.faceFinish ?? {}).forEach(add);
+        for (const finish of Object.values(mod.frontFinishes ?? {})) add(finish.material);
+        for (const finish of Object.values(mod.panelFinishes ?? {})) add(finish.material);
+        add(mod.countertopSpec?.material);
+        add(mod.skirtingSpec?.material);
+        for (const face of mod.faceOverrides ?? []) add(face.material);
       }
+      for (const finish of room.moduleFinishes ?? []) {
+        if (!selection.includes(finish.moduleId)) continue;
+        for (const face of ['front', 'back', 'left', 'right', 'top', 'bottom'] as const) add(finish[face]?.material);
+      }
+      for (const top of room.worktops ?? []) if (selection.includesWorktop(top)) add(top.material);
+      for (const item of room.decor ?? []) add([item.finishReference, item.tint].filter(Boolean).join(' '));
+      for (const insert of room.wardrobeInternals ?? []) if (selection.includes(insert.moduleId)) add(insert.insertMaterial);
     }
     for (const kw of parsed.kwPrefs ?? []) {
-      for (const key of ['carcassMaterial', 'shutterMaterial', 'worktopMaterial', 'skirtingMaterial'] as const) {
-        const v = kw[key];
-        if (typeof v === 'string' && v.trim()) slugs.add(v.trim());
-      }
+      [kw.carcassMaterial, kw.backMaterial, kw.extFinish, kw.intFinish, kw.shutterMaterial,
+        kw.countertopSpec?.material ?? kw.countertop ?? kw.worktopMaterial,
+        kw.skirtingSpec?.material ?? kw.skirtingMaterial].forEach(add);
     }
     if (slugs.size === 0) return '';
     return `Use these project materials accurately: ${[...slugs].sort().join(', ')}.`;
@@ -51,10 +52,10 @@ export function summarizeMaterialsFromStateJson(stateJson: string | null | undef
 
 export async function buildRenderMaterialPromptSuffix(
   designId: string,
-  useProjectMaterials: boolean
+  designVersionId: string
 ): Promise<string> {
-  if (!useProjectMaterials) return '';
-  const stateJson = await loadLatestStateJson(designId);
+  const stateJson = await loadPinnedDesignState(designId, designVersionId);
+  if (!stateJson) throw new Error('Project materials could not be loaded for the submitted design revision');
   return summarizeMaterialsFromStateJson(stateJson);
 }
 

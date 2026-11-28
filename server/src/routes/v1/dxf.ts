@@ -3,7 +3,7 @@ import multer from 'multer';
 import path from 'node:path';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
-import { dxfToSpace, emitDxf, parseDxf } from '@lamna/dwg';
+import { dxfToSpace, emitDxf, InvalidDrawingOpening, parseDxf } from '@lamna/dwg';
 import { resolveWorkscopeRooms } from '@lamna/parametric';
 import { asyncHandler } from '../../middleware/error-handler.js';
 import { validateParams } from '../../middleware/validate.js';
@@ -21,6 +21,15 @@ const ExportDisplayQuery = z.object({
   /** `aia` — A-WALL / A-DOOR / … ; default `lamna` — LMN_* layers */
   layerConvention: z.enum(['lamna', 'aia']).optional(),
 });
+
+function exportDxf(...args: Parameters<typeof emitDxf>) {
+  try {
+    return emitDxf(...args);
+  } catch (error) {
+    if (error instanceof InvalidDrawingOpening) throw BadRequest(error.message);
+    throw error;
+  }
+}
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -42,7 +51,7 @@ router.get(
     if (!user) throw Unauthorized();
     const detail = await designs.getDetail(user.orgId, req.params.id!);
     const q = ExportDisplayQuery.parse(req.query);
-    const text = emitDxf(detail.state, {
+    const text = exportDxf(detail.state, {
       rooms: resolveWorkscopeRooms(detail.state),
       displayLengthUnit: q.displayLengthUnit,
       layerConvention: q.layerConvention,
@@ -66,7 +75,7 @@ router.get(
     if (!user) throw Unauthorized();
     const detail = await designs.getDetail(user.orgId, req.params.id!);
     const q = ExportDisplayQuery.parse(req.query);
-    const text = emitDxf(detail.state, {
+    const text = exportDxf(detail.state, {
       rooms: resolveWorkscopeRooms(detail.state),
       displayLengthUnit: q.displayLengthUnit,
       layerConvention: q.layerConvention,

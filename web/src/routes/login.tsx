@@ -74,12 +74,14 @@ export default function LoginRoute() {
   const pwError = formState.errors.password?.message;
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-100 px-4">
-      <div className="w-full max-w-md">
-        <div className="bg-white rounded-xl shadow-lg p-8">
-          <div className="text-center mb-6">
-            <h1 className="text-2xl font-bold text-slate-900">Lamna Design</h1>
-            <p className="mt-1 text-sm text-slate-500">Sign in with your LamnaPlus account</p>
+    <div className="grid min-h-dvh bg-[#f7f4ee] md:grid-cols-2">
+      <img src="/studio-kitchen.jpg" alt="" className="h-48 w-full object-cover md:h-0 md:min-h-full" />
+      <div className="flex items-center justify-center px-6 py-10 sm:px-12">
+        <div className="w-full max-w-sm">
+          <div className="mb-8">
+            <h1 className="font-serif text-4xl tracking-tight text-[#182e2a]">Lamna Design</h1>
+            <h2 className="mt-8 text-xl font-semibold text-[#182e2a]">Sign in</h2>
+            <p className="mt-1 text-sm text-slate-600">Use your LamnaPlus account.</p>
           </div>
 
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
@@ -93,7 +95,7 @@ export default function LoginRoute() {
                 autoComplete="username"
                 placeholder="name@company.com or 9876543210"
                 {...register('identifier', { validate: validateIdentifier })}
-                className="w-full px-4 py-3 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="w-full px-4 py-3 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#32635b] focus:border-transparent"
               />
               {idError && <p className="text-xs text-red-600 mt-1">{idError}</p>}
             </div>
@@ -109,7 +111,7 @@ export default function LoginRoute() {
                   autoComplete="current-password"
                   placeholder="Your password"
                   {...register('password', { required: 'Password is required' })}
-                  className="w-full px-4 py-3 pr-12 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  className="w-full px-4 py-3 pr-12 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#32635b] focus:border-transparent"
                 />
                 <button
                   type="button"
@@ -132,15 +134,11 @@ export default function LoginRoute() {
             <button
               type="submit"
               disabled={login.isPending}
-              className="w-full py-3 px-4 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-400 text-white font-medium rounded-lg transition"
+              className="w-full py-3 px-4 bg-[#28534d] hover:bg-[#1e403b] disabled:bg-slate-400 text-white font-medium rounded-lg transition"
             >
               {login.isPending ? 'Signing in...' : 'Sign in'}
             </button>
           </form>
-
-          <p className="mt-4 text-center text-xs text-slate-500">
-            Use the same credentials as LamnaPlus.
-          </p>
         </div>
       </div>
     </div>

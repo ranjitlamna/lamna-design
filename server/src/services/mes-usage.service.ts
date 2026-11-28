@@ -11,6 +11,7 @@
  * the producing request (transition, render finalisation, …) atomic.
  */
 import { prisma } from '../db.js';
+import { createHash } from 'node:crypto';
 import { logOpsEvent, logOpsWarn } from './observability.service.js';
 import { scheduleWebhookDeliveries } from './webhook-delivery.service.js';
 
@@ -21,12 +22,16 @@ export type MesUsageKind =
   | 'render.done'
   | 'render.failed'
   | 'panel.cut'
+  | 'panel.drill'
+  | 'panel.qc'
+  | 'panel.pack'
   | 'label.scan'
   | 'queue.claimed'
   | 'queue.completed'
   | 'other';
 
 export interface MesUsageInput {
+  idempotencyKey?: string;
   orgId: string;
   kind: MesUsageKind;
   subjectId?: string;
@@ -40,33 +45,41 @@ export interface MesUsageInput {
  * row id (or `null` on failure — never throws).
  */
 export async function recordMesUsage(input: MesUsageInput): Promise<string | null> {
+  const id = input.idempotencyKey && createHash('sha256').update(JSON.stringify([
+    input.orgId, input.kind, input.idempotencyKey,
+  ])).digest('hex');
   try {
-    const row = await prisma.mesUsageRecord.create({
-      data: {
-        orgId: input.orgId,
-        kind: input.kind,
-        subjectId: input.subjectId ?? null,
-        quantity: input.quantity ?? 1,
-        unitCost: input.unitCost ?? null,
-        meta: input.meta ? JSON.stringify(input.meta) : null,
-      },
-    });
+    const recordedAt = new Date();
+    const data = {
+      recordedAt,
+      orgId: input.orgId, kind: input.kind, subjectId: input.subjectId ?? null,
+      quantity: input.quantity ?? 1, unitCost: input.unitCost ?? null,
+      meta: input.meta ? JSON.stringify(input.meta) : null,
+    };
+    let receiptId: string;
+    if (id) {
+      const written = await prisma.mesUsageRecord.createMany({ data: [{ ...data, id }], skipDuplicates: true });
+      if (!written.count) return id;
+      receiptId = id;
+    } else {
+      receiptId = (await prisma.mesUsageRecord.create({ data })).id;
+    }
     logOpsEvent('mes_usage', 'recorded', {
       orgId: input.orgId,
       kind: input.kind,
       subjectId: input.subjectId,
-      quantity: row.quantity,
+      quantity: data.quantity,
     });
     void scheduleWebhookDeliveries(input.orgId, 'mes.usage.recorded', {
-      id: row.id,
-      kind: row.kind,
-      subjectId: row.subjectId,
-      quantity: row.quantity,
-      unitCost: row.unitCost,
-      recordedAt: row.recordedAt.toISOString(),
+      id: receiptId,
+      kind: data.kind,
+      subjectId: data.subjectId,
+      quantity: data.quantity,
+      unitCost: data.unitCost,
+      recordedAt: recordedAt.toISOString(),
       meta: input.meta,
     });
-    return row.id;
+    return receiptId;
   } catch (err) {
     logOpsWarn('mes_usage', 'record_failed', {
       orgId: input.orgId,

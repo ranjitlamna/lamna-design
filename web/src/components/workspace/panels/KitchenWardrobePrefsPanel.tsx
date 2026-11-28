@@ -76,7 +76,16 @@ function CategoryEditor({
         <Input value={v.carcassMaterial ?? ''} onChange={(s) => onChange({ carcassMaterial: s || undefined })} placeholder="bwr-ply-18" />
       </Row>
       <Row label="Back">
-        <Input value={v.backMaterial ?? ''} onChange={(s) => onChange({ backMaterial: s || undefined })} placeholder="hdhmr-6" />
+        <Input value={v.backMaterial ?? ''} onChange={(s) => onChange({ backMaterial: s || undefined, backThicknessMm: undefined })} placeholder="hdhmr-6" />
+      </Row>
+      <Row label="Back gauge (mm)">
+        <input type="number" min={4} max={40} step="any" aria-label="Back board thickness in millimetres"
+          className="ws-input w-full" key={v.backThicknessMm ?? ''} defaultValue={v.backThicknessMm ?? ''}
+          onBlur={e => {
+            const n = e.currentTarget.valueAsNumber;
+            if (!e.currentTarget.value || (n >= 4 && n <= 40)) onChange({ backThicknessMm: Number.isFinite(n) ? n : undefined });
+            else e.currentTarget.value = String(v.backThicknessMm ?? '');
+          }} />
       </Row>
       <Row label="External finish">
         <Input value={v.extFinish ?? ''} onChange={(s) => onChange({ extFinish: s || undefined })} placeholder="laminate-walnut" />

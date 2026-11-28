@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { designApi } from '../lib/api';
 import { toast } from 'sonner';
 import type { CutlistRow } from '@lamna/types';
 import {
@@ -17,6 +18,7 @@ import {
 } from '../hooks/useWorkOrders';
 import { useWorkspaceStore } from '../stores/workspace.store';
 import { downloadLabelsPdf, LabelsPlusRequiredError } from '../services/labels';
+import { HardwareSheetButton } from '../components/workspace/HardwareSheetButton';
 import { PortalSwitcher } from '../components/layout/PortalSwitcher';
 import {
   productionDesignLinksWorkOrder,
@@ -24,6 +26,8 @@ import {
   useVerifyPublishProductionDesign,
 } from '../hooks/useProductionDesigns';
 import { CutlistPanel } from '../components/workspace/CutlistPanel';
+import { pairSizeShifts } from '../lib/factoryDisposition';
+import { FactoryDrawingButton } from '../components/workspace/FactoryDrawingButton';
 
 const STATE_TONE: Record<WorkOrderState, string> = {
   draft: 'bg-slate-100 text-slate-700',
@@ -46,7 +50,13 @@ export default function ProductionRoute() {
   const pendingPdQ = useProductionDesigns('pending');
   const verifyPd = useVerifyPublishProductionDesign();
   const woQ = useWorkOrders();
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [search, setSearch] = useSearchParams();
+  const selectedId = search.get('wo');
+  const setSelectedId = (id: string) => setSearch(previous => {
+    const next = new URLSearchParams(previous);
+    next.set('wo', id);
+    return next;
+  });
   const [coverageSearch, setCoverageSearch] = useState('');
   const [pdTab, setPdTab] = useState<'coverage' | 'nest'>('coverage');
   const woDetail = useWorkOrder(selectedId);
@@ -140,8 +150,8 @@ export default function ProductionRoute() {
                           onClick={() => {
                             void (async () => {
                               try {
-                                const r = await verifyPd.mutateAsync({ id: row.id });
-                                toast.success(`Work order ${r.workOrder.id.slice(-6)} created`);
+                                const r = await verifyPd.mutateAsync({ id: row.id, expectedRevision: row.pinnedRevision });
+                                toast.success(`Verified work order ${r.workOrder.id.slice(-6)}`);
                                 setSelectedId(r.workOrder.id);
                               } catch (err) {
                                  
@@ -259,6 +269,7 @@ export default function ProductionRoute() {
                 )}
               </div>
 
+              <FactoryDrawingButton key={wo.id} order={wo} />
               {allowedNext.length > 0 && (
                 <div className="flex flex-wrap gap-1">
                   {allowedNext.map((next) => (
@@ -286,6 +297,52 @@ export default function ProductionRoute() {
                 <div className="rounded-md bg-[color:var(--muted)] p-2 text-[11px]">{wo.notes}</div>
               )}
 
+              {!!coverageQ.data?.hardwareSchedule?.length && (
+                <section aria-label="Issued hardware" className="space-y-2 rounded-md border p-2 text-xs">
+                  <h3 className="font-semibold">Issued designer hardware · r{coverageQ.data.pinnedRevision}</h3>
+                  <table className="w-full text-left">
+                    <thead><tr><th>SKU</th><th>Use</th><th>Room</th><th>Order quantity</th></tr></thead>
+                    <tbody>{coverageQ.data.hardwareSchedule.map(row => (
+                      <tr key={row.tag}><td>{row.sku}</td><td>{row.role}</td><td>{row.roomNames}</td><td>{row.qty}</td></tr>
+                    ))}</tbody>
+                  </table>
+                  {coverageQ.data.hardwareSheets?.map(({ room, moduleId, sku, sheet }, index) => (
+                    <div key={index} className="flex items-baseline gap-2">
+                      <span>{room} · {moduleId} · {sku}</span><HardwareSheetButton sheet={sheet} />
+                    </div>
+                  ))}
+                </section>
+              )}
+              {(coverageQ.data?.worktops ?? []).map(top => (
+                <button key={JSON.stringify([top.roomId, top.topId])} type="button"
+                  className="block rounded-md border px-2 py-1 text-xs"
+                  onClick={async () => {
+                    const revision = coverageQ.data?.pinnedRevision;
+                    if (revision == null) return;
+                    const url = '/work-orders/' + encodeURIComponent(wo.id) + '/revisions/' + revision
+                      + '/rooms/' + encodeURIComponent(top.roomId) + '/worktops/' + encodeURIComponent(top.topId) + '/dxf';
+                    try {
+                      const response = await designApi.get<string>(url, { responseType: 'text' });
+                      const filename = `wo-${wo.id}-r${revision}-${top.roomId}-${top.topId}`.replace(/[^a-z0-9_-]/gi, '_');
+                      triggerTextDownload(filename + '.dxf', response.data, 'application/dxf');
+                    } catch {
+                      toast.error('Could not retrieve the pinned slab DXF. Refresh the work order and retry.');
+                    }
+                  }}>
+                  Download {top.label} DXF · r{coverageQ.data?.pinnedRevision} · {top.material}, {top.thickness} mm · {top.openings} openings
+                </button>
+              ))}
+              {!!coverageQ.data?.worktops?.length && (
+                <button type="button" className="rounded-md border px-2 py-1 text-xs" onClick={async () => {
+                  try {
+                    const result = await designApi.post<{ documentId: number }>('/work-orders/' + encodeURIComponent(wo.id)
+                      + '/revisions/' + coverageQ.data?.pinnedRevision + '/worktops/send');
+                    toast.success('Worktops available in LamnaPlus project documents (#' + result.data.documentId + ').');
+                  } catch {
+                    toast.error('Could not confirm worktop delivery. Check the project link and LamnaPlus document permissions, then retry.');
+                  }
+                }}>Send issued worktops to LamnaPlus</button>
+              )}
               <WoPinnedPackActions wo={wo} coverageQ={coverageQ} />
 
               <div className="flex gap-1" role="tablist" aria-label="Production detail">
@@ -496,7 +553,8 @@ function WoPinnedPackActions({
 
   const onLabels = async () => {
     try {
-      await downloadLabelsPdf(rows, `${designTitle}-wo-${wo.id.slice(-8)}-labels.pdf`, {
+      await downloadLabelsPdf(cov.labelRows ?? rows, `${designTitle}-wo-${wo.id.slice(-8)}-labels.pdf`, {
+        roomLocations: cov.labelRoomLocations,
         project: designTitle,
         title: `WO ${wo.id.slice(-8)} · pinned rev ${cov.pinnedRevision ?? '—'}`,
         displayUnit: displayLengthUnit,
@@ -614,6 +672,7 @@ function CoverageView({
     : coverageQ.data.enriched;
   const ruleCount = Object.keys(coverage).length;
   const hasBlocks = publishBlocked.length > 0;
+  const sizeShifts = pairSizeShifts(rowDiff?.removed ?? [], rowDiff?.added ?? []);
   return (
     <div className="space-y-2">
       {linkedPd?.nestUtilizationPct != null && Number.isFinite(linkedPd.nestUtilizationPct) ? (
@@ -626,29 +685,68 @@ function CoverageView({
           <strong>Design drift:</strong> coverage table reflects revision{' '}
           <span className="font-mono">{pinnedRevision ?? '—'}</span> (pinned). Live head is{' '}
           <span className="font-mono">{liveRevision ?? '—'}</span>.
+          {coverageQ.data.liveScopeMissing && <p>The issued workscope is missing from the live design. The pinned issue remains available.</p>}
           {liveSummary && (
             <span className="block mt-0.5 text-[10px] text-amber-900/90">
               Live cutlist: {liveSummary.rowCount} rows · {liveSummary.flaggedCount} review ·{' '}
               {liveSummary.publishBlockedCount} blocked
             </span>
           )}
+          {!!coverageQ.data.hardwareChanges?.length && (
+            <section aria-label="Hardware revision changes" className="my-2">
+              <h4 className="font-semibold">Hardware changes</h4>
+              <table className="w-full border-collapse text-left">
+                <thead><tr><th>Issued r{pinnedRevision}</th><th>Proposed r{liveRevision}</th></tr></thead>
+                <tbody>{coverageQ.data.hardwareChanges.map(change => (
+                  <tr key={change.key}>{(['issued', 'live'] as const).map(version => {
+                    const pick = change[version];
+                    return <td key={version} className="border-t p-1 align-top">{pick ? <>
+                      <div>{pick.room} · {pick.unit}</div>
+                      <div>{pick.qty} × {pick.sku} · {pick.role}</div>
+                      {pick.sheets.map(sheet => <HardwareSheetButton key={sheet.url + sheet.fileName} sheet={sheet} />)}
+                    </> : '—'}</td>;
+                  })}</tr>
+                ))}</tbody>
+              </table>
+            </section>
+          )}
           {workOrderId && liveRevision != null && (
-            <div className="mt-1">
+            <div className="mt-1 flex flex-wrap gap-1">
               <button
                 type="button"
+                data-testid="pd-keep-issued"
                 disabled={resync.isPending}
                 onClick={() =>
                   resync.mutate(
-                    { expectedLiveRevision: liveRevision },
+                    { expectedLiveRevision: liveRevision, disposition: 'keep-issued' },
                     {
-                      onSuccess: () => toast.success('Work order re-pinned to live revision'),
-                      onError: () => toast.error('Resync failed'),
+                      onSuccess: () =>
+                        toast.success('Issued revision stays. Live panels stay beside it.'),
+                      onError: () => toast.error('Could not record keep-issued'),
                     }
                   )
                 }
                 className="text-[10px] px-2 py-0.5 rounded border border-amber-700/40 bg-white/80 hover:bg-white"
               >
-                {resync.isPending ? '…' : `Resync WO to rev ${liveRevision}`}
+                {resync.isPending ? '…' : 'Keep issued revision'}
+              </button>
+              <button
+                type="button"
+                data-testid="pd-accept-live"
+                disabled={resync.isPending || coverageQ.data.liveScopeMissing}
+                onClick={() =>
+                  resync.mutate(
+                    { expectedLiveRevision: liveRevision, disposition: 'accept-live' },
+                    {
+                      onSuccess: () =>
+                        toast.success('Live revision is the new pin. Issued panels stay in Plus.'),
+                      onError: () => toast.error('Could not accept the live revision'),
+                    }
+                  )
+                }
+                className="text-[10px] px-2 py-0.5 rounded border border-amber-700/40 bg-white/80 hover:bg-white"
+              >
+                {resync.isPending ? '…' : `Accept live r${liveRevision}`}
               </button>
               {linkedPd ? (
                 <button
@@ -657,7 +755,7 @@ function CoverageView({
                   disabled={verifyPd.isPending}
                   onClick={() =>
                     void verifyPd
-                      .mutateAsync({ id: linkedPd.id, workOrderId: workOrderId! })
+                      .mutateAsync({ id: linkedPd.id, workOrderId: workOrderId!, expectedRevision: liveRevision })
                       .then((r) =>
                         toast.success(
                           r.republished
@@ -679,6 +777,11 @@ function CoverageView({
       {rowDiff && (rowDiff.added.length > 0 || rowDiff.removed.length > 0 || rowDiff.changed.length > 0) && (
         <div className="rounded-md border border-slate-300 bg-slate-50 px-2 py-1.5 text-[10px] text-slate-800 space-y-1">
           <div className="font-semibold text-[10px] uppercase tracking-wide">Live vs pinned row diff</div>
+          {sizeShifts.map((shift) => (
+            <p key={`${shift.panel}-${shift.issuedLength}`} data-testid="pd-size-shift">
+              {shift.panel}: issued {shift.issuedLength} mm stays. Live draft is {shift.liveLength} mm.
+            </p>
+          ))}
           {rowDiff.added.length > 0 && (
             <p>
               <strong>Added</strong> on live: {rowDiff.added.map((r) => r.panel).join(', ')}

@@ -81,7 +81,7 @@ export const TOOL_HANDLERS: Partial<Record<Tool, ToolHandler>> = {
 };
 
 /** Reset whichever in-flight state any tool is keeping. Call on Esc / tool switch. */
-export function resetAllTools() {
+export function resetAllTools(options: { keepPendingFurnish?: boolean } = {}) {
   useWorkspaceStore.getState().clearSketch3d();
   useWorkspaceStore.getState().setHud({ snap: null, length: null, angle: null, snapBadge: null });
   resetWallTool();
@@ -91,7 +91,7 @@ export function resetAllTools() {
   resetSketcherTool();
   resetBeamTool();
   resetSweepTool();
-  resetFurnishTool();
+  if (!options.keepPendingFurnish) resetFurnishTool();
   resetSectionTool();
   resetAngularTool();
   resetDraftLineTool();

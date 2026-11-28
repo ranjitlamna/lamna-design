@@ -135,6 +135,8 @@ export type QaRendererStats = {
   programs: number;
   pixelRatio: number;
   contextLost: boolean;
+  /** Triangles on visible scene meshes, not the compositor's last pass. */
+  sceneTriangles?: number;
 };
 
 export type QaPerf = {

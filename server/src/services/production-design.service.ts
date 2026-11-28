@@ -1,6 +1,8 @@
+import { hardwareSheetByteProblems } from './hardware-sheet-bytes.js';
+import { env } from '../config/env.js';
 import type { DesignState } from '@lamna/types';
 import { prisma } from '../db.js';
-import { BadRequest, NotFound } from '../errors.js';
+import { BadRequest, Conflict, NotFound } from '../errors.js';
 import * as audit from './audit.service.js';
 import { evaluateRulesForDesign } from './mfg-workorder-eval.service.js';
 import { logOpsEvent } from './observability.service.js';
@@ -9,6 +11,8 @@ import { recordMesUsage } from './mes-usage.service.js';
 import { hashDesignCutlist } from './cutlist-hash.js';
 import { parseArtifactArray, readFactoryHandoffMeta, resolveActiveWorkscope, upsertFactoryHandoffMeta } from '@lamna/parametric';
 import { shouldRepublishExistingWo } from './production-design-republish.js';
+import { withFactoryReleaseLock } from './factory-release-lock.js';
+import { resolveWorkscopeRooms, firstDrawingGeometryIssue, roomIssueConflicts } from '@lamna/parametric';
 
 export type ProductionDesignMode = 'shared' | 'cloned';
 
@@ -16,14 +20,17 @@ export async function upsertPendingProductionDesign(
   orgId: string,
   actorId: string,
   designId: string,
-  opts: { mode: ProductionDesignMode }
+  opts: { mode: ProductionDesignMode; designRevision?: number }
 ): Promise<{ productionDesignId: string; created: boolean }> {
   const design = await prisma.design.findFirst({
     where: { id: designId, orgId },
-    select: { id: true, currentVersionId: true },
+    select: { id: true, currentVersionId: true, currentVersion: { select: { revision: true } } },
   });
   if (!design) throw NotFound('Design not found');
   if (!design.currentVersionId) throw BadRequest('Design has no saved revision to pin for production');
+  if (opts.designRevision !== undefined && design.currentVersion?.revision !== opts.designRevision) {
+    throw Conflict('The design changed before handoff. Review the latest dimensions and publish again.');
+  }
 
   const mode = opts.mode === 'cloned' ? 'cloned' : 'shared';
 
@@ -156,13 +163,23 @@ export async function verifyPublishProductionDesign(
   orgId: string,
   actorId: string,
   productionDesignId: string,
-  opts?: { force?: boolean; workOrderId?: string }
+  opts?: { force?: boolean; workOrderId?: string; expectedRevision?: number }
+) {
+  const review = await prisma.productionDesign.findFirst({ where: { id: productionDesignId, orgId }, select: { designId: true } });
+  if (!review) throw NotFound('Production design not found');
+  return withFactoryReleaseLock(orgId + ':' + review.designId,
+    () => verifyLockedProductionDesign(orgId, actorId, productionDesignId, opts));
+}
+
+async function verifyLockedProductionDesign(
+  orgId: string, actorId: string, productionDesignId: string,
+  opts?: { force?: boolean; workOrderId?: string; expectedRevision?: number }
 ) {
   const pd = await prisma.productionDesign.findFirst({
     where: { id: productionDesignId, orgId },
     include: {
       version: true,
-      design: { include: { currentVersion: { select: { id: true, revision: true } } } },
+      design: { include: { currentVersion: true } },
     },
   });
   if (!pd) throw NotFound('Production design not found');
@@ -180,69 +197,56 @@ export async function verifyPublishProductionDesign(
   }
 
   const force = opts?.force ?? false;
-  let coverage: Record<string, number> = {};
-  let flaggedCount = 0;
-  let publishBlockedCount = 0;
-
-  try {
-    const state = JSON.parse(pd.version.state) as DesignState;
-    const result = evaluateRulesForDesign(state);
-    coverage = result.coverage;
-    flaggedCount = result.flagged.length;
-    publishBlockedCount = result.publishBlocked.length;
-    if (publishBlockedCount > 0) {
-      const sample = result.publishBlocked
-        .slice(0, 3)
-        .map((r) => `${r.panel}: ${(r.publishBlockReasons ?? []).join('; ')}`)
-        .join(' · ');
-      throw BadRequest(
-        `Design has ${publishBlockedCount} panel(s) blocked by manufacturing rules (work orders are not allowed). ` +
-          (sample ? `${sample}${publishBlockedCount > 3 ? ' …' : ''}` : '')
-      );
-    }
-    if (flaggedCount > 0 && !force) {
-      throw BadRequest(
-        `Design has ${flaggedCount} panel(s) flagged for production review. ` +
-          `Resolve in the designer cutlist view or pass force=true.`
-      );
-    }
-  } catch (err) {
-    if (err && typeof err === 'object' && 'status' in err) throw err;
+  const version = republish ? pd.design.currentVersion ?? pd.version : pd.version;
+  const pinnedDesignRevision = version.revision;
+  if (opts?.expectedRevision !== undefined && opts.expectedRevision !== pinnedDesignRevision) {
+    throw Conflict('The revision has changed since this review was opened. Refresh and check the issue before publishing.');
   }
-
-  const pinnedDesignRevision = republish
-    ? (pd.design.currentVersion?.revision ?? pd.version.revision)
-    : pd.version.revision;
-  const pinVersionId = pd.design.currentVersion?.id ?? pd.designVersionId;
-
-  if (republish && opts?.workOrderId) {
-    const existing = await prisma.workOrder.findFirst({
-      where: { id: opts.workOrderId, orgId },
-    });
-    if (!existing) throw NotFound('Linked work order not found');
-    const linkedToPd = existing.id === pd.workOrderId || existing.productionDesignId === pd.id;
-    if (!linkedToPd) throw BadRequest('Work order is not linked to this production design');
-    const pinnedState = JSON.parse(pd.version.state) as DesignState;
-    // Prefer live current version state when republishing.
-    let liveState = pinnedState;
-    if (pd.design.currentVersion?.id && pd.design.currentVersion.id !== pd.designVersionId) {
-      const live = await prisma.designVersion.findFirst({
-        where: { id: pd.design.currentVersion.id, designId: pd.designId },
-        select: { state: true },
-      });
-      if (live?.state) liveState = JSON.parse(live.state) as DesignState;
+  const existing = republish && opts?.workOrderId ? await prisma.workOrder.findFirst({
+    where: { id: opts.workOrderId, orgId },
+  }) : null;
+  if (republish && (!existing || (existing.id !== pd.workOrderId && existing.productionDesignId !== pd.id))) {
+    throw BadRequest('Work order is not linked to this production design');
+  }
+  if (existing?.factoryJobId && existing.pinnedDesignRevision !== pinnedDesignRevision) {
+    throw Conflict('This work order already has a factory issue. Release the new revision as a separate order.');
+  }
+  const existingMeta = existing ? readFactoryHandoffMeta(existing.artifacts) : null;
+  const state = JSON.parse(version.state) as DesignState;
+  if (existingMeta?.scopeId) state.activeWorkscopeId = existingMeta.scopeId;
+  const scope = resolveActiveWorkscope(state);
+  if (state.activeWorkscopeId && !scope) throw BadRequest('The selected workscope is missing from the saved design revision.');
+  const scopes = [scope, ...(!existing ? (state.workscopes ?? []).filter(item => item.id !== scope?.id && !item.all) : [])];
+  for (const item of scopes) {
+    const scopedState = { ...state, activeWorkscopeId: item?.id };
+    const rooms = resolveWorkscopeRooms(scopedState);
+    const issue = firstDrawingGeometryIssue(rooms) ?? rooms.flatMap(roomIssueConflicts)[0] ?? hardwareSheetByteProblems({ rooms }, env.UPLOAD_DIR)[0];
+    if (issue) throw BadRequest(issue);
+    if (item !== scope) {
+      const review = evaluateRulesForDesign(scopedState);
+      const blocked = review.publishBlocked[0] ?? (!force ? review.flagged[0] : undefined);
+      if (blocked) throw BadRequest(item?.name + ': ' + blocked.panel + ' requires manufacturing review');
     }
-    const existingMeta = readFactoryHandoffMeta(existing.artifacts);
-    if (existingMeta?.scopeId) {
-      liveState = { ...liveState, activeWorkscopeId: existingMeta.scopeId };
-    }
-    const hash = hashDesignCutlist(liveState);
-    const scope = resolveActiveWorkscope(liveState);
+  }
+  const { coverage, flagged, publishBlocked } = evaluateRulesForDesign(state);
+  const flaggedCount = flagged.length;
+  const publishBlockedCount = publishBlocked.length;
+  if (publishBlockedCount > 0) {
+    const sample = publishBlocked.slice(0, 3).map(row =>
+      row.panel + ': ' + (row.publishBlockReasons ?? []).join('; ')
+    ).join(' · ');
+    throw BadRequest('Design has ' + publishBlockedCount + ' panel(s) blocked by manufacturing rules: ' + sample);
+  }
+  if (flaggedCount > 0 && !force) {
+    throw BadRequest('Design has ' + flaggedCount + ' panel(s) flagged for production review. Resolve them or pass force=true.');
+  }
+  if (existing) {
+    const hash = hashDesignCutlist(state);
     const wo = await prisma.$transaction(async (tx) => {
       await tx.productionDesign.update({
         where: { id: pd.id },
         data: {
-          designVersionId: pinVersionId,
+          designVersionId: version.id,
           status: 'verified',
           verifiedAt: new Date(),
           verifiedByUserId: actorId,
@@ -253,8 +257,10 @@ export async function verifyPublishProductionDesign(
         data: {
           pinnedDesignRevision,
           productionDesignId: pd.id,
-          artifacts: JSON.stringify(
+          artifacts: existing.factoryJobId ? existing.artifacts : JSON.stringify(
             upsertFactoryHandoffMeta(parseArtifactArray(existing.artifacts), {
+              ...(existingMeta ?? {}),
+              ...(!existing.factoryJobId && { steps: { cutlist: false, labels: false, layout: false } }),
               cutlistHash: hash,
               pinnedRevision: pinnedDesignRevision,
               createdAt: new Date().toISOString(),
@@ -287,68 +293,40 @@ export async function verifyPublishProductionDesign(
     };
   }
 
-  const { primary: wo, extras: extraWos } = await prisma.$transaction(async (tx) => {
-    const created = await tx.workOrder.create({
-      data: {
-        orgId,
-        designId: pd.designId,
-        notes: null,
-        pinnedDesignRevision,
-        productionDesignId: pd.id,
-      },
-    });
-    await tx.productionDesign.update({
-      where: { id: pd.id },
-      data: {
-        workOrderId: created.id,
-        status: 'verified',
-        verifiedAt: new Date(),
-        verifiedByUserId: actorId,
-      },
-    });
-    const pinnedState = JSON.parse(pd.version.state) as DesignState;
-    const scope = resolveActiveWorkscope(pinnedState);
-    const hash = hashDesignCutlist(pinnedState);
-    const primary = await tx.workOrder.update({
-      where: { id: created.id },
-      data: {
-        artifacts: JSON.stringify(
-          upsertFactoryHandoffMeta(parseArtifactArray(created.artifacts), {
-            cutlistHash: hash,
-            pinnedRevision: pinnedDesignRevision,
-            createdAt: new Date().toISOString(),
-            ...(scope?.id ? { scopeId: scope.id, scopeName: scope.name } : {}),
-          })
-        ),
-      },
-    });
-    const extras = (pinnedState.workscopes ?? []).filter((s) => s.id !== scope?.id && !s.all);
-    const extraCreated: typeof primary[] = [];
-    for (const extra of extras) {
-      const extraState = { ...pinnedState, activeWorkscopeId: extra.id };
-      extraCreated.push(
-        await tx.workOrder.create({
-          data: {
-            orgId,
-            designId: pd.designId,
-            notes: extra.name,
-            pinnedDesignRevision,
-            productionDesignId: pd.id,
-            artifacts: JSON.stringify(
-              upsertFactoryHandoffMeta([], {
-                cutlistHash: hashDesignCutlist(extraState),
-                pinnedRevision: pinnedDesignRevision,
-                createdAt: new Date().toISOString(),
-                scopeId: extra.id,
-                scopeName: extra.name,
-              })
-            ),
-          },
-        })
-      );
+  const { orders, primaryCreated } = await prisma.$transaction(async (tx) => {
+    const orders = [];
+    let primaryCreated = false;
+    for (const [index, item] of scopes.entries()) {
+      const releaseKey = [orgId, pd.designId, pinnedDesignRevision, item?.id ?? 'all'].join(':');
+      const issued = await tx.workOrder.findUnique({ where: { releaseKey } });
+      if (issued) {
+        if (issued.pinnedDesignRevision !== pinnedDesignRevision) {
+          throw Conflict('Production moved this order to a different revision. Review its disposition before verifying.');
+        }
+        if (issued.productionDesignId && issued.productionDesignId !== pd.id) {
+          throw Conflict('This factory order is already linked to another production review.');
+        }
+        orders.push(await tx.workOrder.update({ where: { id: issued.id }, data: { productionDesignId: pd.id } }));
+        continue;
+      }
+      const scopedState = { ...state, activeWorkscopeId: item?.id };
+      const artifacts = upsertFactoryHandoffMeta([], {
+        steps: { cutlist: false, labels: false, layout: false },
+        cutlistHash: hashDesignCutlist(scopedState), pinnedRevision: pinnedDesignRevision,
+        createdAt: new Date().toISOString(), ...(item ? { scopeId: item.id, scopeName: item.name } : {}),
+      });
+      orders.push(await tx.workOrder.create({ data: {
+        orgId, designId: pd.designId, pinnedDesignRevision, productionDesignId: pd.id,
+        notes: index === 0 ? null : item?.name, artifacts: JSON.stringify(artifacts),
+      } }));
+      if (index === 0) primaryCreated = true;
     }
-    return { primary, extras: extraCreated };
+    await tx.productionDesign.update({ where: { id: pd.id }, data: {
+      workOrderId: orders[0]!.id, status: 'verified', verifiedAt: new Date(), verifiedByUserId: actorId,
+    } });
+    return { orders, primaryCreated };
   });
+  const wo = orders[0]!;
 
   await audit.record({
     orgId,
@@ -358,43 +336,45 @@ export async function verifyPublishProductionDesign(
     subjectId: pd.id,
     meta: { workOrderId: wo.id, designId: pd.designId, pinnedDesignRevision, forced: !!force },
   });
-  await audit.record({
-    orgId,
-    actorId,
-    action: 'workOrder.create',
-    subjectType: 'WorkOrder',
-    subjectId: wo.id,
-    meta: { coverage, flaggedCount, publishBlockedCount, forced: !!force, source: 'productionDesign.verifyPublish' },
-  });
-  void scheduleWebhookDeliveries(orgId, 'work_order.updated', {
-    workOrderId: wo.id,
-    designId: wo.designId,
-    state: wo.state,
-    kind: 'created',
-    productionDesignId: pd.id,
-  });
-  void recordMesUsage({
-    orgId,
-    kind: 'wo.created',
-    subjectId: wo.id,
-    meta: {
+  if (primaryCreated) {
+    await audit.record({
+      orgId,
+      actorId,
+      action: 'workOrder.create',
+      subjectType: 'WorkOrder',
+      subjectId: wo.id,
+      meta: { coverage, flaggedCount, publishBlockedCount, forced: !!force, source: 'productionDesign.verifyPublish' },
+    });
+    void scheduleWebhookDeliveries(orgId, 'work_order.updated', {
+      workOrderId: wo.id,
       designId: wo.designId,
+      state: wo.state,
+      kind: 'created',
       productionDesignId: pd.id,
-      billing: 'per_wo',
+    });
+    void recordMesUsage({
+      orgId,
+      kind: 'wo.created',
+      subjectId: wo.id,
+      meta: {
+        designId: wo.designId,
+        productionDesignId: pd.id,
+        billing: 'per_wo',
+        source: 'productionDesign.verifyPublish',
+      },
+    });
+    logOpsEvent('work_order', 'created', {
+      orgId,
+      workOrderId: wo.id,
+      designId: wo.designId,
+      pinnedDesignRevision,
       source: 'productionDesign.verifyPublish',
-    },
-  });
-  logOpsEvent('work_order', 'created', {
-    orgId,
-    workOrderId: wo.id,
-    designId: wo.designId,
-    pinnedDesignRevision,
-    source: 'productionDesign.verifyPublish',
-  });
+    });
+  }
 
   return {
     workOrder: wo,
-    workOrders: [wo, ...extraWos].map(workOrderListItem),
+    workOrders: orders.map(workOrderListItem),
     coverage,
     flaggedCount,
     publishBlockedCount,

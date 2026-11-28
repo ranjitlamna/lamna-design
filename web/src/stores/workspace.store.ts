@@ -113,6 +113,7 @@ export type SelectionKind =
   | 'module'
   /** Carcass face in module local space (+Z = front). `id` is a {@link CabinetFaceKey}. */
   | 'module-face'
+  | 'module-panel'
   /** Procedural door leaf index on the front opening (`0` = left, `1` = right when double). */
   | 'module-door-leaf'
   | 'stair'
@@ -365,6 +366,12 @@ export interface WorkspaceState {
   /** 0 = assembled, 1 = fully exploded. ModuleMesh interpolates panel
    *  positions outward by this factor in the 3D preview. */
   explodedFactor: number;
+  slidingPreview: { roomId: string; moduleId: string; frontKey: string; offsetMm: number } | null;
+  setSlidingPreview: (preview: WorkspaceState['slidingPreview']) => void;
+  interiorPreview: { roomId: string; moduleId: string } | null;
+  setInteriorPreview: (preview: WorkspaceState['interiorPreview']) => void;
+  hiddenModulePanels: Record<string, boolean>;
+  setModulePanelHidden: (id: string, hidden: boolean) => void;
   /**
    * Quest "bake-view" mode — a downscaled, low-poly walkthrough optimised
    * for standalone headsets. When on, Preview3D forces `qualityFx='low'`,
@@ -580,6 +587,10 @@ export const WIDE_PANEL_ID_LIST: PanelId[] = [
   'floors',
   'buildings',
 ];
+export const FIXED_TRAY_SECTIONS: Partial<Record<PanelId, string>> = {
+  inspector: 'entity', materials: 'materials', layers: 'tags', scenes: 'scenes', outliner: 'outliner', catalog: 'components',
+};
+
 export const WIDE_PANEL_IDS: ReadonlySet<PanelId> = new Set<PanelId>(WIDE_PANEL_ID_LIST);
 
 /** Panels that must not auto-open in the SketchUp dock column (rev 10 P0). */
@@ -923,6 +934,17 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       planViewport: null,
       qualityFx: 'med',
       explodedFactor: 0,
+      slidingPreview: null,
+      setSlidingPreview: slidingPreview => set({ slidingPreview }),
+      interiorPreview: null,
+      setInteriorPreview: interiorPreview => set({ interiorPreview }),
+      hiddenModulePanels: {},
+      setModulePanelHidden: (id, hidden) => set(s => {
+        const next = { ...s.hiddenModulePanels };
+        if (hidden) next[id] = true;
+        else delete next[id];
+        return { hiddenModulePanels: next };
+      }),
       bakeView: false,
       displayLengthUnit: 'mm',
       catalogChannel: '',
@@ -961,7 +983,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       trayCollapsed: false,
       trayOpenSections: ['entity', 'scenes'],
 
-      setKeymap: (profile) => set({ keymap: profile }),
+      setKeymap: (profile) => set({ keymap: profile, editorLayout: profile === 'sketchup' ? 'sketchup' : 'staged' }),
       setEditorLayout: (layout) =>
         set((s) => ({
           editorLayout: layout,
@@ -1128,7 +1150,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
           ) {
             return s;
           }
-          return { ...selectionPairUpdate(s, nextMulti), modulePartHover: null };
+          return { ...selectionPairUpdate(s, nextMulti), slidingPreview: null, modulePartHover: null };
         }),
       toggleSelect: (sel) =>
         set((s) => {
@@ -1329,6 +1351,14 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         }),
       openPanel: (id, opts) => {
         const toggle = opts?.toggle ?? true;
+        const traySection = FIXED_TRAY_SECTIONS[id];
+        if (traySection) {
+          set(s => {
+            const isOpen = !s.trayCollapsed && s.trayOpenSections.includes(traySection);
+            const others = s.trayOpenSections.filter(section => section !== traySection);
+            return { trayCollapsed: false, trayOpenSections: toggle && isOpen ? others : [...others, traySection] };
+          });
+        }
         if (WIDE_PANEL_IDS.has(id)) {
           set((s) => {
             const mode = resolveWidePanelPresentation(s.widePanelPresentation, id, s.activeStage);

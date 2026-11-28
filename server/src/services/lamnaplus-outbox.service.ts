@@ -30,6 +30,8 @@ import {
   replaceCutlistPreservingOverrides,
   parseLpCutlistIds,
   createMaterial,
+  listSpaceItemsForSpace,
+  spaceItemsForModule,
   type LpPanelInput,
 } from './lamnaplus-cutlist.service.js';
 
@@ -118,33 +120,28 @@ async function executeOne(row: OutboxRow): Promise<{ resultIds?: string }> {
 
   switch (row.kind) {
     case 'space.create': {
-      const r = await createSpace(token, {
-        project_id: Number(payload.lpProjectId),
-        name: String(payload.name),
-        space_master_id: payload.spaceMasterId ? Number(payload.spaceMasterId) : null,
-      });
-      // Persist the link table row so subsequent sync attempts can find this space.
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await (prisma as any).lamnaPlusSpaceLink.upsert({
-        where: {
-          designId_roomId_floorId: {
-            designId: String(payload.designId),
-            roomId: String(payload.roomId),
-            floorId: String(payload.floorId ?? 'ground'),
-          },
-        },
-        update: { lpSpaceId: String(r.id), nameKey: String(payload.name) },
-        create: {
-          orgId: row.orgId,
-          designId: String(payload.designId),
-          roomId: String(payload.roomId),
-          floorId: String(payload.floorId ?? 'ground'),
-          lpSpaceId: String(r.id),
-          lamnaPlusProjectId: String(payload.lpProjectId),
-          nameKey: String(payload.name),
-        },
-      });
-      return { resultIds: JSON.stringify({ lpSpaceId: r.id }) };
+      const designId = String(payload.designId);
+      const roomId = String(payload.roomId);
+      const floorId = String(payload.floorId ?? 'ground');
+      const projectId = String(payload.lpProjectId);
+      return prisma.$transaction(async tx => {
+        const key = JSON.stringify([row.orgId, designId, roomId, floorId]);
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(112209, hashtext(${key}))`;
+        const where = { designId_roomId_floorId: { designId, roomId, floorId } };
+        const link = await tx.lamnaPlusSpaceLink.findUnique({ where });
+        if (link?.orgId === row.orgId && link.lamnaPlusProjectId === projectId) {
+          return { resultIds: JSON.stringify({ lpSpaceId: Number(link.lpSpaceId), reused: true }) };
+        }
+        const room = await createSpace(token, {
+          project_id: Number(projectId), name: String(payload.name),
+          space_master_id: payload.spaceMasterId ? Number(payload.spaceMasterId) : null,
+        });
+        const data = { lpSpaceId: String(room.id), nameKey: String(payload.name), lamnaPlusProjectId: projectId };
+        await tx.lamnaPlusSpaceLink.upsert({
+          where, update: data, create: { orgId: row.orgId, designId, roomId, floorId, ...data },
+        });
+        return { resultIds: JSON.stringify({ lpSpaceId: room.id }) };
+      }, { maxWait: 15_000, timeout: 60_000 });
     }
     case 'space.rename': {
       await renameSpace(token, Number(payload.lpSpaceId), String(payload.name));
@@ -155,31 +152,31 @@ async function executeOne(row: OutboxRow): Promise<{ resultIds?: string }> {
       return {};
     }
     case 'spaceItem.create': {
-      const r = await createSpaceItem(token, {
-        space_id: Number(payload.lpSpaceId),
-        name: String(payload.name),
-        description: payload.description ? String(payload.description) : undefined,
-      });
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await (prisma as any).lamnaPlusModuleLink.upsert({
-        where: {
-          designId_moduleId: {
-            designId: String(payload.designId),
-            moduleId: String(payload.moduleId),
-          },
-        },
-        update: { lpSpaceItemId: String(r.id), lpSpaceId: String(payload.lpSpaceId), nameKey: String(payload.name) },
-        create: {
-          orgId: row.orgId,
-          designId: String(payload.designId),
-          roomId: String(payload.roomId),
-          moduleId: String(payload.moduleId),
-          lpSpaceItemId: String(r.id),
-          lpSpaceId: String(payload.lpSpaceId),
-          nameKey: String(payload.name),
-        },
-      });
-      return { resultIds: JSON.stringify({ lpSpaceItemId: r.id }) };
+      const designId = String(payload.designId);
+      const moduleId = String(payload.moduleId);
+      const roomId = String(payload.roomId);
+      const name = String(payload.name);
+      const description = payload.description ? String(payload.description) : undefined;
+      const spaceId = Number(payload.lpSpaceId);
+      return prisma.$transaction(async tx => {
+        const key = JSON.stringify([row.orgId, designId, moduleId]);
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(112210, hashtext(${key}))`;
+        const where = { designId_moduleId: { designId, moduleId } };
+        const link = await tx.lamnaPlusModuleLink.findUnique({ where });
+        const items = (await listSpaceItemsForSpace(token, spaceId)).filter(item => item.space_id === spaceId);
+        const linked = link?.lpSpaceId === String(spaceId) ? items.find(item => String(item.id) === link.lpSpaceItemId) : undefined;
+        const matches = spaceItemsForModule(items, moduleId);
+        if (!linked && matches.length > 1) throw new Error('Multiple Plus cabinets carry the same module ID in this room.');
+        const existing = linked ?? matches[0];
+        // Old rooms can contain issued cutlists. Keep their item and records intact when relinking.
+        const target = existing ?? await createSpaceItem(token, { space_id: spaceId, name, description });
+        if (existing && (existing.name !== name || existing.description !== description)) {
+          await updateSpaceItem(token, existing.id, { name, description });
+        }
+        const data = { roomId, lpSpaceItemId: String(target.id), lpSpaceId: String(spaceId), nameKey: name };
+        await tx.lamnaPlusModuleLink.upsert({ where, update: data, create: { orgId: row.orgId, designId, moduleId, ...data } });
+        return { resultIds: JSON.stringify({ lpSpaceItemId: target.id, reused: Boolean(existing) }) };
+      }, { maxWait: 15_000, timeout: 60_000 });
     }
     case 'spaceItem.rename': {
       await updateSpaceItem(token, Number(payload.lpSpaceItemId), {
@@ -209,12 +206,16 @@ async function executeOne(row: OutboxRow): Promise<{ resultIds?: string }> {
         select: { lpCutlistIds: true },
       });
       const priorIds = parseLpCutlistIds(priorLink?.lpCutlistIds);
+      const preserveRevisions = Array.isArray(payload.preserveRevisions)
+        ? payload.preserveRevisions.filter((n): n is number => typeof n === 'number')
+        : undefined;
       const createdIds = await replaceCutlistPreservingOverrides(token, {
         projectId: lpProjectId,
         spaceId: lpSpaceId,
         moduleId: lpSpaceItemId,
         panels,
         priorIds,
+        preserveRevisions,
       });
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await (prisma as any).lamnaPlusCutlistLink.upsert({
@@ -268,11 +269,13 @@ async function executeOne(row: OutboxRow): Promise<{ resultIds?: string }> {
         project_id: Number(payload.lpProjectId),
         laminate_name: parsed.laminateName,
         wood_type: toPlusWoodType(parsed.woodType),
-        laminate_thickness: parsed.thicknessMm,
+        coreThicknessMm: parsed.thicknessMm,
+        boardSize: typeof payload.boardSize === 'string' ? payload.boardSize : undefined,
+        hasGrain: typeof payload.hasGrain === 'boolean' ? (payload.hasGrain ? 'yes' : 'no') : undefined,
         edge_banding_master_id: payload.edgeBandingMasterId
           ? Number(payload.edgeBandingMasterId)
           : undefined,
-        side_layering: parsed.innerLaminateName ? 'OSL' : undefined,
+        inner_laminate_name: parsed.innerLaminateName,
       });
       return { resultIds: JSON.stringify({ lpMaterialId: r.id, catalogName }) };
     }

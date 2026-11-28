@@ -1,5 +1,6 @@
 import { prisma } from '../db.js';
 import { NotFound } from '../errors.js';
+import { withFactoryReleaseLock } from './factory-release-lock.js';
 import * as notifications from './notifications.service.js';
 import { upsertPendingProductionDesign, type ProductionDesignMode } from './production-design.service.js';
 
@@ -20,7 +21,7 @@ export async function sendDesignToProduction(
   orgId: string,
   actorId: string,
   designId: string,
-  opts: { mode: ProductionDesignMode }
+  opts: { mode: ProductionDesignMode; designRevision?: number }
 ): Promise<SendToProductionResult> {
   const design = await prisma.design.findFirst({
     where: { id: designId, orgId },
@@ -28,7 +29,8 @@ export async function sendDesignToProduction(
   });
   if (!design) throw NotFound('Design not found');
 
-  const { productionDesignId, created } = await upsertPendingProductionDesign(orgId, actorId, designId, opts);
+  const { productionDesignId, created } = await withFactoryReleaseLock(orgId + ':' + designId,
+    () => upsertPendingProductionDesign(orgId, actorId, designId, opts));
 
   await notifications.notifyOrg({
     orgId,

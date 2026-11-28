@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import { classifyMaterialRate, formatMaterialAmount, formatMaterialRate } from '../lib/materialRate';
 import { useNavigate, useParams } from 'react-router-dom';
-import { generateCutlistFromState, boardSpecsFromCatalog, FALLBACK_BOARD_SIZE, nestBoardLabel } from '@lamna/parametric';
+import { ruledCutlistFromState, boardSpecsFromCatalog, FALLBACK_BOARD_SIZE, nestBoardLabel } from '@lamna/parametric';
 import type { BoardSpec } from '@lamna/parametric';
 import { useDesign } from '../hooks/useDesigns';
 import { useNesting, TRUESHAPE_ALGORITHM_ID } from '../hooks/useNesting';
@@ -58,7 +59,7 @@ export default function ManufacturingRoute() {
   }, [factoryComments]);
 
   const cutlist = useMemo(
-    () => (designQ.data?.state ? generateCutlistFromState(designQ.data.state) : []),
+    () => (designQ.data?.state ? ruledCutlistFromState(designQ.data.state) : []),
     [designQ.data]
   );
 
@@ -103,11 +104,15 @@ export default function ManufacturingRoute() {
       sqmByMaterial.set(r.material, (sqmByMaterial.get(r.material) ?? 0) + sqm);
     }
     return Array.from(sqmByMaterial.entries()).map(([name, sqm]) => {
-      const price =
-        materialsQ.data?.find((m) => m.name === name)?.pricePerSqm ??
-        MATERIAL_RATE_FALLBACK[name.toLowerCase()] ??
-        0;
-      return { material: name, sqm, total: sqm * price, pricePerSqm: price };
+      const plus = materialsQ.data?.find((m) => m.name === name)?.pricePerSqm;
+      const rated = classifyMaterialRate(plus, MATERIAL_RATE_FALLBACK[name.toLowerCase()]);
+      return {
+        material: name,
+        sqm,
+        status: rated.status,
+        pricePerSqm: rated.rate,
+        total: rated.rate == null ? null : sqm * rated.rate,
+      };
     });
   }, [cutlist, materialsQ.data]);
 
@@ -190,15 +195,15 @@ export default function ManufacturingRoute() {
                           <tr key={b.material} className="border-t border-slate-100">
                             <td className="py-1">{b.material}</td>
                             <td className="text-right py-1 font-mono">{b.sqm.toFixed(2)}</td>
-                            <td className="text-right py-1 font-mono">{b.pricePerSqm.toFixed(2)}</td>
-                            <td className="text-right py-1 font-mono">{b.total.toFixed(2)}</td>
+                            <td className="text-right py-1 font-mono">{formatMaterialRate(b.status, b.pricePerSqm)}</td>
+                            <td className="text-right py-1 font-mono">{formatMaterialAmount(b.status, b.total)}</td>
                           </tr>
                         ))}
                         <tr className="border-t border-slate-300 font-semibold">
                           <td className="py-1.5">Preview total</td>
                           <td colSpan={2}></td>
                           <td className="text-right py-1.5 font-mono">
-                            {designBoqPreview.reduce((s, b) => s + b.total, 0).toFixed(2)}
+                            {designBoqPreview.reduce((s, b) => s + (b.total ?? 0), 0).toFixed(2)}
                           </td>
                         </tr>
                       </tbody>
@@ -260,15 +265,15 @@ export default function ManufacturingRoute() {
                       <tr key={b.material} className="border-t border-slate-100">
                         <td className="py-1">{b.material}</td>
                         <td className="text-right py-1 font-mono">{b.sqm.toFixed(2)}</td>
-                        <td className="text-right py-1 font-mono">{b.pricePerSqm.toFixed(2)}</td>
-                        <td className="text-right py-1 font-mono">{b.total.toFixed(2)}</td>
+                        <td className="text-right py-1 font-mono">{formatMaterialRate(b.status, b.pricePerSqm)}</td>
+                        <td className="text-right py-1 font-mono">{formatMaterialAmount(b.status, b.total)}</td>
                       </tr>
                     ))}
                     <tr className="border-t border-slate-300 font-semibold">
                       <td className="py-1.5">Preview total</td>
                       <td colSpan={2}></td>
                       <td className="text-right py-1.5 font-mono">
-                        {designBoqPreview.reduce((s, b) => s + b.total, 0).toFixed(2)}
+                        {designBoqPreview.reduce((s, b) => s + (b.total ?? 0), 0).toFixed(2)}
                       </td>
                     </tr>
                   </tbody>
@@ -443,6 +448,7 @@ export default function ManufacturingRoute() {
                 try {
                   await downloadServerCncBundle(cutlist, {
                     project: designQ.data?.name,
+                    designId:id, designRevision:designQ.data?.currentRevision,
                   });
                   toast.success('Server CAM bundle downloaded');
                 } catch {

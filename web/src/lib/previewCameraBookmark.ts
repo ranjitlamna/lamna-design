@@ -1,3 +1,4 @@
+import { newId } from './ids';
 import { toast } from 'sonner';
 import type { CameraBookmark } from '@lamna/types';
 import { resolveLayerStates } from './layerVisibility';
@@ -77,7 +78,7 @@ export function saveCameraViewFromActivePreview(): 'ok' | 'no-camera' {
   const bookmarks = useDesignStore.getState().state.cameraBookmarks ?? [];
   const editorViewMode = useWorkspaceStore.getState().viewMode;
   useDesignStore.getState().addCameraBookmark({
-    id: `cam_${Date.now().toString(36)}`,
+    id: newId('cam'),
     name: `Scene ${bookmarks.length + 1}`,
     ...pose,
     editorViewMode,
@@ -94,7 +95,7 @@ export function saveRenderCompareAsScene(payload: RenderCompareScenePayload): 'o
   const bookmarks = useDesignStore.getState().state.cameraBookmarks ?? [];
   const editorViewMode = useWorkspaceStore.getState().viewMode;
   useDesignStore.getState().addCameraBookmark({
-    id: `cam_${Date.now().toString(36)}`,
+    id: newId('cam'),
     name: `Render ${bookmarks.length + 1}`,
     ...pose,
     editorViewMode,

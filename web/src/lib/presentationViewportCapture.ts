@@ -2,10 +2,10 @@ import { useDesignStore } from '../stores/design.store';
 import { useWorkspaceStore } from '../stores/workspace.store';
 import {
   applyPresentationCameraNow,
-  captureHiResViewportSnapshotDataUrl,
-  captureViewportSnapshotDataUrl,
+  getPresentationCapture,
   waitForAnimationFrames,
   waitForPresentationFit,
+  waitForSupplierInstances,
   waitForViewportCaptureReady,
 } from './previewViewportSnapshot';
 
@@ -26,6 +26,7 @@ export async function prepareAndCaptureViewportForAiRender(): Promise<{
 }> {
   const ds = useDesignStore.getState();
   const ws = useWorkspaceStore.getState();
+  if (ws.aiViewportCaptureActive) throw new Error('A presentation capture is already in progress.');
 
   ds.selectModule(null);
   ws.setViewMode('3d');
@@ -34,28 +35,43 @@ export async function prepareAndCaptureViewportForAiRender(): Promise<{
   ws.setRenderCompareOverlay(null);
   ws.setAiViewportCaptureActive(true);
 
-  const room =
-    ds.state.rooms.find((r) => r.id === (ds.selectedRoomId ?? ds.state.rooms[0]?.id)) ??
-    ds.state.rooms[0];
-
+  const activeRoom = () => {
+    const current = useDesignStore.getState();
+    return current.state.rooms.find(r => r.id === current.selectedRoomId) ?? current.state.rooms[0];
+  };
+  const requestedRoom = activeRoom();
   try {
     await waitForViewportCaptureReady();
-
+    const failure = 'The 3D camera could not frame this room. Retry the capture from the 3D view.';
+    const room = activeRoom();
+    if (!room || (requestedRoom && requestedRoom.id !== room.id)) throw new Error(failure);
+    await waitForSupplierInstances(room.decor ?? []);
+    const fit = waitForPresentationFit();
     ws.requestPresentationFit();
-    await waitForPresentationFit();
+    const requestId = useWorkspaceStore.getState().presentationFitRequestId;
+    if (!(await fit)) throw new Error(failure);
+    const isCurrentRoom = () => {
+      const current = useDesignStore.getState();
+      return (current.state.rooms.find(r => r.id === current.selectedRoomId) ?? current.state.rooms[0])?.id === room.id &&
+        useWorkspaceStore.getState().presentationFitRequestId === requestId;
+    };
 
     for (let i = 0; i < CAMERA_HOLD_FRAMES; i += 1) {
+      if (!isCurrentRoom()) throw new Error('The room or requested view changed. Retry the capture.');
       applyPresentationCameraNow();
       await waitForAnimationFrames(1);
     }
 
     await sleep(SETTLE_MS);
 
-    applyPresentationCameraNow();
+    const capture = getPresentationCapture();
+    if (!capture) throw new Error(failure);
+    if (!isCurrentRoom() || !applyPresentationCameraNow()) throw new Error(failure);
     await waitForAnimationFrames(2);
 
-    const dataUrl =
-      captureHiResViewportSnapshotDataUrl() ?? captureViewportSnapshotDataUrl('png');
+    if (capture !== getPresentationCapture()) throw new Error(failure);
+    if (!isCurrentRoom() || !applyPresentationCameraNow()) throw new Error(failure);
+    const dataUrl = capture();
     if (!dataUrl) {
       throw new Error('Open the 3D view first — Preview captures the live viewport.');
     }

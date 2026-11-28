@@ -1,35 +1,25 @@
 import type { CutlistRow } from '@lamna/types';
-import { parseMachiningOps, parsedMachiningToOps } from '@lamna/parametric';
+import { hingeSetoutNote, resolveRowStock, unresolvedStockDescription, parseMachiningOps, parsedMachiningToOps } from '@lamna/parametric';
 import type { LpEdgeBandingSide, LpMaterial, LpPanelInput } from './lamnaplus-cutlist.service.js';
 import { resolveLpMaterial } from './lp-material-sync.service.js';
 
-/** Edge codes: `C1*0.8*22` (notation × thickness × width). */
-function parseEdgeCode(code: string): { thickness?: number; width?: number } | null {
-  if (!code || code === '0') return null;
-  const parts = code.split('*');
-  return {
-    thickness: parts[1] ? Number(parts[1]) : undefined,
-    width: parts[2] ? Number(parts[2]) : undefined,
-  };
-}
+const bareEdge = (value: string | undefined) => !value?.trim() || /^(0|none|bare)$/i.test(value.trim());
 
 function edgeSide(
   raw: string,
   defaultEbMasterId: number | null,
   edgeNotationToMasterId?: Map<string, number>
 ): LpEdgeBandingSide | undefined {
-  if (!raw || raw === '0') return undefined;
-  const parsed = parseEdgeCode(raw);
-  const notation = raw.split('*')[0]?.trim();
-  const masterId =
-    (notation && edgeNotationToMasterId?.get(notation.toLowerCase())) ?? defaultEbMasterId;
-  if (!masterId) return undefined;
-  return {
-    edge_banding_master_id: masterId,
-    thickness: parsed?.thickness ?? 0.8,
-    width: parsed?.width ?? 22,
-    uom: 'mm',
-  };
+  if (bareEdge(raw)) return undefined;
+  const [code, gauge, width] = raw.trim().split('*');
+  const numeric = Number(code);
+  const numbered = Number.isFinite(numeric) && numeric > 0;
+  const masterId = numbered ? defaultEbMasterId :
+    edgeNotationToMasterId ? edgeNotationToMasterId.get(code!.toLowerCase()) : defaultEbMasterId;
+  const thickness = numbered ? numeric : Number(gauge ?? 0.8);
+  const tapeWidth = Number(width ?? 22);
+  if (!masterId || !(thickness > 0 && Number.isFinite(thickness) && tapeWidth > 0 && Number.isFinite(tapeWidth))) return undefined;
+  return { edge_banding_master_id: masterId, thickness, width: tapeWidth, uom: 'mm' };
 }
 
 export interface LpPanelProvenance {
@@ -44,25 +34,36 @@ export function cutlistRowsToLpPanels(
   rows: CutlistRow[],
   matIndex: Map<string, LpMaterial>,
   opts: {
+    projectId?: number;
     edgeNotationToMasterId?: Map<string, number>;
     missing?: Set<string>;
     provenance?: LpPanelProvenance;
   } = {}
 ): LpPanelInput[] {
   const panels: LpPanelInput[] = [];
+  const unresolvedEdges: string[] = [];
   for (const row of rows) {
-    const mat = resolveLpMaterial(matIndex, row.material);
+    const mat = resolveRowStock(matIndex, row, opts.projectId, resolveLpMaterial);
     if (!mat) {
-      opts.missing?.add(row.material);
+      opts.missing?.add(unresolvedStockDescription(row));
       continue;
     }
     const defaultEb = mat.edgeBandingMasterId ?? null;
+    for (const raw of [row.f, row.b, row.l, row.r]) {
+      if (!bareEdge(raw) && !edgeSide(raw, defaultEb, opts.edgeNotationToMasterId)) {
+        unresolvedEdges.push(raw);
+      }
+    }
     const parsed = parseMachiningOps(row.info);
     const ops = parsedMachiningToOps(parsed, row.length);
     const panel: LpPanelInput = {
       panel_type: row.panel,
       num_copies: row.copies * (row.qty ?? 1),
-      description: row.info || undefined,
+      description: [
+        row.info,
+        ...(row.shutterDatum ?? []).map(hingeSetoutNote),
+        row.panelMaterials?.edgeBandCode ? 'Project edge band: ' + row.panelMaterials.edgeBandCode : undefined,
+      ].filter(Boolean).join('; ') || undefined,
       panel: {
         material_id: mat.id,
         length: row.length,
@@ -81,7 +82,7 @@ export function cutlistRowsToLpPanels(
         width: row.width,
         length: row.length,
         thickness: row.thick,
-        ops,
+        ops: ops.map((op) => ({ ...op }) as Record<string, unknown>),
       };
       panel.machining_status = 'ready';
     }
@@ -96,10 +97,20 @@ export function cutlistRowsToLpPanels(
         moduleId: opts.provenance.moduleId,
         revision: opts.provenance.revision,
         panelKey: row.panel,
+        ...(row.grain && { grain: row.grain }),
+        ...(opts.provenance.moduleId && opts.provenance.revision != null && {
+          releaseLineId: releaseLineId(opts.provenance.designId, opts.provenance.revision, opts.provenance.moduleId, row.panel),
+        }),
+        ...(row.shutterDatum?.length && {shutterDatum:row.shutterDatum}),
+        shape:row.shape, cncRotation:row.cncRotation,
         ...(opts.provenance.hardware?.length ? { hardware: opts.provenance.hardware } : {}),
       };
     }
     panels.push(panel);
+  }
+  if (unresolvedEdges.length) {
+    for (const code of unresolvedEdges) opts.missing?.add(`edge ${code}`);
+    return [];
   }
   return panels;
 }
@@ -117,8 +128,9 @@ export function ensureLpPanelMachining(panel: LpPanelInput): LpPanelInput {
       width: panel.panel.width,
       length: panel.panel.length,
       thickness: panel.panel.thickness,
-      ops,
+      ops: ops.map((op) => ({ ...op }) as Record<string, unknown>),
     },
     machining_status: panel.machining_status ?? 'ready',
   };
 }
+import { releaseLineId } from './cutlist-replace-intent.js';

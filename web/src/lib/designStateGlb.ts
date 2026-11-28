@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import type { Object3D } from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
+import { colorForMaterialName, stockSurface } from '@lamna/parametric';
 import type { DesignState } from '@lamna/types';
+import { importMeshToBufferGeometry } from './meshPushPull';
 import { designStateMeshBoxes } from './designStateMeshBoxes';
 
 const M = 0.001;
@@ -12,9 +14,11 @@ export async function designStateToGlbBlob(state: DesignState): Promise<Blob> {
   const boxes = designStateMeshBoxes(state);
   for (const b of boxes) {
     const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(b.boxSize[0] * M, b.boxSize[1] * M, b.boxSize[2] * M),
-      new THREE.MeshStandardMaterial({ name: b.material })
+      b.geometry ? importMeshToBufferGeometry(b.geometry) : new THREE.BoxGeometry(b.boxSize[0] * M, b.boxSize[1] * M, b.boxSize[2] * M),
+      new THREE.MeshStandardMaterial({ name: b.material, color: colorForMaterialName(b.material), ...stockSurface(b.material) })
     );
+    mesh.name = b.partName;
+    mesh.userData.moduleId = b.moduleId;
     const yaw = (b.yawDeg * Math.PI) / 180;
     const c = Math.cos(yaw);
     const s = Math.sin(yaw);

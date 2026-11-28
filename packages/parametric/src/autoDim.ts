@@ -1,5 +1,5 @@
 import type { Dimension, Door, Point2D, Wall, WindowOpening } from '@lamna/types';
-import { isArcWall, wallLength, wallPointAtDistance } from './arcs.js';
+import { closestPointOnWall, isArcWall, wallLength, wallPointAtDistance } from './arcs.js';
 
 /**
  * Generate dimension chains for a wall and any openings on it. Three chains:
@@ -36,8 +36,8 @@ export function autoDimensionWall(
   });
 
   const openings = [
-    ...doors.filter((d) => d.wallId === wall.id).map((d) => ({ pos: d.position, width: d.width })),
-    ...windows.filter((w) => w.wallId === wall.id).map((w) => ({ pos: w.position, width: w.width })),
+    ...doors.filter((d) => !d.hidden && d.wallId === wall.id).map((d) => ({ pos: d.position, width: d.width })),
+    ...windows.filter((w) => !w.hidden && w.wallId === wall.id).map((w) => ({ pos: w.position, width: w.width })),
   ].sort((a, b) => a.pos - b.pos);
 
   if (openings.length > 0) {
@@ -47,14 +47,16 @@ export function autoDimensionWall(
       stops.push(o.pos + o.width);
     }
     stops.push(len);
-    for (let i = 0; i < stops.length - 1; i++) {
-      const s = stops[i]!;
-      const e = stops[i + 1]!;
+    const sorted = [...new Set(stops.map(d => Math.max(0, Math.min(len, d))))].sort((a, b) => a - b);
+    for (let i = 0; i < sorted.length - 1; i++) {
+      const s = sorted[i]!;
+      const e = sorted[i + 1]!;
       if (e - s < 1) continue;
       out.push({
         start: at(s),
         end: at(e),
         offset: baseOffset - chainSpacing,
+        ...(isArcWall(wall) ? { label: (e - s).toFixed(1) } : {}),
       });
     }
     for (const o of openings) {
@@ -62,10 +64,66 @@ export function autoDimensionWall(
         start: at(o.pos),
         end: at(o.pos + o.width),
         offset: baseOffset - chainSpacing * 2,
+        ...(isArcWall(wall) ? { label: (Math.min(len, o.pos + o.width) - Math.min(len, o.pos)).toFixed(1) } : {}),
       });
     }
   }
-  return out;
+  return out.map(dim => ({ ...dim, autoWallId: wall.id }));
+}
+
+function dimensionKey(dim: Omit<Dimension, 'id'>): string {
+  // Interpolating an opening along a wall can add a fraction of a micron.
+  // Use the same precision for persisted marks and calculated chain members.
+  const micron = (mm: number) => Math.round(mm * 1000);
+  return JSON.stringify([micron(dim.start.x), micron(dim.start.y), micron(dim.end.x), micron(dim.end.y), dim.offset, dim.label]);
+}
+
+/** Older drawings stored the same shape for automatic chains and survey marks. */
+export function identifyLegacyDimensions(dims: Dimension[], generated: Array<Omit<Dimension, 'id'>>): Dimension[] {
+  if (!dims.some(d => !d.tape && !d.autoWallId)) return dims;
+  const existing = new Set(dims.map(dimensionKey));
+  const overallSeen = new Set<string>();
+  const measuredWalls = new Set<string>();
+  const owners = new Map<string, string[]>();
+  for (const dim of generated) {
+    const wallId = dim.autoWallId;
+    if (!wallId) continue;
+    const key = dimensionKey(dim);
+    // The first generated member is the overall length. A lone partial site
+    // measurement is insufficient evidence that the user generated a chain.
+    if (!overallSeen.has(wallId)) {
+      overallSeen.add(wallId);
+      if (existing.has(key)) measuredWalls.add(wallId);
+    }
+    if (measuredWalls.has(wallId)) owners.set(key, [...owners.get(key) ?? [], wallId]);
+  }
+  // Keep annotations, styling and duplicate marks even when their geometry coincides.
+  for (const dim of dims) {
+    const matches = owners.get(dimensionKey(dim));
+    const index = dim.autoWallId && matches?.indexOf(dim.autoWallId);
+    if (typeof index === 'number' && index >= 0) matches!.splice(index, 1);
+  }
+  return dims.map(dim => {
+    if (dim.tape || dim.autoWallId) return dim;
+    const key = dimensionKey(dim);
+    const owner = !dim.layerId && !dim.locked && !dim.hidden && owners.get(key)?.shift();
+    if (!owner) return { ...dim, tape: {} };
+    return { ...dim, autoWallId: owner };
+  });
+}
+
+/** Reapplying the command keeps survey rows and the identities of unchanged chain members. */
+export function replaceGeneratedDimensions(current: Dimension[], next: Dimension[]): Dimension[] {
+  const previous = identifyLegacyDimensions(current, next);
+  const byWall = new Map<string, Map<string, Dimension>>();
+  for (const dim of previous) {
+    if (!dim.autoWallId) continue;
+    const group = byWall.get(dim.autoWallId) ?? new Map<string, Dimension>();
+    group.set(dimensionKey(dim), dim);
+    byWall.set(dim.autoWallId, group);
+  }
+  return [...previous.filter(dim => !dim.autoWallId), ...next.map(dim =>
+    (dim.autoWallId && byWall.get(dim.autoWallId)?.get(dimensionKey(dim))) || dim)];
 }
 
 /**
@@ -75,6 +133,100 @@ export function autoDimensionWall(
  * (usually a full replace when re-running auto-dim). Doors and windows can be
  * passed once for the whole room — they're already filtered per-wall via `wallId`.
  */
+function distanceAlong(wall: Wall, point: Point2D): number {
+  return closestPointOnWall(wall, point).offsetAlong;
+}
+
+function onSegment(wall: Wall, point: Point2D, tol = 1): boolean {
+  const len = wallLength(wall);
+  const t = distanceAlong(wall, point);
+  if (t < -tol || t > len + tol) return false;
+  const at = wallPointAtDistance(wall, Math.max(0, Math.min(len, t)));
+  return Math.hypot(at.x - point.x, at.y - point.y) <= tol;
+}
+
+/**
+ * Stored plan dimensions are point pairs. After a wall length change, pairs
+ * that lay on that wall are rebuilt from the new geometry. A point that was
+ * the old end becomes the new end, so a 2204 mm jamb on a 5000 mm wall
+ * becomes about 1404 mm when the wall is 4200 mm.
+ */
+export function refreshDimensionsAfterWallEdit(
+  dims: Dimension[],
+  before: Wall[],
+  after: Wall[],
+  openingStations?: ReadonlyMap<string, Array<{ from: number; to: number }>>,
+): Dimension[] {
+  const nextById = new Map(after.map((wall) => [wall.id, wall]));
+  return dims.map((dim) => {
+    if (dim.tape) {
+      const resolve = (key: 'start' | 'end') => {
+        const ref = dim.tape?.[key];
+        return (ref && nextById.get(ref.wallId)?.[ref.endpoint]) ?? dim[key];
+      };
+      const start = resolve('start');
+      const end = resolve('end');
+      if (start.x === dim.start.x && start.y === dim.start.y && end.x === dim.end.x && end.y === dim.end.y) return dim;
+      return { ...dim, start: { ...start }, end: { ...end } };
+    }
+    const host = dim.autoWallId ? before.find(wall => wall.id === dim.autoWallId)
+      : before.find((wall) => onSegment(wall, dim.start) && onSegment(wall, dim.end));
+    if (!host) return dim;
+    const next = nextById.get(host.id);
+    if (!next) return dim;
+    const oldLen = wallLength(host);
+    const newLen = wallLength(next);
+    const mapT = (t: number) => {
+      if (Math.abs(t - oldLen) <= 1) return newLen;
+      if (Math.abs(t) < 0.01) return 0;
+      const jamb = openingStations?.get(host.id)?.find(p => Math.abs(p.from - t) < 0.1);
+      return jamb?.to ?? Math.max(0, Math.min(newLen, t));
+    };
+    const start = wallPointAtDistance(next, mapT(distanceAlong(host, dim.start)));
+    const end = wallPointAtDistance(next, mapT(distanceAlong(host, dim.end)));
+    const numeric = dim.label != null && dim.label.trim() !== '' ? Number(dim.label) : NaN;
+    const arcMeasurement = isArcWall(next) && Number.isFinite(numeric);
+    const dropLabel = Number.isFinite(numeric) && Math.abs(numeric - oldLen) <= 1;
+    const { label: _label, ...rest } = dim;
+    return {
+      ...rest,
+      start: { x: start.x, y: start.y },
+      end: { x: end.x, y: end.y },
+      ...(arcMeasurement ? { label: Math.abs(mapT(distanceAlong(host, dim.end)) - mapT(distanceAlong(host, dim.start))).toFixed(1) } :
+        dropLabel || dim.label == null ? {} : { label: dim.label }),
+    };
+  });
+}
+
+/**
+ * Rebuild the measured chain on one wall from the current openings.
+ * A dimension with a non-numeric label is a designer note and stays put.
+ */
+export function rebuildMeasuredWallDimensions(
+  dims: Dimension[],
+  wall: Wall,
+  doors: Door[] = [],
+  windows: WindowOpening[] = [],
+): Dimension[] {
+  const onWall: Dimension[] = [];
+  const rest: Dimension[] = [];
+  for (const dim of dims) {
+    if (dim.autoWallId === wall.id) onWall.push(dim);
+    else rest.push(dim);
+  }
+  const manual = onWall.filter((dim) => {
+    const label = dim.label?.trim() ?? '';
+    return label !== '' && !Number.isFinite(Number(label));
+  });
+  const measured = onWall.filter((dim) => !manual.includes(dim));
+  if (!measured.length) return dims;
+  const rebuilt = autoDimensionWall(wall, doors, windows).map((dim, index) => ({
+    ...dim,
+    id: measured[index]?.id ?? `dim-${wall.id}-${index}`,
+  }));
+  return [...rest, ...rebuilt, ...manual];
+}
+
 export function autoDimensionRoom(
   walls: Wall[],
   doors: Door[] = [],

@@ -1,0 +1,89 @@
+{
+  "id": "kitchen-baseline",
+  "version": 1,
+  "description": "Canonical 3-part board for OEM golden export regression (rip + crosscuts).",
+  "jobName": "Kitchen Baseline",
+  "jobCode": "KITCHEN-BASE",
+  "runId": 1,
+  "generatedAt": "2026-07-04T00:00:00.000Z",
+  "ptxOptions": { "kerfMm": 4.8, "stockTrimMm": 5.0 },
+  "homagOptions": { "encoding": "utf-8", "shortFileName": false },
+  "parts": [
+    {
+      "partIndex": 1,
+      "code": "P1",
+      "length": 720,
+      "width": 560,
+      "qty": 1,
+      "grain": 1,
+      "description": "Left gable"
+    },
+    {
+      "partIndex": 2,
+      "code": "P2",
+      "length": 560,
+      "width": 400,
+      "qty": 1,
+      "grain": 0,
+      "description": "Fixed shelf"
+    },
+    {
+      "partIndex": 3,
+      "code": "P3",
+      "length": 400,
+      "width": 300,
+      "qty": 1,
+      "grain": 0,
+      "description": "Drawer bottom"
+    }
+  ],
+  "boards": [
+    {
+      "boardNumber": 1,
+      "boardCode": "A1",
+      "materialName": "PLY-WBP-18",
+      "width": 1220,
+      "length": 2440,
+      "thickness": 18,
+      "parts": [
+        { "partIndex": 1, "x": 0, "y": 0, "width": 560, "length": 720 },
+        { "partIndex": 2, "x": 560, "y": 0, "width": 400, "length": 560 },
+        { "partIndex": 3, "x": 0, "y": 720, "width": 300, "length": 400 }
+      ],
+      "cuts": [
+        {
+          "cutNumber": 1,
+          "stage": 1,
+          "axis": "y",
+          "positionMm": 560,
+          "lengthMm": 2440,
+          "releasesPanelIds": []
+        },
+        {
+          "cutNumber": 2,
+          "stage": 2,
+          "axis": "x",
+          "positionMm": 560,
+          "lengthMm": 400,
+          "releasesPanelIds": ["2"]
+        },
+        {
+          "cutNumber": 3,
+          "stage": 2,
+          "axis": "x",
+          "positionMm": 720,
+          "lengthMm": 560,
+          "releasesPanelIds": ["1"]
+        },
+        {
+          "cutNumber": 4,
+          "stage": 2,
+          "axis": "x",
+          "positionMm": 400,
+          "lengthMm": 300,
+          "releasesPanelIds": ["3"]
+        }
+      ]
+    }
+  ]
+}

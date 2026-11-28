@@ -1,3 +1,4 @@
+import { floorTileSetout } from '@lamna/parametric';
 import { useMemo } from 'react';
 import { Group, Line, Rect, Shape } from 'react-konva';
 import type Konva from 'konva';
@@ -60,6 +61,16 @@ export function FloorTilingShape({ tiling }: { tiling: FloorTiling }) {
 
 function TileGrid({ tiling }: { tiling: FloorTiling }) {
   const bbox = useMemo(() => bboxOf(tiling.polygon), [tiling.polygon]);
+  const geometry = useMemo(() => floorTileSetout(tiling), [tiling]);
+  if (!tiling.pattern || tiling.pattern === 'grid' || tiling.pattern === 'running-bond') {
+    return <Shape listening={false} sceneFunc={ctx => {
+      ctx.beginPath();
+      for (const [a,b] of geometry.lines) { ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); }
+      ctx.strokeStyle = withAlpha(tiling.color, 0.75);
+      ctx.lineWidth = Math.max(5, tiling.grout);
+      ctx.stroke();
+    }} />;
+  }
   if (!bbox) return null;
   const angle = ((tiling.rotation ?? 0) * Math.PI) / 180;
   const cosA = Math.cos(angle);
@@ -107,8 +118,7 @@ function TileGrid({ tiling }: { tiling: FloorTiling }) {
       let row = 0;
       for (let off = -diag; off <= diag; off += h) {
         let stagger = 0;
-        if (pattern === 'running-bond') stagger = (row % 2) * (w / 2);
-        else if (pattern === 'basket-weave') stagger = (Math.floor(row / 2) % 2) * (w / 2);
+        if (pattern === 'basket-weave') stagger = (Math.floor(row / 2) % 2) * (w / 2);
         const [x1, y1] = tx(-diag + stagger, off);
         const [x2, y2] = tx(diag + stagger, off);
         ctx.moveTo(x1, y1);

@@ -1,0 +1,140 @@
+[
+  {
+    "manufacturer": "Hettich",
+    "article": "9071205",
+    "source": "https://shop.hettich.com/tw_EN/p/9071205",
+    "retrieved": "2026-11-24",
+    "sharedDrillingDxf": "9071205_2d.dxf",
+    "assets": [
+      {
+        "file": "article.jpg",
+        "source": "https://shop.hettich.com/medias/1200Wx1200H-300201-8645-vorl-52-NI-shop.jpg?context=bWFzdGVyfDRhbGxwb3J0YWx8ODI4MTl8aW1hZ2UvanBlZ3xhRE5qTDJneU55OHhNRGs0TWpZNU56UXpOVEUyTmk4eE1qQXdWM2d4TWpBd1NGOHpNREF5TURGZk9EWTBOVjkyYjNKc1h6VXlYMDVKWDNOb2IzQXVhbkJufDQ0YzBiNDU4ZmQ0N2U1NGQ0NWFmMTM0ZWE1YWNmOTM3MzA1ZTI0MTdlNzgzMGU1M2M0N2Q2YTdlMTVkMjZiZjM",
+        "sha256": "717405bed667b3ce4fd8440fa041b836c124e97e23bfc3a45c1587d9f1d6ef0f"
+      },
+      {
+        "file": "article-cad.zip",
+        "source": "https://web2.hettich.com/hbh/addon/cad/9071205_3d.zip",
+        "sha256": "3ad95950de0e2f4a8461842d99f6beab78b029dc2f62b2acb9ca12cdb91f0a15"
+      },
+      {
+        "file": "mounting-plate.pdf",
+        "source": "https://web2.hettich.com/hbh/addon/montage/300201_Distanz_B12_5_DE.pdf",
+        "sha256": "e7db65620c09b1e353de26b824674a8d17c4f6ed26e21c71f9a97513cf332451"
+      },
+      {
+        "file": "hinge.glb",
+        "source": "Derived from 9071205 CAD solid. Tessellated, millimetres converted to metres. Nickel material is an appearance approximation.",
+        "sha256": "26cbdcf9d37b33b2346bef9e82c61614c0f0b58eeaf8394ee96cc66e8e0f1271"
+      },
+      {
+        "file": "drilling-dxf.zip",
+        "source": "https://web2.hettich.com/hbh/addon/cad/9071205_2d.zip",
+        "sha256": "2372948a332322e2145b962c643014d9854d03320aff6458d270cc2077c50881"
+      },
+      {
+        "file": "minimum-reveal.pdf",
+        "source": "https://web2.hettich.com/hbh/addon/montage/300201_MiFu_Wert_8645_EN.pdf",
+        "sha256": "fc50fdd818f0b1d815687c56145a01c27e4549aaae09b535bbdecc390db95a56"
+      },
+      {
+        "file": "pattern.jpg",
+        "source": "https://shop.hettich.com/medias/1200Wx1200H-BB-S-H-52-shop.jpg?context=bWFzdGVyfDRhbGxwb3J0YWx8NzMwMDl8aW1hZ2UvanBlZ3xhREJsTDJnMll5OHhNRGs0TVRrd01EZzNOemcxTkM4eE1qQXdWM2d4TWpBd1NGOUNRbDlUWDBoZk5USmZjMmh2Y0M1cWNHY3wwNWM1OGQ0ODhjNTIyYmJkNDNiNDI2NjA4MTE5ZTI5MDVhNTQwZTYyYzQxNTA5MmQ2MjQ3NzIwZjIxZDdlM2E5",
+        "sha256": "57be7be1bc4042afacd850eb5982ba1b4462ace60727453ef5c96679b908a08c"
+      }
+    ]
+  },
+  {
+    "manufacturer": "Hettich",
+    "article": "9071206",
+    "source": "https://shop.hettich.com/tw_EN/p/9071206",
+    "retrieved": "2026-11-24",
+    "sharedDrillingDxf": "9071205_2d.dxf",
+    "assets": [
+      {
+        "file": "article.jpg",
+        "source": "https://shop.hettich.com/medias/1200Wx1200H-300201-8645-halbvorl-52-NI-shop.jpg?context=bWFzdGVyfDRhbGxwb3J0YWx8ODIxMzF8aW1hZ2UvanBlZ3xhR0UxTDJnNFlTOHhNRGs0TXpBd05ESTBNVGsxTUM4eE1qQXdWM2d4TWpBd1NGOHpNREF5TURGZk9EWTBOVjlvWVd4aWRtOXliRjgxTWw5T1NWOXphRzl3TG1wd1p3fGU0MGQ1NzA5NWU0NzJiZTBjMjM4MmJlYjJmODE5NTA4YjRlZjZiOTlmOGNkOGYzNWZlN2U4ZDFjMjQxNGQ3NWQ",
+        "sha256": "bfe96a65be4e7739df6f04043b40d69b6157965226c6825a90c0f6200191f339"
+      },
+      {
+        "file": "article-cad.zip",
+        "source": "https://web2.hettich.com/hbh/addon/cad/9071206_3d.zip",
+        "sha256": "17029e8772b098c8c4b7a4059e19d05d04c915302d7979f079038bdc339fdb69"
+      },
+      {
+        "file": "mounting-plate.pdf",
+        "source": "https://web2.hettich.com/hbh/addon/montage/300201_Distanz_B3_EN.pdf",
+        "sha256": "47febfd456f9588e9bbf2184f5f2756f1b5ac2450b6ac591db7f6b85d56138d8"
+      },
+      {
+        "file": "hinge.glb",
+        "source": "Derived from 9071206 CAD solid. Tessellated, millimetres converted to metres. Nickel material is an appearance approximation.",
+        "sha256": "cf0180fb72efc227a698380226cb407488a3403e88c077e04dba94e91abeafe2"
+      }
+    ]
+  },
+  {
+    "manufacturer": "Hettich",
+    "article": "9071207",
+    "source": "https://shop.hettich.com/tw_EN/p/9071207",
+    "retrieved": "2026-11-24",
+    "sharedDrillingDxf": "9071205_2d.dxf",
+    "assets": [
+      {
+        "file": "article.jpg",
+        "source": "https://shop.hettich.com/medias/1200Wx1200H-300201-8645-einl-52-NI-shop.jpg?context=bWFzdGVyfDRhbGxwb3J0YWx8ODQ4MTV8aW1hZ2UvanBlZ3xhREUwTDJobE5DOHhNRGs0TWpBek5EVTNNVEk1TkM4eE1qQXdWM2d4TWpBd1NGOHpNREF5TURGZk9EWTBOVjlsYVc1c1h6VXlYMDVKWDNOb2IzQXVhbkJufDI3MmE0NGQ2MjNiOGEyMzMzNjY4MDlhNDg3ODRlOTYyNDYwZmM2OTJmOTZhMzEzMDM5MTU2NDg3MTBhNjA2NjU",
+        "sha256": "a145cc90b14edf348da9fd1ddb5f5cacf755907141cfab02f342d0c9b2d02968"
+      },
+      {
+        "file": "article-cad.zip",
+        "source": "https://web2.hettich.com/hbh/addon/cad/9071207_3d.zip",
+        "sha256": "89008476320aec2d7b3f89f61daa0e653f483113834e5b4cb21074307a11d3c8"
+      },
+      {
+        "file": "mounting-plate.pdf",
+        "source": "https://web2.hettich.com/hbh/addon/montage/300201_Distanz_B-4_8645_EN.pdf",
+        "sha256": "43765a7f2d73cd3b8a2d87f121285dd0669cfe0d8f98553d225b15f1d711cd73"
+      },
+      {
+        "file": "hinge.glb",
+        "source": "Derived from 9071207 CAD solid. Tessellated, millimetres converted to metres. Nickel material is an appearance approximation.",
+        "sha256": "fa961cf56f3a0169e984d68cc5253b0eec0930fba5462b8b29fd6454d019fa83"
+      }
+    ]
+  },
+  {
+    "manufacturer": "Hettich",
+    "article": "9099540",
+    "source": "https://shop.hettich.com/az_EN/p/9099540",
+    "retrieved": "2026-11-24",
+    "assets": [
+      {
+        "file": "9099540-drawings.zip",
+        "source": "https://web2.hettich.com/hbh/addon/cad/9099540_3d.zip",
+        "sha256": "26b57e99e693db395e3bd979e1a573e321ba7018247170b5c2bf138cf8947974"
+      },
+      {
+        "file": "hinge.glb",
+        "source": "Tessellated from 9099540_3D.DXF in the manufacturer archive and converted from millimetres to metres.",
+        "sha256": "a02150a696f9b05d015ed9932fffe82edde9276e3f9d8850712a4217b9c10d6f"
+      }
+    ]
+  },
+  {
+    "manufacturer": "Hettich",
+    "article": "9099550",
+    "source": "https://shop.hettich.com/gb_EN/p/9099550",
+    "retrieved": "2026-11-24",
+    "assets": [
+      {
+        "file": "9099550-drawings.zip",
+        "source": "https://web2.hettich.com/hbh/addon/cad/9099550_3d.zip",
+        "sha256": "340276424cf0cbcc31521f483682f06f3be467ff0ac81a0d5a8b81b101eec9d8"
+      },
+      {
+        "file": "hinge.glb",
+        "source": "Tessellated from 9099550_3D.DXF in the manufacturer archive and converted from millimetres to metres.",
+        "sha256": "bce5ae1b480c4f984907c5ef5b80417111c93411927268241a68f9767e3a30f2"
+      }
+    ]
+  }
+]

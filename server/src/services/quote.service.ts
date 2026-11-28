@@ -4,7 +4,7 @@ import {
   generateCutlist,
   priceCutlist,
   resolveActiveWorkscope,
-  roomsInWorkscope,
+  collectRooms, productionRoom, roomsInWorkscope,
   wardrobeInternalsToCutlist,
   shutterSystemsToCutlist,
   type PricingRates,
@@ -132,10 +132,7 @@ export interface QuoteResponse {
 
 function roomsForQuote(state: DesignState, spaceId?: string) {
   if (spaceId) {
-    return [
-      ...(state.rooms ?? []),
-      ...(state.floors ?? []).flatMap((f) => f.rooms ?? []),
-    ].filter((r) => r.id === spaceId);
+    return collectRooms(state).filter(r => r.id === spaceId).map(productionRoom);
   }
   return roomsInWorkscope(state, resolveActiveWorkscope(state));
 }
@@ -442,7 +439,7 @@ export async function buildQuote(
   const walls = quoteRooms.flatMap((r) => r.walls ?? []);
   const rows = aggregateRows([
     ...generateCutlist(modules, undefined, sweeps, { walls }),
-    ...wardrobeInternalsToCutlist(internals, modules),
+    ...wardrobeInternalsToCutlist(internals, modules, undefined, quoteRooms.flatMap(room => room.moduleStyles ?? [])),
     ...shutterSystemsToCutlist(quoteRooms),
   ]);
 

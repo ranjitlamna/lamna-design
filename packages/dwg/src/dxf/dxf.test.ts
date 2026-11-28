@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { emitDxf } from './emit.js';
+import { apartmentEndpoints, buildWorktopFromModules, measuredApartment, withWindowPosition } from '@lamna/parametric';
 import { firstSitePlotPolygon, parseDxf, dxfToSpace } from './parse.js';
 import type { DesignState } from '@lamna/types';
 
@@ -38,13 +39,35 @@ const baseState = (): DesignState => ({
 });
 
 describe('dxf — round trip', () => {
+  it('exports exact corner arcs only while the template still describes the saved opening', () => {
+    const state = baseState(), room = state.rooms[0]!, mod = room.modules[0]!;
+    mod.worktopCutout = { reference: 'R24', width: 400, depth: 300, radiusMm: 24 };
+    const top = { ...buildWorktopFromModules([mod])!, id: 'slab', sourceModuleIds: [mod.id] };
+    room.worktops = [top];
+    const quarterArcs = (file: string) => file.split('\n42\n' + String(-Math.tan(Math.PI / 8)) + '\n').length - 1;
+    expect(quarterArcs(emitDxf(state))).toBe(4);
+    top.cutouts![0]![0]!.x += 1;
+    expect(quarterArcs(emitDxf(state))).toBe(0);
+  });
+
+  it.each([1000, -1000, 3500, -3500])('retains wall endpoints and signed sagitta %i in a classic polyline', bulge => {
+    const state = baseState();
+    const wall = { ...state.rooms[0]!.walls[0]!, shape: 'arc' as const, arc: { bulge } };
+    state.rooms[0]!.walls = [wall];
+    const parsed = parseDxf(emitDxf(state));
+    expect(parsed.walls).toHaveLength(1);
+    expect(parsed.walls[0]!.arc?.bulge).toBeCloseTo(bulge, 6);
+    expect(parsed.walls[0]!.end.x).toBe(wall.end.x);
+  });
+
   it('emits walls + modules + dimensions and parses walls back', () => {
     const dxf = emitDxf(baseState());
     expect(dxf).toContain('SECTION');
     expect(dxf).toContain('ENTITIES');
     expect(dxf).toContain('LMN_WALLS');
     expect(dxf).toContain('LMN_CABINETS');
-    expect(dxf).toContain('LWPOLYLINE');
+    expect(dxf).toContain('POLYLINE');
+    expect(dxf).not.toContain('LWPOLYLINE');
 
     const parsed = parseDxf(dxf);
     // Two walls + door opening on the wall layer.
@@ -274,5 +297,36 @@ EOF
     const space = dxfToSpace(dxf, { name: 'H', idFactory: () => id('imp') });
     expect(space.drafts?.length).toBe(1);
     expect(space.drafts![0]!.kind).toBe('polyline');
+  });
+
+  it('names unsupported entities and a non-millimetre unit header', () => {
+    const parsed = parseDxf(`0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n1\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nCIRCLE\n8\n0\n10\n0\n20\n0\n40\n10\n0\nENDSEC\n0\nEOF\n`);
+    expect(parsed.unsupported).toEqual([{ type: 'CIRCLE', layer: '0' }]);
+    expect(parsed.unitAssumption).toContain('$INSUNITS 1');
+  });
+
+  it('keeps the measured apartment in millimetres, including the column and a moved window', () => {
+    const home = measuredApartment();
+    const dxf = emitDxf(home);
+    const parsed = parseDxf(dxf);
+    expect(parsed.unitAssumption).toContain('$INSUNITS 4');
+    const ends = [...parsed.walls, ...parsed.strayLines.map(line => ({
+      start: { x: line.x1, y: line.y1 }, end: { x: line.x2, y: line.y2 },
+    }))];
+    const near = (x: number, y: number) => ends.some(line =>
+      [line.start, line.end].some(point => Math.hypot(point.x - x, point.y - y) < 0.5));
+    for (const point of apartmentEndpoints(home).filter(item => item.floorId === 'f1')) {
+      expect(near(point.x, point.y), point.name).toBe(true);
+    }
+    const upstairs = { ...home, rooms: home.floors?.find(floor => floor.id === 'f2')?.rooms ?? [] };
+    const upper = parseDxf(emitDxf(upstairs));
+    const upperEnds = upper.walls;
+    for (const point of apartmentEndpoints(home).filter(item => item.floorId === 'f2')) {
+      expect(upperEnds.some(line => [line.start, line.end].some(end => Math.hypot(end.x - point.x, end.y - point.y) < 0.5)), point.name).toBe(true);
+    }
+    const moved = withWindowPosition(home, 900);
+    const movedEnds = parseDxf(emitDxf(moved)).strayLines;
+    const window = apartmentEndpoints(moved).find(point => point.name === 'win-north:start')!;
+    expect(movedEnds.some(line => Math.hypot(line.x1 - window.x, line.y1 - window.y) < 0.5 || Math.hypot(line.x2 - window.x, line.y2 - window.y) < 0.5)).toBe(true);
   });
 });

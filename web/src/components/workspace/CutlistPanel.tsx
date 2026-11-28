@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import {
+  labelRoomLocations,
   generateCutlist,
-  generateCutlistFromState,
-  applyMfgRules,
+  ruledCutlistFromState,
   summariseRuleApplication,
   type BoardLayout,
   type BoardSpec,
@@ -13,20 +13,20 @@ import {
   nestBoardLabel,
   nestPanels,
   boardIdsForCutlistRows,
+  grainHoldForRows,
+  partReconciliation,
 } from '@lamna/parametric';
 import { useOptionalDesignId } from './dock/DesignContext';
 import { downloadModuleAssemblyPdf } from '../../services/assemblyPdf';
 import type { EnrichedCutlistRow } from '@lamna/parametric';
 import type { CutlistRow } from '@lamna/types';
-import { useDesignStore, moduleSignature } from '../../stores/design.store';
+import { useDesignStore } from '../../stores/design.store';
 import { exportCutlistCsv } from '../../services/cutlist';
 import {
   downloadServerCncBundle,
-  exportVendorBundle,
-  useCncFormats,
-  VENDOR_OPTIONS,
+useCncFormats,
 } from '../../services/cnc';
-import type { CncVendor } from '@lamna/parametric';
+import type { CncBundleFormat } from '@lamna/parametric';
 import { downloadLabelsPdf, labelsCutlistFromState, LabelsPlusRequiredError } from '../../services/labels';
 
 /** Fallback 4×8 sheet when catalog has no boardSizes. */
@@ -122,6 +122,9 @@ function CutlistNestingTab({ rows }: { rows: CutlistRow[] }) {
   }));
 
   const stock = useMemo(() => stockSheetsFromCatalog(rows, catalog, boardSize), [rows, catalog, boardSize]);
+  const grainHold = useMemo(() => grainHoldForRows(rows), [rows]);
+  const [acceptedHold, setAcceptedHold] = useState<string | null>(null);
+  const grainAccepted = Boolean(grainHold) && acceptedHold === grainHold;
 
   const boards: BoardSpec[] = useMemo(
     () => boardSpecsFromCatalog(rows, catalog, boardSize),
@@ -224,10 +227,23 @@ function CutlistNestingTab({ rows }: { rows: CutlistRow[] }) {
           />
         </label>
       </div>
+      {grainHold && (
+        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[10px] text-amber-800 dark:text-amber-200" data-testid="grain-hold">
+          <p>{grainHold}</p>
+          <label className="mt-1 flex items-center gap-1">
+            <input
+              type="checkbox"
+              checked={grainAccepted}
+              onChange={(e) => setAcceptedHold(e.target.checked ? grainHold : null)}
+            />
+            Operator accepts the held pattern
+          </label>
+        </div>
+      )}
       <button
         type="button"
         onClick={onNest}
-        disabled={rows.length === 0 || nesting.isPending}
+        disabled={rows.length === 0 || nesting.isPending || (Boolean(grainHold) && !grainAccepted)}
         className="inline-flex w-fit items-center justify-center rounded-md bg-[color:var(--primary)] px-3 py-1.5 text-[11px] font-semibold text-[color:var(--primary-foreground)] hover:bg-[color:var(--primary-dim)] disabled:opacity-50"
       >
         {nesting.isPending ? 'Computing…' : 'Run nesting'}
@@ -344,7 +360,7 @@ function CutlistCncTab({
       toast.success('TSV downloaded');
       return;
     }
-    if (format === 'server') {
+    {
       if (!cncEnabled) {
         toast.error('Server CAM not enabled (CNC_EXPORT_FORMATS on server).');
         return;
@@ -355,6 +371,7 @@ function CutlistCncTab({
           project: designName || undefined,
           designId: designId ?? undefined,
           designRevision: clientRevision,
+          formats:format==='server'?undefined:[format as CncBundleFormat],
         });
         toast.success('Server CAM bundle downloaded');
       } catch {
@@ -364,8 +381,6 @@ function CutlistCncTab({
       }
       return;
     }
-    exportVendorBundle(rows, format as CncVendor, { project: designName, author: 'lamna' }, `${designName || 'cnc'}-${format}.txt`);
-    toast.success('Vendor bundle downloaded');
   };
 
   return (
@@ -383,9 +398,9 @@ function CutlistCncTab({
         >
           <option value="">Choose format…</option>
           <option value="tsv">TSV (machine · no headers)</option>
-          {VENDOR_OPTIONS.map((v) => (
-            <option key={v.id} value={v.id}>
-              {v.label}
+          {enabledFormats.map((id) => (
+            <option key={id} value={id}>
+              {id.toUpperCase()}
             </option>
           ))}
           <option value="server" disabled={!cncEnabled}>
@@ -417,7 +432,7 @@ export function CutlistPanel({
   designName?: string;
   initialTab?: CutlistTab;
 }) {
-  const signature = useDesignStore((s) => moduleSignature(s.state));
+  const designState = useDesignStore(s => s.state);
   const storeDesignName = useDesignStore((s) => s.state.designName);
   const designName = designNameOverride ?? storeDesignName;
   const mfgRules = useDesignStore((s) => s.state.mfgRules);
@@ -436,19 +451,11 @@ export function CutlistPanel({
   const [materialFilter, setMaterialFilter] = useState('');
   const [thickFilter, setThickFilter] = useState<number | ''>('');
 
-  const baseRows = useMemo(
-    () => {
-      if (rowsOverride) return rowsOverride;
-      return generateCutlistFromState(useDesignStore.getState().state);
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [signature, rowsOverride]
+  const rows: EnrichedCutlistRow[] = useMemo(
+    () => ruledCutlistFromState(designState, rowsOverride),
+    [designState, rowsOverride]
   );
 
-  const rows: EnrichedCutlistRow[] = useMemo(
-    () => applyMfgRules(baseRows, mfgRules ?? []),
-    [baseRows, mfgRules]
-  );
   const cutRows = rows as CutlistRow[];
 
   const coverage = useMemo(() => summariseRuleApplication(rows), [rows]);
@@ -564,9 +571,13 @@ export function CutlistPanel({
                 type="button"
                 onClick={async () => {
                   try {
-                    const labelRows = applyMfgRules(
-                      labelsCutlistFromState(useDesignStore.getState().state),
-                      mfgRules ?? []
+                    const snapshot = useDesignStore.getState();
+                    if (designId && (snapshot.serverRevision <= 0 || snapshot.lastSavedRevision !== snapshot.revision)) {
+                      toast.message('Save the design before minting factory labels.');
+                      return;
+                    }
+                    const labelRows = ruledCutlistFromState(
+                      snapshot.state, labelsCutlistFromState(snapshot.state)
                     );
                     const specs = boardSpecsFromCatalog(labelRows, matsQ.data);
                     const nest = nestPanels(labelRows, specs);
@@ -578,7 +589,8 @@ export function CutlistPanel({
                       title: `${designName} labels`,
                       displayUnit: displayLengthUnit,
                       designId: designId ?? undefined,
-                      clientRevision,
+                      clientRevision: snapshot.serverRevision || undefined,
+                      roomLocations: labelRoomLocations(snapshot.state),
                       panelBoardIds: boardIdsForCutlistRows(labelRows, nest.boards),
                     });
                   } catch (err) {
@@ -751,6 +763,8 @@ export function CutlistPanel({
                     <th className="px-3 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider">Thk</th>
                     <th className="px-3 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider">W</th>
                     <th className="px-3 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider">L</th>
+                    <th className="px-3 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider" title="Issue blank after adding the tape. The saw cuts the finished size minus this tape.">Issue blank L×W</th>
+                    <th className="px-3 py-1.5 text-right" title="Net panel before applying edge tape, mm">Saw cut L×W</th>
                     <th className="px-3 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider">Material</th>
                     <th className="px-3 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider">Finish</th>
                     <th className="px-3 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider">Edges</th>
@@ -760,6 +774,7 @@ export function CutlistPanel({
                 <tbody>
                   {filteredRows.map((r, i) => {
                     const enriched = r as EnrichedCutlistRow;
+                    const check = partReconciliation(r);
                     const flagged = (enriched.reviewFlags?.length ?? 0) > 0;
                     const blocked = (enriched.publishBlockReasons?.length ?? 0) > 0;
                     return (
@@ -774,6 +789,12 @@ export function CutlistPanel({
                         <td className="px-3 py-1 text-right font-mono">{r.thick}</td>
                         <td className="px-3 py-1 text-right font-mono">{r.width}</td>
                         <td className="px-3 py-1 text-right font-mono">{r.length}</td>
+                        <td className="px-3 py-1 text-right font-mono" title={check.tape ?? check.boring} data-testid="cutlist-blank">
+                          {check.tape ?? [check.blankLengthMm, check.blankWidthMm].map(mm => +mm.toFixed(3)).join('×')}
+                        </td>
+                        <td className="px-3 py-1 text-right font-mono" data-testid="cutlist-saw">
+                          {check.tape || Math.min(check.sawLengthMm, check.sawWidthMm) <= 0 ? 'Check tape' : [check.sawLengthMm, check.sawWidthMm].map(mm => +mm.toFixed(3)).join('×')}
+                        </td>
                         <td className="px-3 py-1">{r.material}</td>
                         <td className="px-3 py-1">{cutlistFinishLabel(r)}</td>
                         <td className="px-3 py-1 font-mono text-[color:var(--muted-foreground)]">

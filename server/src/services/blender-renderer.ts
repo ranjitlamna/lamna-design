@@ -11,23 +11,31 @@
  * placeholder in-memory queue.
  */
 import fs from 'node:fs/promises';
+import { CatalogAccessoryRefSchema, DecorInstanceSchema } from '@lamna/types';
+import { moduleFittingPlacements, moduleRunnerPlacements, panelsOf } from '@lamna/parametric';
+import { catalogFurnitureParts, furnitureSubject, type FurniturePart } from '@lamna/parametric';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { blenderSunFromDesignState, looseRecordToModule, moduleToBlenderBoxes } from '@lamna/parametric';
+import type { Space, Wall } from '@lamna/types';
+import { moduleCarcassCenterYMm, modulePlanCenter, pointInPolygon, openingTrim, displayWorktopTopZ, stockSurface, colorForMaterialName, wallSolids, blenderSunFromDesignState, looseRecordToModule, moduleToBlenderBoxes } from '@lamna/parametric';
 import { prisma } from '../db.js';
 import { env } from '../config/env.js';
-import { requireDesignVersionId } from './pinned-design-version.js';
+import { loadPinnedDesignState, requireDesignVersionId } from './pinned-design-version.js';
+import { buildReleaseManifest } from './release-manifest.js';
 import { logger } from '../logger.js';
 import type { BlenderStillKind } from './render-kinds.js';
 import { findMaterialAlbedoUrl, fsPathFromUploadUrl } from '../lib/materialAlbedo.js';
+import { productionSelection, tileJointOrigin, closedRoomBoundary, kelvinToRgbHex, falseCeilingHeightMm, falseCeilingPolygon, ceilingCoveEdges, ceilingDownlights } from '@lamna/parametric';
+import { cameraForScene, type BlenderSubjectRoom } from './blender-camera.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export type RenderEngine = 'eevee' | 'cycles-cpu' | 'cycles-gpu';
 
 interface BlenderModule {
+  geometry?: import('@lamna/parametric').CustomBodyMesh;
   x: number;
   z: number;
   width: number;
@@ -35,6 +43,8 @@ interface BlenderModule {
   depth: number;
   rotation?: number;
   color?: string;
+  metallic?: number;
+  roughness?: number;
   /** Design `Module.material` name — used to stamp org albedo maps. */
   materialName?: string;
   /** Absolute filesystem path to a JPEG/PNG albedo (K5). */
@@ -44,6 +54,9 @@ interface BlenderModule {
 }
 
 interface BlenderWall {
+  bottom?: number;
+  height?: number;
+  color?: string;
   x: number;
   z: number;
   length: number;
@@ -58,8 +71,11 @@ interface BlenderLight {
   power: number;
   size: number;
   color?: string;
+  kind?: string;
+  beamDeg?: number;
   /** Phase 11 (q6) — IES profile preset key (see {@link IES_PRESETS}). */
   ies?: string;
+  iesText?: string;
   /** Optional aim direction; defaults to straight down. */
   aim?: { x: number; y: number; z: number };
 }
@@ -80,11 +96,29 @@ interface BlenderReflectionProbe {
 }
 
 interface BlenderRoom {
+  id?: string;
+  minX?: number;
+  minZ?: number;
   width: number;
   depth: number;
   height: number;
   walls: BlenderWall[];
   modules: BlenderModule[];
+  fittings?: Array<{sku: string; right: boolean; runnerAsset?: string; mirror?: boolean; x: number; y: number; z: number; yaw: number}>;
+  furniture?: { id: string; parts: FurniturePart[]; supplier?: {
+    catalogId: string; url: string; variant?: string; file?: string; size: number[]; center: number[]; yaw: number;
+  } }[];
+  subjects?: BlenderSubjectRoom['subjects'];
+  trim?: BlenderModule[];
+  ceiling?: {
+    polygon: ReturnType<typeof falseCeilingPolygon>; height: number; color: string;
+    fixtures: ReturnType<typeof ceilingDownlights>; cove: ReturnType<typeof ceilingCoveEdges>;
+    coveHeight: number; coveColor: string;
+  };
+  floorOutline?: Array<{x: number; y: number}>;
+  floorFinish?: { polygon: Array<{x: number; y: number}>; materialId: string; materialName: string; color: string; albedo?: string };
+  floorTilings?: Space['floorTilings'];
+  worktops?: Array<Pick<NonNullable<Space['worktops']>[number], 'id' | 'polygon' | 'cutouts' | 'topZ' | 'thickness' | 'material' | 'finishRotationDeg' | 'finishRepeat'> & { color: string; materialName?: string; albedo?: string }>;
   lights: BlenderLight[];
   /** Phase 11 (q6) — reflection probes for EEVEE/Cycles glossy fidelity. */
   reflectionProbes?: BlenderReflectionProbe[];
@@ -142,11 +176,17 @@ export function projectStateToScene(
     return { rooms: [] };
   }
   const rooms: BlenderRoom[] = [];
-  const stateRooms = (parsed as { rooms?: unknown[] })?.rooms;
-  if (!Array.isArray(stateRooms)) return { rooms };
+  const data = parsed as { rooms?: unknown[]; floors?: Array<{rooms?: unknown[]}>; buildings?: Array<{floors?: Array<{rooms?: unknown[]}>}> } | null;
+  const stateRooms = [...(Array.isArray(data?.rooms) ? data.rooms : []), ...(Array.isArray(data?.floors) ? data.floors.flatMap(f => Array.isArray(f?.rooms) ? f.rooms : []) : [])];
+  for (const building of data?.buildings ?? []) for (const floor of building.floors ?? []) stateRooms.push(...(floor.rooms ?? []));
+  const visited = new Set<string>();
   for (const r of stateRooms as Array<Record<string, unknown>>) {
+    if (!r || typeof r !== 'object' || (typeof r.id === 'string' && visited.has(r.id))) continue;
+    if (typeof r.id === 'string') visited.add(r.id);
+    const trim: BlenderModule[] = [];
     const walls = Array.isArray(r.walls)
-      ? (r.walls as Array<Record<string, unknown>>).map((w) => {
+      ? (r.walls as Array<Record<string, unknown>>).flatMap((w): BlenderWall[] => {
+          if (w.hidden) return [];
           const sx = Number((w.start as { x?: number } | undefined)?.x ?? w.x ?? 0);
           const sz = Number((w.start as { y?: number } | undefined)?.y ?? w.z ?? 0);
           const end = w.end as { x?: number; y?: number } | undefined;
@@ -159,27 +199,60 @@ export function projectStateToScene(
           const angleDeg = hasEnd
             ? (Math.atan2(Number(end.y) - sz, Number(end.x) - sx) * 180) / Math.PI
             : Number(w.angleDeg ?? 0);
-          return {
-            x: sx,
-            z: sz,
-            length,
-            angleDeg,
-            thickness: Number(w.thickness ?? 120),
-          };
+          const angle = angleDeg * Math.PI / 180;
+          const wall: Wall = { ...w, id: String(w.id ?? ''), start: { x: sx, y: sz },
+            end: hasEnd ? { x: Number(end.x), y: Number(end.y) } : { x: sx + length * Math.cos(angle), y: sz + length * Math.sin(angle) },
+            height: Number(w.height ?? r.height ?? 2700), thickness: Number(w.thickness ?? 120) };
+          const treatments = Array.isArray(r.wallTreatments) ? r.wallTreatments as NonNullable<Space['wallTreatments']> : [];
+          const treatment = treatments.find(t => t.wallId === wall.id && !t.hidden && !t.shapeMask);
+          const doors = Array.isArray(r.doors) ? r.doors : [], windows = Array.isArray(r.windows) ? r.windows : [];
+          trim.push(...openingTrim(wall, doors, windows));
+          return wallSolids(wall, doors, windows)
+            .map(span => ({ ...span, color: treatment?.paintColor }));
+
         })
       : [];
     const moduleStyles = Array.isArray(r.moduleStyles)
       ? (r.moduleStyles as Array<{ moduleId?: string; toeKick?: { enabled?: boolean; height?: number; depth?: number } }>)
       : [];
+    const selection = productionSelection(Array.isArray(r.modules) ? r.modules : []);
+    const worktops = (Array.isArray(r.worktops) ? r.worktops as NonNullable<Space['worktops']> : []).filter(t => selection.includesWorktop(t) && !t.hidden && t.polygon?.length >= 3);
+    const subjects: NonNullable<BlenderSubjectRoom['subjects']> = [];
+    const fittings: NonNullable<BlenderRoom['fittings']> = [];
     const modules = Array.isArray(r.modules)
       ? (r.modules as Array<Record<string, unknown>>).flatMap((m) => {
+          if (m.hidden || m.excludedFromProduction) return [];
           const planY = Number(m.y ?? m.z ?? 0);
           const mod = looseRecordToModule({ ...m, y: planY });
           const style = moduleStyles.find((s) => s.moduleId === mod.id);
-          const compiled = moduleToBlenderBoxes(mod, style);
+          const center = modulePlanCenter(mod);
+          if (Array.isArray(m.catalogAccessoryRefs)) {
+            const refs = CatalogAccessoryRefSchema.array().max(50).safeParse(m.catalogAccessoryRefs);
+            if (refs.success) {
+              const yaw = mod.orientation ?? 0;
+              const rad = yaw * Math.PI / 180;
+              const solids = panelsOf(mod, undefined, {style});
+              for (const rail of moduleRunnerPlacements(refs.data, solids)) {
+                fittings.push({sku:rail.sku, right:false, runnerAsset:rail.asset, mirror:rail.mirror,yaw,
+                  x:center.x+rail.x*Math.cos(rad)-rail.z*Math.sin(rad),
+                  z:center.y+rail.x*Math.sin(rad)+rail.z*Math.cos(rad), y:moduleCarcassCenterYMm(mod, style)+rail.y});
+              }
+              for (const h of moduleFittingPlacements(refs.data, solids)) {
+                fittings.push({sku: h.sku, right: h.right, yaw, x: center.x + h.x * Math.cos(rad) - h.z * Math.sin(rad),
+                  z: center.y + h.x * Math.sin(rad) + h.z * Math.cos(rad), y: moduleCarcassCenterYMm(mod, style) + h.y});
+              }
+            }
+          }
+          const top = moduleCarcassCenterYMm(mod, style) + mod.height / 2;
+          if (mod.type !== 'massing') subjects.push({ x: center.x, z: center.y, width: mod.width, depth: mod.depth,
+            yaw: ((mod.orientation ?? 0) % 360 + 360) % 360, top, bottom: Math.min(mod.mountBottomMm ?? 0, top - mod.height) });
+          const covered = worktops.some(top => top.sourceModuleIds?.includes(mod.id) || pointInPolygon(center, top.polygon));
+          const inserts = Array.isArray(r.wardrobeInternals) ? r.wardrobeInternals.filter(insert => insert.moduleId === mod.id) : [];
+          const compiled = moduleToBlenderBoxes(mod, style, !covered, inserts);
           const color = typeof m.color === 'string' ? m.color : undefined;
           return compiled.map((b) => {
             const out: BlenderModule = {
+              ...(b.geometry ? { geometry: b.geometry } : {}),
               x: b.x,
               z: b.z,
               width: b.width,
@@ -188,28 +261,46 @@ export function projectStateToScene(
               rotation: b.rotation ?? Number(m.orientation ?? m.rotation ?? 0),
               materialName: b.materialName ?? (typeof m.material === 'string' ? m.material : undefined),
             };
-            if (color) out.color = color;
+            out.color = b.color ?? (color && /^#[0-9a-f]{6}$/i.test(color) ? color : colorForMaterialName(out.materialName ?? 'White Laminate'));
+            const surface = stockSurface(out.materialName ?? '');
+            out.metallic = b.metallic ?? surface?.metalness;
+            out.roughness = b.roughness ?? surface?.roughness;
             if (typeof b.y === 'number') out.y = b.y;
             return out;
           });
         })
       : [];
     const lights = Array.isArray(r.lights)
-      ? (r.lights as Array<Record<string, unknown>>).map((l) => {
-          const iesRaw = typeof l.ies === 'string' ? l.ies : undefined;
+      ? (r.lights as Array<Record<string, unknown>>).filter(l => l.on !== false && !l.hidden).map((l) => {
+          const iesRaw = typeof l.iesPreset === 'string' ? l.iesPreset : typeof l.ies === 'string' ? l.ies : undefined;
           const ies = iesRaw && (IES_PRESET_KEYS as string[]).includes(iesRaw) ? iesRaw : undefined;
           const out: BlenderLight = {
             x: Number(l.x ?? 0),
             z: Number(l.y ?? l.z ?? 0),
-            y: Number(l.height ?? l.y ?? 2400),
-            power: Number(l.power ?? 600),
-            size: Number(l.size ?? 1.5),
-            color: typeof l.color === 'string' ? l.color : undefined,
+            y: Number(typeof l.kind === 'string' ? l.z ?? 2400 : l.height ?? l.y ?? 2400),
+            // Blender uses radiant watts. Specify a nominal white-light efficacy for lumen inputs.
+            power: Number(l.power ?? (typeof l.kind === 'string' ? Number(l.lumens ?? 800) / 300 : 600)),
+            size: Number(l.size ?? (typeof l.length === 'number' ? l.length / 1000 : 1.5)),
+            kind: typeof l.kind === 'string' ? l.kind : undefined,
+            beamDeg: typeof l.beamDeg === 'number' ? l.beamDeg : undefined,
+            color: typeof l.color === 'string' ? l.color : typeof l.kind === 'string'
+              ? '#' + kelvinToRgbHex(Number(l.kelvin ?? 3000)).toString(16).padStart(6, '0') : undefined,
           };
           if (ies !== undefined) out.ies = ies;
+          if (typeof l.iesUrl === 'string' && l.iesUrl.length <= 300000) {
+            const inline = /^data:[^,]*;base64,([a-z0-9+/=]+)$/i.exec(l.iesUrl);
+            if (inline) {
+              const iesText = Buffer.from(inline[1]!, 'base64').toString('utf8');
+              if (/^IES(?:NA)?[:A-Z0-9-]*/i.test(iesText.trimStart()) && /^TILT=NONE\s*$/im.test(iesText)) out.iesText = iesText;
+            }
+          }
           if (l.aim && typeof l.aim === 'object') {
             const a = l.aim as Record<string, unknown>;
             out.aim = { x: Number(a.x ?? 0), y: Number(a.y ?? -1), z: Number(a.z ?? 0) };
+          }
+          if (l.target && typeof l.target === 'object') {
+            const target = l.target as { x: number; y: number };
+            out.aim = { x: target.x - out.x, y: -out.y, z: target.y - out.z };
           }
           return out;
         })
@@ -217,6 +308,7 @@ export function projectStateToScene(
 
     // Spaces don't carry explicit width/depth — derive the footprint from the
     // wall bounding box when present so floors/cameras match the drawn plan.
+    let floorX = 0, floorZ = 0;
     let derivedW = 0;
     let derivedD = 0;
     if (walls.length) {
@@ -233,12 +325,14 @@ export function projectStateToScene(
         minZ = Math.min(minZ, w.z, ez);
         maxZ = Math.max(maxZ, w.z, ez);
       }
+      floorX = minX;
+      floorZ = minZ;
       derivedW = maxX - minX;
       derivedD = maxZ - minZ;
     }
     const width = Number(r.width ?? (derivedW > 100 ? derivedW : 4000));
     const depth = Number(r.depth ?? (derivedD > 100 ? derivedD : 3500));
-    const height = Number(r.height ?? 2700);
+    const height = Number(r.height ?? (Math.max(0, ...walls.map(w => (w.bottom ?? 0) + (w.height ?? 0))) || 2700));
 
     // Default reflection probes: one centred at eye level, plus extras at
     // 1/4 and 3/4 along the longest axis if the room is bigger than 6m.
@@ -250,14 +344,56 @@ export function projectStateToScene(
           size: Number(p.size ?? Math.max(width, depth) / 2),
           intensity: Number(p.intensity ?? 1),
         }))
-      : defaultProbes(width, depth, height);
+      : defaultProbes(width, depth, height).map(p => ({ ...p, x: p.x + floorX, z: p.z + floorZ }));
 
+    const ceilingRoom = { walls: Array.isArray(r.walls) ? r.walls as Wall[] : [], falseCeiling: r.falseCeiling as Space['falseCeiling'] };
+    const outline = falseCeilingPolygon(ceilingRoom);
+    const floorId = typeof r.floorFinishId === 'string' ? r.floorFinishId : undefined;
+    const floorName = typeof r.floorFinishName === 'string' ? r.floorFinishName : floorId;
+    const ring = ceilingRoom.walls.every(w => w.start && w.end) ? closedRoomBoundary(ceilingRoom) : null;
+    const floorOutline = ring?.map(([x, y]) => ({ x, y }));
+    const fc = ceilingRoom.falseCeiling;
     rooms.push({
+      id: typeof r.id === 'string' ? r.id : undefined,
+      minX: floorX,
+      minZ: floorZ,
       width,
       depth,
       height,
       walls,
       modules,
+      fittings,
+      ...(Array.isArray(r.decor) && { furniture: r.decor.flatMap(raw => {
+        const item = DecorInstanceSchema.safeParse(raw);
+        if (!item.success) return [];
+        const parts = catalogFurnitureParts(item.data);
+        const subject = furnitureSubject(parts);
+        if (subject) subjects.push(subject);
+        const d = item.data, m = d.catalogModel;
+        const supplier = m?.modelUrl ? { catalogId: d.catalogItemId, url: m.modelUrl, variant: d.supplierVariant,
+          size: [m.defaultWidth*(d.sizeFactors?.width ?? 1)*d.scale, m.defaultDepth*(d.sizeFactors?.depth ?? 1)*d.scale,
+            m.defaultHeight*(d.sizeFactors?.height ?? 1)*d.scale],
+          center: [d.position.x, d.position.y, d.z], yaw: d.orientation*Math.PI/180 } : undefined;
+        return parts.length ? [{ id: d.id, parts, supplier }] : [];
+      }) }),
+      subjects,
+      trim,
+      ceiling: fc && outline.length >= 3 ? {
+        polygon: outline, height: falseCeilingHeightMm(ceilingRoom), color: fc.color ?? '#f8fafc',
+        fixtures: ceilingDownlights(outline, fc.lights ?? 0),
+        cove: fc.coveHeightMm ? ceilingCoveEdges(outline, fc.coveInsetMm ?? 80) : [],
+        coveHeight: fc.coveHeightMm ?? 0, coveColor: fc.coveColor ?? '#fff8e7',
+      } : undefined,
+      ...(floorOutline && { floorOutline }),
+      ...(floorOutline && floorId && floorName && { floorFinish: { materialId: floorId, materialName: floorName,
+        color: colorForMaterialName(floorName), polygon: floorOutline } }),
+      floorTilings: (Array.isArray(r.floorTilings) ? r.floorTilings as NonNullable<Space['floorTilings']> : [])
+        .filter(tile => !tile.hidden && tile.polygon?.length >= 3 && tile.tileWidth > 0 && tile.tileHeight > 0)
+        .map(tile => ({ ...tile, origin: tileJointOrigin(tile) })),
+      worktops: worktops.map(top => ({ id: top.id, polygon: top.polygon, cutouts: top.cutouts, thickness: top.thickness,
+        material: top.material, materialName: top.material, finishRotationDeg: top.finishRotationDeg, finishRepeat: top.finishRepeat,
+        color: colorForMaterialName(top.material ?? 'countertop'),
+        topZ: displayWorktopTopZ(top, Array.isArray(r.modules) ? r.modules : [], moduleStyles) })),
       lights,
       reflectionProbes,
     });
@@ -275,29 +411,31 @@ export function projectStateToScene(
   return { rooms, lighting, ...(camera ?? parsedCam ? { camera: camera ?? parsedCam } : {}) };
 }
 
-/** Stamp org Material albedo files onto blender modules that share a material name (K5). */
+/** Resolve uploaded finish samples in the rendering organisation's library. */
 export async function stampOrgAlbedoOnScene(scene: BlenderScene, orgId: string): Promise<void> {
-  const names = new Set<string>();
-  for (const r of scene.rooms) {
-    for (const m of r.modules) {
-      if (m.materialName) names.add(m.materialName);
-    }
-  }
+  const surfaces = scene.rooms.flatMap(room => [...room.modules, ...(room.worktops ?? []), ...(room.floorFinish ? [room.floorFinish] : [])]);
+  const names = new Set(surfaces.flatMap(s => s.materialName ? [s.materialName] : []));
   if (names.size === 0) return;
+  const floors = scene.rooms.flatMap(room => room.floorFinish ? [room.floorFinish] : []);
   const mats = await prisma.material.findMany({
-    where: { orgId, name: { in: [...names] } },
+    where: { orgId, OR: [{ name: { in: [...names] } }, { id: { in: floors.map(f => f.materialId) } }] },
     select: { id: true, name: true },
   });
-  const byName = new Map(mats.map((row) => [row.name, row]));
-  for (const r of scene.rooms) {
-    for (const m of r.modules) {
-      const row = m.materialName ? byName.get(m.materialName) : undefined;
-      if (!row) continue;
-      const url = await findMaterialAlbedoUrl(orgId, row.id);
-      if (!url) continue;
-      const fsPath = fsPathFromUploadUrl(url);
-      if (fsPath) m.albedo = fsPath;
+  const paths = new Map<string, string>();
+  for (const mat of mats) {
+    const url = await findMaterialAlbedoUrl(orgId, mat.id);
+    const local = url && fsPathFromUploadUrl(url);
+    if (local) paths.set(mat.name, local);
+  }
+  for (const floor of floors) {
+    const sample = mats.find(m => m.id === floor.materialId);
+    if (sample && floor.materialName === floor.materialId) {
+      floor.materialName = sample.name;
+      floor.color = colorForMaterialName(sample.name);
     }
+  }
+  for (const surface of surfaces) {
+    if (surface.materialName) surface.albedo = paths.get(surface.materialName);
   }
 }
 
@@ -324,14 +462,6 @@ function defaultProbes(width: number, depth: number, height: number): BlenderRef
   return probes;
 }
 
-async function loadPinnedDesignState(designId: string, designVersionId: string): Promise<string | null> {
-  const v = await prisma.designVersion.findFirst({
-    where: { id: designVersionId, designId },
-    select: { state: true },
-  });
-  return v?.state ?? null;
-}
-
 /** .blend download is the design as it is now, not a queued render. */
 async function loadLatestDesignState(designId: string): Promise<string | null> {
   const v = await prisma.designVersion.findFirst({
@@ -349,7 +479,18 @@ async function sceneFromState(designId: string, state: string | null): Promise<B
     where: { id: designId },
     select: { orgId: true },
   });
-  if (designRow?.orgId) await stampOrgAlbedoOnScene(scene, designRow.orgId);
+  if (designRow?.orgId) {
+    await stampOrgAlbedoOnScene(scene, designRow.orgId);
+    const models = scene.rooms.flatMap(room => (room.furniture ?? []).flatMap(item => item.supplier ?? []));
+    if (models.length) {
+      const entries = await prisma.catalogItem.findMany({ where: { id: { in: models.map(m => m.catalogId) },
+        OR: [{ orgId: designRow.orgId }, { orgId: null }] }, select: { id: true, modelUrl: true } });
+      const allowed = new Map(entries.map(e => [e.id, e.modelUrl]));
+      for (const model of models) {
+        if (allowed.get(model.catalogId) === model.url) model.file = path.join(env.UPLOAD_DIR, path.basename(model.url));
+      }
+    }
+  }
   return scene;
 }
 
@@ -390,6 +531,13 @@ function runBlender(
 /** Equirectangular horizontal tier for `panorama_360` (2:1 aspect in Blender). */
 export type PanoResolutionTier = '4k' | '6k' | '8k';
 
+/** Match the scene seen by the camera to the room Blender actually draws. */
+export function selectRenderRoom(scene: BlenderScene, roomId?: string) {
+  const room = roomId ? scene.rooms.find(r => r.id === roomId) : scene.rooms[0];
+  if (roomId && !room) throw new Error('Selected room does not exist in the pinned design revision');
+  scene.rooms = room ? [room] : [];
+}
+
 export async function renderWithBlender(params: {
   jobId: string;
   designId: string;
@@ -401,12 +549,23 @@ export async function renderWithBlender(params: {
   engine?: RenderEngine;
   panoResolution?: PanoResolutionTier;
   camera?: BlenderScene['camera'];
+  roomId?: string;
   designVersionId?: string;
 }): Promise<{ outputUrl: string }> {
   const designVersionId = requireDesignVersionId(params.designVersionId, `Render job ${params.jobId}`);
   const scene = await sceneForDesign(params.designId, designVersionId);
   if (!scene) throw new Error(`No DesignVersion for design ${params.designId}`);
-  if (params.camera) scene.camera = params.camera;
+  selectRenderRoom(scene, params.roomId);
+  // An explicitly submitted viewport can be an intentional off-centre detail.
+  // Automatic furnishing composition applies only when the request has no pose.
+  const framed = params.camera ?? cameraForScene(scene);
+  if (framed) scene.camera = framed;
+  (scene as { renderTrace?: { designVersionId: string; camera: string; still4k: string; workerBuildId: string } }).renderTrace = {
+    designVersionId,
+    camera: params.camera ? 'saved-view' : 'automatic',
+    still4k: '3840x2160',
+    workerBuildId: buildReleaseManifest().renderScriptHash,
+  };
   // Caller-supplied lighting wins; otherwise inherit whatever the design has;
   // otherwise pick "noon" with the configured default HDRI.
   scene.lighting = {
@@ -430,6 +589,7 @@ export async function renderWithBlender(params: {
   const panoRes = params.kind === 'panorama_360' ? (params.panoResolution ?? '4k') : '4k';
   const blenderArgs = [
     '--background',
+    '--python-exit-code', '1',
     '--python',
     scriptPath,
     '--',
@@ -511,6 +671,7 @@ export async function exportDesignBlend(params: {
   const { code, stderr } = await runBlender(
     [
       '--background',
+      '--python-exit-code', '1',
       '--python',
       scriptPath,
       '--',

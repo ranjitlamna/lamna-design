@@ -1,17 +1,21 @@
 import type React from 'react';
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { moduleFittingPlacements, moduleRunnerPlacements, sensysPlatePreviews } from '@lamna/parametric';
+import { PreviewEnvironment } from './PreviewEnvironment';
+import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import {
+  useGLTF,
   OrbitControls,
-  Environment,
+  RoundedBox,
+  Edges,
   Grid,
   PointerLockControls,
   ContactShadows,
   TransformControls,
 } from '@react-three/drei';
 import { XR, createXRStore } from '@react-three/xr';
-import { EffectComposer, SSAO, Bloom } from '@react-three/postprocessing';
-import { BlendFunction } from 'postprocessing';
+import { EffectComposer, SSAO, Bloom, ToneMapping } from '@react-three/postprocessing';
+import { BlendFunction, ToneMappingMode } from 'postprocessing';
 import * as THREE from 'three';
 import { orbitMouseButtonsForKeymap, shouldPreventMiddleClickDefault } from '../../lib/sketchupMouse';
 import {
@@ -24,11 +28,11 @@ import {
 
 /**
  * IWER desktop XR emulation (metaQuest3 + @iwer/sem HDR JSON) is several MiB.
- * It only auto-injects on `localhost` in dev — but Vite still traced the
+ * It only auto-injects on `localhost` in dev â€” but Vite still traced the
  * dynamic `import('./emulate.js')` into the client bundle. Turn emulation off
  * in production builds so real headsets use WebXR without shipping SEM data.
  */
-/** Phase C — WebXR-first preview (Quest / desktop VR via browser; native Quest app deferred). */
+/** Phase C â€” WebXR-first preview (Quest / desktop VR via browser; native Quest app deferred). */
 const xrStore = createXRStore({
   controller: { teleportPointer: true },
   hand: { teleportPointer: true },
@@ -61,6 +65,7 @@ import {
 } from '../../lib/previewCameraBookmark';
 import {
   registerViewportSnapshotCapture,
+  registerSupplierInstance,
   registerHiResViewportSnapshotCapture,
   registerPresentationCameraApply,
   applyPresentationCameraNow,
@@ -68,9 +73,11 @@ import {
 } from '../../lib/previewViewportSnapshot';
 import {
   applyFitPerspectiveCamera,
+  applyFurnishedRoomCamera,
   applyInteriorPresentationCamera,
   bounds3dForPresentation,
   bounds3dForRoom,
+  nextCameraFitFrames,
 } from '../../lib/sceneBounds3d';
 import {
   orbitFpsMeter,
@@ -87,7 +94,7 @@ import { MeshPushPullBody } from './MeshPushPullBody';
 import { importMeshToBufferGeometry } from '../../lib/meshPushPull';
 import { QaSceneProbe } from '../../qa/QaSceneProbe';
 import { recomputeSmoothNormals } from '../../lib/meshEdit';
-import { applyMaterialToModuleFace } from '../../lib/facePaint';
+import { applyMaterialToInsert, applyMaterialToModuleFace, applyMaterialToPanel } from '../../lib/facePaint';
 import { Sketch3DLayer, Sketch3DToolbar } from './Sketch3DLayer';
 import { SceneInfer3dLayer } from './SceneInfer3dLayer';
 import { Sweep3DLayer } from './Sweep3DLayer';
@@ -120,13 +127,18 @@ import type {
   CameraBookmark,
 } from '@lamna/types';
 import {
-  arcGeometry,
+  wallSolids,
+  openingTrim,
+  wardrobeBoard,
+  modulePlanCenter,
+  colorForMaterialName as colorForMaterial,
+  stockSurface,
+  shutterFaceSurfaces,
   buildRoof,
   catalogCandelaRatio,
   computeLuxGrid,
   computeStair,
-  DECOR_SEED,
-  isArcWall,
+  catalogFurnitureParts,
   luxRampColor,
   latheSolid,
   resolveSweepProfile,
@@ -136,15 +148,22 @@ import {
   wallPointAtDistance,
   wardrobeLedStripsAsLightFixtures,
   explodePanelSolid,
+  slidingLeafTravel,
+  slidingWardrobeLayout,
+  customBodyMesh,
   lCornerExtents,
   panelsOf,
   resolveBoundSweep,
   resolveCabinetStack,
+  productionRoom,
   moduleCarcassCenterYMm,
   displayWorktopTopZ,
   pointInPolygon,
   DEFAULT_PANEL_KEYWORDS,
   type CabinetStack,
+  tileJointOrigin,
+  falseCeilingHeightMm, ceilingCoveEdges, ceilingDownlights,
+  falseCeilingPolygon, closedRoomBoundary, kelvinToRgbHex,
 } from '@lamna/parametric';
 
 const M = 0.001; // mm -> metres
@@ -194,14 +213,15 @@ interface MatOpts {
 const TEX_LOADER = new THREE.TextureLoader();
 
 /** Lazy texture loader. Pixels stream in async. Color maps are sRGB. The cache is capped. */
-function loadTex(url: string, sRGB: boolean): THREE.Texture {
-  const k = `${url}|${sRGB ? 's' : 'l'}`;
+function loadTex(url: string, sRGB: boolean, repeat: number): THREE.Texture {
+  const k = `${url}|${sRGB ? 's' : 'l'}|${repeat}`;
   return getOrCreateTexture(k, () => {
     const t = TEX_LOADER.load(url, () => {
       // Three triggers a render via the on-load callback; nothing else needed.
     });
     if (sRGB) t.colorSpace = THREE.SRGBColorSpace;
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(repeat, repeat);
     return t;
   });
 }
@@ -235,42 +255,31 @@ function mat(color: string, opts?: MatOpts): THREE.MeshStandardMaterial {
       opacity: opts?.opacity ?? 1,
     });
     const repeat = pbr?.repeat ?? 1;
-    const setRepeat = (t: THREE.Texture) => {
-      t.repeat.set(repeat, repeat);
-      t.needsUpdate = true;
-    };
     if (pbr?.albedo) {
-      const t = loadTex(pbr.albedo, true);
-      setRepeat(t);
+      const t = loadTex(pbr.albedo, true, repeat);
       m.map = t;
     } else if (opts?.textureUrl) {
-      const t = loadTex(opts.textureUrl, true);
-      setRepeat(t);
+      const t = loadTex(opts.textureUrl, true, repeat);
       m.map = t;
     }
     if (pbr?.normal) {
-      const t = loadTex(pbr.normal, false);
-      setRepeat(t);
+      const t = loadTex(pbr.normal, false, repeat);
       m.normalMap = t;
     }
     if (pbr?.roughness) {
-      const t = loadTex(pbr.roughness, false);
-      setRepeat(t);
+      const t = loadTex(pbr.roughness, false, repeat);
       m.roughnessMap = t;
     }
     if (pbr?.metalness) {
-      const t = loadTex(pbr.metalness, false);
-      setRepeat(t);
+      const t = loadTex(pbr.metalness, false, repeat);
       m.metalnessMap = t;
     }
     if (pbr?.ao) {
-      const t = loadTex(pbr.ao, false);
-      setRepeat(t);
+      const t = loadTex(pbr.ao, false, repeat);
       m.aoMap = t;
     }
     if (pbr?.displacement) {
-      const t = loadTex(pbr.displacement, false);
-      setRepeat(t);
+      const t = loadTex(pbr.displacement, false, repeat);
       m.displacementMap = t;
       m.displacementScale = 0.005;
     }
@@ -357,7 +366,7 @@ function sunForHour(h: number): {
   bg: string;
 } {
   // Map hour onto an arc: 6h = sunrise (east), 12h = noon (top), 18h = sunset (west).
-  const phase = ((h - 6) / 12) * Math.PI; // 0..π over daytime
+  const phase = ((h - 6) / 12) * Math.PI; // 0..Ï€ over daytime
   const x = Math.cos(phase) * -10; // east -> west
   const y = Math.max(0.5, Math.sin(phase)) * 10;
   const z = 4;
@@ -436,28 +445,6 @@ function InteriorLights() {
   );
 }
 
-/**
- * Hash a material name to a stable color. Used as a fallback when no PBR
- * descriptor is available on the module's material reference.
- */
-function colorForMaterial(name: string): string {
-  const presets: Record<string, string> = {
-    'white laminate': '#f5f5f4',
-    'walnut veneer': '#6b3f25',
-    'grey melamine': '#9ca3af',
-    'oak veneer': '#c69c6d',
-    'mdf-18': '#d4a373',
-    plywood: '#deb887',
-    glass: '#bae6fd',
-    marble: '#e5e4e2',
-    granite: '#3a3a3c',
-  };
-  const lower = name.toLowerCase();
-  if (presets[lower]) return presets[lower];
-  let h = 0;
-  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
-  return `hsl(${h % 360} 35% 60%)`;
-}
 
 /**
  * Module-scoped reference to the live three.js camera + controls. The
@@ -587,18 +574,18 @@ function ViewportSnapshotRegistrar() {
       }
     }, 'png');
     registerHiResViewportSnapshotCapture(() => {
+      if (cameraRefs.camera !== camera || gl.getContext().isContextLost() || !applyPresentationCameraNow()) return null;
+      const pr = gl.getPixelRatio();
       try {
-        applyPresentationCameraNow();
-        const pr = gl.getPixelRatio();
         const target = Math.min(2.5, Math.max(pr * 1.5, 2));
         gl.setPixelRatio(target);
         gl.render(scene, camera);
         gl.render(scene, camera);
-        const url = gl.domElement.toDataURL('image/png');
-        gl.setPixelRatio(pr);
-        return url;
+        return gl.domElement.toDataURL('image/png');
       } catch {
         return null;
+      } finally {
+        gl.setPixelRatio(pr);
       }
     });
     registerPresentationCameraApply(() => fitPreviewCameraToActiveRoom(undefined, 'interior'));
@@ -622,14 +609,21 @@ function fitPreviewCameraToActiveRoom(
   mode: 'orbit' | 'interior' = 'orbit'
 ): boolean {
   const ds = useDesignStore.getState();
-  const cur =
+  const activeRoom =
     ds.state.rooms.find((r) => r.id === (ds.selectedRoomId ?? roomId)) ?? ds.state.rooms[0];
-  if (!cur) return false;
+  if (!activeRoom) return false;
+  const cur = mode === 'interior' ? productionRoom(activeRoom) : activeRoom;
   const b = mode === 'interior' ? bounds3dForPresentation(cur) : bounds3dForRoom(cur);
   const cam = cameraRefs.camera as THREE.PerspectiveCamera | null;
   const ctrl = cameraRefs.controls as { target: THREE.Vector3; update: () => void } | null;
   if (!b || !cam || !ctrl?.target) return false;
-  if (mode === 'interior') applyInteriorPresentationCamera(b, cam, ctrl);
+  if (mode === 'interior') {
+    const selection = useWorkspaceStore.getState().selection;
+    const focus = selection.kind === 'decor' && selection.parentId === cur.id
+      ? cur.decor?.find(item => item.id === selection.id) : undefined;
+    const subjectRoom = focus ? { ...cur, modules: [], decor: [focus] } : cur;
+    if (!applyFurnishedRoomCamera(subjectRoom, cam, ctrl)) applyInteriorPresentationCamera(b, cam, ctrl);
+  }
   else applyFitPerspectiveCamera(b, cam, ctrl);
   return true;
 }
@@ -637,32 +631,51 @@ function fitPreviewCameraToActiveRoom(
 /** Frame the active room when 3D mounts or view switches from plan-only layouts. */
 function InitialCameraFit({ roomId }: { roomId?: string }) {
   const viewMode = useWorkspaceStore((s) => s.viewMode);
-  const zoomFitRequestId = useWorkspaceStore((s) => s.zoomFitRequestId);
   const roomRevision = useDesignStore((s) => {
     const id = s.selectedRoomId ?? s.state.rooms[0]?.id;
     const room = s.state.rooms.find((r) => r.id === id);
-    return `${room?.id ?? ''}:${room?.modules.length ?? 0}:${room?.walls.length ?? 0}`;
+    return `${room?.id ?? ''}:${room?.modules.some(m => !m.hidden) ? 'furnished' : 'empty'}:${room?.walls.length ?? 0}`;
   });
+  const bookmark = useRef<import('@lamna/types').CameraBookmark | null>(null);
+  useEffect(() => {
+    registerPreviewCameraApply(pose => { bookmark.current = pose; });
+    return () => registerPreviewCameraApply(null);
+  }, []);
   const framesLeft = useRef(0);
   const lastTrigger = useRef('');
 
   useEffect(() => {
-    if (viewMode !== '3d' && viewMode !== 'walkthrough') return;
-    const trigger = `${viewMode}:${zoomFitRequestId}:${roomRevision}:${roomId ?? ''}`;
+    if (viewMode !== '3d' && viewMode !== 'split' && viewMode !== 'walkthrough') return;
+    const trigger = `${viewMode}:${roomRevision}:${roomId ?? ''}`;
     if (trigger === lastTrigger.current) return;
     lastTrigger.current = trigger;
     framesLeft.current = 120;
-  }, [viewMode, zoomFitRequestId, roomRevision, roomId]);
+  }, [viewMode, roomRevision, roomId]);
 
   useFrame(() => {
-    if (viewMode !== '3d' && viewMode !== 'walkthrough') return;
+    const pose = bookmark.current;
+    if (pose) {
+      const camera = cameraRefs.camera as THREE.PerspectiveCamera | null;
+      const controls = cameraRefs.controls;
+      if (!camera || (viewMode !== 'walkthrough' && !controls?.target)) return;
+      camera.position.fromArray(pose.position);
+      const target = new THREE.Vector3().fromArray(pose.target);
+      camera.fov = pose.fov;
+      camera.updateProjectionMatrix();
+      camera.lookAt(target);
+      if (viewMode !== 'walkthrough') {
+        controls?.target?.copy(target);
+        controls?.update?.();
+      }
+      bookmark.current = null;
+      framesLeft.current = 0;
+      return;
+    }
+    if (viewMode !== '3d' && viewMode !== 'split' && viewMode !== 'walkthrough') return;
     if (useWorkspaceStore.getState().aiViewportCaptureActive) return;
     if (framesLeft.current <= 0) return;
-    framesLeft.current -= 1;
-    if (fitPreviewCameraToActiveRoom(roomId)) {
-      // OrbitControls can reset the camera for a few frames after mount — hold fit briefly.
-      if (framesLeft.current > 100) framesLeft.current = 20;
-    }
+    const fitted = fitPreviewCameraToActiveRoom(roomId, viewMode === 'walkthrough' ? 'orbit' : 'interior');
+    framesLeft.current = nextCameraFitFrames(framesLeft.current, fitted);
   });
 
   return null;
@@ -755,18 +768,20 @@ function ZoomWindowOverlay3D() {
           pointerEvents: 'none',
         }}
       >
-        Drag a box to zoom · Esc to cancel
+        Drag a box to zoom Â· Esc to cancel
       </div>
     </div>
   );
 }
 
 export function Preview3D() {
-  const room = useDesignStore((s) => {
+  const editableRoom = useDesignStore((s) => {
     const id = s.selectedRoomId ?? s.state.rooms[0]?.id;
     return s.state.rooms.find((r) => r.id === id);
   });
   const viewMode = useWorkspaceStore((s) => s.viewMode);
+  const capturing = useWorkspaceStore((s) => s.aiViewportCaptureActive);
+  const room = useMemo(() => editableRoom && capturing ? productionRoom(editableRoom) : editableRoom, [editableRoom, capturing]);
   const zoomFitRequestId = useWorkspaceStore((s) => s.zoomFitRequestId);
   const presentationFitRequestId = useWorkspaceStore((s) => s.presentationFitRequestId);
 
@@ -819,24 +834,9 @@ export function Preview3D() {
         viewMode: vm === 'walkthrough' ? 'walk' : 'perspective',
       };
     });
-    registerPreviewCameraApply((b) => {
-      const cam = cameraRefs.camera as THREE.PerspectiveCamera | null;
-      if (!cam) return;
-      cam.position.set(b.position[0], b.position[1], b.position[2]);
-      if (cam.fov !== b.fov) {
-        cam.fov = b.fov;
-        cam.updateProjectionMatrix();
-      }
-      if (cameraRefs.controls?.target) {
-        cameraRefs.controls.target.set(b.target[0], b.target[1], b.target[2]);
-        cameraRefs.controls.update?.();
-      } else {
-        cam.lookAt(b.target[0], b.target[1], b.target[2]);
-      }
-    });
     return () => {
       registerPreviewCameraCapture(null);
-      registerPreviewCameraApply(null);
+
     };
   }, []);
   const daylightHour = useWorkspaceStore((s) => s.daylightHour);
@@ -905,7 +905,7 @@ export function Preview3D() {
       <SunLight />
       {lightsOn && isWalk && <InteriorLights />}
       <Suspense fallback={null}>
-        <Environment preset={iblPresetForRoom(room, sky.envPreset)} environmentIntensity={room.ibl?.intensity ?? 1} />
+        <PreviewEnvironment preset={iblPresetForRoom(room, sky.envPreset)} environmentIntensity={room.ibl?.intensity ?? 1} />
         <Grid
           args={[20, 20]}
           cellSize={0.5}
@@ -947,6 +947,7 @@ export function Preview3D() {
           ) : (
             <></>
           )}
+          <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
         </EffectComposer>
       )}
       {isWalk ? (
@@ -1014,9 +1015,9 @@ function WalkthroughControls() {
   return <PointerLockControls />;
 }
 
-export function RoomScene({ room }: { room: Space }) {
+export function RoomScene({ room, localCoordinates = false }: { room: Space; localCoordinates?: boolean }) {
   const layerViz = useLayerVisibility();
-  // Primitives only — a fresh `{x,y,rot}` object each snapshot loops React 18 + zustand.
+  // Primitives only â€” a fresh `{x,y,rot}` object each snapshot loops React 18 + zustand.
   const buildingX = useDesignStore((s) => {
     const b = s.state.buildings?.find((x) => x.id === s.state.activeBuildingId);
     return b?.origin?.x ?? 0;
@@ -1070,12 +1071,7 @@ export function RoomScene({ room }: { room: Space }) {
     }
     return m;
   }, [room.wallTreatments, room.walls]);
-  const wallHeightMm = useMemo(() => {
-    let h = 0;
-    for (const w of room.walls) h = Math.max(h, w.height ?? 0);
-    return h || 2700;
-  }, [room.walls]);
-  const ceilingHeightMm = wallHeightMm - (room.falseCeiling?.dropMm ?? 0);
+  const ceilingHeightMm = falseCeilingHeightMm(room);
 
   const highlightWallId = useWorkspaceStore((s) => {
     if (s.selection.kind !== 'wall' || !s.selection.id) return null;
@@ -1104,8 +1100,8 @@ export function RoomScene({ room }: { room: Space }) {
 
   return (
     <group
-      position={[buildingX * M, 0, buildingY * M]}
-      rotation={[0, (buildingRot * Math.PI) / 180, 0]}
+      position={localCoordinates ? [0, 0, 0] : [buildingX * M, 0, buildingY * M]}
+      rotation={[0, localCoordinates ? 0 : (buildingRot * Math.PI) / 180, 0]}
     >
       {wallSegments.filter((seg) => visibleWallIds.has(seg.wallId)).map((seg, i) => {
         const treatment = treatmentsByWall.get(seg.wallId);
@@ -1156,7 +1152,7 @@ export function RoomScene({ room }: { room: Space }) {
           const baseMat = wallMat;
           const inMat = insideOverride ? mat(insideOverride, { roughness: 0.85 }) : baseMat;
           const outMat = outsideOverride ? mat(outsideOverride, { roughness: 0.85 }) : baseMat;
-          // BoxGeometry face order: px, nx, py, ny, pz, nz. Inside ≈ +Z, outside ≈ -Z.
+          // BoxGeometry face order: px, nx, py, ny, pz, nz. Inside â‰ˆ +Z, outside â‰ˆ -Z.
           const materials = [baseMat, baseMat, baseMat, baseMat, inMat, outMat];
           return (
             <mesh
@@ -1271,6 +1267,7 @@ export function RoomScene({ room }: { room: Space }) {
         />
       ))}
       <DecorLayer room={room} />
+      {room.floorFinishId && <RoomFloorFinish room={room} />}
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
         position={[0, 0, 0]}
@@ -1398,7 +1395,25 @@ function makeTilePatternTexture(
   return tex;
 }
 
+function RoomFloorFinish({ room }: { room: Space }) {
+  const library = useMaterials();
+  const sample = library.data?.find(m => m.id === room.floorFinishId);
+  const name = room.floorFinishName ?? sample?.name ?? room.floorFinishId!;
+  const geometry = useMemo(() => {
+    const ring = closedRoomBoundary({ walls: room.walls });
+    if (!ring) return null;
+    const shape = new THREE.Shape(ring.map(([x, y]) => new THREE.Vector2(x * M, -y * M)));
+    return new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2);
+  }, [room.walls]);
+  useEffect(() => () => geometry?.dispose(), [geometry]);
+  return geometry && <mesh name="room-floor-finish" geometry={geometry} position={[0, .0005, 0]} receiveShadow
+    material={mat(colorForMaterial(name), { roughness: .7, ...stockSurface(name), pbr: sample?.pbr })} />;
+}
+
 function FloorTilingMesh({ tiling }: { tiling: FloorTiling }) {
+  const pitchX = tiling.tileWidth + tiling.grout;
+  const pitchY = tiling.tileHeight + tiling.grout;
+  const courses = tiling.pattern === 'running-bond' ? 2 : 1;
   const geom = useMemo(() => {
     const shape = new THREE.Shape();
     shape.moveTo(tiling.polygon[0]!.x * M, -tiling.polygon[0]!.y * M);
@@ -1408,29 +1423,56 @@ function FloorTilingMesh({ tiling }: { tiling: FloorTiling }) {
     }
     shape.closePath();
     const g = new THREE.ShapeGeometry(shape);
-    g.rotateX(-Math.PI / 2); // shape is in XY → bring into XZ floor plane
+    const origin = tileJointOrigin(tiling);
+    const angle = (tiling.rotation ?? 0) * Math.PI / 180;
+    const c = Math.cos(angle), s = Math.sin(angle);
+    const positions = g.getAttribute('position');
+    const uv = g.getAttribute('uv');
+    for (let i = 0; i < positions.count; i++) {
+      const dx = positions.getX(i) / M - origin.x;
+      const dy = -positions.getY(i) / M - origin.y;
+      uv.setXY(i, (dx*c + dy*s) / pitchX, (-dx*s + dy*c) / (pitchY*courses));
+    }
+    g.rotateX(-Math.PI / 2); // shape is in XY â†’ bring into XZ floor plane
     g.translate(0, 0.001, 0); // 1mm above floor to avoid z-fight
     return g;
-  }, [tiling.polygon]);
+  }, [tiling, pitchX, pitchY, courses]);
 
-  const cacheKey = `floorTile|${tiling.color}|${tiling.tileWidth}x${tiling.tileHeight}|${tiling.grout}|${tiling.rotation ?? 0}`;
+  const cacheKey = `floorTile|${tiling.color}|${pitchX}x${pitchY}|${tiling.grout}|${courses}`;
   const matRef = useMemo(() => {
     let m = getCachedMaterial(cacheKey);
     if (!m) {
-      const tex = makeTilePatternTexture(tiling.color, tiling.tileWidth, tiling.tileHeight, tiling.grout);
-      tex.rotation = ((tiling.rotation ?? 0) * Math.PI) / 180;
-      tex.center.set(0.5, 0.5);
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 512;
+      const ctx = canvas.getContext('2d')!;
+      const rowHeight = canvas.height / courses;
+      const gapX = canvas.width * tiling.grout / pitchX;
+      const gapY = rowHeight * tiling.grout / pitchY;
+      ctx.fillStyle = '#1f2937';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = tiling.color;
+      for (let row = 0; row < courses; row++) {
+        const offset = row * canvas.width / 2;
+        for (let col = -1; col <= 0; col++) {
+          ctx.fillRect(offset + col*canvas.width + gapX/2, row*rowHeight + gapY/2,
+            canvas.width - gapX, rowHeight - gapY);
+        }
+      }
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.flipY = false;
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.colorSpace = THREE.SRGBColorSpace;
       m = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 });
       setCachedMaterial(cacheKey, m);
     }
     return m;
-  }, [cacheKey, tiling.color, tiling.tileWidth, tiling.tileHeight, tiling.grout, tiling.rotation]);
+  }, [cacheKey, tiling.color, tiling.grout, pitchX, pitchY, courses]);
   useEffect(() => {
     pinCachedMaterial(cacheKey);
     return () => unpinCachedMaterial(cacheKey);
   }, [cacheKey]);
 
-  return <mesh geometry={geom} material={matRef} receiveShadow />;
+  return <mesh name={`floor-tiling:${tiling.id}`} geometry={geom} material={matRef} receiveShadow />;
 }
 
 function FalseCeilingMesh({
@@ -1442,47 +1484,13 @@ function FalseCeilingMesh({
   heightMm: number;
   walls: Wall[];
 }) {
-  // Build a polygon from wall endpoints — same logic as roomPolygon but inline
-  // here to avoid importing from `lib/geometry` (keeps Preview3D dependency-light).
-  const points = useMemo(() => {
-    if (ceiling.polygon && ceiling.polygon.length >= 3) return ceiling.polygon;
-    if (walls.length === 0) return null;
-    const eps = 1;
-    const key = (p: { x: number; y: number }) =>
-      `${Math.round(p.x / eps) * eps},${Math.round(p.y / eps) * eps}`;
-    const adj = new Map<string, { other: { x: number; y: number } }[]>();
-    for (const w of walls) {
-      const a = key(w.start);
-      const b = key(w.end);
-      if (!adj.has(a)) adj.set(a, []);
-      if (!adj.has(b)) adj.set(b, []);
-      adj.get(a)!.push({ other: w.end });
-      adj.get(b)!.push({ other: w.start });
-    }
-    const startKey = [...adj.keys()].sort()[0];
-    if (!startKey) return null;
-    const result: { x: number; y: number }[] = [];
-    const visited = new Set<string>();
-    let currentKey: string | null = startKey;
-    let prevKey: string | null = null;
-    while (currentKey && !visited.has(currentKey)) {
-      visited.add(currentKey);
-      const [xs, ys] = currentKey.split(',');
-      result.push({ x: Number(xs), y: Number(ys) });
-      const next: { other: { x: number; y: number } } | undefined = (adj.get(currentKey) ?? []).find(
-      (n) => key(n.other) !== prevKey
-    );
-      prevKey = currentKey;
-      currentKey = next ? key(next.other) : null;
-    }
-    return result.length >= 3 ? result : null;
-  }, [walls, ceiling.polygon]);
+  const points = useMemo(() => falseCeilingPolygon({ walls, falseCeiling: ceiling }), [walls, ceiling]);
 
   const geom = useMemo(() => {
-    if (!points) return null;
+    if (points.length < 3) return null;
     const shape = new THREE.Shape();
-    shape.moveTo(points[0]!.x * M, -points[0]!.y * M);
-    for (let i = 1; i < points.length; i++) shape.lineTo(points[i]!.x * M, -points[i]!.y * M);
+    shape.moveTo(points[0]!.x * M, points[0]!.y * M);
+    for (let i = 1; i < points.length; i++) shape.lineTo(points[i]!.x * M, points[i]!.y * M);
     shape.closePath();
     const g = new THREE.ShapeGeometry(shape);
     g.rotateX(Math.PI / 2);
@@ -1495,6 +1503,7 @@ function FalseCeilingMesh({
   return (
     <group>
       <mesh
+        name="False ceiling"
         geometry={geom}
         position={[0, yM, 0]}
         material={mat(ceiling.color ?? '#f8fafc', { roughness: 0.95 })}
@@ -1517,7 +1526,7 @@ function FalseCeilingMesh({
 }
 
 /**
- * Perimeter cove strip — a thin emissive band hanging from the false-ceiling
+ * Perimeter cove strip â€” a thin emissive band hanging from the false-ceiling
  * edge. Renders one box per polygon edge, inset inboard by `insetM`. The
  * emissive intensity is keyed off the user-picked colour so cool whites stay
  * cool and warm whites bloom warmer under the post-fx pass.
@@ -1535,43 +1544,7 @@ function CoveStrip({
   insetM: number;
   color: string;
 }) {
-  const segs = useMemo(() => {
-    const out: { pos: [number, number, number]; rot: [number, number, number]; len: number }[] = [];
-    if (polygon.length < 3) return out;
-    let cx = 0;
-    let cy = 0;
-    for (const p of polygon) {
-      cx += p.x;
-      cy += p.y;
-    }
-    cx /= polygon.length;
-    cy /= polygon.length;
-    for (let i = 0; i < polygon.length; i++) {
-      const a = polygon[i]!;
-      const b = polygon[(i + 1) % polygon.length]!;
-      const mx = (a.x + b.x) / 2;
-      const my = (a.y + b.y) / 2;
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const len = Math.hypot(dx, dy);
-      if (len < 1) continue;
-      // inset inboard along normal pointing to centroid
-      const nx = cx - mx;
-      const ny = cy - my;
-      const nl = Math.hypot(nx, ny) || 1;
-      const ix = (nx / nl) * (insetM / M);
-      const iy = (ny / nl) * (insetM / M);
-      const cxw = (mx + ix) * M;
-      const czw = -(my + iy) * M;
-      const angle = Math.atan2(dy, dx);
-      out.push({
-        pos: [cxw, yM - heightM / 2, czw],
-        rot: [0, -angle, 0],
-        len: len * M,
-      });
-    }
-    return out;
-  }, [polygon, yM, heightM, insetM]);
+  const segs = useMemo(() => ceilingCoveEdges(polygon, insetM/M), [polygon,insetM]);
 
   const matRef = useMemo(() => {
     return new THREE.MeshStandardMaterial({
@@ -1585,8 +1558,8 @@ function CoveStrip({
   return (
     <group>
       {segs.map((s, i) => (
-        <mesh key={i} position={s.pos} rotation={s.rot} material={matRef}>
-          <boxGeometry args={[s.len, heightM, 0.02]} />
+        <mesh key={i} position={[s.x*M, yM-heightM/2, s.y*M]} rotation={[0,-s.angle,0]} material={matRef}>
+          <boxGeometry args={[s.length*M, heightM, 0.02]} />
         </mesh>
       ))}
     </group>
@@ -1602,29 +1575,11 @@ function CeilingLights({
   polygon: { x: number; y: number }[];
   yM: number;
 }) {
-  // Distribute lights along the polygon centroid grid — a quick cosmetic touch
-  // so designers see where their fixtures will land.
-  const positions = useMemo(() => {
-    let cx = 0;
-    let cy = 0;
-    for (const p of polygon) {
-      cx += p.x;
-      cy += p.y;
-    }
-    cx /= polygon.length;
-    cy /= polygon.length;
-    const radius = 1500; // 1.5m ring
-    const out: [number, number, number][] = [];
-    for (let i = 0; i < count; i++) {
-      const a = (i / count) * Math.PI * 2;
-      out.push([(cx + Math.cos(a) * radius) * M, yM, (cy + Math.sin(a) * radius) * M]);
-    }
-    return out;
-  }, [count, polygon, yM]);
+  const positions = useMemo(() => ceilingDownlights(polygon, count), [polygon,count]);
   return (
     <>
       {positions.map((p, i) => (
-        <mesh key={i} position={p} material={mat('#fde68a', { roughness: 0.2, metalness: 0.6 })}>
+        <mesh key={i} position={[p.x*M, yM, p.y*M]} material={mat('#fde68a', { roughness: 0.2, metalness: 0.6 })}>
           <cylinderGeometry args={[0.05, 0.05, 0.02, 16]} />
         </mesh>
       ))}
@@ -1633,7 +1588,7 @@ function CeilingLights({
 }
 
 // ---------------------------------------------------------------------------
-// Decor layer (Phase 11 — q3). Reads the loose `decor` array on a Space and
+// Decor layer (Phase 11 â€” q3). Reads the loose `decor` array on a Space and
 // renders simple primitives by `kind`. We don't yet have GLB-resolved props,
 // so we use cheap proxy meshes that still convey scale + colour. Anchors are
 // resolved against the room AABB: floor-corner = back-left corner walk-out,
@@ -1655,9 +1610,9 @@ interface DecorPlacement {
 function DecorLayer({ room }: { room: Space }) {
   // The `decor` field can hold two flavours:
   //   1. legacy procedural placements (`kind: 'plant' | ...`) authored by
-  //      the auto-furnish tool — rendered via `DecorMesh`.
+  //      the auto-furnish tool â€” rendered via `DecorMesh`.
   //   2. catalog instances (`catalogItemId: ...`) created by the catalog
-  //      panel — rendered via `CatalogDecorMesh`.
+  //      panel â€” rendered via `CatalogDecorMesh`.
   // We dispatch on the shape so both can coexist in the same room.
   const raw = (room as unknown as { decor?: Array<DecorPlacement | DecorInstance> }).decor;
   const { legacy, catalog } = useMemo(() => {
@@ -1697,231 +1652,82 @@ function DecorLayer({ room }: { room: Space }) {
  * dimensions, then draw a simple typed primitive per `decorKind` so the
  * scene reads correctly even before the team uploads bespoke meshes.
  */
+function SupplierFurniture({ inst, url }: { inst: DecorInstance; url: string }) {
+  const { scene, parser } = useGLTF(url);
+  const { root, size, anchor } = useMemo(() => {
+    const root = scene.clone(true);
+    root.traverse(node => { if (node instanceof THREE.Mesh) node.castShadow = node.receiveShadow = true; });
+    const box = new THREE.Box3().setFromObject(root, true);
+    const center = box.getCenter(new THREE.Vector3());
+    return { root, size: box.getSize(new THREE.Vector3()), anchor: new THREE.Vector3(-center.x, -box.min.y, -center.z) };
+  }, [scene]);
+  const model = inst.catalogModel!;
+  const valid = Math.min(size.x, size.y, size.z) > 0;
+  useEffect(() => {
+    if (!valid) return;
+    let live = true;
+    let detach: (() => void) | undefined;
+    type SceneNode = Parameters<Parameters<typeof scene.traverse>[0]>[0];
+    const originals: SceneNode[] = [], copies: SceneNode[] = [];
+    scene.traverse(node => originals.push(node));
+    root.traverse(node => copies.push(node));
+    const meshReferences: ReadonlyMap<unknown, { meshes?: number; primitives?: number }> = parser.associations;
+    const variants: { name: string }[] = parser.json.extensions?.KHR_materials_variants?.variants ?? [];
+    const index = variants.findIndex(v => v.name === inst.supplierVariant);
+    void Promise.all(originals.map(async (node, i) => {
+      const copy = copies[i];
+      if (!(node instanceof THREE.Mesh) || !(copy instanceof THREE.Mesh)) return;
+      const ref = meshReferences.get(node);
+      const primitive = ref?.meshes !== undefined && ref.primitives !== undefined
+        ? parser.json.meshes[ref.meshes].primitives[ref.primitives] : undefined;
+      const mapping = primitive?.extensions?.KHR_materials_variants?.mappings.find((m: { variants: number[] }) => m.variants.includes(index));
+      const material = mapping ? await parser.getDependency('material', mapping.material) : node.material;
+      if (live) { copy.material = material; if (mapping) parser.assignFinalMaterial(copy); }
+    })).then(() => {
+      if (live && (!inst.supplierVariant || index >= 0)) detach = registerSupplierInstance(inst.id, url + '#' + (inst.supplierVariant ?? ''));
+    }).catch(() => { /* The capture readiness check reports an unavailable material. */ });
+    return () => { live = false; detach?.(); };
+  }, [valid, inst.id, inst.supplierVariant, url, parser, scene, root]);
+  if (!valid) return <ProceduralFurniture inst={inst} />;
+  const k = M * inst.scale;
+  return <group position={[inst.position.x*M, inst.z*M, inst.position.y*M]} rotation={[0, THREE.MathUtils.degToRad(inst.orientation), 0]}>
+    <group scale={[model.defaultWidth*k*(inst.sizeFactors?.width ?? 1)/size.x,
+      model.defaultHeight*k*(inst.sizeFactors?.height ?? 1)/size.y, model.defaultDepth*k*(inst.sizeFactors?.depth ?? 1)/size.z]}>
+      <group position={anchor}><primitive object={root} dispose={null} /></group>
+    </group>
+  </group>;
+}
+
 function CatalogDecorMesh({ inst }: { inst: DecorInstance }) {
-  const ph = DECOR_SEED.find((x) => x.id === inst.catalogItemId);
-  const w = ((ph?.defaultWidth ?? 800) * inst.scale) * M;
-  const d = ((ph?.defaultDepth ?? 800) * inst.scale) * M;
-  const h = ((ph?.defaultHeight ?? 800) * inst.scale) * M;
-  const yaw = ((inst.orientation ?? 0) * Math.PI) / 180;
-  const cx = inst.position.x * M;
-  const cz = inst.position.y * M;
-  const cy = (inst.z ?? 0) * M;
-  const tint = inst.tint ?? '#94a3b8';
-  const kind = ph?.decorKind ?? 'sofa';
-  const matSoft = mat(tint, { roughness: 0.85 });
-  const matWood = mat('#7c5a3a', { roughness: 0.55 });
-  const matLeg = mat('#1f2937', { roughness: 0.45, metalness: 0.4 });
-  // y is up in three.js; we lift each primitive so its base sits on the slab.
-  if (kind === 'sofa') {
-    return (
-      <group position={[cx, cy, cz]} rotation={[0, yaw, 0]}>
-        <mesh position={[0, h * 0.25, 0]} material={matSoft} castShadow>
-          <boxGeometry args={[w, h * 0.5, d]} />
-        </mesh>
-        <mesh position={[0, h * 0.55, -d / 2 + 0.1]} material={matSoft} castShadow>
-          <boxGeometry args={[w, h * 0.5, 0.18]} />
-        </mesh>
-        <mesh position={[-w / 2 + 0.08, h * 0.45, 0]} material={matSoft} castShadow>
-          <boxGeometry args={[0.16, h * 0.4, d]} />
-        </mesh>
-        <mesh position={[w / 2 - 0.08, h * 0.45, 0]} material={matSoft} castShadow>
-          <boxGeometry args={[0.16, h * 0.4, d]} />
-        </mesh>
-      </group>
-    );
-  }
-  if (kind === 'bed') {
-    return (
-      <group position={[cx, cy, cz]} rotation={[0, yaw, 0]}>
-        <mesh position={[0, h * 0.25, 0]} material={matWood} castShadow>
-          <boxGeometry args={[w, h * 0.3, d]} />
-        </mesh>
-        <mesh position={[0, h * 0.45, 0]} material={matSoft} castShadow>
-          <boxGeometry args={[w * 0.96, h * 0.15, d * 0.96]} />
-        </mesh>
-        <mesh position={[0, h * 0.7, -d / 2 + 0.06]} material={matWood} castShadow>
-          <boxGeometry args={[w, h * 0.6, 0.08]} />
-        </mesh>
-      </group>
-    );
-  }
-  if (kind === 'dining') {
-    return (
-      <group position={[cx, cy, cz]} rotation={[0, yaw, 0]}>
-        <mesh position={[0, h - 0.025, 0]} material={matWood} castShadow>
-          <boxGeometry args={[w, 0.05, d]} />
-        </mesh>
-        {[
-          [-w / 2 + 0.06, -d / 2 + 0.06],
-          [w / 2 - 0.06, -d / 2 + 0.06],
-          [-w / 2 + 0.06, d / 2 - 0.06],
-          [w / 2 - 0.06, d / 2 - 0.06],
-        ].map(([x, z], i) => (
-          <mesh key={i} position={[x, (h - 0.05) / 2, z]} material={matLeg} castShadow>
-            <boxGeometry args={[0.05, h - 0.05, 0.05]} />
-          </mesh>
-        ))}
-      </group>
-    );
-  }
-  if (kind === 'chair') {
-    return (
-      <group position={[cx, cy, cz]} rotation={[0, yaw, 0]}>
-        <mesh position={[0, 0.45, 0]} material={matWood} castShadow>
-          <boxGeometry args={[w, 0.04, d]} />
-        </mesh>
-        <mesh position={[0, 0.7, -d / 2 + 0.03]} material={matWood} castShadow>
-          <boxGeometry args={[w, 0.5, 0.04]} />
-        </mesh>
-      </group>
-    );
-  }
-  if (kind === 'rug') {
-    return (
-      <mesh
-        position={[cx, cy + 0.005, cz]}
-        rotation={[-Math.PI / 2, 0, yaw]}
-        material={mat(tint, { roughness: 0.95 })}
-        receiveShadow
-      >
-        <planeGeometry args={[w, d]} />
-      </mesh>
-    );
-  }
-  if (kind === 'plant') {
-    return (
-      <group position={[cx, cy, cz]} rotation={[0, yaw, 0]}>
-        <mesh position={[0, 0.1, 0]} material={mat('#3a2a1a', { roughness: 0.9 })} castShadow>
-          <cylinderGeometry args={[w * 0.45, w * 0.5, 0.2, 16]} />
-        </mesh>
-        <mesh position={[0, h * 0.6, 0]} material={mat('#3a8d3a', { roughness: 0.6 })} castShadow>
-          <sphereGeometry args={[Math.max(w, d) * 0.5, 12, 12]} />
-        </mesh>
-      </group>
-    );
-  }
-  if (kind === 'art') {
-    return (
-      <mesh
-        position={[cx, cy + 1.5, cz]}
-        rotation={[0, yaw, 0]}
-        material={mat(tint, { roughness: 0.6 })}
-        castShadow
-      >
-        <boxGeometry args={[w, h, Math.max(d, 0.04)]} />
-      </mesh>
-    );
-  }
-  // Appliances: split by category so a TV / fridge / hob / hood actually
-  // reads as itself, not a chrome cube.
-  const cat = ph?.category ?? '';
-  const matSteel = mat('#cbd5e1', { roughness: 0.35, metalness: 0.7 });
-  const matBlackGlass = mat('#0b0f17', { roughness: 0.15, metalness: 0.3 });
-  if (cat === 'appliance-elec' && /tv/i.test(ph?.name ?? '')) {
-    // Flat panel TV: black slab + thin stand.
-    return (
-      <group position={[cx, cy, cz]} rotation={[0, yaw, 0]}>
-        <mesh position={[0, h * 0.1, 0]} material={matSteel} castShadow>
-          <boxGeometry args={[w * 0.4, 0.02, d * 0.5]} />
-        </mesh>
-        <mesh position={[0, h * 0.11, 0]} material={matSteel} castShadow>
-          <cylinderGeometry args={[0.015, 0.015, h * 0.1, 12]} />
-        </mesh>
-        <mesh position={[0, h * 0.5 + h * 0.1, 0]} material={matBlackGlass} castShadow>
-          <boxGeometry args={[w, h * 0.8, Math.max(d, 0.04)]} />
-        </mesh>
-      </group>
-    );
-  }
-  if (cat === 'appliance-cooling') {
-    // Fridge: tall white box with vertical seam + handles.
-    const seamY = h * 0.35;
-    return (
-      <group position={[cx, cy, cz]} rotation={[0, yaw, 0]}>
-        <mesh position={[0, h / 2, 0]} material={matSteel} castShadow>
-          <boxGeometry args={[w, h, d]} />
-        </mesh>
-        <mesh position={[0, seamY, d / 2 + 0.001]} material={mat('#0f172a', { roughness: 0.5 })}>
-          <boxGeometry args={[w, 0.005, 0.002]} />
-        </mesh>
-        <mesh position={[w * 0.35, seamY * 0.5, d / 2 + 0.005]} material={mat('#1e293b', { metalness: 0.6 })}>
-          <boxGeometry args={[0.012, seamY * 0.6, 0.012]} />
-        </mesh>
-        <mesh position={[w * 0.35, h * 0.7, d / 2 + 0.005]} material={mat('#1e293b', { metalness: 0.6 })}>
-          <boxGeometry args={[0.012, (h - seamY) * 0.6, 0.012]} />
-        </mesh>
-      </group>
-    );
-  }
-  if (cat === 'appliance-cooking' && /hob|induction|cooktop/i.test(ph?.name ?? '')) {
-    // Hob: short slab with burner circles on top.
-    const cookH = Math.max(h, 0.08);
-    return (
-      <group position={[cx, cy, cz]} rotation={[0, yaw, 0]}>
-        <mesh position={[0, cookH / 2, 0]} material={matBlackGlass} castShadow>
-          <boxGeometry args={[w, cookH, d]} />
-        </mesh>
-        {[0.25, 0.5, 0.75].map((rx, i) =>
-          [0.35, 0.65].map((rz, j) => (
-            <mesh
-              key={`${i}-${j}`}
-              position={[(rx - 0.5) * w, cookH + 0.001, (rz - 0.5) * d]}
-              rotation={[-Math.PI / 2, 0, 0]}
-              material={mat('#1f2937', { roughness: 0.6 })}
-            >
-              <ringGeometry args={[Math.min(w, d) * 0.06, Math.min(w, d) * 0.09, 24]} />
-            </mesh>
-          ))
-        )}
-      </group>
-    );
-  }
-  if (cat === 'appliance-cooking' && /hood/i.test(ph?.name ?? '')) {
-    // Cooker hood: stepped chimney + canopy.
-    return (
-      <group position={[cx, cy, cz]} rotation={[0, yaw, 0]}>
-        <mesh position={[0, h * 0.2, 0]} material={matSteel} castShadow>
-          <boxGeometry args={[w, h * 0.4, d]} />
-        </mesh>
-        <mesh position={[0, h * 0.7, 0]} material={matSteel} castShadow>
-          <boxGeometry args={[w * 0.45, h * 0.6, d * 0.5]} />
-        </mesh>
-      </group>
-    );
-  }
-  if (cat === 'appliance-cleaning' || cat === 'appliance-cooking') {
-    // Generic white-goods (oven, dishwasher, washer, dryer): white box +
-    // thin handle at top of the front face.
-    return (
-      <group position={[cx, cy, cz]} rotation={[0, yaw, 0]}>
-        <mesh position={[0, h / 2, 0]} material={matSteel} castShadow>
-          <boxGeometry args={[w, h, d]} />
-        </mesh>
-        <mesh position={[0, h * 0.92, d / 2 + 0.005]} material={mat('#1e293b', { metalness: 0.6 })}>
-          <boxGeometry args={[w * 0.5, 0.012, 0.012]} />
-        </mesh>
-        <mesh position={[0, h * 0.45, d / 2 + 0.001]} material={matBlackGlass}>
-          <boxGeometry args={[w * 0.7, h * 0.55, 0.002]} />
-        </mesh>
-      </group>
-    );
-  }
-  if (cat === 'appliance-comfort' && /split|cassette/i.test(ph?.name ?? '')) {
-    // Wall AC: slim white slab high on the wall.
-    return (
-      <group position={[cx, cy + 2.2, cz]} rotation={[0, yaw, 0]}>
-        <mesh material={matSteel} castShadow>
-          <boxGeometry args={[w, h, d]} />
-        </mesh>
-      </group>
-    );
-  }
-  // Unknown appliance fallback.
-  return (
-    <mesh position={[cx, cy + h / 2, cz]} rotation={[0, yaw, 0]} material={matSteel} castShadow>
-      <boxGeometry args={[w, h, d]} />
+  const url = inst.catalogModel?.modelUrl;
+  return url ? <SupplierAssetBoundary key={url} fallback={<ProceduralFurniture inst={inst} />}>
+    <Suspense fallback={<ProceduralFurniture inst={inst} />}><SupplierFurniture inst={inst} url={url} /></Suspense>
+  </SupplierAssetBoundary> : <ProceduralFurniture inst={inst} />;
+}
+
+class SupplierAssetBoundary extends Component<{ fallback: React.ReactNode; children: React.ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() { return this.state.failed ? this.props.fallback : this.props.children; }
+}
+
+function ProceduralFurniture({ inst }: { inst: DecorInstance }) {
+  const parts = catalogFurnitureParts(inst);
+  return <group>{parts.map((part, index) => part.cornerRadiusMm ? (
+    <RoundedBox key={index} position={[part.center[0]*M, part.center[1]*M, part.center[2]*M]}
+      rotation={[0, part.yaw, 0]} args={[part.size[0]*M, part.size[1]*M, part.size[2]*M]}
+      radius={part.cornerRadiusMm*M} smoothness={3} castShadow receiveShadow>
+      <meshPhysicalMaterial color={part.color} roughness={part.roughness} sheen={part.sheen ?? 0} sheenColor={part.color} />
+    </RoundedBox>
+  ) : (
+    <mesh key={index} position={[part.center[0]*M, part.center[1]*M, part.center[2]*M]}
+      rotation={[0, part.yaw, 0]} scale={[part.size[0]*M, part.size[1]*M, part.size[2]*M]}
+      material={mat(part.color, { roughness: part.roughness, metalness: part.metalness })} castShadow receiveShadow>
+      {part.shape === 'sphere' ? <sphereGeometry args={[0.5, 24, 16]} /> :
+        part.shape === 'cylinder' ? <cylinderGeometry args={[0.5, 0.5, 1, 32]} /> : <boxGeometry />}
     </mesh>
-  );
+  ))}</group>;
+
 }
 
 interface DecorPose {
@@ -2057,7 +1863,7 @@ function poseFor(d: DecorPlacement, index: number, aabb: RoomAabb, tallest: Retu
           position: [tallest.x + index * 0.4 - 0.4, tallest.topY + ((d.height ?? 200) * M) / 2, tallest.z],
         };
       }
-      // No module to land on — fall through by re-invoking with floor-corner.
+      // No module to land on â€” fall through by re-invoking with floor-corner.
       return poseFor({ ...d, anchor: 'floor-corner' }, index, aabb, tallest);
     }
     case 'wall-center': {
@@ -2094,113 +1900,13 @@ function poseFor(d: DecorPlacement, index: number, aabb: RoomAabb, tallest: Retu
  * when the opening kind didn't store its own frame depth.
  */
 function OpeningTrimLayer({ room }: { room: Space }) {
-  const items = useMemo(() => {
-    const out: Array<{
-      key: string;
-      position: [number, number, number];
-      rotation: [number, number, number];
-      size: [number, number, number];
-      colour: string;
-    }> = [];
-    const orientWall = (wall: Wall) => {
-      const dx = wall.end.x - wall.start.x;
-      const dy = wall.end.y - wall.start.y;
-      const len = Math.hypot(dx, dy) || 1;
-      return { ux: dx / len, uy: dy / len, angle: -Math.atan2(dy, dx) };
-    };
-    for (const door of room.doors ?? []) {
-      if (door.hidden) continue;
-      const wall = room.walls.find((w) => w.id === door.wallId);
-      if (!wall || wall.hidden) continue;
-      const jambDepth = door.jambDepth ?? wall.thickness * 1.05;
-      const headerH = door.headerHeight ?? 80;
-      const frameT = door.frameThickness ?? 60;
-      const { ux, uy, angle } = orientWall(wall);
-      const baseX = wall.start.x + ux * door.position;
-      const baseY = wall.start.y + uy * door.position;
-      const cx = baseX + ux * (door.width / 2);
-      const cy = baseY + uy * (door.width / 2);
-      // Jambs (left + right vertical pieces)
-      for (const sign of [-1, 1] as const) {
-        const jx = baseX + ux * (door.width / 2 + (sign * door.width) / 2);
-        const jy = baseY + uy * (door.width / 2 + (sign * door.width) / 2);
-        out.push({
-          key: `door-jamb-${door.id}-${sign}`,
-          position: [jx * M, (door.height / 2) * M, jy * M],
-          rotation: [0, angle, 0],
-          size: [frameT * M, door.height * M, jambDepth * M],
-          colour: '#fafaf9',
-        });
-      }
-      // Header above the opening
-      out.push({
-        key: `door-header-${door.id}`,
-        position: [cx * M, (door.height + headerH / 2) * M, cy * M],
-        rotation: [0, angle, 0],
-        size: [(door.width + frameT * 2) * M, headerH * M, jambDepth * M],
-        colour: '#e7e5e4',
-      });
-    }
-    for (const win of room.windows ?? []) {
-      if (win.hidden) continue;
-      const wall = room.walls.find((w) => w.id === win.wallId);
-      if (!wall || wall.hidden) continue;
-      const sill = win.sillHeight ?? 900;
-      const jambDepth = win.jambDepth ?? wall.thickness * 1.05;
-      const sillProj = win.sillProjection ?? 40;
-      const headerH = win.headerHeight ?? 80;
-      const frameT = win.frameThickness ?? 50;
-      const { ux, uy, angle } = orientWall(wall);
-      const baseX = wall.start.x + ux * win.position;
-      const baseY = wall.start.y + uy * win.position;
-      const cx = baseX + ux * (win.width / 2);
-      const cy = baseY + uy * (win.width / 2);
-      for (const sign of [-1, 1] as const) {
-        const jx = baseX + ux * (win.width / 2 + (sign * win.width) / 2);
-        const jy = baseY + uy * (win.width / 2 + (sign * win.width) / 2);
-        out.push({
-          key: `win-jamb-${win.id}-${sign}`,
-          position: [jx * M, (sill + win.height / 2) * M, jy * M],
-          rotation: [0, angle, 0],
-          size: [frameT * M, win.height * M, jambDepth * M],
-          colour: '#fafaf9',
-        });
-      }
-      // Header
-      out.push({
-        key: `win-header-${win.id}`,
-        position: [cx * M, (sill + win.height + headerH / 2) * M, cy * M],
-        rotation: [0, angle, 0],
-        size: [(win.width + frameT * 2) * M, headerH * M, jambDepth * M],
-        colour: '#e7e5e4',
-      });
-      // Sill cap (projects past wall by `sillProj`)
-      out.push({
-        key: `win-sill-${win.id}`,
-        position: [cx * M, (sill - 30) * M, cy * M],
-        rotation: [0, angle, 0],
-        size: [(win.width + frameT * 2) * M, 60 * M, (jambDepth + sillProj) * M],
-        colour: '#d6d3d1',
-      });
-    }
-    return out;
-  }, [room.doors, room.windows, room.walls]);
-  return (
-    <group>
-      {items.map((it) => (
-        <mesh
-          key={it.key}
-          position={it.position}
-          rotation={it.rotation}
-          material={mat(it.colour, { roughness: 0.7, metalness: 0.05 })}
-          castShadow
-          receiveShadow
-        >
-          <boxGeometry args={it.size} />
-        </mesh>
-      ))}
-    </group>
-  );
+  const parts = useMemo(() => room.walls.flatMap(wall => openingTrim(wall, room.doors ?? [], room.windows ?? [])), [room]);
+  return <group>{parts.map(p => (
+    <mesh key={p.key} position={[(p.x + p.width/2)*M, p.y*M, (p.z + p.depth/2)*M]}
+      rotation={[0, -p.rotation*Math.PI/180, 0]} material={mat(p.color)} castShadow receiveShadow>
+      <boxGeometry args={[p.width*M, p.height*M, p.depth*M]} />
+    </mesh>
+  ))}</group>;
 }
 
 function ColumnMesh({ col }: { col: Column }) {
@@ -2352,7 +2058,7 @@ function LuxHeatmap({ room }: { room: Space }) {
     }
     // Contour isolines at IES-style thresholds (50/100/200/300/500 lux).
     // We walk each cell quad and emit a short black segment wherever the
-    // threshold crosses an edge — a marching-squares lite that's good
+    // threshold crosses an edge â€” a marching-squares lite that's good
     // enough for a quick lighting-design read without pulling in a full
     // contouring lib.
     const isoLevels = [50, 100, 200, 300, 500];
@@ -2428,9 +2134,12 @@ function FillerMesh({ filler }: { filler: Filler }) {
  * Worktop / countertop slab. We extrude the polygon vertically by
  * `thickness` and seat it at `topZ - thickness` so the polygon sits on
  * the cabinet tops. Edge profile only changes the material treatment
- * (true profile geometry would need a sweep — kept as a follow-up).
+ * (true profile geometry would need a sweep â€” kept as a follow-up).
  */
 function WorktopMesh({ worktop }: { worktop: Worktop }) {
+  const materials = useMaterials();
+  const pbr = materials.data?.find(m => m.name === worktop.material)?.pbr;
+  const bevel = Math.min(worktop.thickness * M / 4, worktop.edgeProfile === 'bullnose' ? 0.012 : worktop.edgeProfile === 'eased' ? 0.004 : 0);
   const shape = useMemo(() => {
     const s = new THREE.Shape();
     const poly = worktop.polygon;
@@ -2438,36 +2147,50 @@ function WorktopMesh({ worktop }: { worktop: Worktop }) {
     s.moveTo(poly[0]!.x * M, poly[0]!.y * M);
     for (let i = 1; i < poly.length; i++) s.lineTo(poly[i]!.x * M, poly[i]!.y * M);
     s.closePath();
+    for (const ring of worktop.cutouts ?? []) {
+      if (ring.length < 3) continue;
+      const hole = new THREE.Path();
+      hole.moveTo(ring[0]!.x * M, ring[0]!.y * M);
+      for (let i = ring.length - 1; i >= 1; i--) hole.lineTo(ring[i]!.x * M, ring[i]!.y * M);
+      hole.closePath();
+      s.holes.push(hole);
+    }
     return s;
-  }, [worktop.polygon]);
+  }, [worktop.polygon, worktop.cutouts]);
   const geom = useMemo(() => {
     if (!shape) return null;
-    return new THREE.ExtrudeGeometry(shape, {
-      depth: worktop.thickness * M,
-      bevelEnabled: worktop.edgeProfile === 'eased' || worktop.edgeProfile === 'bullnose',
-      bevelSize: worktop.edgeProfile === 'bullnose' ? 0.012 : 0.004,
-      bevelThickness: worktop.edgeProfile === 'bullnose' ? 0.012 : 0.004,
+    const geometry = new THREE.ExtrudeGeometry(shape, {
+      depth: worktop.thickness * M - 2 * bevel,
+      bevelEnabled: bevel > 0,
+      bevelSize: bevel,
+      bevelThickness: bevel,
       bevelSegments: worktop.edgeProfile === 'bullnose' ? 6 : 2,
     });
-  }, [shape, worktop.thickness, worktop.edgeProfile]);
-  const colour = useMemo(() => {
-    const m = worktop.material.toLowerCase();
-    if (m.includes('quartz') || m.includes('marble')) return '#f8fafc';
-    if (m.includes('wood') || m.includes('oak')) return '#a16207';
-    if (m.includes('granite')) return '#1f2937';
-    return '#e5e7eb';
-  }, [worktop.material]);
+    const angle = THREE.MathUtils.degToRad(worktop.finishRotationDeg ?? 0);
+    const cos = Math.cos(angle), sin = Math.sin(angle);
+    const scaleU = 1000 / (worktop.finishRepeat?.widthMm ?? 1000);
+    const scaleV = 1000 / (worktop.finishRepeat?.heightMm ?? 1000);
+    const uv = geometry.getAttribute('uv'), pos = geometry.getAttribute('position');
+    for (let i = 0; i < uv.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i);
+      uv.setXY(i, (x * cos + y * sin) * scaleU, (y * cos - x * sin) * scaleV);
+    }
+    return geometry;
+  }, [shape, worktop.thickness, worktop.edgeProfile, worktop.finishRotationDeg, worktop.finishRepeat, bevel]);
+  const colour = colorForMaterial(worktop.material);
   if (!geom) return null;
   return (
     <mesh
-      position={[0, (worktop.topZ - worktop.thickness) * M, 0]}
+      position={[0, worktop.topZ * M - bevel, 0]}
       rotation={[Math.PI / 2, 0, 0]}
       geometry={geom}
+      material={mat(pbr?.albedo ? '#ffffff' : colour, {
+        roughness: pbr?.roughnessScalar ?? 0.35, metalness: pbr?.metalnessScalar ?? 0.05,
+        pbr: worktop.finishRepeat && pbr ? { ...pbr, repeat: 1 } : pbr,
+      })}
       castShadow
       receiveShadow
-    >
-      <meshStandardMaterial color={colour} roughness={0.35} metalness={0.05} />
-    </mesh>
+    />
   );
 }
 
@@ -2619,7 +2342,7 @@ function StairMesh({ stair }: { stair: Stair }) {
         for (let k = 1; k < poly.length; k++) shape.lineTo(poly[k]!.x * M, poly[k]!.y * M);
         shape.closePath();
         // Landings extrude downward to the floor below so they read as a
-        // structural deck — much closer to how an architect draws a
+        // structural deck â€” much closer to how an architect draws a
         // mid-flight platform than yet another riser-thick tread.
         const slabHeight = t.isLanding ? Math.max(t.topZ, 200) * M : stair.riserHeight * M;
         const yTop = t.topZ * M;
@@ -2684,7 +2407,7 @@ function StairStringers({
     );
   };
   if (stair.stringerStyle === 'open') {
-    // Sawtooth open stringer — extrude a notched profile per side.
+    // Sawtooth open stringer â€” extrude a notched profile per side.
     // We approximate the run by treating consecutive tread midpoints as
     // segments along the stringer. For each segment we lay a wedge that
     // captures the rise + run of that step, giving a true zig-zag look.
@@ -2721,7 +2444,7 @@ function StairStringers({
     return <group>{meshes}</group>;
   }
   if (stair.stringerStyle === 'mono') {
-    // Single beam down the centre — sample the midpoint of each tread.
+    // Single beam down the centre â€” sample the midpoint of each tread.
     const pts: THREE.Vector3[] = [];
     for (const t of sorted) {
       const cx = (t.polygon[0]!.x + t.polygon[2]!.x) / 2;
@@ -2749,7 +2472,7 @@ function StairStringers({
  * A small chamfered nose at the front of each tread (~25 mm overhang) to
  * read like a real stair rather than a stack of flat slabs. Modeled as a
  * thin angled box riding on the leading edge of each tread polygon.
- * `poly[0]→poly[1]` is the tread's front edge by `computeStair` convention.
+ * `poly[0]â†’poly[1]` is the tread's front edge by `computeStair` convention.
  */
 function TreadNosing({ poly, topZ }: { poly: { x: number; y: number }[]; topZ: number }) {
   const overhang = 25; // mm
@@ -2924,7 +2647,7 @@ function RailingRun({
 }
 
 /**
- * Glass infill panels for stair railings — built once per top/bottom span
+ * Glass infill panels for stair railings â€” built once per top/bottom span
  * pair as a single non-indexed `BufferGeometry` (two triangles per panel)
  * so we keep allocations minimal even on long flights.
  */
@@ -2984,7 +2707,7 @@ function LightMesh({ fixture }: { fixture: LightFixture }) {
         <group>
           <spotLight
             position={[x, z, y]}
-            target-position={[tx, 0, ty]}
+            onUpdate={light => { light.target.position.set(tx, 0, ty); light.target.updateMatrixWorld(true); }}
             color={colour}
             intensity={intensity * 8}
             angle={beam / 2}
@@ -3087,7 +2810,7 @@ function DistributionEnvelope({
     const points: THREE.Vector2[] = [];
     if (profile && profile.length > 1) {
       // profile[i] is normalized candela at angle i degrees from nadir.
-      // We sample the full 0-180° range so uplighters and wallwashers
+      // We sample the full 0-180Â° range so uplighters and wallwashers
       // (which throw past horizontal) render with the correct lobe
       // shape. The lathe profile must be monotonic in `depth` to
       // produce a sensible solid; we enforce that by accepting samples
@@ -3136,7 +2859,7 @@ const _iesCache = new Map<string, number[] | 'pending' | 'failed'>();
 
 /**
  * Loads + parses an IES (LM-63) photometric file and returns a 0..1
- * normalised candela curve sampled at 1° increments from nadir (0°) to the
+ * normalised candela curve sampled at 1Â° increments from nadir (0Â°) to the
  * file's max vertical angle. Supports both `data:` URIs (typical for
  * inline-uploaded profiles) and remote URLs. Cached per-URL so we don't
  * re-parse on every render.
@@ -3235,24 +2958,10 @@ function defaultStyleForModule(mod: Module): ModuleStyle {
 }
 
 /**
- * Quick-and-dirty Kelvin → sRGB approximation good enough for indoor lighting
+ * Quick-and-dirty Kelvin â†’ sRGB approximation good enough for indoor lighting
  * presets (1800 K candle through 6500 K daylight). Returns a 0xRRGGBB int.
  */
-function kelvinToRgbHex(k: number): number {
-  const t = Math.max(1000, Math.min(40000, k)) / 100;
-  let r: number, g: number, b: number;
-  if (t <= 66) {
-    r = 255;
-    g = 99.4708 * Math.log(t) - 161.1196;
-    b = t <= 19 ? 0 : 138.5177 * Math.log(t - 10) - 305.0448;
-  } else {
-    r = 329.6987 * Math.pow(t - 60, -0.1332);
-    g = 288.1222 * Math.pow(t - 60, -0.0755);
-    b = 255;
-  }
-  const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
-  return (clamp(r) << 16) | (clamp(g) << 8) | clamp(b);
-}
+
 
 /** Map a unit box face normal (mesh-local) to a carcass face id (+Z = front). */
 function cabinetFaceFromBoxNormal(n: THREE.Vector3): CabinetFaceKey {
@@ -3295,7 +3004,7 @@ function buildCabinetFaceMaterials(
   });
 }
 
-/** Thin edge-band strips on faces that declare banding — color follows face finish. */
+/** Thin edge-band strips on faces that declare banding â€” color follows face finish. */
 function EdgeBandStrips({
   mod,
   w,
@@ -3365,7 +3074,7 @@ function shutterOpeningBounds(
 
 /**
  * Renders wardrobe internal kit (mirror, glass, pull-outs) in **module local
- * space** — parent group must apply the same `position` / `rotation` as
+ * space** â€” parent group must apply the same `position` / `rotation` as
  * {@link ModuleMesh}.
  */
 function WardrobeInsertsInModule({
@@ -3444,6 +3153,10 @@ function WardrobeInsertsInModule({
 
         const pick = (e: { stopPropagation: () => void }) => {
           e.stopPropagation();
+          const ws = useWorkspaceStore.getState();
+          if (ws.activeTool === 'tile' && ws.paintMaterialName) {
+            applyMaterialToInsert(roomId, wi.id, ws.paintMaterialName);
+          }
           useDesignStore.getState().selectRoom(roomId);
           useDesignStore.getState().selectModule(wi.moduleId);
           useWorkspaceStore.getState().select({
@@ -3481,9 +3194,9 @@ function WardrobeInsertsInModule({
             case 'shelf':
               return mat('#e7e5e4', { roughness: 0.78 });
             case 'drawer':
-              return mat('#d6d3d1', { roughness: 0.7 });
+              return mat(wi.insertMaterial ? colorForMaterial(wi.insertMaterial) : '#d6d3d1', { roughness: 0.7 });
             case 'divisional-shutter':
-              return mat('#a8a29e', { roughness: 0.55 });
+              return mat(wi.insertMaterial ? colorForMaterial(wi.insertMaterial) : '#a8a29e', { roughness: 0.55 });
             case 'hanger-rod':
             case 'clothing-rail':
               return mat('#9ca3af', { metalness: 0.55, roughness: 0.35 });
@@ -3537,47 +3250,13 @@ function WardrobeInsertsInModule({
           );
         }
 
-        if (wi.kind === 'vertical-divider' && wi.anchor === 'shutter') {
-          const divT = 18 * M;
-          const divH = Math.max(0.04, maxY - minY - 6 * M);
-          let cx = minX + wi.u * M + divT / 2;
-          cx = Math.min(maxX - divT / 2, Math.max(minX + divT / 2, cx));
-          const cy = (minY + maxY) / 2;
-          const cz = d / 2 + 0.004;
-          return (
-            <mesh
-              key={wi.id}
-              position={[cx, cy, cz]}
-              material={material}
-              castShadow
-              receiveShadow
-              onClick={pick}
-              onPointerDown={pickDrag}
-            >
-              <boxGeometry args={[divT, divH, d * 0.88]} />
-            </mesh>
-          );
-        }
-
-        if (wi.kind === 'horizontal-partition' && wi.anchor === 'shutter') {
-          const slabT = 12 * M;
-          const span = Math.max(0.05, maxX - minX - 8 * M);
-          const cy = Math.min(maxY - slabT / 2, Math.max(minY + slabT / 2, minY + wi.v * M + slabT / 2));
-          const cx = (minX + maxX) / 2;
-          const cz = d / 2 + 0.004;
-          return (
-            <mesh
-              key={wi.id}
-              position={[cx, cy, cz]}
-              material={material}
-              castShadow
-              receiveShadow
-              onClick={pick}
-              onPointerDown={pickDrag}
-            >
-              <boxGeometry args={[span, slabT, d * 0.88]} />
-            </mesh>
-          );
+        const board = wardrobeBoard(mod, wi, moduleStyle);
+        if (board) {
+          return <mesh key={wi.id} position={[board.origin[0]*M, board.origin[1]*M, board.origin[2]*M]}
+            material={mat(colorForMaterial(board.material), { roughness: 0.65 })} castShadow receiveShadow
+            onClick={pick} onPointerDown={pickDrag}>
+            <boxGeometry args={[board.boxSize[0]*M, board.boxSize[1]*M, board.boxSize[2]*M]} />
+          </mesh>;
         }
 
         if (wi.kind === 'led-strip' && wi.anchor === 'shutter') {
@@ -3656,70 +3335,23 @@ function WardrobeInsertsInModule({
   );
 }
 
-function ShutterFaceOverlays({
-  solid,
-  hostMaterial,
-}: {
-  solid: {
-    width: number;
-    length: number;
-    thick: number;
-    shutterFace?: {
-      panels: { id: string; finishId?: string; polyMm: [number, number][] }[];
-      grooves: { id: string; widthMm: number; centerlineMm: [number, number][] }[];
-    };
-  };
+function ShutterFaceOverlays({ solid, hostMaterial, pbrFor }: {
+  solid: Parameters<typeof shutterFaceSurfaces>[0];
   hostMaterial: string;
+  pbrFor: (name: string) => import('@lamna/types').PbrMaps | undefined;
 }) {
-  const face = solid.shutterFace;
-  if (!face) return null;
-  return (
-    <>
-      {face.panels.map((p) => {
-        const xs = p.polyMm.map((q) => q[0]);
-        const ys = p.polyMm.map((q) => q[1]);
-        if (!xs.length || !ys.length) return null;
-        const minX = Math.min(...xs);
-        const maxX = Math.max(...xs);
-        const minY = Math.min(...ys);
-        const maxY = Math.max(...ys);
-        const w = Math.max((maxX - minX) * M, 0.001);
-        const hgt = Math.max((maxY - minY) * M, 0.001);
-        const mx = ((minX + maxX) / 2 - solid.width / 2) * M;
-        const my = ((minY + maxY) / 2 - solid.length / 2) * M;
-        const mz = (solid.thick / 2 + 0.35) * M;
-        return (
-          <mesh key={p.id} position={[mx, my, mz]}>
-            <boxGeometry args={[w, hgt, 0.6 * M]} />
-            <meshStandardMaterial
-              color={colorForMaterial(p.finishId ?? hostMaterial)}
-              roughness={0.55}
-              metalness={0.04}
-            />
-          </mesh>
-        );
-      })}
-      {face.grooves.map((g) => {
-        const a = g.centerlineMm[0];
-        const b = g.centerlineMm[g.centerlineMm.length - 1];
-        if (!a || !b) return null;
-        const mx = ((a[0] + b[0]) / 2 - solid.width / 2) * M;
-        const my = ((a[1] + b[1]) / 2 - solid.length / 2) * M;
-        const mz = (solid.thick / 2 + 0.4) * M;
-        const len = Math.max(Math.hypot(b[0] - a[0], b[1] - a[1]), 1) * M;
-        const angle = Math.atan2(b[1] - a[1], b[0] - a[0]);
-        return (
-          <mesh key={g.id} position={[mx, my, mz]} rotation={[0, 0, angle]}>
-            <boxGeometry args={[len, g.widthMm * M, 0.8 * M]} />
-            <meshStandardMaterial color="#0f172a" roughness={0.85} />
-          </mesh>
-        );
-      })}
-    </>
-  );
+  const surfaces = useMemo(() => shutterFaceSurfaces(solid, hostMaterial).map(face => {
+    const mesh = importMeshToBufferGeometry(face.geometry);
+    mesh.setAttribute('uv', new THREE.Float32BufferAttribute(face.geometry.uv, 2));
+    return { ...face, mesh };
+  }), [solid, hostMaterial]);
+  useEffect(() => () => surfaces.forEach(face => face.mesh.dispose()), [surfaces]);
+  return <>{surfaces.map(face => (
+    <mesh key={face.id} geometry={face.mesh} receiveShadow material={mat(colorForMaterial(face.material),
+      { roughness: 0.55, metalness: 0.04, ...stockSurface(face.material), pbr: pbrFor(face.material) })} />
+  ))}</>;
 }
-
-function StackExtras({
+function StackExtras({ mod, pbrFor,
   stack,
   w,
   d,
@@ -3728,6 +3360,8 @@ function StackExtras({
   plinth = true,
   lLegMm,
 }: {
+  mod: Module;
+  pbrFor: (name: string | undefined) => import('@lamna/types').PbrMaps | undefined;
   stack: CabinetStack;
   w: number;
   d: number;
@@ -3739,8 +3373,10 @@ function StackExtras({
   /** When set, the counter is two legs of an L instead of one rectangle. Millimetres. */
   lLegMm?: number;
 }) {
-  const skirtMat = useMemo(() => mat('#1f2937', { roughness: 0.85 }), []);
-  const topMat = useMemo(() => mat('#d6d3d1', { roughness: 0.35 }), []);
+  const skirt = mod.skirtingSpec?.material;
+  const skirtMat = useMemo(() => mat(skirt ? colorForMaterial(skirt) : '#1f2937', { roughness: 0.85, ...stockSurface(skirt ?? ''), pbr: pbrFor(skirt) }), [skirt, pbrFor]);
+  const top = mod.countertopSpec?.material;
+  const topMat = useMemo(() => mat(top ? colorForMaterial(top) : '#d6d3d1', { roughness: 0.35, ...stockSurface(top ?? ''), pbr: pbrFor(top) }), [top, pbrFor]);
   if (stack.rule === 'as-entered' || stack.rule === 'on-tile') return null;
   const carcassH = stack.carcassMm * M;
   const skirtH = stack.skirtingMm * M;
@@ -3824,6 +3460,33 @@ function TambourFront({ w, h, d }: { w: number; h: number; d: number }) {
   );
 }
 
+function SensysHinge({ position, sku, right }: { right: boolean; position: [number, number, number]; sku: string }) {
+  const { scene } = useGLTF('/hardware/hettich-' + sku + '/hinge.glb');
+  const instance = useMemo(() => scene.clone(true), [scene]);
+  return <primitive object={instance} position={position} rotation={[0, 0, right ? Math.PI : 0]} dispose={null} />;
+}
+
+function SensysPlateModel({ plate }: { plate: ReturnType<typeof sensysPlatePreviews>[number] }) {
+  const { scene } = useGLTF(`/hardware/hettich-${plate.sku}/plate.glb`);
+  const instance = useMemo(() => scene.clone(true), [scene]);
+  return <primitive object={instance} dispose={null}
+    position={[plate.position[0] * M, plate.position[1] * M, plate.position[2] * M]}
+    scale={[plate.right ? -1 : 1, 1, 1]} />;
+}
+
+function RunnerModel({rail}: {rail: ReturnType<typeof moduleRunnerPlacements>[number]}) {
+  const {scene} = useGLTF(rail.asset);
+  const instance = useMemo(() => scene.clone(true), [scene]);
+  return <primitive object={instance} dispose={null} position={[rail.x*M,rail.y*M,rail.z*M]} scale={[rail.mirror?-1:1,1,1]} />;
+}
+
+function TandemLockModel({rail}: {rail: ReturnType<typeof moduleRunnerPlacements>[number]}) {
+  const hand = rail.mirror || rail.asset.endsWith('/right.glb') ? 'right' : 'left';
+  const {scene} = useGLTF('/hardware/blum-t51-1700/' + hand + '.glb');
+  const instance = useMemo(() => scene.clone(true), [scene]);
+  return <primitive object={instance} dispose={null} position={[rail.x*M,rail.y*M,rail.z*M]} />;
+}
+
 function ModuleMesh({
   roomId,
   room,
@@ -3839,6 +3502,10 @@ function ModuleMesh({
 }) {
   const catalog = useCatalog();
   const exploded = useWorkspaceStore((s) => s.explodedFactor);
+  const hiddenPanels = useWorkspaceStore(s => s.hiddenModulePanels);
+  const interiorPreview = useWorkspaceStore(s => s.interiorPreview?.moduleId === mod.id && s.interiorPreview?.roomId === roomId);
+  const slidingPreview = useWorkspaceStore(s => s.slidingPreview?.moduleId === mod.id &&
+    s.slidingPreview.roomId === roomId ? s.slidingPreview : null);
   // Prefer the explicit catalogItemId stamped at placement time. Fall back to
   // a dimension/type heuristic so legacy designs (placed before catalogItemId
   // was a field) still resolve their GLBs.
@@ -3866,15 +3533,12 @@ function ModuleMesh({
   const stacked = stack.rule !== 'as-entered';
   const rolling = /kroll/.test(mod.catalogItemId ?? '') || catalogMatch?.subCategory === 'Rolling shutter';
   const lExt = lCornerExtents(mod);
+  const center = modulePlanCenter(mod);
   const showCounter =
     stack.countertopMm > 0 &&
     !(room.worktops ?? []).some(
       (wt) =>
-        !wt.hidden &&
-        pointInPolygon(
-          { x: mod.x + (lExt?.spanX ?? mod.width) / 2, y: mod.y + (lExt?.spanY ?? mod.depth) / 2 },
-          wt.polygon
-        )
+        !wt.hidden && (wt.sourceModuleIds?.includes(mod.id) || pointInPolygon(center, wt.polygon))
     );
 
   const w = (lExt?.spanX ?? mod.width) * M;
@@ -3882,14 +3546,14 @@ function ModuleMesh({
   const d = (lExt?.spanY ?? mod.depth) * M;
   const isWall = mod.type === 'wall';
   const baseY = moduleCarcassCenterYMm(mod, style, catalogMatch?.category) * M;
-  const pos: [number, number, number] = [mod.x * M + w / 2, baseY, mod.y * M + d / 2];
+  const pos: [number, number, number] = [center.x * M, baseY, center.y * M];
   const rot: [number, number, number] = isMassing
     ? [
         THREE.MathUtils.degToRad(mod.massingPitchDeg ?? 0),
-        ((mod.orientation ?? 0) * Math.PI) / 180,
+        -((mod.orientation ?? 0) * Math.PI) / 180,
         THREE.MathUtils.degToRad(mod.massingRollDeg ?? 0),
       ]
-    : [0, ((mod.orientation ?? 0) * Math.PI) / 180, 0];
+    : [0, -((mod.orientation ?? 0) * Math.PI) / 180, 0];
 
   const color = colorForMaterial(mod.material || 'mdf-18');
   const orgMats = useMaterials();
@@ -4035,29 +3699,30 @@ function ModuleMesh({
     (selection.kind === 'module' || selection.kind === 'module-face') &&
     selection.parentId === roomId;
 
+  const bodyMesh = useMemo(() => mod.importMeshGeometry ?? (isMassing ? customBodyMesh(mod) : undefined), [mod, isMassing]);
   const carcassGeometry = useMemo(() => {
-    if (mod.importMeshGeometry) {
-      let g = importMeshToBufferGeometry(mod.importMeshGeometry);
+    if (bodyMesh) {
+      let g = importMeshToBufferGeometry(bodyMesh);
       if (mod.importMeshSmoothAngleDeg != null) {
         g = recomputeSmoothNormals(g, mod.importMeshSmoothAngleDeg);
       }
       return g;
     }
     return new THREE.BoxGeometry(w, bodyH, d);
-  }, [mod.importMeshGeometry, mod.importMeshSmoothAngleDeg, w, bodyH, d]);
+  }, [bodyMesh, mod.importMeshSmoothAngleDeg, w, bodyH, d]);
 
   const getCarcassBaseGeometry = useCallback(() => {
-    if (mod.importMeshGeometry) {
-      return importMeshToBufferGeometry(mod.importMeshGeometry);
+    if (bodyMesh) {
+      return importMeshToBufferGeometry(bodyMesh);
     }
     return new THREE.BoxGeometry(w, bodyH, d);
-  }, [mod.importMeshGeometry, w, bodyH, d]);
+  }, [bodyMesh, w, bodyH, d]);
 
   const viewportMode = catalogModuleViewport({
     moduleType: mod.type,
     exploded,
     modelUrl: catalogMatch?.modelUrl,
-    displayOnlyModel: catalogMatch?.displayOnlyModel,
+    displayOnlyModel: catalogMatch?.displayOnlyModel && !interiorPreview,
     hasImportMesh: Boolean(mod.importMeshGeometry),
   });
 
@@ -4069,8 +3734,15 @@ function ModuleMesh({
     });
     if (!solids.length) return null;
     const span = Math.max(mod.width, mod.height, mod.depth);
-    return solids.map((s) => explodePanelSolid(s, exploded, span * 0.35));
-  }, [mod, exploded, viewportMode, style, catalogMatch?.category]);
+    const layout = slidingPreview && slidingWardrobeLayout(mod, style?.revealMm);
+    return solids.map(s => {
+      const solid = explodePanelSolid(s, exploded, span * 0.35);
+      if (!layout || !slidingPreview || solid.frontKey !== slidingPreview.frontKey) return solid;
+      const { min, max } = slidingLeafTravel(layout, Number(solid.frontKey.slice(8)) - 1);
+      const x = solid.origin[0] + Math.max(min, Math.min(max, slidingPreview.offsetMm));
+      return { ...solid, origin: [x, solid.origin[1], solid.origin[2]] as [number, number, number] };
+    });
+  }, [mod, exploded, viewportMode, style, catalogMatch?.category, slidingPreview]);
 
   const catalogPushPull = catalogFacePushPullEnabled({
     viewportMode,
@@ -4095,7 +3767,8 @@ function ModuleMesh({
   }, [compiledSolids, catalogPushPull, mod.importMeshGeometry]);
 
   if (compiledSolids) {
-    if (catalogPushPull && mergedCatalogGeometry) {
+    if (catalogPushPull && mergedCatalogGeometry && !interiorPreview &&
+        !compiledSolids.some(s => hiddenPanels[mod.id + ':' + s.id])) {
       return (
         <group position={pos} rotation={rot}>
           <MeshPushPullBody
@@ -4115,70 +3788,70 @@ function ModuleMesh({
           />
           {compiledSolids.map((s) => (
             <group key={s.id} position={[s.origin[0] * M, s.origin[1] * M, s.origin[2] * M]}>
-              <ShutterFaceOverlays solid={s} hostMaterial={s.material} />
+              <ShutterFaceOverlays solid={s} hostMaterial={s.material} pbrFor={pbrFor} />
             </group>
           ))}
-          <StackExtras stack={stack} w={w} d={d} showCounter={showCounter} plinth={false} lLegMm={lExt?.leg} />
+          <StackExtras mod={mod} pbrFor={pbrFor} stack={stack} w={w} d={d} showCounter={showCounter} plinth={false} lLegMm={lExt?.leg} />
           {rolling ? <TambourFront w={w} h={bodyH} d={d} /> : null}
           {wardrobeKit}
         </group>
       );
     }
+    const hinges = moduleFittingPlacements(mod.catalogAccessoryRefs, compiledSolids);
     return (
       <group position={pos} rotation={rot}>
-        {compiledSolids.map((s) => (
+        <Suspense fallback={null}>
+          {moduleRunnerPlacements(mod.catalogAccessoryRefs,compiledSolids).map((rail,i)=>
+            <group key={rail.asset+i}>
+              <RunnerModel rail={rail} />
+              {rail.asset.startsWith('/hardware/blum-560H') && <TandemLockModel rail={rail} />}
+            </group>)}
+          {hinges.map((hinge, i) => <SensysHinge key={i} right={hinge.right} sku={hinge.sku} position={[hinge.x * M, hinge.y * M, hinge.z * M]} />)}
+          {sensysPlatePreviews(mod.catalogAccessoryRefs, compiledSolids, hinges).map((plate, i) =>
+            <SensysPlateModel key={`plate-${i}`} plate={plate} />)}
+        </Suspense>
+        {compiledSolids.filter(s => !hiddenPanels[mod.id + ':' + s.id] && (!interiorPreview || !s.frontKey)).map((s) => (
           <group
             key={s.id}
             position={[s.origin[0] * M, s.origin[1] * M, s.origin[2] * M]}
-            onClick={selectThisModuleIn3d}
+            onClick={e => {
+              e.stopPropagation();
+              const ws = useWorkspaceStore.getState();
+              if (ws.activeTool === 'tile' && ws.paintMaterialName) {
+                applyMaterialToPanel(roomId, mod.id, s.id, ws.paintMaterialName);
+              }
+              useDesignStore.getState().selectRoom(roomId);
+              useDesignStore.getState().selectModule(mod.id);
+              ws.select(s.frontKey ? { kind: 'module-door-leaf', parentId: roomId, id: s.frontKey } :
+                { kind: 'module-panel', parentId: roomId, id: s.id });
+            }}
           >
             <mesh
-              material={mat(colorForMaterial(s.material), { roughness: 0.65, metalness: 0.05 })}
+              material={mat(colorForMaterial(s.material), { roughness: 0.65, metalness: 0.05, ...stockSurface(s.material), pbr: pbrFor(s.material) })}
               castShadow
               receiveShadow
               userData={{ lamnaModuleId: mod.id, lamnaRoomId: roomId }}
             >
               <boxGeometry args={[s.boxSize[0] * M, s.boxSize[1] * M, s.boxSize[2] * M]} />
+              {selectedModuleId === mod.id && selection.parentId === roomId &&
+                ((selection.kind === 'module-door-leaf' && selection.id === s.frontKey) ||
+                  (selection.kind === 'module-panel' && selection.id === s.id)) && <Edges color="#0284c7" />}
             </mesh>
-            {s.shutterFace ? <ShutterFaceOverlays solid={s} hostMaterial={s.material} /> : null}
+            {s.shutterFace ? <ShutterFaceOverlays solid={s} hostMaterial={s.material} pbrFor={pbrFor} /> : null}
           </group>
         ))}
-        <StackExtras stack={stack} w={w} d={d} showCounter={showCounter} plinth={false} lLegMm={lExt?.leg} />
-        {rolling ? <TambourFront w={w} h={bodyH} d={d} /> : null}
+        <StackExtras mod={mod} pbrFor={pbrFor} stack={stack} w={w} d={d} showCounter={showCounter} plinth={false} lLegMm={lExt?.leg} />
+        {rolling && !interiorPreview ? <TambourFront w={w} h={bodyH} d={d} /> : null}
         {wardrobeKit}
       </group>
     );
   }
 
   if (isMassing) {
-    const profile = mod.massingProfile;
-    let geometry: THREE.BufferGeometry;
-    if (profile && profile.kind === 'polygon' && profile.uvPoints.length >= 3) {
-      // Build a 2D shape from the UV polygon (mm), extrude by height (mm),
-      // then convert from mm → m and reorient so extrusion runs along local
-      // +Y. ExtrudeGeometry extrudes along +Z; rotateX(-π/2) maps Z → Y and
-      // a half-height translate centres the geometry like the box fallback.
-      const shape = new THREE.Shape(
-        profile.uvPoints.map((p) => new THREE.Vector2(p.u * M, p.v * M))
-      );
-      geometry = new THREE.ExtrudeGeometry(shape, {
-        depth: h,
-        bevelEnabled: false,
-        steps: 1,
-        curveSegments: 24,
-      });
-      // rotateX(+π/2): (x, y, z) → (x, -z, y). Maps shape U→local X, V→local Z,
-      // and the extrude axis (+Z) → local -Y. translateY(+h/2) recentres so
-      // local Y ∈ [-h/2, h/2], matching the box fallback.
-      geometry.rotateX(Math.PI / 2);
-      geometry.translate(0, h / 2, 0);
-    } else {
-      geometry = new THREE.BoxGeometry(w, h, d);
-    }
     return (
       <group position={pos} rotation={rot} onClick={selectThisModuleIn3d}>
         <mesh castShadow receiveShadow material={mat(color, { roughness: 0.55, metalness: 0.05 })}>
-          <primitive object={geometry} attach="geometry" />
+          <primitive object={carcassGeometry} attach="geometry" />
         </mesh>
       </group>
     );
@@ -4197,7 +3870,7 @@ function ModuleMesh({
           material={mat(color, { roughness: 0.65, metalness: 0.05 })}
         />
         <group position={pos} rotation={rot}>
-          <StackExtras stack={stack} w={w} d={d} showCounter={showCounter} />
+          <StackExtras mod={mod} pbrFor={pbrFor} stack={stack} w={w} d={d} showCounter={showCounter} />
           {wardrobeKit}
         </group>
       </group>
@@ -4205,7 +3878,7 @@ function ModuleMesh({
   }
 
   // Exploded view: render the cabinet as 5 separate side panels translated
-  // outward by `exploded` × ~0.4 m. Skip door overlay in exploded mode so
+  // outward by `exploded` Ã— ~0.4 m. Skip door overlay in exploded mode so
   // shop technicians can see the carcass clearly.
   if (exploded > 0 && bodyH > 0) {
     const t = (mod.thick || 18) * M;
@@ -4262,7 +3935,7 @@ function ModuleMesh({
         >
           <boxGeometry args={[Math.max(0.02, w - 2 * t), Math.max(0.02, bodyH - 2 * t), (mod.backThickMm ?? 8) * M]} />
         </mesh>
-        <StackExtras stack={stack} w={w} d={d} showCounter={showCounter} fascia />
+        <StackExtras mod={mod} pbrFor={pbrFor} stack={stack} w={w} d={d} showCounter={showCounter} fascia />
         {wardrobeKit}
       </group>
     );
@@ -4332,7 +4005,7 @@ function ModuleMesh({
         ) : null}
       </group>
       {rolling ? <TambourFront w={w} h={bodyH} d={d} /> : null}
-      <StackExtras stack={stack} w={w} d={d} showCounter={showCounter} fascia />
+      <StackExtras mod={mod} pbrFor={pbrFor} stack={stack} w={w} d={d} showCounter={showCounter} fascia />
       {wardrobeKit}
     </group>
   );
@@ -4656,9 +4329,9 @@ interface WallSegment {
 }
 interface OpeningFrame {
   kind: 'door' | 'window';
-  /** Source door/window id — used for layer-visibility filtering. */
+  /** Source door/window id â€” used for layer-visibility filtering. */
   id: string;
-  /** Host wall id — opening is hidden when its wall is. */
+  /** Host wall id â€” opening is hidden when its wall is. */
   wallId: string;
   position: [number, number, number];
   rotation: [number, number, number];
@@ -4666,67 +4339,16 @@ interface OpeningFrame {
 }
 
 function buildWallSegments(room: Space): WallSegment[] {
-  const segments: WallSegment[] = [];
-  const doorsByWall = groupBy(room.doors ?? [], (d) => d.wallId);
-  const winsByWall = groupBy(room.windows ?? [], (w) => w.wallId);
-
-  for (const wall of room.walls) {
-    if (wall.hidden) continue;
-    const len = wallLength(wall);
-    if (len === 0) continue;
-    const openings = [
-      ...(doorsByWall.get(wall.id) ?? []).map((d) => ({
-        position: d.position,
-        width: d.width,
-        sillHeight: 0,
-        headHeight: d.height,
-      })),
-      ...(winsByWall.get(wall.id) ?? []).map((w) => {
-        const sill = w.sillHeight ?? 900;
-        return {
-          position: w.position,
-          width: w.width,
-          sillHeight: sill,
-          headHeight: sill + w.height,
-        };
-      }),
-    ].sort((a, b) => a.position - b.position);
-
-    let cursor = 0;
-    const wallH = wall.height;
-    const thick = wall.thickness;
-    const arcChunk = isArcWall(wall) && arcGeometry(wall) ? 400 : len + 1;
-
-    const pushSegment = (start: number, width: number, baseY: number, height: number) => {
-      if (width <= 0 || height <= 0) return;
-      let s = start;
-      const endAt = start + width;
-      while (s < endAt - 1e-6) {
-        const chunk = Math.min(arcChunk, endAt - s);
-        segments.push(buildWallSliceAlong(wall, s, chunk, baseY, height, thick));
-        s += chunk;
-      }
+  return room.walls.flatMap(wall => wallSolids(wall, room.doors ?? [], room.windows ?? []).map(s => {
+    const yaw = s.angleDeg * Math.PI / 180;
+    return {
+      wallId: s.wallId,
+      position: [(s.x + Math.cos(yaw) * s.length / 2) * M, (s.bottom + s.height / 2) * M,
+        (s.z + Math.sin(yaw) * s.length / 2) * M] as [number, number, number],
+      rotation: [0, -yaw, 0] as [number, number, number],
+      size: [s.length * M, s.height * M, s.thickness * M] as [number, number, number],
     };
-
-    for (const op of openings) {
-      const opStart = Math.max(0, op.position);
-      const opEnd = Math.min(len, op.position + op.width);
-      if (opStart > cursor) {
-        pushSegment(cursor, opStart - cursor, 0, wallH);
-      }
-      if (op.sillHeight > 0) {
-        pushSegment(opStart, opEnd - opStart, 0, op.sillHeight);
-      }
-      if (op.headHeight < wallH) {
-        pushSegment(opStart, opEnd - opStart, op.headHeight, wallH - op.headHeight);
-      }
-      cursor = Math.max(cursor, opEnd);
-    }
-    if (cursor < len) {
-      pushSegment(cursor, len - cursor, 0, wallH);
-    }
-  }
-  return segments;
+  }));
 }
 
 /**
@@ -4798,7 +4420,7 @@ function buildOpeningFrame(
 
 /**
  * Renders the 3D push/pull gizmo on the currently-selected module of the
- * given room — but only while the workspace's `massing` tool is active.
+ * given room â€” but only while the workspace's `massing` tool is active.
  * Lives as a sibling to the `ModuleMesh` list so face handles render on
  * top of the cabinet skin.
  */
@@ -4810,7 +4432,7 @@ function MassingGizmoLayer({ room }: { room: Space }) {
   if (!selectedModuleId || selectedRoomId !== room.id) return null;
   const mod = room.modules.find((m) => m.id === selectedModuleId);
   if (!mod) return null;
-  // Once CSG mesh edits exist, parametric gizmo pads no longer match the shell —
+  // Once CSG mesh edits exist, parametric gizmo pads no longer match the shell â€”
   // face-drag push/pull on the mesh body takes over (massing tool, key B).
   if (mod.importMeshGeometry) return null;
   return <MassingGizmo roomId={room.id} mod={mod} />;
@@ -4823,6 +4445,8 @@ function ParametricDimGizmoLayer({ room }: { room: Space }) {
   const tool = useWorkspaceStore((s) => s.activeTool);
   const selectedModuleId = useDesignStore((s) => s.selectedModuleId);
   const selectedRoomId = useDesignStore((s) => s.selectedRoomId);
+  const interior = useWorkspaceStore(s => s.interiorPreview);
+  if (interior?.roomId === room.id && interior.moduleId === selectedModuleId) return null;
   if (tool !== 'select' && tool !== 'move' && tool !== 'scale') return null;
   if (!selectedModuleId || selectedRoomId !== room.id) return null;
   const mod = room.modules.find((m) => m.id === selectedModuleId);
@@ -4857,7 +4481,8 @@ function ModuleTransformGizmo({
   const h = mod.height * M;
   const d = mod.depth * M;
   const baseY = moduleCarcassCenterYMm(mod) * M;
-  const pos: [number, number, number] = [mod.x * M + w / 2, baseY, mod.y * M + d / 2];
+  const center = modulePlanCenter(mod);
+  const pos: [number, number, number] = [center.x * M, baseY, center.y * M];
 
   // Resume temporal tracking if the component unmounts mid-drag (tool
   // switch / selection change), otherwise undo history stays paused.
@@ -4870,15 +4495,15 @@ function ModuleTransformGizmo({
 
   const readRotationDeg = () => {
     if (!mesh) return mod.orientation ?? 0;
-    const deg = Math.round(THREE.MathUtils.radToDeg(mesh.rotation.y));
+    const deg = Math.round(-THREE.MathUtils.radToDeg(mesh.rotation.y));
     return ((deg % 360) + 360) % 360;
   };
 
   const readPositionMm = () => {
     if (!mesh) return { x: mod.x, y: mod.y };
     return {
-      x: (mesh.position.x - w / 2) / M,
-      y: (mesh.position.z - d / 2) / M,
+      x: mod.x + mesh.position.x / M - center.x,
+      y: mod.y + mesh.position.z / M - center.y,
     };
   };
 
@@ -4920,13 +4545,13 @@ function ModuleTransformGizmo({
 
   return (
     <>
-      <mesh ref={setMesh} position={pos} rotation={[0, ((mod.orientation ?? 0) * Math.PI) / 180, 0]}>
+      <mesh ref={setMesh} position={pos} rotation={[0, -((mod.orientation ?? 0) * Math.PI) / 180, 0]}>
         <boxGeometry args={[Math.max(w, 0.05), Math.max(h, 0.05), Math.max(d, 0.05)]} />
         <meshBasicMaterial visible={false} />
       </mesh>
       {mesh ? (
         <TransformControls
-          // drei's prop type expects Object3D from its own three types —
+          // drei's prop type expects Object3D from its own three types â€”
           // Mesh is an Object3D; the cast bridges duplicate type identities.
           object={mesh as unknown as THREE.Object3D}
           mode={mode}
@@ -4934,7 +4559,7 @@ function ModuleTransformGizmo({
           showY={showY}
           showZ={showZ}
           onMouseDown={() => {
-            // Pause undo tracking — live drag updates must not create one
+            // Pause undo tracking â€” live drag updates must not create one
             // zundo step per frame. A single step records on release.
             temporalStore.getState().pause();
             setGizmoDragging(true);
@@ -4953,10 +4578,10 @@ function TransformGizmoLayer({ room }: { room: Space }) {
   const selectedRoomId = useDesignStore((s) => s.selectedRoomId);
   const selection = useWorkspaceStore((s) => s.selection);
 
-  // Scale stays parametric — explain instead of distorting carcass geometry.
+  // Scale stays parametric â€” explain instead of distorting carcass geometry.
   useEffect(() => {
     if (tool === 'scale' && selectedModuleId && selectedRoomId === room.id) {
-      toast.message('Catalog modules are parametric — edit W/H/D in Entity Info (Inspector).', {
+      toast.message('Catalog modules are parametric â€” edit W/H/D in Entity Info (Inspector).', {
         id: 'scale-parametric-hint',
       });
     }
@@ -5070,18 +4695,4 @@ function SweepTransformGizmo({
       ) : null}
     </>
   );
-}
-
-function groupBy<T, K>(arr: T[], keyFn: (t: T) => K): Map<K, T[]> {
-  const m = new Map<K, T[]>();
-  for (const item of arr) {
-    const k = keyFn(item);
-    let group = m.get(k);
-    if (!group) {
-      group = [];
-      m.set(k, group);
-    }
-    group.push(item);
-  }
-  return m;
 }

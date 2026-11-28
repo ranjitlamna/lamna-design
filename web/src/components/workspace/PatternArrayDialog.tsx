@@ -1,6 +1,12 @@
 import { useState } from 'react';
 import { XMarkIcon } from '@heroicons/react/24/outline';
+import { toast } from 'sonner';
+import type { CatalogItem } from '@lamna/types';
+import { designApi } from '../../lib/api';
+import { catalogPlacementRefusal } from '../../lib/catalogPlacement';
 import { arrayDuplicateSelection } from '../../lib/patternArray';
+import { useDesignStore } from '../../stores/design.store';
+import { useWorkspaceStore } from '../../stores/workspace.store';
 
 /**
  * Grid / radial pattern-array dialog (jaali workflow step 2: repeat the
@@ -17,7 +23,26 @@ export function PatternArrayDialog({ open, onClose }: { open: boolean; onClose: 
 
   if (!open) return null;
 
-  const apply = () => {
+  const apply = async () => {
+    const ws = useWorkspaceStore.getState();
+    const sel = ws.selectionMulti.length ? ws.selectionMulti[0]! : ws.selection;
+    if (sel.kind === 'module' && sel.id && sel.parentId) {
+      const room = useDesignStore.getState().state.rooms.find(room => room.id === sel.parentId);
+      const catalogItemId = room?.modules.find(mod => mod.id === sel.id)?.catalogItemId;
+      if (catalogItemId) {
+        try {
+          const res = await designApi.get<{ items: CatalogItem[] }>('/catalog', { params: { domain: 'module' } });
+          const reason = catalogPlacementRefusal(res.data.items.find(item => item.id === catalogItemId) ?? { name: catalogItemId });
+          if (reason) {
+            toast.error(reason);
+            return;
+          }
+        } catch {
+          toast.error('Catalog status could not be checked. The copy was not made.');
+          return;
+        }
+      }
+    }
     const created =
       mode === 'grid'
         ? arrayDuplicateSelection({ mode: 'grid', countX, countY, dxMm, dyMm })

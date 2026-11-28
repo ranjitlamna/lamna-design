@@ -1,3 +1,4 @@
+import { issuedStockName } from './boardStock.js';
 import type { CutlistRow } from '@lamna/types';
 
 /** Mirror Plus CUT-EASE-B15. Do not invent a second CutlistPreset table. */
@@ -45,7 +46,7 @@ export function getLabelTemplate(id: string | null | undefined): LabelTemplate {
   return LABEL_TEMPLATE_PRESETS.L30;
 }
 
-function pieceCount(r: CutlistRow): number {
+export function cutlistPieceCount(r: CutlistRow): number {
   return Math.max(1, r.copies) * Math.max(1, r.qty ?? 1);
 }
 
@@ -61,9 +62,10 @@ export type SawGroupRow = {
 export function sawGroupedQty(rows: CutlistRow[]): SawGroupRow[] {
   const map = new Map<string, SawGroupRow>();
   for (const r of rows) {
-    const key = `${r.length}|${r.width}|${r.thick}|${r.material}`;
+    const material = issuedStockName(r);
+    const key = `${r.length}|${r.width}|${r.thick}|${material}`;
     const hit = map.get(key);
-    const qty = pieceCount(r);
+    const qty = cutlistPieceCount(r);
     if (hit) hit.qty += qty;
     else {
       map.set(key, {
@@ -71,7 +73,7 @@ export function sawGroupedQty(rows: CutlistRow[]): SawGroupRow[] {
         length: r.length,
         width: r.width,
         thick: r.thick,
-        material: r.material,
+        material,
         qty,
       });
     }
@@ -90,12 +92,11 @@ export type EdgeBandLine = {
 
 function isBanded(code: string | undefined): code is string {
   const s = (code ?? '').trim();
-  if (!s || s === '0') return false;
-  if (s.toUpperCase() === 'NIL') return false;
-  return true;
+  return !!s && !/^(?:0(?:\.0+)?|nil|none|bare)$/i.test(s);
 }
 
-function edgeLengthMm(r: CutlistRow, edge: EdgeSide): number {
+export function bandedEdgeLengthMm(r: CutlistRow, edge: EdgeSide): number {
+  if (!isBanded(r[edge])) return 0;
   return edge === 'f' || edge === 'b' ? r.length : r.width;
 }
 
@@ -107,13 +108,14 @@ export function edgeBandPerEdge(rows: CutlistRow[]): Record<EdgeSide, EdgeBandLi
     r: new Map(),
   };
   for (const r of rows) {
-    const qty = pieceCount(r);
+    const qty = cutlistPieceCount(r);
     for (const edge of ['f', 'b', 'l', 'r'] as const) {
       const code = r[edge];
-      if (!isBanded(code)) continue;
+        const length = bandedEdgeLengthMm(r, edge);
+        if (!length) continue;
       const map = acc[edge];
       const hit = map.get(code);
-      const addLen = edgeLengthMm(r, edge) * qty;
+        const addLen = length * qty;
       if (hit) {
         hit.panelQty += qty;
         hit.lengthMm += addLen;
@@ -161,7 +163,7 @@ export function boardIdsForCutlistRows(
   const map = panelBoardIdsFromNest(boards ?? []);
   const out: Array<string | undefined> = [];
   for (const r of rows) {
-    for (let i = 0; i < r.copies; i++) {
+    for (let i = 0; i < cutlistPieceCount(r); i++) {
       out.push(map.get(nestPanelId(r, i)));
     }
   }

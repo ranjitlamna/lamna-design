@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  CustomModuleParameterSchema,
+  CustomCarcassDefaultsSchema, CustomModuleParameterSchema,
   CustomModuleSchema,
   DesignStateSchema,
   MaterialSchema,
@@ -144,6 +144,7 @@ export const CreateCustomModuleRequestSchema = z.object({
   defaultWidth: z.number().positive().max(100_000),
   defaultHeight: z.number().positive().max(100_000),
   defaultDepth: z.number().positive().max(100_000),
+  carcassDefaults: CustomCarcassDefaultsSchema.optional(),
   parameters: z.array(CustomModuleParameterSchema).max(40).optional(),
 });
 export type CreateCustomModuleRequest = z.infer<typeof CreateCustomModuleRequestSchema>;

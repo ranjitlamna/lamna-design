@@ -21,8 +21,15 @@ const room: Space = {
 };
 
 describe('kitchenRunKit', () => {
+  it('leaves out a loft when its cabinet would break through the ceiling', () => {
+    const kitchen = { ...room, walls: room.walls.map(w => ({ ...w, height: 2600 })) };
+    const result = buildKitchenRunModules(kitchen, undefined, { baseCount: 2 });
+    expect(result?.wallModules.length).toBeGreaterThan(0);
+    expect(result?.loftModules).toHaveLength(0);
+  });
+
   it('places full run with tall pantry, bases, appliance tower, wall, and loft rows', () => {
-    const result = buildKitchenRunModules(room, undefined, { baseCount: 3, baseWidthMm: 600 });
+    const result = buildKitchenRunModules({ ...room, walls: room.walls.map(w => ({ ...w, height: 3000 })) }, undefined, { baseCount: 3, baseWidthMm: 600 });
     expect(result).not.toBeNull();
     expect(result!.tallModules).toHaveLength(1);
     expect(result!.baseModules).toHaveLength(3);

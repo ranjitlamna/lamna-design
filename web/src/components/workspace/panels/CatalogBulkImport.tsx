@@ -35,6 +35,7 @@ function normHeader(h: string): string {
 /** Map spreadsheet header → API field name. */
 const HEADER_MAP: Record<string, string> = {
   name: 'name',
+  decorkind: 'decorKind',
   type: 'type',
   domain: 'domain',
   defaultwidth: 'defaultWidth',
@@ -92,13 +93,15 @@ function rowFromCells(
     name,
     type: get('type') || 'custom',
     domain: get('domain') || defaultDomain,
-    defaultWidth: Number(get('defaultWidth')) || 600,
-    defaultHeight: Number(get('defaultHeight')) || 720,
-    defaultDepth: Number(get('defaultDepth')) || 580,
-    defaultThick: Number(get('defaultThick')) || 18,
+    defaultWidth: get('defaultWidth') === '' ? 600 : get('defaultWidth'),
+    defaultHeight: get('defaultHeight') === '' ? 720 : get('defaultHeight'),
+    defaultDepth: get('defaultDepth') === '' ? 580 : get('defaultDepth'),
+    defaultThick: get('defaultThick') === '' ? 18 : get('defaultThick'),
     defaultShelves: Number(get('defaultShelves')) || 0,
     defaultDrawers: Number(get('defaultDrawers')) || 0,
   };
+  const kind = get('decorKind');
+  if (kind) row.placementDefaults = JSON.stringify({ decorKind: kind.toLowerCase() });
   const cat = get('category');
   if (cat) row.category = cat;
   const sku = get('skuCode');
@@ -280,7 +283,7 @@ export function CatalogBulkImport({ catalogDomain }: { catalogDomain: string }) 
       <p className="text-[9px] text-[color:var(--muted-foreground)] leading-snug">
         Header row required. Columns:{' '}
         <code className="text-[8px]">
-          name,type,domain,defaultWidth,defaultHeight,defaultDepth,defaultThick,defaultShelves,defaultDrawers,category,skuCode,brandSlug,catalogGroupSlug,description,listPrice,sortOrder
+          name,type,domain,defaultWidth,defaultHeight,defaultDepth,defaultThick,defaultShelves,defaultDrawers,category,decorKind,skuCode,brandSlug,catalogGroupSlug,description,listPrice,sortOrder
         </code>
         . Aliases: width,height,depth,thick,Sh,Dr. Omitted domain defaults to the active tab (
         <span className="font-medium">{catalogDomain}</span>). Duplicate name/sku rows are skipped.

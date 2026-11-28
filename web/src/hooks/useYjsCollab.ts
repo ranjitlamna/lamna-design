@@ -38,6 +38,8 @@ export function useYjsCollab(designId: string | null, enabled = true) {
     }
 
     const live = new Y.Doc();
+    let receivedHello = false;
+    setHydrated(false);
     setDoc(live);
 
     const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
@@ -49,7 +51,6 @@ export function useYjsCollab(designId: string | null, enabled = true) {
       onOpen: () => setConnected(true),
       onClose: () => {
         setConnected(false);
-        setHydrated(false);
       },
       onMessage: (msg: RealtimeMsg) => {
         switch (msg.type) {
@@ -58,11 +59,19 @@ export function useYjsCollab(designId: string | null, enabled = true) {
             if (stateB64) {
               try {
                 const buf = base64ToUint8(stateB64);
-                if (buf.byteLength > 0) Y.applyUpdate(live, buf, NETWORK_ORIGIN);
+                if (buf.byteLength > 0) {
+                  Y.applyUpdate(live, buf, NETWORK_ORIGIN);
+                  if (receivedHello) {
+                    // Replay only operations missing from the server after a disconnect.
+                    const delta = Y.encodeStateAsUpdate(live, Y.encodeStateVectorFromUpdate(buf));
+                    if (delta.length > 2) send({ type: 'yjs-update', update: uint8ToBase64(delta) });
+                  }
+                }
               } catch {
                 /* malformed bootstrap */
               }
             }
+            receivedHello = true;
             setHydrated(true);
             break;
           }

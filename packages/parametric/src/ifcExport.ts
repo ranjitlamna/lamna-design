@@ -19,7 +19,11 @@
  */
 import type { DesignState, Door, Floor, Module, Space, Wall, WindowOpening } from '@lamna/types';
 import { arcGeometry, isArcWall, sampleWall, wallLength, wallPointAtDistance } from './arcs.js';
-import { moduleIfcCenterZMm } from './cabinetStack.js';
+import { collectFloorRollouts } from './floorRollouts.js';
+import { modulePlanOutline } from './planDrawScale.js';
+import { lCornerExtents } from './carcassConstruction.js';
+import { modulePlanCenter } from './worktop.js';
+import { moduleCarcassCenterYMm, moduleIfcCenterZMm } from './cabinetStack.js';
 import type { ExportDisplayUnit } from './exportLengthFormat.js';
 
 interface Ctx {
@@ -64,9 +68,10 @@ function extrudedRect(
   ctx: Ctx,
   width: number,
   depth: number,
-  height: number
+  height: number,
+  centredProfile = false
 ): number {
-  const origin = point(ctx, -width / 2, -depth / 2);
+  const origin = centredProfile ? point2(ctx, 0, 0) : point(ctx, -width / 2, -depth / 2);
   const dirX = dir(ctx, 1, 0, 0);
   const placement2d = add(ctx, `IFCAXIS2PLACEMENT2D(#${origin},#${dirX})`);
   const profile = add(
@@ -80,7 +85,17 @@ function extrudedRect(
   );
 }
 
-function wallShape(ctx: Ctx, w: Wall): {
+// A partition represented in both adjoining rooms has one physical IFC host.
+function partitionKey(wall: Wall): string {
+  const forward = wall.start.x < wall.end.x || (wall.start.x === wall.end.x && wall.start.y <= wall.end.y);
+  const [start, end] = forward ? [wall.start, wall.end] : [wall.end, wall.start];
+  const layers = forward ? wall.layers : wall.layers?.slice().reverse();
+  return JSON.stringify([start.x, start.y, end.x, end.y, wall.thickness, wall.height,
+    wall.partialHeight?.bottom ?? 0, wall.partialHeight?.top ?? wall.height,
+    isArcWall(wall) ? wall.arc.bulge * (forward ? 1 : -1) : 0, layers]);
+}
+
+function wallShape(ctx: Ctx, w: Wall, elevation: number): {
   localPlacement: number;
   representation: number;
   length: number;
@@ -88,7 +103,7 @@ function wallShape(ctx: Ctx, w: Wall): {
   originX: number;
   originY: number;
 } | null {
-  if (isArcWall(w)) return arcWallShape(ctx, w);
+  if (isArcWall(w)) return arcWallShape(ctx, w, elevation);
   if (!w.start || !w.end) return null;
   const dx = w.end.x - w.start.x;
   const dy = w.end.y - w.start.y;
@@ -98,13 +113,13 @@ function wallShape(ctx: Ctx, w: Wall): {
   const cx = (w.start.x + w.end.x) / 2;
   const cy = (w.start.y + w.end.y) / 2;
   // Local placement at the wall midpoint, X axis along the wall direction.
-  const origin = point(ctx, cx, cy);
+  const origin = point(ctx, cx, cy, elevation);
   const wallX = dir(ctx, Math.cos(angle), Math.sin(angle), 0);
   const z = dir(ctx, 0, 0, 1);
   const axis = add(ctx, `IFCAXIS2PLACEMENT3D(#${origin},#${z},#${wallX})`);
   const localPlacement = add(ctx, `IFCLOCALPLACEMENT($,#${axis})`);
 
-  const solid = extrudedRect(ctx, length, w.thickness ?? 100, w.height ?? 2700);
+  const solid = extrudedRect(ctx, length, w.thickness ?? 100, w.height ?? 2700, true);
   const ctxRep = add(ctx, `IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.0E-5,#${axis},$)`);
   const repItem = add(ctx, `IFCSHAPEREPRESENTATION(#${ctxRep},'Body','SweptSolid',(#${solid}))`);
   const representation = add(ctx, `IFCPRODUCTDEFINITIONSHAPE($,$,(#${repItem}))`);
@@ -112,7 +127,7 @@ function wallShape(ctx: Ctx, w: Wall): {
 }
 
 /** Tessellated arc wall in world metres. Placement stays at the origin so opening coords are world. */
-function arcWallShape(ctx: Ctx, w: Wall): ReturnType<typeof wallShape> {
+function arcWallShape(ctx: Ctx, w: Wall, elevation: number): ReturnType<typeof wallShape> {
   const g = arcGeometry(w);
   if (!g) return null;
   const length = wallLength(w);
@@ -153,7 +168,7 @@ function arcWallShape(ctx: Ctx, w: Wall): ReturnType<typeof wallShape> {
   quad(last, last + 2, last + 3, last + 1);
   const coordList = add(ctx, `IFCCARTESIANPOINTLIST3D((${coords.join(',')}))`);
   const faceSet = add(ctx, `IFCTRIANGULATEDFACESET(#${coordList},$,$,(${faces.join(',')}),$)`);
-  const localPlacement = placement(ctx, 0, 0, 0);
+  const localPlacement = placement(ctx, 0, 0, elevation);
   const axis = add(ctx, `IFCAXIS2PLACEMENT3D($,$,$)`);
   const ctxRep = add(ctx, `IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.0E-5,#${axis},$)`);
   const repItem = add(ctx, `IFCSHAPEREPRESENTATION(#${ctxRep},'Body','Tessellation',(#${faceSet}))`);
@@ -223,11 +238,20 @@ export function designToIfc(
 
     // Walls and their openings.
     const wallIds: number[] = [];
-    const wallEntityById = new Map<string, number>();
-    const wallShapeById = new Map<string, NonNullable<ReturnType<typeof wallShape>>>();
+    const partitions = new Map<string, { owner: Space; entity: number; shape: NonNullable<ReturnType<typeof wallShape>> }>();
+    const openingOwners = new Map<string, Space>();
     for (const room of floor.rooms) {
+      const wallEntityById = new Map<string, number>();
+      const wallShapeById = new Map<string, NonNullable<ReturnType<typeof wallShape>>>();
       for (const w of room.walls) {
-        const shape = wallShape(ctx, w);
+        const key = partitionKey(w);
+        const shared = partitions.get(key);
+        if (shared && shared.owner !== room) {
+          wallEntityById.set(w.id, shared.entity);
+          wallShapeById.set(w.id, shared.shape);
+          continue;
+        }
+        const shape = wallShape(ctx, w, floor.elevation);
         if (!shape) continue;
         const wall = add(
           ctx,
@@ -235,6 +259,7 @@ export function designToIfc(
             shape.localPlacement
           },#${shape.representation},$,$)`
         );
+        partitions.set(key, { owner: room, entity: wall, shape });
         wallIds.push(wall);
         wallEntityById.set(w.id, wall);
         wallShapeById.set(w.id, shape);
@@ -252,6 +277,8 @@ export function designToIfc(
           room.walls.find((w) => w.id === door.wallId),
           wallEntityById,
           wallShapeById,
+          room,
+          openingOwners,
           wallIds
         );
       }
@@ -264,6 +291,8 @@ export function designToIfc(
           room.walls.find((w) => w.id === win.wallId),
           wallEntityById,
           wallShapeById,
+          room,
+          openingOwners,
           wallIds
         );
       }
@@ -272,11 +301,10 @@ export function designToIfc(
       // Coverage is intentionally minimal — Revit imports as proxies but
       // the geometry survives so a quote can be reconciled.
       for (const m of room.modules) {
-        const ent = m.type === 'massing' ? emitMassingProxy(ctx, ownerHistory, m) : emitModule(ctx, ownerHistory, m);
+        const ent = m.type === 'massing' ? emitMassingProxy(ctx, ownerHistory, m) : emitModule(ctx, ownerHistory, m, floor.elevation);
         if (ent !== null) wallIds.push(ent);
       }
     }
-    void wallShapeById;
 
     for (const room of floor.rooms) {
       const slab = emitRoomSlab(ctx, ownerHistory, floor, room);
@@ -373,25 +401,12 @@ export function auditIfc4Export(step: string): Ifc4AuditReport {
 
 /** Top-level rooms stay in the export when some rooms already live on a floor. */
 function floorsForExport(state: DesignState): Floor[] {
-  const fromFloors = state.floors && state.floors.length > 0;
-  const floors: Floor[] = fromFloors
-    ? state.floors!.map((f) => ({ ...f, rooms: [...(f.rooms ?? [])] }))
-    : [
-        {
-          id: 'ground',
-          name: 'Ground floor',
-          elevation: 0,
-          height: 3000,
-          rooms: [...(state.rooms ?? [])],
-        },
-      ];
-  if (!fromFloors) return floors;
-  const placed = new Set(floors.flatMap((f) => f.rooms.map((r) => r.id)));
-  const leftover = (state.rooms ?? []).filter((r) => !placed.has(r.id));
-  if (leftover.length === 0) return floors;
-  const ground = floors.find((f) => (f.elevation ?? 0) === 0) ?? floors[0]!;
-  ground.rooms = [...leftover, ...ground.rooms];
-  return floors;
+  const sourceFloors = state.buildings?.length ? state.buildings.flatMap(building => building.floors) : state.floors ?? [];
+  const byId = new Map(sourceFloors.map(floor => [floor.id, floor]));
+  return collectFloorRollouts(state).map(floor => ({
+    id: floor.floorId ?? 'ground', name: floor.floorName, elevation: floor.elevationMm ?? 0,
+    height: byId.get(floor.floorId ?? '')?.height ?? 3000, rooms: floor.rooms,
+  }));
 }
 
 function emitRoomSlab(ctx: Ctx, ownerHistory: number, floor: Floor, room: Space): number | null {
@@ -407,7 +422,7 @@ function emitRoomSlab(ctx: Ctx, ownerHistory: number, floor: Floor, room: Space)
   const ctxRep = add(ctx, `IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.0E-5,#${axis},$)`);
   const repItem = add(ctx, `IFCSHAPEREPRESENTATION(#${ctxRep},'Body','SweptSolid',(#${solid}))`);
   const representation = add(ctx, `IFCPRODUCTDEFINITIONSHAPE($,$,(#${repItem}))`);
-  const origin = point(ctx, 0, 0, 0);
+  const origin = point(ctx, 0, 0, floor.elevation);
   const x = dir(ctx, 1, 0, 0);
   const placeAxis = add(ctx, `IFCAXIS2PLACEMENT3D(#${origin},#${z},#${x})`);
   const sLp = add(ctx, `IFCLOCALPLACEMENT($,#${placeAxis})`);
@@ -430,6 +445,8 @@ function emitOpening(
   wall: Wall | undefined,
   wallEntityById: Map<string, number>,
   wallShapeById: Map<string, NonNullable<ReturnType<typeof wallShape>>>,
+  room: Space,
+  openingOwners: Map<string, Space>,
   containedIds: number[]
 ): void {
   if (!wall) return;
@@ -442,6 +459,10 @@ function emitOpening(
   const heightMm = opening.height;
   const sillMm = kind === 'window' ? (opening as WindowOpening).sillHeight ?? 900 : 0;
   const mid = wallPointAtDistance(wall, startMm + widthMm / 2);
+  const openingKey = JSON.stringify([wallEnt, kind, Math.round(mid.x * 1000), Math.round(mid.y * 1000), widthMm, heightMm, sillMm]);
+  const previousRoom = openingOwners.get(openingKey);
+  if (previousRoom && previousRoom !== room) return;
+  openingOwners.set(openingKey, room);
   const baseZ = sillMm;
   const c = Math.cos(shape.angle);
   const s = Math.sin(shape.angle);
@@ -452,12 +473,12 @@ function emitOpening(
   const localTang = mid.tangent - shape.angle;
 
   // Opening element (subtractive). Parent is the wall placement, not the wall product.
-  const origin = point(ctx, lx, ly, baseZ + heightMm / 2);
+  const origin = point(ctx, lx, ly, baseZ);
   const wallX = dir(ctx, Math.cos(localTang), Math.sin(localTang), 0);
   const z = dir(ctx, 0, 0, 1);
   const axis = add(ctx, `IFCAXIS2PLACEMENT3D(#${origin},#${z},#${wallX})`);
   const lp = add(ctx, `IFCLOCALPLACEMENT(#${shape.localPlacement},#${axis})`);
-  const solid = extrudedRect(ctx, widthMm, wall.thickness ?? 100, heightMm);
+  const solid = extrudedRect(ctx, widthMm, wall.thickness ?? 100, heightMm, true);
   const ctxRep = add(ctx, `IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.0E-5,#${axis},$)`);
   const repItem = add(ctx, `IFCSHAPEREPRESENTATION(#${ctxRep},'Body','SweptSolid',(#${solid}))`);
   const representation = add(ctx, `IFCPRODUCTDEFINITIONSHAPE($,$,(#${repItem}))`);
@@ -476,12 +497,12 @@ function emitOpening(
   const fillEnt = add(
     ctx,
     kind === 'door'
-      ? `IFCDOOR('${guidDoor(opening.id)}',#${ownerHistory},'${esc('Door ' + opening.id)}',$,$,#${lp},#${representation},$,$,${(
+      ? `IFCDOOR('${guidDoor(opening.id)}',#${ownerHistory},'${esc('Door ' + opening.id)}',$,$,#${lp},#${representation},$,${(
           heightMm / 1000
-        ).toFixed(4)},${(widthMm / 1000).toFixed(4)},$,$)`
-      : `IFCWINDOW('${guidWindow(opening.id)}',#${ownerHistory},'${esc('Window ' + opening.id)}',$,$,#${lp},#${representation},$,$,${(
+        ).toFixed(4)},${(widthMm / 1000).toFixed(4)},$,$,$)`
+      : `IFCWINDOW('${guidWindow(opening.id)}',#${ownerHistory},'${esc('Window ' + opening.id)}',$,$,#${lp},#${representation},$,${(
           heightMm / 1000
-        ).toFixed(4)},${(widthMm / 1000).toFixed(4)},$,$)`
+        ).toFixed(4)},${(widthMm / 1000).toFixed(4)},$,$,$)`
   );
   add(
     ctx,
@@ -717,22 +738,25 @@ function emitFurnishingWithTriMesh(
   );
 }
 
-function emitModule(ctx: Ctx, ownerHistory: number, m: Module): number | null {
+function emitModule(ctx: Ctx, ownerHistory: number, m: Module, floorElevation: number): number | null {
   if (m.type === 'massing') return null;
   if (m.width <= 0 || m.depth <= 0 || m.height <= 0) return null;
   if (m.importMeshGeometry) {
     return emitFurnishingWithTriMesh(ctx, ownerHistory, m, m.importMeshGeometry);
   }
-  const cx = m.x + m.width / 2;
-  const cy = m.y + m.depth / 2;
-  const baseZ = moduleIfcCenterZMm(m);
-  const origin = point(ctx, cx, cy, baseZ);
+  const center = modulePlanCenter(m);
+  const baseZ = m.mountBottomMm ?? (moduleCarcassCenterYMm(m) - m.height / 2);
+  const origin = point(ctx, center.x, center.y, floorElevation + baseZ);
   const z = dir(ctx, 0, 0, 1);
   const yawRad = ((m.orientation ?? 0) * Math.PI) / 180;
   const xAxis = dir(ctx, Math.cos(yawRad), Math.sin(yawRad), 0);
   const axis = add(ctx, `IFCAXIS2PLACEMENT3D(#${origin},#${z},#${xAxis})`);
   const lp = add(ctx, `IFCLOCALPLACEMENT($,#${axis})`);
-  const solid = extrudedRect(ctx, m.width, m.depth, m.height);
+  const ext = lCornerExtents(m);
+  const solid = ext ? extrudedPolygon(ctx, modulePlanOutline({ ...m, x: 0, y: 0, orientation: 0 })
+    .map(p => ({ u: p.x - ext.spanX / 2, v: p.y - ext.spanY / 2 })), m.height)
+    : extrudedRect(ctx, m.width, m.depth, m.height, true);
+  const objectType = ext && m.catalogItemId ? `'${esc(m.catalogItemId)}'` : '$';
   const ctxRep = add(ctx, `IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.0E-5,#${axis},$)`);
   const repItem = add(ctx, `IFCSHAPEREPRESENTATION(#${ctxRep},'Body','SweptSolid',(#${solid}))`);
   const representation = add(ctx, `IFCPRODUCTDEFINITIONSHAPE($,$,(#${repItem}))`);
@@ -740,7 +764,7 @@ function emitModule(ctx: Ctx, ownerHistory: number, m: Module): number | null {
     ctx,
     `IFCFURNISHINGELEMENT('${guidFurn(m.id)}',#${ownerHistory},'${esc(
       (m.type || 'module') + ' ' + m.id
-    )}',$,$,#${lp},#${representation},$)`
+    )}',$,${objectType},#${lp},#${representation},$)`
   );
 }
 

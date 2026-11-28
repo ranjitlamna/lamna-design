@@ -47,8 +47,9 @@ function expectedBounds(mod: Module, elevationMm: number): { min: Vec3; max: Vec
   const yaw = ((mod.orientation ?? 0) * Math.PI) / 180;
   const c = Math.cos(yaw);
   const s = Math.sin(yaw);
-  const cx = mod.x + mod.width / 2;
-  const cz = mod.y + mod.depth / 2;
+  // The CAD origin is the rear corner. Rotate the offset to the carcass centre as well as the panels.
+  const cx = mod.x + (mod.width * c - mod.depth * s) / 2;
+  const cz = mod.y + (mod.width * s + mod.depth * c) / 2;
   const cy = elevationMm + moduleCarcassCenterYMm(mod);
   const min: Vec3 = [Infinity, Infinity, Infinity];
   const max: Vec3 = [-Infinity, -Infinity, -Infinity];

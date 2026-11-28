@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { Rect, Text, Group } from 'react-konva';
+import { Line, Rect, Text, Group } from 'react-konva';
 import { useEffect, useState } from 'react';
 import { useDesignStore } from '../../../stores/design.store';
 import { newId } from '../../../lib/ids';
@@ -11,9 +11,13 @@ import {
   categoryForCatalogItem,
   getKwPrefs,
   placementDepthMm,
+  placeCatalogDecor,
+  catalogFurnitureOutline,
 } from '@lamna/parametric';
 import type { CatalogItem, Module, Space } from '@lamna/types';
 import { dispatchOpenKwWizard } from '../../../lib/kwWizardPrompt';
+import { catalogPlacementRefusal } from '../../../lib/catalogPlacement';
+import { toast } from 'sonner';
 import type { ToolHandler } from './types';
 
 /**
@@ -50,9 +54,19 @@ export const furnishTool: ToolHandler = {
   onPointerDown: (world, ctx) => {
     const item = useFurnishQueue.getState().pending;
     if (!item) return;
+    const refusal = catalogPlacementRefusal(item);
+    if (refusal) {
+      toast.error(refusal);
+      useFurnishQueue.getState().setPending(null);
+      return;
+    }
     const room = resolveRoom(ctx.roomId);
     const p = ctx.snap(world);
     const ds0 = useDesignStore.getState();
+    if (item.decorKind) {
+      if (room) ctx.placeDecor(ctx.roomId, placeCatalogDecor(item, room, p, newId('decor')));
+      return;
+    }
     const cat0 = categoryForCatalogItem(item);
     const kw0 = cat0 ? getKwPrefs(ds0.state.kwPrefs, cat0) : undefined;
     // Run the placement solver before stamping the module — snaps to the
@@ -148,6 +162,17 @@ function FurnishGhost() {
   if (!pending || !cursorWorld) return null;
 
   const room = activeRoomId ? resolveRoom(activeRoomId) : null;
+  if (pending.decorKind && room) {
+    const pose = placeCatalogDecor(pending, room, cursorWorld, 'preview');
+    const outline = catalogFurnitureOutline(pose);
+    return <Group x={pose.position.x} y={pose.position.y} listening={false}>
+      {outline.length ? <Line points={outline.flatMap(p => [p.x - pose.position.x, p.y - pose.position.y])}
+        closed fill="rgba(245,158,11,0.16)" stroke="#92400e" strokeWidth={8} /> :
+        <Rect rotation={-pose.orientation} offsetX={pending.defaultWidth / 2} offsetY={pending.defaultDepth / 2} width={pending.defaultWidth}
+          height={pending.defaultDepth} fill="rgba(245,158,11,0.16)" stroke="#92400e" strokeWidth={8} />}
+      <Text text={pose.z ? `${pending.name} · ${pose.z} mm above floor` : pending.name} fontSize={60} fill="#92400e" />
+    </Group>;
+  }
   const dsGhost = useDesignStore.getState();
   const catG = categoryForCatalogItem(pending);
   const kwG = catG ? getKwPrefs(dsGhost.state.kwPrefs, catG) : undefined;

@@ -1,4 +1,6 @@
-import type { PanelType } from '@lamna/types';
+import { catalogueDrawerVariant, hettichDrawerPlanningProfile, manufacturerMetalDrawers, tandemBox } from './componentFittingProfiles.js';
+import { runnerArticle } from './builtInSupplyCatalog.js';
+import type { Module, PanelType } from '@lamna/types';
 import { getEdgeForPanel } from './edge.js';
 import type { PanelRole } from './explodedView.js';
 
@@ -29,12 +31,19 @@ export const SLIDING_TOP_REDUCTION_MM = 17;
 /** Sliding wardrobe sides run past the front of the carcass. */
 export const SLIDING_SIDE_EXTENSION_MM = 32;
 export const TWO_LEAF_MIN_WIDTH_MM = 800;
+
+/** Outside gaps and the centre reveal share the opening with the finished leaves. */
+export function hingedFrontLayout(width: number, reveal = SHUTTER_GAP_MM, centreGap = reveal, shutterCount?: 1 | 2) {
+  const count = shutterCount ?? (width > TWO_LEAF_MIN_WIDTH_MM ? 2 : 1);
+  return { count, width: (width - 2 * reveal - (count - 1) * centreGap) / count };
+}
 /** Shortest shelf we will cut. Shallower boxes (TV backs) get no shelf. */
 const MIN_SHELF_DEPTH_MM = 40;
 /** Keep at least this much shelf when the back board is pulled forward. */
 const MIN_SHELF_WHEN_PULLING_MM = 80;
 
 export interface ConstructionModule {
+  catalogAccessoryRefs?: Module['catalogAccessoryRefs'];
   type: string;
   width: number;
   height: number;
@@ -42,10 +51,15 @@ export interface ConstructionModule {
   thick: number;
   shelves: number;
   drawers: number;
+  drawerFrontGapMm?: number;
+  hingedShutterCount?: 1 | 2;
+  shutterMounting?: Module['shutterMounting'];
   catalogItemId?: string;
   backOffsetMm?: number;
   backThickMm?: number;
+  backJoint?: Module['backJoint'];
   shutterWidthMm?: number;
+  slidingFront?: Module['slidingFront'];
   edgeBands?: {
     front?: string;
     back?: string;
@@ -62,6 +76,7 @@ export interface StackCut {
 }
 
 export interface ShopBoard {
+  info?: string;
   idSuffix: string;
   name: string;
   type: PanelType;
@@ -87,6 +102,61 @@ export function slugOf(catalogItemId?: string): string {
 
 export function isSlidingWardrobe(mod: Pick<ConstructionModule, 'catalogItemId'>): boolean {
   return /^ws-/.test(slugOf(mod.catalogItemId));
+}
+
+export function splitBackJoint(mod: Pick<ConstructionModule, 'backJoint' | 'catalogItemId' | 'width' | 'thick' | 'drawers'>) {
+  if (!mod.backJoint || !isSlidingWardrobe(mod)) return undefined;
+  const t = mod.thick;
+  const bays = mod.backJoint.bays ?? 2;
+  const shelfClear = 40 + 2 * SHELF_SIDE_CLEAR_MM;
+  const shelfEnd = 1.5 * t + shelfClear;
+  const drawerEnd = 2.5 * t + 2 * DRAWER_CHANNEL_MM + 2 * Math.min(t, DRAWER_SIDE_THICK_MM) + 40;
+  const min = Math.ceil(mod.drawers ? Math.max(drawerEnd, shelfEnd) : shelfEnd);
+  const max = Math.floor(mod.width - shelfEnd - (bays - 2) * (shelfClear + t));
+  if (max < min) return undefined;
+  const equalClear = (mod.width - (bays + 1) * t) / bays;
+  const fromLeft = clamp(mod.backJoint.fromLeftMm ?? (1.5 * t + equalClear), min, max);
+  const pitch = (mod.width - t / 2 - fromLeft) / (bays - 1);
+  const axes = Array.from({ length: bays - 1 }, (_, i) => Number((fromLeft + i * pitch).toFixed(3)));
+  const clearSpans = [...axes.map(value => value - t / 2), mod.width - t]
+    .map((right, i) => right - (i ? axes[i - 1]! + t / 2 : t));
+  return { fromLeft: axes[0]!, axes, clearSpans, bays, min, max };
+}
+
+/** Closed inset doors. Widths include the actual overlap at each adjoining pair. */
+export function slidingWardrobeLayout(mod: Pick<ConstructionModule, 'catalogItemId' | 'slidingFront' | 'width' | 'depth' | 'thick'>, reveal = SHUTTER_GAP_MM) {
+  if (!isSlidingWardrobe(mod)) return undefined;
+  const trackCount = /^ws-3t/.test(slugOf(mod.catalogItemId)) ? 3 : 2;
+  const doorCount = clamp(Math.round(mod.slidingFront?.doorCount ?? trackCount), trackCount, 6);
+  const opening = mod.width - 2 * (mod.thick + reveal);
+  if (opening / doorCount < 40) return undefined;
+  const overlapMm = clamp(mod.slidingFront?.overlapMm ?? 10, 0, Math.min(100, opening / (doorCount + 1)));
+  const trackClearanceMm = clamp(mod.slidingFront?.trackClearanceMm ?? 4, 0, 30);
+  const leafWidth = (opening + (doorCount - 1) * overlapMm) / doorCount;
+  const pitch = leafWidth - overlapMm;
+  const frontZ = mod.depth / 2 + SLIDING_SIDE_EXTENSION_MM - mod.thick / 2;
+  const leaves = Array.from({ length: doorCount }, (_, index) => {
+    const track = index % trackCount;
+    const start = Math.round(index * leafWidth * 1000);
+    const end = Math.round((index + 1) * leafWidth * 1000);
+    const width = (end - start) / 1000;
+    return { track: track + 1, width, x: -opening / 2 + start / 1000 - index * overlapMm + width / 2,
+      z: frontZ - (trackCount - 1 - track) * (mod.thick + trackClearanceMm) };
+  });
+  return { trackCount, doorCount, overlapMm, trackClearanceMm, opening, leafWidth, pitch, leaves };
+}
+
+export function slidingLeafTravel(layout: NonNullable<ReturnType<typeof slidingWardrobeLayout>>, index: number) {
+  const leaf = layout.leaves[index];
+  if (!leaf) return { min: 0, max: 0 };
+  let left = -layout.opening / 2, right = layout.opening / 2;
+  for (const other of layout.leaves) {
+    if (leaf === other || other.track !== leaf.track) continue;
+    if (other.x < leaf.x) left = Math.max(left, other.x + other.width / 2 + SHUTTER_GAP_MM);
+    else right = Math.min(right, other.x - other.width / 2 - SHUTTER_GAP_MM);
+  }
+  return { min: Math.min(0, Math.ceil(left - leaf.x + leaf.width / 2)) || 0,
+    max: Math.max(0, Math.floor(right - leaf.x - leaf.width / 2)) };
 }
 
 export function isSink(mod: Pick<ConstructionModule, 'catalogItemId'>): boolean {
@@ -338,6 +408,8 @@ export function panelEdgeBands(
 }
 
 export interface DrawerPack {
+  baySpan: number;
+  frontSetback: number;
   n: number;
   setH: number;
   boxH: number;
@@ -347,18 +419,44 @@ export interface DrawerPack {
   innerW: number;
 }
 
-export function drawerPack(mod: ConstructionModule, frontOverride?: number): DrawerPack | null {
+type DrawerCavity = Pick<ConstructionModule, 'width' | 'depth' | 'thick' | 'backOffsetMm' | 'backThickMm' | 'catalogItemId' | 'slidingFront'>;
+
+function drawerFrontSetback(mod: DrawerCavity, sliding: ReturnType<typeof slidingWardrobeLayout>) {
+  return sliding ? Math.max(SLIDING_SHELF_FRONT_REVEAL_MM,
+    mod.depth / 2 - sliding.leaves[0]!.z + mod.thick / 2 + mod.thick + 22) : 0;
+}
+
+/** Distance from the closed drawer bay front to the inner face of its back board. */
+export function drawerCavityDepth(mod: DrawerCavity, sliding = slidingWardrobeLayout(mod)) {
+  const back = backSpec(mod);
+  return Math.max(0, mod.depth - back.offset - back.thick - drawerFrontSetback(mod, sliding));
+}
+
+export function drawerPack(mod: ConstructionModule, frontOverride?: number, reveal = SHUTTER_GAP_MM): DrawerPack | null {
   if (mod.drawers <= 0) return null;
   if (mod.type === 'wall' || mod.type === 'massing') return null;
   const n = mod.drawers;
   const t = mod.thick;
   const interior = mod.height - 2 * t;
   if (interior < 40) return null;
-  const back = backSpec(mod);
-  const sideT = Math.min(DRAWER_SIDE_THICK_MM, t);
-  const sideLen = Math.round(mod.depth - back.offset - back.thick);
+
+  const sliding = slidingWardrobeLayout(mod, reveal);
+  const frontSetback = drawerFrontSetback(mod, sliding);
+  const selected = (mod.catalogAccessoryRefs ?? []).filter(r => r.role === 'runner' || r.role === 'slide');
+  const ref = selected.length === 1 ? selected[0] : undefined;
+  const runner = ref && runnerArticle({catalogItemId:ref.catalogItemId, sku:ref.hardwareSku, brand:ref.hardwareVariant?.brand});
+  const sideT = Math.min(t, runner?.sideLimit ?? DRAWER_SIDE_THICK_MM, DRAWER_SIDE_THICK_MM);
+  const sideLen = runner?.drawerLength ?? Math.round(drawerCavityDepth(mod, sliding));
   if (sideLen < 40) return null;
-  const innerW = Math.round(mod.width - 2 * t - 2 * DRAWER_CHANNEL_MM - 2 * sideT);
+  // The left-hand drawer bay must clear the first parked door and support both runners.
+  let baySpan = sliding ? sliding.leaves[0]!.width - 2 * sliding.overlapMm - t : mod.width - 2 * t;
+  const joint = splitBackJoint(mod);
+  if (joint) {
+    // Keep both the drawer bay and its supporting gable on one side of the partition.
+    baySpan = Math.min(baySpan, joint.fromLeft - 2.5 * t);
+  }
+  const clearWidth = baySpan - (runner ? runner.deduction + ('telescopic' in runner ? 2 * sideT : 0) : (2 * DRAWER_CHANNEL_MM + 2 * sideT));
+  const innerW = sliding || runner ? Number(clearWidth.toFixed(3)) : Math.round(clearWidth);
   if (innerW < 40) return null;
   let setH = DRAWER_SET_MM;
   let boxH = DRAWER_BOX_H_MM;
@@ -377,6 +475,7 @@ export function drawerPack(mod: ConstructionModule, frontOverride?: number): Dra
     sideLen,
     sideT,
     innerW,
+    baySpan, frontSetback,
   };
 }
 
@@ -388,54 +487,102 @@ const SKIRT_EDGE = { f: '0.8', b: '0.8', l: '0.8', r: '0.8' };
 
 function doorOpening(
   mod: ConstructionModule,
-  stack: StackCut
+  stack: StackCut,
+  gap: number
 ): { leafH: number; centerY: number } {
-  const gap = SHUTTER_GAP_MM;
   if (stack.rule === 'includes-skirting' && stack.skirtingMm > 0) {
     const opening = mod.height - stack.skirtingMm;
-    return { leafH: Math.round(opening - 2 * gap), centerY: stack.skirtingMm / 2 };
+    return { leafH: opening - 2 * gap, centerY: stack.skirtingMm / 2 };
   }
-  return { leafH: Math.round(mod.height - 2 * gap), centerY: 0 };
+  return { leafH: mod.height - 2 * gap, centerY: 0 };
 }
 
 /**
  * Doors, drawer boxes, and the base/tall plinth boards.
  * Wardrobe fascias stay in `withWardrobePlinth` so they are not cut twice.
  */
-export function buildShopBoards(mod: ConstructionModule, stack: StackCut): ShopBoard[] {
+export function buildShopBoards(mod: ConstructionModule, stack: StackCut, reveal = SHUTTER_GAP_MM, centreGap = reveal): ShopBoard[] {
   const out: ShopBoard[] = [];
   const t = mod.thick;
   const hz = mod.depth / 2;
-  const pack = drawerPack(mod);
+  const sliding = slidingWardrobeLayout(mod, reveal);
+  const pack = drawerPack(mod, undefined, reveal);
 
   if (pack) {
+    const selectedMetal = mod.catalogAccessoryRefs?.find(ref => ref.role === 'tandem-box');
+    const metal = (selectedMetal?.hardwareSku ? hettichDrawerPlanningProfile(selectedMetal.hardwareSku, mod.thick) : undefined) ??
+      selectedMetal?.metalDrawerProfile ??
+      manufacturerMetalDrawers.find(entry => entry.profile.sku === selectedMetal?.hardwareSku)?.profile ??
+      (selectedMetal?.hardwareSku === tandemBox.sku ? tandemBox : undefined);
     const hy = mod.height / 2;
     const plinth = stack.rule === 'includes-skirting' ? stack.skirtingMm : 0;
     const bottom = -hy + plinth + t;
     const top = hy - t;
     const span = Math.max(t, top - bottom);
     const step = pack.n * pack.setH <= span + 0.5 ? pack.setH : span / pack.n;
-    const frontW = Math.round(mod.width - 2 * SHUTTER_GAP_MM);
+    const overlay = !sliding && !splitBackJoint(mod);
+    const opening = doorOpening(mod, stack, reveal);
+    const frontGap = mod.drawerFrontGapMm ?? centreGap;
+    const frontHeight = overlay
+      ? Math.max(0, (opening.leafH - (pack.n - 1) * frontGap) / pack.n)
+      : mod.drawerFrontGapMm == null || pack.n < 2 ? pack.frontH : Math.max(0, step - frontGap);
+    const boxFrontZ = hz - pack.frontSetback;
+    const bayLeft = -mod.width / 2 + t;
+    const bayCenter = bayLeft + pack.baySpan / 2;
+    const frontW = overlay ? mod.width - 2 * reveal : pack.baySpan - 2 * reveal;
+    if (sliding) {
+      const partitionHeight = Math.min(span, pack.n * step);
+      out.push({ idSuffix: 'drawer-bay-gable', name: 'Drawer bay gable', type: 'other', role: 'divider',
+        width: pack.sideLen, length: partitionHeight, thick: t, axis: [1, 0, 0],
+        origin: [bayLeft + pack.baySpan + t / 2, bottom + partitionHeight / 2, boxFrontZ - pack.sideLen / 2],
+        boxSize: [t, partitionHeight, pack.sideLen] });
+    }
     const bottomW = pack.innerW + 2 * DRAWER_BOTTOM_EXT_MM;
     const bottomD = pack.sideLen - 2 * pack.sideT + 2 * DRAWER_BOTTOM_EXT_MM;
     for (let i = 0; i < pack.n; i++) {
-      const y = bottom + i * step + step / 2;
+      const frontY = opening.centerY - opening.leafH / 2 + frontHeight / 2 + i * (frontHeight + frontGap);
+      const y = overlay ? clamp(frontY, bottom + pack.boxH / 2, top - pack.boxH / 2) : bottom + i * step + step / 2;
       const n = i + 1;
-      const sideZ = hz - pack.sideLen / 2;
-      const leftX = -mod.width / 2 + t + DRAWER_CHANNEL_MM + pack.sideT / 2;
-      const rightX = mod.width / 2 - t - DRAWER_CHANNEL_MM - pack.sideT / 2;
+      const sideZ = boxFrontZ - pack.sideLen / 2;
+      const leftX = bayCenter - (pack.innerW + pack.sideT) / 2;
+      const rightX = bayCenter + (pack.innerW + pack.sideT) / 2;
       out.push({
         idSuffix: `drawer-${n}-front`,
         name: `Drawer Front ${n}`,
         type: 'drawer_front',
         role: 'drawer-front',
         width: frontW,
-        length: pack.frontH,
+        length: frontHeight,
         thick: t,
-        origin: [0, y, hz + t / 2],
-        boxSize: [frontW, pack.frontH, t],
+        origin: [overlay ? 0 : bayCenter,
+          overlay ? frontY : y,
+          boxFrontZ + t / 2],
+        boxSize: [frontW, frontHeight, t],
         axis: [0, 0, 1],
       });
+      if (metal) {
+        const bw = pack.baySpan - metal.bottomDeduction;
+        const rw = pack.baySpan - metal.backDeduction;
+        const panelT = metal.thickness;
+        if (bw > 0 && rw > 0) {
+          const slotPitch = span / pack.n;
+          const lower = bottom + i * slotPitch;
+          const rearOnBottom = 'rearPanelOnBottom' in metal && metal.rearPanelOnBottom;
+          const info = metal.sku + ' metal drawer · supplier cutting data: ' + metal.source;
+          out.push({ idSuffix: 'drawer-' + n + '-bottom', name: 'Drawer ' + n + ' Bottom', type: 'drawer_bottom', role: 'drawer-bottom',
+            width: bw, length: metal.bottomLength, thick: panelT, axis: [0, 1, 0],
+            origin: [bayCenter, lower + panelT / 2, boxFrontZ - metal.bottomLength / 2],
+            boxSize: [bw, panelT, metal.bottomLength], info });
+          out.push({ idSuffix: 'drawer-' + n + '-back', name: 'Drawer ' + n + ' Back', type: 'drawer_back', role: 'drawer-back',
+            width: rw, length: metal.backHeight, thick: panelT, axis: [0, 0, -1],
+            origin: [bayCenter,
+              lower + metal.backHeight / 2 + (rearOnBottom ? panelT : 0),
+              boxFrontZ - metal.bottomLength + (rearOnBottom ? panelT / 2 : -panelT / 2)],
+            boxSize: [rw, metal.backHeight, panelT], info });
+        }
+        continue;
+      }
+      if (selectedMetal?.hardwareSku && catalogueDrawerVariant(selectedMetal.hardwareSku)) continue;
       out.push({
         idSuffix: `drawer-${n}-side-l`,
         name: `Drawer ${n} Left Side`,
@@ -468,7 +615,7 @@ export function buildShopBoards(mod: ConstructionModule, stack: StackCut): ShopB
         width: pack.innerW,
         length: pack.boxH,
         thick: pack.sideT,
-        origin: [0, y, hz - pack.sideT / 2],
+        origin: [bayCenter, y, boxFrontZ - pack.sideT / 2],
         boxSize: [pack.innerW, pack.boxH, pack.sideT],
         axis: [0, 0, 1],
       });
@@ -480,7 +627,7 @@ export function buildShopBoards(mod: ConstructionModule, stack: StackCut): ShopB
         width: pack.innerW,
         length: pack.boxH,
         thick: pack.sideT,
-        origin: [0, y, hz - pack.sideLen + pack.sideT / 2],
+        origin: [bayCenter, y, boxFrontZ - pack.sideLen + pack.sideT / 2],
         boxSize: [pack.innerW, pack.boxH, pack.sideT],
         axis: [0, 0, -1],
       });
@@ -493,16 +640,29 @@ export function buildShopBoards(mod: ConstructionModule, stack: StackCut): ShopB
         width: bottomW,
         length: bottomD,
         thick: DRAWER_BOTTOM_THICK_MM,
-        origin: [0, bottomY, sideZ],
+        origin: [bayCenter, bottomY, sideZ],
         boxSize: [bottomW, DRAWER_BOTTOM_THICK_MM, bottomD],
         axis: [0, 1, 0],
       });
     }
   }
 
-  if (wantsDoor(mod)) {
-    const { leafH, centerY } = doorOpening(mod, stack);
-    const z = hz + t / 2;
+  if (sliding) {
+    const { leafH, centerY } = doorOpening(mod, stack, reveal);
+    const height = leafH - 2 * t;
+    if (height >= 40) sliding.leaves.forEach((leaf, i) => {
+      out.push({ idSuffix: 'sliding-' + (i + 1), name: 'Sliding shutter ' + (i + 1),
+        type: 'shutter', role: 'shutter', width: leaf.width, length: height, thick: t,
+        info: 'Sliding track ' + leaf.track + ' of ' + sliding.trackCount + '; overlap ' + sliding.overlapMm +
+          ' mm; system ' + (mod.slidingFront?.systemSku || 'awaiting supplier selection'),
+        origin: [leaf.x, centerY, leaf.z], boxSize: [leaf.width, height, t], axis: [0, 0, 1] });
+    });
+  } else if (wantsDoor(mod)) {
+    const standard = !isBlindCorner(mod);
+    const inset = standard && mod.shutterMounting === 'inset';
+    const sideReduction = inset ? t : standard && mod.shutterMounting === 'half-overlay' ? t / 2 : 0;
+    const { leafH, centerY } = doorOpening(mod, stack, reveal + (inset ? t : 0));
+    const z = hz + (inset ? -t : t) / 2;
     if (leafH >= 40) {
       if (isBlindCorner(mod)) {
         const shutterW = clamp(
@@ -510,19 +670,19 @@ export function buildShopBoards(mod: ConstructionModule, stack: StackCut): ShopB
           100,
           mod.width - 80
         );
-        const blindW = Math.round(mod.width - shutterW - 2 * SHUTTER_GAP_MM);
-        const shutterX = -mod.width / 2 + SHUTTER_GAP_MM + shutterW / 2;
-        const blindX = mod.width / 2 - SHUTTER_GAP_MM - blindW / 2;
+        const blindW = mod.width - shutterW - 2 * reveal - centreGap;
+        const shutterX = -mod.width / 2 + reveal + shutterW / 2;
+        const blindX = mod.width / 2 - reveal - blindW / 2;
         out.push({
           idSuffix: 'shutter',
           name: 'Shutter',
           type: 'shutter',
           role: 'shutter',
-          width: Math.round(shutterW),
+          width: shutterW,
           length: leafH,
           thick: t,
           origin: [shutterX, centerY, z],
-          boxSize: [Math.round(shutterW), leafH, t],
+          boxSize: [shutterW, leafH, t],
           axis: [0, 0, 1],
         });
         if (blindW >= 40) {
@@ -530,7 +690,7 @@ export function buildShopBoards(mod: ConstructionModule, stack: StackCut): ShopB
             idSuffix: 'blind',
             name: 'Blind Panel',
             type: 'other',
-            role: 'other',
+            role: 'front',
             width: blindW,
             length: leafH,
             thick: t,
@@ -540,18 +700,14 @@ export function buildShopBoards(mod: ConstructionModule, stack: StackCut): ShopB
           });
         }
       } else {
-        const leaves = mod.width > TWO_LEAF_MIN_WIDTH_MM ? 2 : 1;
-        const leafW =
-          leaves === 1
-            ? Math.round(mod.width - 2 * SHUTTER_GAP_MM)
-            : Math.round((mod.width - 3 * SHUTTER_GAP_MM) / 2);
-        for (let i = 0; i < leaves; i++) {
+        const { count: leaves, width: leafW } = hingedFrontLayout(mod.width, reveal + sideReduction, centreGap, mod.hingedShutterCount);
+        for (let i = 0; leafW > 0 && i < leaves; i++) {
           const x =
             leaves === 1
               ? 0
               : i === 0
-                ? -mod.width / 2 + SHUTTER_GAP_MM + leafW / 2
-                : mod.width / 2 - SHUTTER_GAP_MM - leafW / 2;
+                ? -mod.width / 2 + reveal + sideReduction + leafW / 2
+                : mod.width / 2 - reveal - sideReduction - leafW / 2;
           out.push({
             idSuffix: leaves === 1 ? 'shutter' : `shutter-${i + 1}`,
             name: leaves === 1 ? 'Shutter' : `Shutter ${i + 1}`,
@@ -640,7 +796,7 @@ export function buildShopBoards(mod: ConstructionModule, stack: StackCut): ShopB
  * Each leg is the standard carcass depth. The notch faces the room.
  * Blind corners stay on the rectangular path.
  */
-export function buildLCornerBoards(mod: ConstructionModule, stack: StackCut): ShopBoard[] {
+export function buildLCornerBoards(mod: ConstructionModule, stack: StackCut, reveal = SHUTTER_GAP_MM): ShopBoard[] {
   const ext = lCornerExtents(mod);
   if (!ext) return [];
   const { spanX, spanY, leg } = ext;
@@ -817,7 +973,7 @@ export function buildLCornerBoards(mod: ConstructionModule, stack: StackCut): Sh
       type: 'base',
     };
     const dz = (leg - spanY) / 2;
-    for (const board of buildShopBoards(fake, stack)) {
+    for (const board of buildShopBoards(fake, stack, reveal)) {
       if (!board.name.startsWith('Drawer')) continue;
       out.push({
         ...board,
@@ -826,8 +982,8 @@ export function buildLCornerBoards(mod: ConstructionModule, stack: StackCut): Sh
       });
     }
   } else if (wantsDoor(mod) && openingW >= 80) {
-    const { leafH, centerY } = doorOpening(mod, stack);
-    const shutterW = Math.round(openingW - 2 * SHUTTER_GAP_MM);
+    const { leafH, centerY } = doorOpening(mod, stack, reveal);
+    const shutterW = openingW - 2 * reveal;
     if (leafH >= 40 && shutterW >= 40) {
       add({
         idSuffix: 'shutter',

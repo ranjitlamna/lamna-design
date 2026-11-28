@@ -56,10 +56,13 @@
     "prepublishOnly": "npm run build"
   },
   "dependencies": {
-    "@lamna/cutlist-engine": "file:../../../lamnaplus/backend/cutlist-engine",
-    "@lamna/types": "0.1.0"
+    "@lamna/cutlist-engine": "0.1.0",
+    "@lamna/types": "0.1.0",
+    "earcut": "^3.0.2",
+    "polygon-clipping": "^0.15.7"
   },
   "devDependencies": {
+    "@types/earcut": "^3.0.0",
     "typescript": "~5.9.2",
     "vitest": "^2.1.0"
   }

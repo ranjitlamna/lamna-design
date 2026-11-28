@@ -12,7 +12,12 @@ spec:
       containers:
         - name: web
           image: "{{ .Values.web.image.repository }}:{{ .Values.web.image.tag }}"
-          ports: [{ containerPort: 80 }]
+          ports: [{ containerPort: 8080 }]
+          env:
+            - name: DESIGN_UPSTREAM
+              value: "http://{{ .Release.Name }}-server:4000"
+            - name: LAMNAPLUS_API_URL
+              value: {{ .Values.server.env.LAMNAPLUS_API_URL | default "http://lamnaplus:5000/api" | quote }}
 ---
 apiVersion: v1
 kind: Service
@@ -20,4 +25,4 @@ metadata:
   name: {{ .Release.Name }}-web
 spec:
   selector: { app: lamna-web }
-  ports: [{ port: 80, targetPort: 80 }]
+  ports: [{ port: 80, targetPort: 8080 }]

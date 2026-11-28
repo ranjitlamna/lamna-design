@@ -1,4 +1,5 @@
-import { Arc, Circle, Line } from 'react-konva';
+import { draftHatchSegments, draftArcSweep, draftPlanPoints } from '@lamna/parametric';
+import { Arc, Circle, Group, Line, Shape } from 'react-konva';
 import type { DraftEntity, Space } from '@lamna/types';
 import { useLayerVisibility } from '../../hooks/useLayerVisibility';
 
@@ -44,8 +45,10 @@ function renderDraft(d: DraftEntity) {
     case 'polyline': {
       const pts: number[] = [];
       d.points.forEach((p) => pts.push(p.x, p.y));
-      const fill = d.hatch && d.closed ? hexWithAlpha(d.hatch.color ?? stroke, d.hatch.opacity ?? 0.3) : undefined;
+      const fill = d.hatch?.pattern === 'solid' && d.closed ? hexWithAlpha(d.hatch.color ?? stroke, d.hatch.opacity ?? 0.3) : undefined;
+      const strokes = draftHatchSegments(d);
       return (
+        <Group key={d.id} listening={false}>
         <Line
           key={d.id}
           points={pts}
@@ -56,8 +59,17 @@ function renderDraft(d: DraftEntity) {
           closed={!!d.closed}
           fill={fill}
         />
+        {strokes.length > 0 && <Shape stroke={d.hatch?.color ?? stroke} opacity={d.hatch?.opacity ?? 0.7}
+          strokeWidth={Math.max(1, strokeWidth / 3)} sceneFunc={(ctx, shape) => {
+            ctx.beginPath();
+            for (const [a,b] of strokes) { ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); }
+            ctx.strokeShape(shape);
+          }} />}
+        </Group>
       );
     }
+    case 'spline':
+      return <Line key={d.id} points={draftPlanPoints(d).flatMap(p => [p.x, p.y])} closed={d.closed} stroke={stroke} strokeWidth={strokeWidth} dash={dash} listening={false} />;
     case 'arc':
       return (
         <Arc
@@ -66,7 +78,7 @@ function renderDraft(d: DraftEntity) {
           y={d.center.y}
           innerRadius={d.radius}
           outerRadius={d.radius}
-          angle={d.endAngle - d.startAngle}
+          angle={draftArcSweep(d)}
           rotation={d.startAngle}
           stroke={stroke}
           strokeWidth={strokeWidth}

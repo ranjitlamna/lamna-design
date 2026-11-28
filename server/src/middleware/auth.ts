@@ -102,7 +102,7 @@ export const authMiddleware: RequestHandler = async (req, _res, next) => {
       orgId,
       email: payload.email,
       phone: payload.phone,
-      roles: (payload.roles && payload.roles.length > 0 ? payload.roles : ['admin']) as Role[],
+      roles: (payload.roles && payload.roles.length > 0 ? payload.roles : ['designer']) as Role[],
       // Stash raw token so downstream services (LamnaPlus REST forwarder) can
       // make server-to-server calls on behalf of this user without having to
       // re-extract from headers.

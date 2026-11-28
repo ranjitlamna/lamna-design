@@ -23,8 +23,14 @@ describe('offcutsToNestBoards', () => {
         isOffcut: true,
         offcutId: '9',
         barcode: 'OC-1',
+        status: 'available',
       },
     ]);
+  });
+
+  it.each(['reserved', 'used'])('preserves %s so nesting can exclude unavailable boards', status => {
+    const [board] = offcutsToNestBoards([{ id: 1, material: 'Ply', thick: 18, width: 400, length: 600, status }]);
+    expect(board?.status).toBe(status);
   });
 
   it('unwraps { items } and drops invalid rows', () => {

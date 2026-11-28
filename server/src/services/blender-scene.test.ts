@@ -46,3 +46,24 @@ describe('projectStateToScene panelsOf', () => {
     expect(scene.camera).toEqual(cam);
   });
 });
+
+it('preserves fixture output, colour, aim and beam, and excludes hidden fixtures', () => {
+  const source = JSON.parse(state);
+  const lamp = { id: 'spot', kind: 'spot', x: 700, y: 400, z: 2400, lumens: 1200, beamDeg: 26,
+    kelvin: 2700, target: { x: 1300, y: 500 } };
+  source.rooms[0].lights = [lamp, { ...lamp, hidden: true }, { ...lamp, on: false }];
+  const room = projectStateToScene(JSON.stringify(source)).rooms[0]!;
+  expect(room.lights).toHaveLength(1);
+  expect(room.lights[0]).toMatchObject({ power: 4, beamDeg: 26, aim: { x: 600, y: -2400, z: 100 } });
+  expect(room.lights[0]?.color).toMatch(/^#ff[0-9a-f]{4}$/);
+});
+
+it('keeps a selected floor finish inside the closed wall loop', () => {
+  const source = JSON.parse(state);
+  Object.assign(source.rooms[0], { floorFinishId: 'lp-7', floorFinishName: 'Walnut Veneer' });
+  const project = () => projectStateToScene(JSON.stringify(source)).rooms[0]!;
+  expect(project().floorFinish).toMatchObject({ materialId: 'lp-7', materialName: 'Walnut Veneer', color: '#6b3f25' });
+  expect(project().floorFinish?.polygon).toHaveLength(4);
+  source.rooms[0].walls.pop();
+  expect(project().floorFinish).toBeUndefined();
+});

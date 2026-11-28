@@ -3,7 +3,10 @@ import { WebSocketServer, WebSocket } from 'ws';
 import jwt from 'jsonwebtoken';
 import { randomUUID } from 'node:crypto';
 import * as Y from 'yjs';
-import { JwtPayloadSchema } from '@lamna/types';
+import { DesignStateSchema, JwtPayloadSchema } from '@lamna/types';
+import { recordDrawingReferences } from '@lamna/parametric';
+import { assertCatalogPlacementsAllowed } from '../services/catalog-placement.js';
+import { lockDesignVersionHead } from '../services/design-version-head.js';
 import { env } from '../config/env.js';
 import { logger } from '../logger.js';
 import { prisma } from '../db.js';
@@ -11,6 +14,7 @@ import { resolveOrgIdFromProfile } from '../services/lamnaplus.service.js';
 import { verifyShareTokenActive } from '../services/share.service.js';
 import { parseWorkflowLock } from '../services/workflow-lock.js';
 import { mergeCollabMapsIntoState, seedYDocFromDesignState } from './yjsSnapshot.js';
+import { COLLAB_PERSIST_DEBOUNCE_MS } from './collabPersist.js';
 
 /**
  * Presence + collaboration layer.
@@ -41,9 +45,8 @@ interface Peer {
 }
 
 const SNAPSHOT_EVERY_OPS = 50;
-// Coalesce a burst of Yjs updates, then write. A hard kill can drop only this
-// window plus the in-flight transaction, not a multi-second backlog.
-const YJS_PERSIST_DEBOUNCE_MS = 250;
+// Coalesce a burst of Yjs updates, then write. The last peer and process
+// shutdown flush immediately. A hard kill can drop only this window.
 const rooms = new Map<string, Set<Peer>>();
 const opCounters = new Map<string, number>();
 
@@ -116,7 +119,7 @@ function scheduleYjsPersist(
   room.saveTimer = setTimeout(() => {
     room.saveTimer = null;
     void flushYjsRoom(designId);
-  }, YJS_PERSIST_DEBOUNCE_MS);
+  }, COLLAB_PERSIST_DEBOUNCE_MS);
 }
 
 async function flushYjsRoom(designId: string): Promise<void> {
@@ -132,7 +135,7 @@ async function flushYjsRoom(designId: string): Promise<void> {
   const orgId = current.lastOrgId;
   const userId = current.lastUserId;
   current.dirty = false;
-  const pending = persistYjsSnapshot(designId, orgId, userId, current.doc)
+  const pending = persistSnapshot(designId, orgId, userId, { doc: current.doc })
     .then((ok) => {
       if (!ok) {
         const again = yjsRooms.get(designId);
@@ -154,37 +157,6 @@ async function flushYjsRoom(designId: string): Promise<void> {
 /** Write every dirty collab room before the process exits. */
 export async function flushAllYjsSnapshots(): Promise<void> {
   await Promise.all([...yjsRooms.keys()].map((id) => flushYjsRoom(id)));
-}
-
-async function persistYjsSnapshot(
-  designId: string,
-  orgId: string,
-  userId: string,
-  doc: Y.Doc
-): Promise<boolean> {
-  try {
-    const design = await prisma.design.findFirst({
-      where: { id: designId, orgId },
-      include: { currentVersion: true },
-    });
-    const raw = design?.currentVersion?.state;
-    if (!raw || raw.startsWith(YJS_PREFIX)) {
-      logger.debug({ designId }, 'skip yjs persist; DesignVersion is missing or not JSON');
-      return true;
-    }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      return true;
-    }
-    const merged = mergeCollabMapsIntoState(parsed, doc);
-    if (!merged?.changed) return true;
-    return await persistSnapshot(designId, orgId, userId, merged.next);
-  } catch (err) {
-    logger.warn({ err, designId }, 'yjs snapshot merge failed');
-    return false;
-  }
 }
 
 function tokenFromCookie(header?: string): string | null {
@@ -244,26 +216,49 @@ async function persistSnapshot(
   designId: string,
   orgId: string,
   userId: string,
-  state: unknown
+  incoming: { doc: Y.Doc } | { state: unknown }
 ): Promise<boolean> {
   try {
     await prisma.$transaction(async (tx) => {
-      const design = await tx.design.findFirst({
-        where: { id: designId, orgId },
-        include: { currentVersion: true },
-      });
+      const design = await lockDesignVersionHead(tx, orgId, designId);
       if (!design) return;
       const workflowLock = parseWorkflowLock(design.workflowLock);
       if (workflowLock) {
         logger.info({ designId, workflowLock }, 'collab snapshot skipped; workflow lock');
         return;
       }
+      const raw = design.currentVersion?.state;
+      let previous: unknown;
+      if (raw && !raw.startsWith(YJS_PREFIX)) {
+        try { previous = JSON.parse(raw); } catch { /* legacy version could not seed the room */ }
+      }
+      let state: unknown;
+      if ('doc' in incoming) {
+        const merged = mergeCollabMapsIntoState(previous, incoming.doc);
+        if (!merged?.changed) return;
+        state = merged.next;
+      } else state = incoming.state;
+      // The room snapshot and register must refer to the same database head.
+      // Older clients may submit geometry without the reserved drawing numbers.
+      if (previous && typeof previous === 'object' && ('rooms' in previous || 'drawingSheetNumbers' in previous || 'drawingLightNumbers' in previous)) {
+        const prior = DesignStateSchema.safeParse(previous);
+        const next = DesignStateSchema.safeParse(state);
+        if (!next.success || !prior.success) return;
+        state = recordDrawingReferences(next.data, next.data.sheets, prior.data);
+      }
+      const serialized = JSON.stringify(state);
+      if (serialized === raw) return;
+      const nextState = DesignStateSchema.safeParse(state);
+      const priorState = DesignStateSchema.safeParse(previous);
+      if (nextState.success) {
+        await assertCatalogPlacementsAllowed(orgId, priorState.success ? priorState.data : null, nextState.data);
+      }
       const newRev = (design.currentVersion?.revision ?? 0) + 1;
       const version = await tx.designVersion.create({
         data: {
           designId,
           revision: newRev,
-          state: JSON.stringify(state),
+          state: serialized,
           authorId: userId,
           message: 'auto-snapshot (collab)',
         },
@@ -356,14 +351,14 @@ export function attachPresence(server: HttpServer) {
               opCounters.set(auth.designId, n);
               if (n >= SNAPSHOT_EVERY_OPS && msg.state) {
                 opCounters.set(auth.designId, 0);
-                void persistSnapshot(auth.designId, auth.orgId, auth.userId, msg.state);
+                void persistSnapshot(auth.designId, auth.orgId, auth.userId, { state: msg.state });
               }
             }
             break;
           case 'snapshot':
             if (auth.readOnly) break;
             if (msg.state) {
-              await persistSnapshot(auth.designId, auth.orgId, auth.userId, msg.state);
+              await persistSnapshot(auth.designId, auth.orgId, auth.userId, { state: msg.state });
               opCounters.set(auth.designId, 0);
             }
             break;

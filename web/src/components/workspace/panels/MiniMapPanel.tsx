@@ -1,4 +1,4 @@
-import { useDesignStore, moduleSignature } from '../../../stores/design.store';
+import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspace } from '../../../stores/workspace.store';
 import { useMemo } from 'react';
 
@@ -22,7 +22,7 @@ function highlightedModuleId(
  * versions will let the user click to recenter the floor-plan camera.
  */
 export function MiniMapPanel() {
-  const sig = useDesignStore((s) => moduleSignature(s.state));
+  const rooms = useDesignStore(s => s.state.rooms);
   const selectedRoomId = useDesignStore((s) => s.selectedRoomId);
   const selectedModuleId = useDesignStore((s) => s.selectedModuleId);
   const wsSelection = useWorkspace((s) => s.selection);
@@ -34,7 +34,7 @@ export function MiniMapPanel() {
   );
 
   const view = useMemo(() => {
-    const room = useDesignStore.getState().state.rooms.find((r) => r.id === selectedRoomId);
+    const room = rooms.find((r) => r.id === selectedRoomId);
     if (!room) return null;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     room.walls.forEach((w) => {
@@ -68,7 +68,7 @@ export function MiniMapPanel() {
     };
     // Re-derive when the design topology changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sig, selectedRoomId]);
+  }, [rooms, selectedRoomId]);
 
   if (!view) {
     return (

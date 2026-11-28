@@ -23,6 +23,8 @@ import * as designs from '../../services/design.service.js';
 import * as businessUnits from '../../services/business-unit.service.js';
 import * as oemPartners from '../../services/oem-partner.service.js';
 import { orgRenderSla } from '../../services/render-queue.service.js';
+import { LamnaPlusError, listEstimatorTemplates } from '../../services/lamnaplus-cutlist.service.js';
+import { buildReleaseManifest } from '../../services/release-manifest.js';
 
 const router = Router();
 
@@ -228,6 +230,31 @@ router.get(
       })),
     });
   })
+);
+
+router.get(
+  '/release-manifest',
+  asyncHandler(async (_req, res) => {
+    res.json(buildReleaseManifest());
+  }),
+);
+
+router.get(
+  '/estimator-templates',
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    try {
+      const items = await listEstimatorTemplates(user.token);
+      res.json({ items });
+    } catch (err) {
+      if (err instanceof LamnaPlusError) {
+        res.status(err.status === 502 ? 502 : err.status).json({ error: err.message, items: [] });
+        return;
+      }
+      throw err;
+    }
+  }),
 );
 
 router.get(

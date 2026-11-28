@@ -1,5 +1,9 @@
-import type { Module, Point2D, SectionPlane, Wall } from '@lamna/types';
-import { isArcWall, sampleWall } from './arcs.js';
+import type { Module, Point2D, SectionPlane, Wall, ModuleStyle, Space } from '@lamna/types';
+import { moduleCarcassCenterYMm } from './cabinetStack.js';
+import { modulePlanOutline } from './planDrawScale.js';
+import { cutIntervals } from './sectionCut.js';
+import { wallSolidSpans } from './wallSolids.js';
+import { wallPlanBand } from './openingSetout.js';
 
 /**
  * Compute the geometry that intersects a vertical section plane.
@@ -13,7 +17,7 @@ import { isArcWall, sampleWall } from './arcs.js';
  *    elevation pane.
  */
 export interface SectionGeometry {
-  wallSegments: Array<{ wallId: string; at: Point2D; bottom: number; top: number; thickness: number }>;
+  wallSegments: Array<{ wallId: string; layerIndex?: number; at: Point2D; bottom: number; top: number; thickness: number }>;
   moduleSegments: Array<{ moduleId: string; at: Point2D; bottom: number; top: number; thicknessAlongCut: number }>;
   cameraPose: {
     /** mm-space position of the camera. */
@@ -30,43 +34,52 @@ export interface SectionGeometry {
 const DEFAULT_HEIGHT = 2700;
 const CAMERA_OFFSET_MM = 5_000;
 
+export function sectionWallCuts(start: Point2D, end: Point2D, walls: Wall[], doors: Space['doors'] = [], windows: Space['windows'] = []) {
+  return walls.flatMap(wall => {
+    const layers = wall.layers ?? [];
+    const thickness = layers.reduce((sum, layer) => sum + layer.thickness, 0) || wall.thickness;
+    let face = -1;
+    const bands = layers.map((layer, layerIndex) => {
+      const lo = face;
+      face += 2 * layer.thickness / thickness;
+      return { lo, hi: face, layerIndex };
+    });
+    const faces = bands.length ? bands : [{ lo: -1, hi: 1, layerIndex: undefined }];
+    return wallSolidSpans(wall, doors, windows).flatMap(part => faces.flatMap(({ lo, hi, layerIndex }) => {
+      const polygon = wallPlanBand(wall, walls, part.start, part.end, thickness, lo, hi);
+      return cutIntervals(start, end, polygon).map(([from, to]) => ({
+        wallId: wall.id, layerIndex, from, to, bottom: part.bottom, top: part.top,
+      }));
+    }));
+  });
+}
+
 export function computeSection(
   plane: SectionPlane,
   walls: Wall[],
   modules: Module[],
-  roomHeightMm: number = DEFAULT_HEIGHT
+  roomHeightMm: number = DEFAULT_HEIGHT,
+  styles: ModuleStyle[] = [],
+  doors: Space['doors'] = [],
+  windows: Space['windows'] = [],
 ): SectionGeometry {
-  const wallSegments: SectionGeometry['wallSegments'] = [];
-  for (const w of walls) {
-    const hit = isArcWall(w) ? arcSectionHit(plane, w) : segmentSegmentHit(plane.start, plane.end, w.start, w.end);
-    if (!hit) continue;
-    const partial = w.partialHeight;
-    wallSegments.push({
-      wallId: w.id,
-      at: hit,
-      bottom: partial?.bottom ?? 0,
-      top: partial?.top ?? w.height ?? roomHeightMm,
-      thickness: w.thickness,
-    });
-  }
-
+  const span = Math.hypot(plane.end.x - plane.start.x, plane.end.y - plane.start.y);
+  const wallSegments = sectionWallCuts(plane.start, plane.end, walls, doors, windows).map(cut => {
+    const t = (cut.from + cut.to) / (2 * span);
+    return {
+      wallId: cut.wallId, layerIndex: cut.layerIndex, bottom: cut.bottom, top: cut.top, thickness: cut.to - cut.from,
+      at: { x: plane.start.x + (plane.end.x - plane.start.x) * t, y: plane.start.y + (plane.end.y - plane.start.y) * t },
+    };
+  });
   const moduleSegments: SectionGeometry['moduleSegments'] = [];
   for (const m of modules) {
-    const corners = moduleCorners(m);
-    const hits: Point2D[] = [];
-    for (let i = 0; i < 4; i++) {
-      const a = corners[i];
-      const b = corners[(i + 1) % 4];
-      if (!a || !b) continue;
-      const hit = segmentSegmentHit(plane.start, plane.end, a, b);
-      if (hit) hits.push(hit);
-    }
-    const h0 = hits[0];
-    const h1 = hits[1];
-    if (h0 && h1) {
-      const thickness = Math.hypot(h0.x - h1.x, h0.y - h1.y);
-      const at = { x: (h0.x + h1.x) / 2, y: (h0.y + h1.y) / 2 };
-      moduleSegments.push({ moduleId: m.id, at, bottom: 0, top: m.height, thicknessAlongCut: thickness });
+    if (m.hidden) continue;
+    const bottom = moduleCarcassCenterYMm(m, styles.find(style => style.moduleId === m.id)) - m.height / 2;
+    for (const [lo, hi] of cutIntervals(plane.start, plane.end, modulePlanOutline(m))) {
+      const t = (lo + hi) / (2 * span);
+      const at = { x: plane.start.x + (plane.end.x - plane.start.x) * t,
+        y: plane.start.y + (plane.end.y - plane.start.y) * t };
+      moduleSegments.push({ moduleId: m.id, at, bottom, top: bottom + m.height, thicknessAlongCut: hi - lo });
     }
   }
 
@@ -96,48 +109,4 @@ export function computeSection(
       halfH,
     },
   };
-}
-
-function moduleCorners(m: Module): Point2D[] {
-  const cos = Math.cos(((m.orientation ?? 0) * Math.PI) / 180);
-  const sin = Math.sin(((m.orientation ?? 0) * Math.PI) / 180);
-  const w = m.width;
-  const d = m.depth;
-  const local: Point2D[] = [
-    { x: 0, y: 0 },
-    { x: w, y: 0 },
-    { x: w, y: d },
-    { x: 0, y: d },
-  ];
-  return local.map((p) => ({
-    x: m.x + p.x * cos - p.y * sin,
-    y: m.y + p.x * sin + p.y * cos,
-  }));
-}
-
-function arcSectionHit(plane: SectionPlane, w: Wall): Point2D | null {
-  const pts = sampleWall(w, 64);
-  let best: Point2D | null = null;
-  let bestD = Infinity;
-  const mx = (plane.start.x + plane.end.x) / 2;
-  const my = (plane.start.y + plane.end.y) / 2;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const hit = segmentSegmentHit(plane.start, plane.end, pts[i]!, pts[i + 1]!);
-    if (!hit) continue;
-    const d = Math.hypot(hit.x - mx, hit.y - my);
-    if (d < bestD) {
-      best = hit;
-      bestD = d;
-    }
-  }
-  return best;
-}
-
-function segmentSegmentHit(p1: Point2D, p2: Point2D, p3: Point2D, p4: Point2D): Point2D | null {
-  const denom = (p1.x - p2.x) * (p3.y - p4.y) - (p1.y - p2.y) * (p3.x - p4.x);
-  if (Math.abs(denom) < 1e-6) return null;
-  const t = ((p1.x - p3.x) * (p3.y - p4.y) - (p1.y - p3.y) * (p3.x - p4.x)) / denom;
-  const u = ((p1.x - p3.x) * (p1.y - p2.y) - (p1.y - p3.y) * (p1.x - p2.x)) / denom;
-  if (t < 0 || t > 1 || u < 0 || u > 1) return null;
-  return { x: p1.x + t * (p2.x - p1.x), y: p1.y + t * (p2.y - p1.y) };
 }

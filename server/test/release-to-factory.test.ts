@@ -7,6 +7,7 @@ import { evaluateRulesForDesign } from '../src/services/mfg-workorder-eval.servi
 import { panelRowKey } from '../src/services/panel-cut.service.js';
 import type { DesignState } from '@lamna/types';
 import { readFactoryHandoffMeta } from '@lamna/parametric';
+import { env } from '../src/config/env.js';
 
 vi.mock('../src/services/push-cutlist.service.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/services/push-cutlist.service.js')>();
@@ -28,8 +29,26 @@ vi.mock('../src/services/push-cutlist.service.js', async (importOriginal) => {
 });
 
 vi.mock('../src/services/lamnaplus-cutlist.service.js', () => ({
+  readLayoutPieceBoards: vi.fn(async () => {
+    const { factoryCopies, generateCutlistFromState } = await import('@lamna/parametric');
+    return new Map(Array.from(factoryCopies(generateCutlistFromState(state, undefined, true)), piece => [piece.copyId, 'A1']));
+  }),
   mintDesignLabelBatch: vi.fn(async () => [{ panelUuid: 'u1', qrPayload: 'q1', panelIdentifier: 'P1' }]),
 }));
+
+vi.mock('../src/services/lp-production-orchestration.service.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/services/lp-production-orchestration.service.js')>();
+  return {
+    ...actual,
+    orchestrateProjectLayoutRunSafe: vi.fn(async () => ({
+      layoutRunId: 77,
+      algorithm: 'test',
+      boardCount: 1,
+      machine: 'beam-saw' as const,
+      efficiencyPercentage: 0.5,
+    })),
+  };
+});
 
 const app = createApp();
 
@@ -100,6 +119,7 @@ describe('release-to-factory + label.scan', () => {
 
     const wo = await prisma.workOrder.findUnique({ where: { id: first.body.workOrderId } });
     expect(wo?.factoryJobId).toBe(first.body.factoryJobId);
+    expect(wo?.state).toBe('draft');
 
     const second = await request(app)
       .post(`/api/v1/designs/${designId}/release-to-factory`)
@@ -108,14 +128,52 @@ describe('release-to-factory + label.scan', () => {
 
     expect(second.status).toBe(200);
     expect(second.body.idempotent).toBe(true);
+    expect(first.body.labelCount).toBeGreaterThan(0);
+    expect(second.body.labelCount).toBe(first.body.labelCount);
     expect(second.body.factoryJobId).toBe(first.body.factoryJobId);
 
     const all = await prisma.workOrder.findMany({ where: { designId } });
     expect(all).toHaveLength(1);
   });
 
+  it('delivers a verified production pin to Plus before acknowledging it', async () => {
+    const user = await ensureUser({ id: 'verified-dispatch', orgId: 'verified-dispatch-org', roles: ['admin'] });
+    const designId = await seedLinkedDesign(user.token, user.orgId);
+    const post = (url: string) => request(app).post('/api/v1/' + url).set('Authorization', 'Bearer ' + user.token);
+    const handoff = await post('designs/' + designId + '/send-to-production').send({ mode: 'shared' });
+    const verified = await post('production-designs/' + handoff.body.productionDesignId + '/verify-publish').send({});
+    expect(verified.status).toBe(201);
+    const { pushFullJobTreeCutlist } = await import('../src/services/push-cutlist.service.js');
+    vi.mocked(pushFullJobTreeCutlist).mockClear();
+    const send = () => post('designs/' + designId + '/release-to-factory').send({});
+    const first = await send();
+    expect(first.body.issue?.receipt).toBe('accepted');
+    expect(first.body.workOrderId).toBe(verified.body.workOrder.id);
+    expect(pushFullJobTreeCutlist).toHaveBeenCalledTimes(1);
+    const retry = await send();
+    expect(retry.body.idempotent).toBe(true);
+    expect(pushFullJobTreeCutlist).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves a previously accepted factory receipt after the compiled cutlist changes', async () => {
+    const user = await ensureUser({ id: 'legacy-issue', orgId: 'legacy-factory', roles: ['admin'] });
+    const designId = await seedLinkedDesign(user.token, user.orgId);
+    const issue = () => request(app).post(`/api/v1/designs/${designId}/release-to-factory`)
+      .set('Authorization', `Bearer ${user.token}`).send({});
+    const first = await issue();
+    expect(first.status).toBe(201);
+    const order = await prisma.workOrder.findUniqueOrThrow({ where: { id: first.body.workOrderId } });
+    const artifacts = JSON.parse(order.artifacts!) as Array<{ kind: string; cutlistHash?: string }>;
+    const earlier = artifacts.find(a => a.kind === 'factory_handoff')!;
+    earlier.cutlistHash = 'sha256:earlier-compiler';
+    const oldReceipt = JSON.stringify(artifacts);
+    await prisma.workOrder.update({ where: { id: order.id }, data: { artifacts: oldReceipt } });
+    const retry = await issue();
+    expect(retry.status).toBe(409);
+    expect((await prisma.workOrder.findUniqueOrThrow({ where: { id: order.id } })).artifacts).toBe(oldReceipt);
+  });
+
   it('label.scan marks panel cut and dedupes by scanId', async () => {
-    process.env.LAMNAPLUS_WEBHOOK_SECRET = 'test-webhook-secret';
     const user = await ensureUser({ id: 'scan-user', orgId: 'scan-org', roles: ['admin'] });
     const designId = await seedLinkedDesign(user.token, user.orgId);
 
@@ -147,7 +205,7 @@ describe('release-to-factory + label.scan', () => {
     const post = () =>
       request(app)
         .post('/api/v1/integrations/lamnaplus/events')
-        .set('x-lamna-webhook-secret', 'test-webhook-secret')
+        .set('x-lamna-webhook-secret', env.LAMNAPLUS_WEBHOOK_SECRET ?? '')
         .send(body);
 
     expect((await post()).status).toBe(200);
@@ -165,7 +223,6 @@ describe('release-to-factory + label.scan', () => {
   });
 
   it('label.scan of every panel advances WO cutting → edging', async () => {
-    process.env.LAMNAPLUS_WEBHOOK_SECRET = 'test-webhook-secret';
     const user = await ensureUser({ id: 'scan-all-user', orgId: 'scan-all-org', roles: ['admin'] });
     const designId = await seedLinkedDesign(user.token, user.orgId);
 
@@ -177,7 +234,19 @@ describe('release-to-factory + label.scan', () => {
     expect(rel.body.cutlistHash).toMatch(/^sha256:[a-f0-9]{64}$/);
 
     const wo0 = await prisma.workOrder.findUnique({ where: { id: rel.body.workOrderId } });
-    expect(wo0?.state).toBe('cutting');
+    expect(wo0?.state).toBe('draft');
+
+    const started = await request(app)
+      .post('/api/v1/integrations/lamnaplus/events')
+      .set('x-lamna-webhook-secret', env.LAMNAPLUS_WEBHOOK_SECRET ?? '')
+      .send({
+        event: 'jobwork.status',
+        lamnaPlusProjectId: 42,
+        data: { status: 'shop_start', factoryJobId: rel.body.factoryJobId },
+      });
+    expect(started.status).toBe(200);
+    const woCutting = await prisma.workOrder.findUnique({ where: { id: rel.body.workOrderId } });
+    expect(woCutting?.state).toBe('cutting');
     expect(wo0?.pinnedDesignRevision).toBe(rel.body.pinnedDesignRevision);
     expect(readFactoryHandoffMeta(wo0?.artifacts)?.cutlistHash).toBe(rel.body.cutlistHash);
 
@@ -200,7 +269,7 @@ describe('release-to-factory + label.scan', () => {
       };
       const res = await request(app)
         .post('/api/v1/integrations/lamnaplus/events')
-        .set('x-lamna-webhook-secret', 'test-webhook-secret')
+        .set('x-lamna-webhook-secret', env.LAMNAPLUS_WEBHOOK_SECRET ?? '')
         .send(body);
       expect(res.status).toBe(200);
     }
@@ -210,7 +279,6 @@ describe('release-to-factory + label.scan', () => {
   });
 
   it('label.scan resolves WO by Plus project + panel name (P2-0)', async () => {
-    process.env.LAMNAPLUS_WEBHOOK_SECRET = 'test-webhook-secret';
     const user = await ensureUser({ id: 'scan-proj-user', orgId: 'scan-proj-org', roles: ['admin'] });
     const designId = await seedLinkedDesign(user.token, user.orgId);
 
@@ -231,7 +299,7 @@ describe('release-to-factory + label.scan', () => {
 
     const res = await request(app)
       .post('/api/v1/integrations/lamnaplus/events')
-      .set('x-lamna-webhook-secret', 'test-webhook-secret')
+      .set('x-lamna-webhook-secret', env.LAMNAPLUS_WEBHOOK_SECRET ?? '')
       .send({
         event: 'label.scan',
         lamnaPlusProjectId: 42,
@@ -249,5 +317,100 @@ describe('release-to-factory + label.scan', () => {
       where: { orgId: user.orgId, kind: 'panel.cut', subjectId: rel.body.workOrderId },
     });
     expect(cuts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('stays draft when the factory layout does not return a run', async () => {
+    const { orchestrateProjectLayoutRunSafe } = await import(
+      '../src/services/lp-production-orchestration.service.js'
+    );
+    vi.mocked(orchestrateProjectLayoutRunSafe).mockResolvedValueOnce(null);
+    const user = await ensureUser({ id: 'rel-draft-user', orgId: 'rel-draft-org', roles: ['admin'] });
+    const designId = await seedLinkedDesign(user.token, user.orgId);
+
+    const res = await request(app)
+      .post(`/api/v1/designs/${designId}/release-to-factory`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({});
+
+    expect(res.status).toBe(400);
+    const orders = await prisma.workOrder.findMany({ where: { designId } });
+    expect(orders).toHaveLength(1);
+    expect(orders[0]?.state).toBe('draft');
+    expect(readFactoryHandoffMeta(orders[0]?.artifacts)?.steps?.layout).not.toBe(true);
+
+    const started = await request(app)
+      .post('/api/v1/integrations/lamnaplus/events')
+      .set('x-lamna-webhook-secret', env.LAMNAPLUS_WEBHOOK_SECRET ?? '')
+      .send({
+        event: 'jobwork.status',
+        lamnaPlusProjectId: 42,
+        data: { status: 'cutting', factoryJobId: orders[0]?.factoryJobId },
+      });
+    expect(started.status).toBe(200);
+    const still = await prisma.workOrder.findUnique({ where: { id: orders[0]!.id } });
+    expect(still?.state).toBe('draft');
+  });
+
+  it('replays one order after a dropped reply, then revision B supersedes A', async () => {
+    const { orchestrateProjectLayoutRunSafe } = await import(
+      '../src/services/lp-production-orchestration.service.js'
+    );
+    const layout = vi.mocked(orchestrateProjectLayoutRunSafe);
+    const before = layout.mock.calls.length;
+    const user = await ensureUser({ id: 'replay-user', orgId: 'replay-org', roles: ['admin'] });
+    const designId = await seedLinkedDesign(user.token, user.orgId);
+    const issue = () => request(app)
+      .post(`/api/v1/designs/${designId}/release-to-factory`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({});
+
+    const handoff = await request(app).post('/api/v1/designs/' + designId + '/send-to-production')
+      .set('Authorization', 'Bearer ' + user.token).send({ mode: 'shared' });
+    const first = await issue();
+    expect(first.status).toBe(201);
+    const dropped = await issue();
+    expect(dropped.status).toBe(200);
+    expect(dropped.body.idempotent).toBe(true);
+    expect(dropped.body.workOrderId).toBe(first.body.workOrderId);
+    expect(dropped.body.layoutRun?.layoutRunId).toBe(77);
+    expect(layout.mock.calls.length - before).toBe(1);
+    expect(await prisma.mesUsageRecord.count({ where: { orgId: user.orgId, kind: 'wo.created' } })).toBe(1);
+    const original = await prisma.workOrder.findUniqueOrThrow({ where: { id: first.body.workOrderId } });
+    const originalPacket = original.artifacts!;
+
+    const nextState = {
+      ...state,
+      rooms: state.rooms.map(room => ({
+        ...room,
+        modules: room.modules.map(mod => ({ ...mod, material: 'Oak' })),
+      })),
+    };
+    const saved = await request(app)
+      .put(`/api/v1/designs/${designId}`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ state: nextState, message: 'Revision B' });
+    expect(saved.status).toBe(200);
+
+    layout.mockResolvedValueOnce({ layoutRunId: 88, algorithm: 'test', boardCount: 1, machine: 'beam-saw', efficiencyPercentage: 0.6 });
+    const second = await issue();
+    expect(second.status).toBe(201);
+    expect((await issue()).body.layoutRun?.layoutRunId).toBe(88);
+    expect(second.body.workOrderId).not.toBe(first.body.workOrderId);
+    expect(second.body.pinnedDesignRevision).toBeGreaterThan(first.body.pinnedDesignRevision);
+    expect(layout.mock.calls.length - before).toBe(2);
+    expect(await prisma.mesUsageRecord.count({ where: { orgId: user.orgId, kind: 'wo.created' } })).toBe(2);
+
+    const orders = await prisma.workOrder.findMany({ where: { designId }, orderBy: { pinnedDesignRevision: 'asc' } });
+    expect(orders).toHaveLength(2);
+    const packetA = JSON.parse(orders[0]!.artifacts!) as Array<{ kind?: string; envelope?: { receipt?: string; contentHash?: string } }>;
+    const packetB = JSON.parse(orders[1]!.artifacts!) as Array<{ kind?: string; envelope?: { receipt?: string } }>;
+    const envelope = (arts: typeof packetA) => arts.find(item => item.kind === 'issue_envelope' || item.envelope)?.envelope;
+    expect(envelope(packetA)?.receipt).toBe('superseded');
+    expect(envelope(JSON.parse(originalPacket) as typeof packetA)?.contentHash).toBe(envelope(packetA)?.contentHash);
+    expect(envelope(packetB)?.receipt).toBe('accepted');
+    const stale = await request(app).post('/api/v1/designs/' + designId + '/release-to-factory')
+      .set('Authorization', 'Bearer ' + user.token).send({ productionDesignId: handoff.body.productionDesignId, designRevision: first.body.pinnedDesignRevision });
+    expect(stale.status).toBe(409);
+    expect(layout.mock.calls.length - before).toBe(2);
   });
 });

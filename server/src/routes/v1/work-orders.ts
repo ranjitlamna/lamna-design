@@ -1,12 +1,17 @@
+import { stationPieces, stationProgress, stationMarkTarget } from '../../services/station-pieces.js';
 import { Router } from 'express';
 import type { Request } from 'express';
-import { mkdir, writeFile } from 'node:fs/promises';
-import path from 'node:path';
+
+
 import { z } from 'zod';
 import { asyncHandler } from '../../middleware/error-handler.js';
 import { validateBody, validateParams, validateQuery } from '../../middleware/validate.js';
 import { prisma } from '../../db.js';
-import { BadRequest, Forbidden, NotFound, Unauthorized } from '../../errors.js';
+import { BadRequest, Conflict, Forbidden, NotFound, Unauthorized } from '../../errors.js';
+import { emitWorktopDxf } from '@lamna/dwg';
+import { buildWorktopArchive } from '../../services/worktop-archive.js';
+import { deliverWorktopArchive, fetchFactoryZip, verifyShopRelease, factoryFormats } from '../../services/lamnaplus-cutlist.service.js';
+import { withFactoryReleaseLock } from '../../services/factory-release-lock.js';
 import { requireRole } from '../../middleware/auth.js';
 import { env } from '../../config/env.js';
 import * as audit from '../../services/audit.service.js';
@@ -15,31 +20,35 @@ import { logOpsEvent, logOpsWarn } from '../../services/observability.service.js
 import { scheduleWebhookDeliveries } from '../../services/webhook-delivery.service.js';
 import { recordMesUsage } from '../../services/mes-usage.service.js';
 import { validateWorkOrderProductionDesignGate } from '../../services/production-design-gate.js';
+import { compareHardwareRevisions } from '../../services/hardware-revision.js';
+import { dispositionUpdate } from '../../services/factory-disposition.js';
 import {
-  buildCncBundleText,
-  buildSawLayoutAppendix,
-  normalizeBundleFormats,
   parseCncExportFormats,
 } from '../../services/cnc/cnc-bundle.service.js';
 import {
-  isCncBundleFormat,
   parseArtifactArray,
+  readIssueEnvelope,
+  FACTORY_HANDOFF_KIND,
+  ISSUE_ENVELOPE_KIND,
   readFactoryHandoffMeta,
+  resolveWorkscopeRooms, firstDrawingGeometryIssue,
+  buildHardwareSchedule,
+  worktopIssueConflicts,
   upsertFactoryHandoffMeta,
-  type CncBundleFormat,
   type EnrichedCutlistRow,
   WORK_ORDER_STATES,
   canTransition,
   explodeRowsForStation,
-  missingPanelKeys,
   packingCartons,
   packagingMetrics,
   type PackRow,
 } from '@lamna/parametric';
 import type { CutlistRow, DesignState } from '@lamna/types';
 import { evaluateRulesForDesign } from '../../services/mfg-workorder-eval.service.js';
-import { listCutPanelKeys, listPanelKeysByKind, markPanelCut, markPanelStage, panelRowKey } from '../../services/panel-cut.service.js';
-import { buildEdgebandBundleCsv } from '../../services/edgeband/edgeband-bundle.service.js';
+import { buildProductionPackageFromState } from '../../services/production-cutlist.service.js';
+import { labelRoomLocations } from '@lamna/parametric';
+import { listCutPanelKeys, listPanelKeysByKind, markPanelCut, markPanelStage } from '../../services/panel-cut.service.js';
+
 import { hashDesignCutlist } from '../../services/cutlist-hash.js';
 
 const router = Router();
@@ -147,7 +156,7 @@ function coverageWireFromEval(result: ReturnType<typeof evaluateRulesForDesign>)
 }
 
 async function loadPinnedDesignState(
-  keys: { designId: string; pinnedDesignRevision: number | null },
+  keys: { designId: string; pinnedDesignRevision: number | null; artifacts: string | null },
   liveStateJson: string | null | undefined
 ): Promise<DesignState | null> {
   let pinnedState: DesignState | null = null;
@@ -161,12 +170,19 @@ async function loadPinnedDesignState(
       },
       select: { state: true },
     });
-    if (pinnedVer) pinnedState = JSON.parse(pinnedVer.state) as DesignState;
+    if (!pinnedVer) throw Conflict('The pinned design revision is unavailable for this work order.');
+    pinnedState = JSON.parse(pinnedVer.state) as DesignState;
+    if (!pinnedState) throw Conflict('The pinned design snapshot is empty.');
   }
   if (!pinnedState && liveStateJson) {
     pinnedState = JSON.parse(liveStateJson) as DesignState;
   }
-  return pinnedState;
+  if (!pinnedState) return null;
+  const scopeId = readFactoryHandoffMeta(keys.artifacts)?.scopeId ?? pinnedState.activeWorkscopeId;
+  if (scopeId && !pinnedState.workscopes?.some(scope => scope.id === scopeId)) {
+    throw Conflict('The issued workscope is missing from the pinned revision.');
+  }
+  return { ...pinnedState, activeWorkscopeId: scopeId };
 }
 
 function parseArtifactsColumn(raw: string | null | undefined): unknown[] {
@@ -178,6 +194,70 @@ function parseArtifactsColumn(raw: string | null | undefined): unknown[] {
     return [];
   }
 }
+
+router.get('/:id/drawing-source', validateParams(IdParam), asyncHandler(async (req, res) => {
+  if (!req.user) throw Unauthorized();
+  const wo = await prisma.workOrder.findFirst({ where: { id: req.params.id, orgId: req.user.orgId },
+    select: { designId: true, pinnedDesignRevision: true, artifacts: true } });
+  if (!wo) throw NotFound('Work order not found');
+  const issue = readIssueEnvelope(parseArtifactArray(wo.artifacts));
+  const revision = issue?.revision ?? wo.pinnedDesignRevision;
+  if (!revision) throw Conflict('This order has no saved drawing revision.');
+  const state = await loadPinnedDesignState({ ...wo, pinnedDesignRevision: revision, artifacts: issue ? null : wo.artifacts }, null);
+  if (!state) throw Conflict('The drawing source is unavailable.');
+  if (issue) {
+    state.activeWorkscopeId = issue.scopeId === 'all' ? undefined : issue.scopeId;
+    if (state.activeWorkscopeId && !state.workscopes?.some(s => s.id === state.activeWorkscopeId)) {
+      throw Conflict('The original drawing scope is missing.');
+    }
+  }
+  res.set('Cache-Control', 'private, no-store').json({ state, revision });
+}));
+
+const WorktopParams = IdParam.extend({
+  revision: z.coerce.number().int().positive(), roomId: z.string().min(1).max(128), topId: z.string().min(1).max(128),
+});
+
+router.post('/:id/revisions/:revision/worktops/send', requireRole('production'),
+  validateParams(WorktopParams.pick({ id: true, revision: true })), asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const wo = await prisma.workOrder.findFirst({
+      where: { id: req.params.id, orgId: user.orgId },
+      include: { design: { select: { lamnaPlusProjectId: true, project: { select: { lamnaPlusProjectId: true } } } } },
+    });
+    if (!wo) throw NotFound('Work order not found');
+    if (wo.pinnedDesignRevision !== Number(req.params.revision)) throw Conflict('Refresh the work order before sending its slabs.');
+    const projectId = wo.design.lamnaPlusProjectId ?? wo.design.project?.lamnaPlusProjectId;
+    if (!projectId) throw BadRequest('Link this design to a LamnaPlus project first.');
+    const state = await loadPinnedDesignState(wo, null);
+    if (!state) throw Conflict('The issued design snapshot is unavailable.');
+    const archive = buildWorktopArchive(state, wo.designId, wo.pinnedDesignRevision, wo.id);
+    if (!archive) throw NotFound('The issued workscope has no visible slabs.');
+    const documentId = await withFactoryReleaseLock(user.orgId + ':' + wo.designId,
+      () => deliverWorktopArchive(user.token!, projectId, archive));
+    res.json({ projectId, documentId, filename: archive.name });
+  })
+);
+
+router.get('/:id/revisions/:revision/rooms/:roomId/worktops/:topId/dxf',
+  requireRole('production'), validateParams(WorktopParams), asyncHandler(async (req, res) => {
+    if (!req.user) throw Unauthorized();
+    const wo = await prisma.workOrder.findFirst({ where: { id: req.params.id, orgId: req.user.orgId },
+      select: { id: true, designId: true, artifacts: true, pinnedDesignRevision: true } });
+    if (!wo) throw NotFound('Work order not found');
+    if (wo.pinnedDesignRevision !== Number(req.params.revision)) throw Conflict('The work order revision changed. Refresh the production portal.');
+    const state = await loadPinnedDesignState(wo, null);
+    if (!state) throw Conflict('The pinned design snapshot is unavailable.');
+    const room = resolveWorkscopeRooms(state).find(r => r.id === req.params.roomId);
+    const top = room?.worktops?.find(t => t.id === req.params.topId && !t.hidden);
+    if (!room || !top) throw NotFound('Worktop not found in the pinned workscope');
+    const conflicts = worktopIssueConflicts({ ...room, worktops: [top] });
+    if (conflicts.length) throw Conflict(conflicts.join('; '));
+    const name = `wo-${wo.id}-r${wo.pinnedDesignRevision}-${room.id}-${top.id}`.replace(/[^a-z0-9_-]/gi, '_');
+    res.attachment(name + '.dxf').type('application/dxf').send(emitWorktopDxf(room, top, name));
+  })
+);
 
 function publicAssetUrl(req: Request, pathname: string): string {
   const xf = req.headers['x-forwarded-proto'];
@@ -263,6 +343,8 @@ router.get(
 const ResyncBody = z.object({
   /** When set, must equal the design's current head revision (safety check). */
   expectedLiveRevision: z.number().int().optional(),
+  /** keep-issued leaves the pin. accept-live moves the pin. Omitted keeps the old pin move. */
+  disposition: z.enum(['keep-issued', 'accept-live']).optional(),
 });
 
 router.post(
@@ -277,7 +359,7 @@ router.post(
     const wo = await prisma.workOrder.findFirst({
       where: { id: req.params.id, orgId: user.orgId },
       include: {
-        design: { include: { currentVersion: { select: { revision: true } } } },
+        design: { include: { currentVersion: { select: { revision: true, state: true } } } },
       },
     });
     if (!wo) throw NotFound('Work order not found');
@@ -288,9 +370,27 @@ router.post(
         `Live revision is ${liveRev}; refusing resync (stale expectedLiveRevision ${body.expectedLiveRevision}).`
       );
     }
+    if (body.disposition !== 'keep-issued' && wo.pinnedDesignRevision !== liveRev) {
+      const issued = await loadPinnedDesignState(wo, null);
+      const scopeId = issued?.activeWorkscopeId;
+      const live = JSON.parse(wo.design.currentVersion!.state) as DesignState;
+      if (scopeId && !live.workscopes?.some(scope => scope.id === scopeId)) {
+        throw Conflict('The issued workscope is missing from the live revision. Keep the issued revision or create a new work order.');
+      }
+      const issue = firstDrawingGeometryIssue(resolveWorkscopeRooms({ ...live, activeWorkscopeId: scopeId }));
+      if (issue) throw BadRequest(issue);
+    }
+    const patch = body.disposition
+      ? dispositionUpdate({
+          disposition: body.disposition,
+          pinnedRevision: wo.pinnedDesignRevision,
+          liveRevision: liveRev,
+          notes: wo.notes,
+        })
+      : { pinnedDesignRevision: liveRev };
     const updated = await prisma.workOrder.update({
       where: { id: wo.id },
-      data: { pinnedDesignRevision: liveRev },
+      data: patch,
     });
     await audit.record({
       orgId: user.orgId,
@@ -298,13 +398,17 @@ router.post(
       action: 'workOrder.resync',
       subjectType: 'WorkOrder',
       subjectId: wo.id,
-      meta: { fromRevision: wo.pinnedDesignRevision, toRevision: liveRev },
+      meta: {
+        fromRevision: wo.pinnedDesignRevision,
+        toRevision: updated.pinnedDesignRevision,
+        disposition: body.disposition ?? 'accept-live',
+      },
     });
     logOpsEvent('work_order', 'resync', {
       orgId: user.orgId,
       workOrderId: wo.id,
       designId: wo.designId,
-      toRevision: liveRev,
+      toRevision: updated.pinnedDesignRevision,
     });
     void scheduleWebhookDeliveries(user.orgId, 'work_order.updated', {
       workOrderId: updated.id,
@@ -387,6 +491,8 @@ router.post(
     if (evaluationStateJson) {
       try {
         const state = JSON.parse(evaluationStateJson) as DesignState;
+        const issue = firstDrawingGeometryIssue(resolveWorkscopeRooms(state));
+        if (issue) throw BadRequest(issue);
         const result = evaluateRulesForDesign(state);
         coverage = result.coverage;
         flaggedCount = result.flagged.length;
@@ -443,13 +549,16 @@ router.post(
     });
     if (evaluationStateJson) {
       try {
-        const hash = hashDesignCutlist(JSON.parse(evaluationStateJson) as DesignState);
+        const issue = JSON.parse(evaluationStateJson) as DesignState;
+        const scope = issue.workscopes?.find(item => item.id === issue.activeWorkscopeId);
+        const hash = hashDesignCutlist(issue);
         await prisma.workOrder.update({
           where: { id: wo.id },
           data: {
             artifacts: JSON.stringify(
               upsertFactoryHandoffMeta([], {
                 cutlistHash: hash,
+                ...(scope ? { scopeId: scope.id, scopeName: scope.name } : {}),
                 pinnedRevision: pinnedDesignRevision,
                 createdAt: new Date().toISOString(),
               })
@@ -516,6 +625,7 @@ router.patch(
     });
     if (!wo) throw NotFound('Work order not found');
     const next = TransitionSchema.parse(req.body).state;
+    await verifyShopRelease(user.token,wo);
     if (!canTransition(wo.state, next))
       return res
         .status(409)
@@ -526,13 +636,13 @@ router.patch(
         include: { design: { include: { currentVersion: { select: { state: true } } } } },
       });
       const pinnedState = await loadPinnedDesignState(
-        { designId: wo.designId, pinnedDesignRevision: wo.pinnedDesignRevision },
+        wo,
         full?.design.currentVersion?.state
       );
       if (pinnedState) {
-        const packRows = enrichedToPackRows(evaluateRulesForDesign(pinnedState).enriched);
+        const pieces = stationPieces(buildProductionPackageFromState(pinnedState, undefined, true).rows);
         const cutKeys = await listCutPanelKeys(user.orgId, wo.id);
-        const missing = missingPanelKeys(packRows, cutKeys);
+        const missing = stationProgress(pieces, cutKeys).missing;
         if (missing.length > 0) {
           return res.status(409).json({
             error: {
@@ -618,20 +728,13 @@ router.put(
       ...a,
       createdAt: new Date().toISOString(),
     }));
-    const keep = readFactoryHandoffMeta(parseArtifactArray(wo.artifacts));
-    const next = keep
-      ? upsertFactoryHandoffMeta(stamped, {
-          cutlistHash: keep.cutlistHash,
-          pinnedRevision: keep.pinnedRevision,
-          nestUtilizationPct: keep.nestUtilizationPct,
-          createdAt: keep.createdAt,
-        })
-      : stamped;
-    // Use raw cast to bypass client-type lag if `artifacts` column was just
-    // added via prisma db push but not yet reflected in the generated client.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const updated = await (prisma as any).workOrder.update({
-      where: { id: wo.id },
+    const receipts = parseArtifactArray(wo.artifacts).filter(item => {
+      if (!item || typeof item !== 'object' || !('kind' in item)) return false;
+      return item.kind === FACTORY_HANDOFF_KIND || item.kind === ISSUE_ENVELOPE_KIND;
+    });
+    const next = [...stamped, ...receipts];
+    const updated = await prisma.workOrder.update({
+      where: { id: wo.id, artifacts: wo.artifacts },
       data: { artifacts: JSON.stringify(next) },
     });
     await audit.record({
@@ -681,7 +784,7 @@ router.get(
     const liveRev = wo.design.currentVersion?.revision ?? null;
     const liveStateJson = wo.design.currentVersion?.state;
     const pinnedState = await loadPinnedDesignState(
-      { designId: wo.designId, pinnedDesignRevision: wo.pinnedDesignRevision },
+      wo,
       liveStateJson
     );
 
@@ -726,7 +829,9 @@ router.get(
       cartons: packingCartons(packRows),
       exploded: explodeRowsForStation(packRows),
     };
-    const missingCutKeys = missingPanelKeys(packRows, cutPanelKeys);
+    const labelRows = buildProductionPackageFromState(pinnedState, undefined, true).rows;
+    const pieces = stationPieces(labelRows);
+    const cutProgress = stationProgress(pieces, cutPanelKeys);
     const timeline = timelineRows.map((row) => {
       let meta: Record<string, unknown> = {};
       try {
@@ -761,8 +866,11 @@ router.get(
         }
       | undefined;
 
-    if (drift && liveStateJson) {
-      const liveEval = evaluateRulesForDesign(JSON.parse(liveStateJson) as DesignState);
+    const liveState = drift && liveStateJson ? JSON.parse(liveStateJson) as DesignState : null;
+    const scopeId = pinnedState.activeWorkscopeId;
+    const liveScopeMissing = Boolean(liveState && scopeId && !liveState.workscopes?.some(scope => scope.id === scopeId));
+    if (liveState && !liveScopeMissing) {
+      const liveEval = evaluateRulesForDesign({ ...liveState, activeWorkscopeId: scopeId });
       liveSummary = {
         rowCount: liveEval.rowCount,
         flaggedCount: liveEval.flagged.length,
@@ -774,17 +882,39 @@ router.get(
       }
     }
 
+    const issuedRooms = wo.pinnedDesignRevision == null ? [] : resolveWorkscopeRooms(pinnedState);
+    const hardwareSheets = issuedRooms.flatMap(room => (room.modules ?? []).flatMap(mod =>
+      (mod.catalogAccessoryRefs ?? []).flatMap(ref => (ref.hardwareVariant?.sheets ?? []).map(sheet => ({
+        room: room.name, moduleId: mod.id, sku: ref.hardwareSku ?? ref.catalogItemId, sheet,
+      })))));
     res.json({
       pinnedRevision: wo.pinnedDesignRevision,
       liveRevision: liveRev,
       drift,
+      liveScopeMissing,
+      hardwareSchedule: buildHardwareSchedule(issuedRooms, pinnedState),
+      labelRows,
+      labelRoomLocations: labelRoomLocations(pinnedState),
+      hardwareSheets,
+      ...(q.withDiff && liveState && !liveScopeMissing ? {
+        hardwareChanges: compareHardwareRevisions(issuedRooms, resolveWorkscopeRooms({ ...liveState, activeWorkscopeId: scopeId }), pinnedState, liveState),
+      } : {}),
       liveSummary,
-      cutPanelKeys,
-      cutCount: cutPanelKeys.length,
-      drillPanelKeys,
-      qcPanelKeys,
-      packedPanelKeys,
-      missingCutKeys,
+      worktops: wo.pinnedDesignRevision == null ? [] : resolveWorkscopeRooms(pinnedState).flatMap(room =>
+        (room.worktops ?? []).flatMap((top, i) => top.hidden ? [] : [{
+          roomId: room.id, topId: top.id, label: room.name + ' · Slab ' + (i + 1), material: top.material,
+          finishRotationClockwiseDeg: top.finishRotationDeg ?? 0,
+          finishRepeat: top.finishRepeat,
+          thickness: top.thickness, openings: top.cutouts?.length ?? 0,
+        }])),
+      pieceCount: pieces.length,
+      pieceCutCount: cutProgress.completed,
+      cutPanelKeys: cutProgress.keys,
+      cutCount: cutProgress.completeGroups.length,
+      drillPanelKeys: stationProgress(pieces, drillPanelKeys).keys,
+      qcPanelKeys: stationProgress(pieces, qcPanelKeys).keys,
+      packedPanelKeys: stationProgress(pieces, packedPanelKeys).keys,
+      missingCutKeys: cutProgress.missing,
       pack,
       timeline,
       ...(liveEnriched ? { liveEnriched } : {}),
@@ -819,16 +949,17 @@ router.post(
       },
     });
     if (!wo) throw NotFound('Work order not found');
+    await verifyShopRelease(user.token,wo);
 
     const pinnedState = await loadPinnedDesignState(
-      { designId: wo.designId, pinnedDesignRevision: wo.pinnedDesignRevision },
+      wo,
       wo.design.currentVersion?.state
     );
     if (!pinnedState) throw BadRequest('No design snapshot for this work order.');
 
-    const evalResult = evaluateRulesForDesign(pinnedState);
-    const row = evalResult.enriched.find((r) => panelRowKey(r) === body.panelKey);
-    if (!row) {
+    const pieces = stationPieces(buildProductionPackageFromState(pinnedState, undefined, true).rows);
+    const target = stationMarkTarget(pieces, body.panelKey);
+    if (!target) {
       throw BadRequest('Panel key is not on this work order cutlist.');
     }
 
@@ -836,9 +967,8 @@ router.post(
       orgId: user.orgId,
       workOrderId: wo.id,
       panelKey: body.panelKey,
-      panel: row.panel,
+      ...target,
       actorId: user.id,
-      quantity: row.copies,
     });
 
     await audit.record({
@@ -875,16 +1005,17 @@ router.post(
       },
     });
     if (!wo) throw NotFound('Work order not found');
+    await verifyShopRelease(user.token,wo);
 
     const pinnedState = await loadPinnedDesignState(
-      { designId: wo.designId, pinnedDesignRevision: wo.pinnedDesignRevision },
+      wo,
       wo.design.currentVersion?.state
     );
     if (!pinnedState) throw BadRequest('No design snapshot for this work order.');
 
-    const evalResult = evaluateRulesForDesign(pinnedState);
-    const row = evalResult.enriched.find((r) => panelRowKey(r) === body.panelKey);
-    if (!row) {
+    const pieces = stationPieces(buildProductionPackageFromState(pinnedState, undefined, true).rows);
+    const target = stationMarkTarget(pieces, body.panelKey);
+    if (!target) {
       throw BadRequest('Panel key is not on this work order cutlist.');
     }
 
@@ -893,9 +1024,8 @@ router.post(
       workOrderId: wo.id,
       panelKey: body.panelKey,
       kind: body.kind,
-      panel: row.panel,
+      ...target,
       actorId: user.id,
-      quantity: row.copies,
     });
 
     await audit.record({
@@ -911,203 +1041,66 @@ router.post(
   })
 );
 
-/**
- * Build a server-side CNC bundle from the work order's **pinned** design
- * snapshot, persist it under `UPLOAD_DIR/work-orders/<id>/`, append a
- * `cnc_bundle` artifact, and return the updated work order row.
- */
-router.post(
-  '/:id/cnc-bundle',
-  requireRole('production'),
-  validateParams(IdParam),
-  validateBody(CncBundleAttachBody),
-  asyncHandler(async (req, res) => {
-    const user = req.user;
-    if (!user) throw Unauthorized();
-    const body = CncBundleAttachBody.parse(req.body);
+/** Artifact links revalidate the Plus release every time an operator downloads a file. */
+type ArtifactFamily='machining'|'edgeband';
+async function releasedOrder(id: string | undefined, orgId: string) {
+  IdParam.parse({id});
+  const wo = await prisma.workOrder.findFirst({
+    where: {id, orgId},
+    include: {design:{select:{lamnaPlusProjectId:true,project:{select:{lamnaPlusProjectId:true}}}}},
+  });
+  if (!wo) throw NotFound('Work order not found');
+  const issue=readIssueEnvelope(parseArtifactArray(wo.artifacts));
+  const projectId = Number(issue?.projectId ?? wo.design.lamnaPlusProjectId ?? wo.design.project?.lamnaPlusProjectId);
+  if (!projectId || !wo.releaseKey) throw Conflict('Reconcile this work order with its factory release.');
+  return {projectId, releaseKey:wo.releaseKey};
+}
+function validateFormat(kind:ArtifactFamily, format:string, supported:readonly string[]) {
+  if(!/^[a-z0-9_]+$/.test(format)) throw BadRequest('Invalid factory format');
+  if(!supported.includes(format)) throw BadRequest('Unsupported factory format');
+  if (kind==='machining' && !parseCncExportFormats(supported).includes(format)) throw Forbidden('CNC format disabled');
+}
+router.get('/:id/factory-artifact/:kind/:format', requireRole('production'), asyncHandler(async(req,res)=>{
+  const user=req.user;
+  if (!user?.token) throw Unauthorized();
+  const kind=req.params.kind;
+  if(kind!=='machining' && kind!=='edgeband') throw BadRequest('Invalid artifact family');
+  const format=z.string().parse(req.params.format);
+  validateFormat(kind,format,(await factoryFormats(user.token))[kind]);
+  const order=await releasedOrder(req.params.id,user.orgId);
+  const file=await fetchFactoryZip(user.token,order.projectId,kind,format,order.releaseKey);
+  res.set('Cache-Control','private, no-store').attachment('factory-'+format+'.zip').send(file.bytes);
+}));
 
-    const wo = await prisma.workOrder.findFirst({
-      where: { id: req.params.id, orgId: user.orgId },
-      include: {
-        design: {
-          select: {
-            name: true,
-            currentVersion: { select: { revision: true, state: true } },
-          },
-        },
-      },
-    });
-    if (!wo) throw NotFound('Work order not found');
-
-    const allowed = parseCncExportFormats();
-    if (allowed.length === 0) {
-      logOpsWarn('cnc', 'disabled', { orgId: user.orgId, workOrderId: wo.id });
-      throw Forbidden(
-        'CNC bundle exports are disabled for this deployment (set CNC_EXPORT_FORMATS).'
-      );
-    }
-
-    const requestedRaw = body.formats?.filter((f): f is CncBundleFormat => isCncBundleFormat(f));
-    const formats =
-      requestedRaw && requestedRaw.length > 0
-        ? normalizeBundleFormats(requestedRaw, allowed)
-        : normalizeBundleFormats(undefined, allowed);
-    if (!formats.length) {
-      throw BadRequest('No CNC formats matched the request against the allowed set.');
-    }
-
-    const pinnedState = await loadPinnedDesignState(
-      { designId: wo.designId, pinnedDesignRevision: wo.pinnedDesignRevision },
-      wo.design.currentVersion?.state
-    );
-    if (!pinnedState) {
-      throw BadRequest('No design snapshot is available for this work order.');
-    }
-
-    const evalResult = evaluateRulesForDesign(pinnedState);
-    const rows = evalResult.enriched as CutlistRow[];
-    const bundleText =
-      buildCncBundleText(rows, formats, {
-        project: wo.design.name ?? undefined,
-        author: user.id,
-        pgmxFull: env.LAMNA_FF_PGMX_FULL,
-      }) + buildSawLayoutAppendix(rows);
-
-    const revTag = wo.pinnedDesignRevision != null ? String(wo.pinnedDesignRevision) : 'live';
-    const filename = `cnc-bundle-r${revTag}-${Date.now()}.txt`;
-    const relPath = `/uploads/work-orders/${wo.id}/${filename}`;
-    const dir = path.resolve(env.UPLOAD_DIR, 'work-orders', wo.id);
-    await mkdir(dir, { recursive: true });
-    await writeFile(path.join(dir, filename), bundleText, 'utf8');
-
-    const publicUrl = publicAssetUrl(req, relPath);
-    const newArtifact = {
-      kind: 'cnc_bundle' as const,
-      url: publicUrl,
-      filename,
-      createdAt: new Date().toISOString(),
-    };
-    ArtifactSchema.parse({
-      kind: newArtifact.kind,
-      url: newArtifact.url,
-      filename: newArtifact.filename,
-    });
-
-    const existing = parseArtifactsColumn(wo.artifacts);
-    const merged = [...existing, newArtifact];
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const updated = await (prisma as any).workOrder.update({
-      where: { id: wo.id },
-      data: { artifacts: JSON.stringify(merged) },
-    });
-
-    await audit.record({
-      orgId: user.orgId,
-      actorId: user.id,
-      action: 'workOrder.attachCncBundle',
-      subjectType: 'WorkOrder',
-      subjectId: wo.id,
-      meta: { formats: formats.join(','), filename },
-    });
-    logOpsEvent('work_order', 'cnc_bundle_attached', {
-      orgId: user.orgId,
-      workOrderId: wo.id,
-      designId: wo.designId,
-      formatCount: formats.length,
-    });
-    void scheduleWebhookDeliveries(user.orgId, 'work_order.updated', {
-      workOrderId: updated.id,
-      designId: updated.designId,
-      state: updated.state,
-      kind: 'cnc_bundle_attached',
-      formatCount: formats.length,
-      filename,
-    });
-
-    res.status(201).json(updated);
-  })
-);
-
-const EdgebandBundleBody = z.object({
-  format: z.enum(['neutral', 'homag', 'biesse']).optional(),
-});
-
-/**
- * Build edgebander program CSV from pinned cutlist + append `edgeband_csv` artifact.
- */
-router.post(
-  '/:id/edgeband-bundle',
-  requireRole('production'),
-  validateParams(IdParam),
-  asyncHandler(async (req, res) => {
-    const user = req.user;
-    if (!user) throw Unauthorized();
-    const formatParsed = EdgebandBundleBody.safeParse(req.body ?? {});
-    const format = formatParsed.success ? formatParsed.data.format ?? 'neutral' : 'neutral';
-
-    const wo = await prisma.workOrder.findFirst({
-      where: { id: req.params.id, orgId: user.orgId },
-      include: {
-        design: {
-          select: {
-            name: true,
-            currentVersion: { select: { revision: true, state: true } },
-          },
-        },
-      },
-    });
-    if (!wo) throw NotFound('Work order not found');
-
-    const pinnedState = await loadPinnedDesignState(
-      { designId: wo.designId, pinnedDesignRevision: wo.pinnedDesignRevision },
-      wo.design.currentVersion?.state
-    );
-    if (!pinnedState) throw BadRequest('No design snapshot is available for this work order.');
-
-    const evalResult = evaluateRulesForDesign(pinnedState);
-    const csv = buildEdgebandBundleCsv(evalResult.enriched, {
-      project: wo.design.name ?? undefined,
-      designRevision: wo.pinnedDesignRevision ?? undefined,
-      format,
-    });
-
-    const revTag = wo.pinnedDesignRevision != null ? String(wo.pinnedDesignRevision) : 'live';
-    const filename = `edgeband-${format}-r${revTag}-${Date.now()}.csv`;
-    const relPath = `/uploads/work-orders/${wo.id}/${filename}`;
-    const dir = path.resolve(env.UPLOAD_DIR, 'work-orders', wo.id);
-    await mkdir(dir, { recursive: true });
-    await writeFile(path.join(dir, filename), csv, 'utf8');
-
-    const publicUrl = publicAssetUrl(req, relPath);
-    const newArtifact = {
-      kind: 'edgeband_csv' as const,
-      url: publicUrl,
-      filename,
-      createdAt: new Date().toISOString(),
-    };
-    ArtifactSchema.parse(newArtifact);
-
-    const existing = parseArtifactsColumn(wo.artifacts);
-    const merged = [...existing, newArtifact];
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const updated = await (prisma as any).workOrder.update({
-      where: { id: wo.id },
-      data: { artifacts: JSON.stringify(merged) },
-    });
-
-    await audit.record({
-      orgId: user.orgId,
-      actorId: user.id,
-      action: 'workOrder.attachEdgebandBundle',
-      subjectType: 'WorkOrder',
-      subjectId: wo.id,
-      meta: { filename },
-    });
-
-    res.status(201).json(updated);
-  })
-);
+for(const kind of ['machining','edgeband'] as const) {
+  const route=kind==='machining'?'cnc-bundle':'edgeband-bundle';
+  router.post('/:id/'+route,requireRole('production'),validateParams(IdParam),
+    validateBody(kind==='machining'?CncBundleAttachBody:z.object({format:z.string().min(1).max(32).optional()})),
+    asyncHandler(async(req,res)=>{
+      const user=req.user;
+      if(!user?.token) throw Unauthorized();
+      const order=await releasedOrder(req.params.id,user.orgId);
+      const supported=await factoryFormats(user.token);
+      const formats:string[]=kind==='edgeband'?[req.body.format??'neutral']:
+        req.body.formats?.length?req.body.formats:parseCncExportFormats(supported.machining);
+      if(!formats.length) throw BadRequest('No enabled factory export format');
+      const additions: Array<{kind:string; url:string; filename:string; createdAt:string}>=[];
+      for(const format of new Set(formats)){
+        if(!supported[kind].includes(format)) throw BadRequest('Unsupported Plus export format: '+format);
+        validateFormat(kind,format,supported[kind]);
+        await fetchFactoryZip(user.token,order.projectId,kind,format,order.releaseKey);
+        const url=publicAssetUrl(req,req.baseUrl+'/'+encodeURIComponent(IdParam.parse(req.params).id)+'/factory-artifact/'+kind+'/'+format);
+        additions.push({kind:kind==='machining'?'cnc_bundle':'edgeband_csv',url,filename:'factory-'+format+'.zip',createdAt:new Date().toISOString()});
+      }
+      const updated=await withFactoryReleaseLock('artifact:'+req.params.id,async()=>{
+        const current=await prisma.workOrder.findFirstOrThrow({where:{id:req.params.id,orgId:user.orgId}});
+        const existing=parseArtifactsColumn(current.artifacts);
+        const fresh=additions.filter(a=>!existing.some((prior)=>typeof prior==='object' && prior!==null && 'url' in prior && prior.url===a.url));
+        return fresh.length?prisma.workOrder.update({where:{id:current.id},data:{artifacts:JSON.stringify([...existing,...fresh])}}):current;
+      });
+      await audit.record({orgId:user.orgId,actorId:user.id,action:'workOrder.attachFactoryArtifact',subjectType:'WorkOrder',subjectId:updated.id,meta:{kind,formats:formats.join(',')}});
+      res.status(201).json(updated);
+    }));
+}
 
 export default router;

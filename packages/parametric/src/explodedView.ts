@@ -186,7 +186,9 @@ export function explodeModule(
  * the volume occupied by all cut panels (m³). Callers add carton padding
  * separately.
  */
-export function packagingMetrics(rows: Array<Pick<CutlistRow, 'length' | 'width' | 'thick' | 'copies'>>): {
+export function packagingMetrics(
+  rows: Array<Pick<CutlistRow, 'length' | 'width' | 'thick'> & { copies?: number }>
+): {
   panelCount: number;
   volumeM3: number;
   totalAreaSqm: number;

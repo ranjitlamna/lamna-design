@@ -19,10 +19,11 @@
  *
  * The parser is intentionally regex-based — IFC files are huge but our
  * subset is line-oriented (`#42=IFCWALL(...);`) so a streaming line scan
- * gets us 90 % of the way without pulling in `web-ifc` (~6 MB WASM).
- * TASK-IFC-RT (full IFC4 WASM round-trip) stays open until that package is
- * vendored; do not claim web-ifc parity.
+ * gets us 90 % of the way. The designer bundle does not load web-ifc.
+ * tests/3d-engine/ifc-roundtrip.test.ts opens the same STEP file in web-ifc.
  */
+import { lCornerPlanPoints } from './carcassConstruction.js';
+import { closestPointOnWall } from './arcs.js';
 import type { Door, Module, Wall, WindowOpening } from '@lamna/types';
 
 export interface IfcImportResult {
@@ -153,19 +154,52 @@ function parsePoint(ent: StepEntity | undefined): [number, number, number] | nul
   return [nums[0]! * 1000, nums[1]! * 1000, (nums[2] ?? 0) * 1000];
 }
 
-function placementOrigin(ent: StepEntity | undefined, ents: Map<number, StepEntity>): [number, number, number] | null {
-  if (!ent) return null;
+function parseDirection(ent: StepEntity | undefined): [number, number] | null {
+  if (!ent || ent.type !== 'IFCDIRECTION') return null;
+  const inner = ent.args.replace(/^\s*\(/, '').replace(/\)\s*$/, '');
+  const nums = inner.split(',').map((s) => Number(s.trim()));
+  if (nums.length < 2 || nums.some((n) => !Number.isFinite(n))) return null;
+  const x = nums[0]!;
+  const y = nums[1]!;
+  const len = Math.hypot(x, y);
+  if (len < 1e-9) return null;
+  return [x / len, y / len];
+}
+
+function placementFrame(
+  ent: StepEntity | undefined,
+  ents: Map<number, StepEntity>,
+  visited = new Set<number>(),
+): { origin: [number, number, number]; x: [number, number] } | null {
+  if (!ent || visited.has(ent.id)) return null;
   if (ent.type === 'IFCLOCALPLACEMENT') {
+    visited.add(ent.id);
     const args = splitArgs(ent.args);
-    // args[1] is the relative IFCAXIS2PLACEMENT3D
-    const ax = ents.get(refId(args[1]) ?? -1);
-    return placementOrigin(ax, ents);
+    const local = placementFrame(ents.get(refId(args[1]) ?? -1), ents, visited);
+    const parentId = refId(args[0]);
+    if (!local || parentId == null) return local;
+    const parent = placementFrame(ents.get(parentId), ents, visited);
+    if (!parent) return null;
+    const [c, s] = parent.x;
+    return { origin: [
+      parent.origin[0] + c * local.origin[0] - s * local.origin[1],
+      parent.origin[1] + s * local.origin[0] + c * local.origin[1],
+      parent.origin[2] + local.origin[2],
+    ], x: [c * local.x[0] - s * local.x[1], s * local.x[0] + c * local.x[1]] };
   }
   if (ent.type === 'IFCAXIS2PLACEMENT3D' || ent.type === 'IFCAXIS2PLACEMENT2D') {
     const args = splitArgs(ent.args);
-    return parsePoint(ents.get(refId(args[0]) ?? -1));
+    const origin = parsePoint(ents.get(refId(args[0]) ?? -1));
+    if (!origin) return null;
+    const direction = ent.type === 'IFCAXIS2PLACEMENT2D' ? args[1] : args[2];
+    const axis = parseDirection(ents.get(refId(direction) ?? -1));
+    return { origin, x: axis ?? [1, 0] };
   }
   return null;
+}
+
+function placementOrigin(ent: StepEntity | undefined, ents: Map<number, StepEntity>): [number, number, number] | null {
+  return placementFrame(ent, ents)?.origin ?? null;
 }
 
 function newId(prefix: string, n: number): string {
@@ -252,17 +286,21 @@ export function importIfc(source: string): IfcImportResult {
       const args = splitArgs(ent.args);
       const name = unquote(args[2]) ?? `wall-${ent.id}`;
       const placement = ents(args[5], entities);
-      const origin = placementOrigin(placement, entities) ?? [0, 0, 0];
+      const frame = placementFrame(placement, entities);
+      const origin = frame?.origin ?? [0, 0, 0];
+      const axisX = frame?.x[0] ?? 1;
+      const axisY = frame?.x[1] ?? 0;
       // Find associated extrusion to recover length + thickness.
       const repId = refId(args[6]);
       const swept = findFirstSweptSolid(repId, entities);
       const length = swept?.length ?? 1000;
       const thickness = swept?.thickness ?? 100;
       const height = swept?.height ?? 2400;
+      const half = swept?.centered ? length / 2 : 0;
       const wall: Wall = {
         id: newId('w', ent.id),
-        start: { x: origin[0], y: origin[1] },
-        end: { x: origin[0] + length, y: origin[1] },
+        start: { x: origin[0] - axisX * half, y: origin[1] - axisY * half },
+        end: { x: origin[0] - axisX * half + axisX * length, y: origin[1] - axisY * half + axisY * length },
         height,
         thickness,
       };
@@ -301,9 +339,22 @@ export function importIfc(source: string): IfcImportResult {
     }
   }
 
+  // Explicit host relations take precedence at wall junctions and on stacked floors.
+  const voidHost = new Map<number, number>();
+  const fillVoid = new Map<number, number>();
+  for (const relation of entities.values()) {
+    if (relation.type !== 'IFCRELVOIDSELEMENT' && relation.type !== 'IFCRELFILLSELEMENT') continue;
+    const args = splitArgs(relation.args);
+    const parent = refId(args[4]), child = refId(args[5]);
+    if (parent != null && child != null) (relation.type === 'IFCRELVOIDSELEMENT' ? voidHost : fillVoid).set(child, parent);
+  }
+  const wallById = new Map(result.walls.map(wall => [wall.id, wall]));
+  const exportedByLamna = header.FILE_NAME?.includes("'lamna-design'");
+
   // Second pass: openings + furnishing.
   for (const ent of entities.values()) {
-    if (ent.type === 'IFCDOOR') {
+    if (ent.type === 'IFCDOOR' || ent.type === 'IFCWINDOW') {
+      const door = ent.type === 'IFCDOOR';
       const args = splitArgs(ent.args);
       const placement = ents(args[5], entities);
       const origin = placementOrigin(placement, entities);
@@ -311,66 +362,53 @@ export function importIfc(source: string): IfcImportResult {
         result.unmapped.push({ entityId: ent.id, type: ent.type, reason: 'no placement' });
         continue;
       }
-      const wall = nearestWall(result.walls, origin[0], origin[1]);
+      const hostId = voidHost.get(fillVoid.get(ent.id) ?? -1);
+      const wall = (hostId == null ? null : wallById.get(newId('w', hostId))) ?? nearestWall(result.walls, origin[0], origin[1]);
       if (!wall) {
         result.unmapped.push({ entityId: ent.id, type: ent.type, reason: 'no host wall' });
         continue;
       }
-      // IfcDoor(GlobalId, OwnerHistory, Name, Description, ObjectType, ObjectPlacement,
-      //         Representation, Tag, OverallHeight, OverallWidth, ...)
-      const heightRaw = Number(unquote(args[8]));
-      const widthRaw = Number(unquote(args[9]));
-      const width = Number.isFinite(widthRaw) ? widthRaw : 0.9;
-      const height = Number.isFinite(heightRaw) ? heightRaw : 2.1;
-      result.doors.push({
-        id: newId('d', ent.id),
-        wallId: wall.id,
-        position: distAlongWall(wall, origin[0], origin[1]),
-        width: width * 1000,
-        height: height * 1000,
-      } as Door);
-    } else if (ent.type === 'IFCWINDOW') {
-      const args = splitArgs(ent.args);
-      const placement = ents(args[5], entities);
-      const origin = placementOrigin(placement, entities);
-      if (!origin) {
-        result.unmapped.push({ entityId: ent.id, type: ent.type, reason: 'no placement' });
-        continue;
+      const legacy = exportedByLamna && args[8] === '$' && Number(args[10]) > 0;
+      const height = (Number(args[legacy ? 9 : 8]) || (door ? 2.1 : 1.2)) * 1000;
+      const width = (Number(args[legacy ? 10 : 9]) || (door ? 0.9 : 1.2)) * 1000;
+      const projected = closestPointOnWall(wall, { x: origin[0], y: origin[1] });
+      const position = Math.max(0, projected.offsetAlong - (exportedByLamna ? width / 2 : 0));
+      const opening = { wallId: wall.id, position, width, height };
+      if (door) result.doors.push({ ...opening, id: newId('d', ent.id) });
+      else {
+        const host = hostId == null ? undefined : entities.get(hostId);
+        const hostPlacement = host ? ents(splitArgs(host.args)[5], entities) : undefined;
+        const hostZ = placementOrigin(hostPlacement, entities)?.[2] ?? 0;
+        result.windows.push({ ...opening, id: newId('win', ent.id), sillHeight: Math.max(0, origin[2] - hostZ - (legacy ? height / 2 : 0)) });
       }
-      const wall = nearestWall(result.walls, origin[0], origin[1]);
-      if (!wall) {
-        result.unmapped.push({ entityId: ent.id, type: ent.type, reason: 'no host wall' });
-        continue;
-      }
-      // IfcWindow(... OverallHeight, OverallWidth, ...)
-      const heightRaw = Number(unquote(args[8]));
-      const widthRaw = Number(unquote(args[9]));
-      const width = Number.isFinite(widthRaw) ? widthRaw : 1.2;
-      const height = Number.isFinite(heightRaw) ? heightRaw : 1.2;
-      result.windows.push({
-        id: newId('win', ent.id),
-        wallId: wall.id,
-        position: distAlongWall(wall, origin[0], origin[1]),
-        width: width * 1000,
-        height: height * 1000,
-        sillHeight: 900,
-      } as WindowOpening);
     } else if (ent.type === 'IFCFURNISHINGELEMENT' || ent.type === 'IFCFURNITURE') {
       const args = splitArgs(ent.args);
       const placement = ents(args[5], entities);
-      const origin = placementOrigin(placement, entities);
-      if (!origin) {
+      const frame = placementFrame(placement, entities);
+      if (!frame) {
         result.unmapped.push({ entityId: ent.id, type: ent.type, reason: 'no placement' });
         continue;
       }
+      const swept = findFirstSweptSolid(refId(args[6]), entities);
+      const catalogItemId = unquote(args[4]) ?? undefined;
+      const corner = swept?.outline ? matchCornerOutline(swept.outline, catalogItemId) : null;
+      const mapped = corner ?? (swept?.profileCenter && swept.length && swept.thickness && swept.height ?
+        { width: swept.length, depth: swept.thickness, origin: [swept.profileCenter[0] - swept.length / 2, swept.profileCenter[1] - swept.thickness / 2] } : null);
+      const width = mapped?.width ?? 600, depth = mapped?.depth ?? 580, height = mapped ? swept!.height! : 720;
+      const [c, s] = frame.x;
+      const [dx, dy] = mapped ? [mapped.origin[0]!, mapped.origin[1]!] : [0, 0];
+      if (!mapped) result.unmapped.push({ entityId: ent.id, type: ent.type, reason: 'Non-rectangular furnishing represented by a placeholder cabinet' });
+      const label = unquote(args[2]) ?? '';
+      const kind = /^(base|wall|corner|open|custom) /.exec(label)?.[1] as Module['type'] | undefined;
       result.modules.push({
         id: newId('m', ent.id),
-        type: 'base',
-        x: origin[0],
-        y: origin[1],
-        width: 600,
-        height: 720,
-        depth: 580,
+        type: kind ?? (corner ? 'corner' : 'base'),
+        ...(corner ? { catalogItemId } : {}),
+        x: frame.origin[0] + c * dx - s * dy,
+        y: frame.origin[1] + s * dx + c * dy,
+        orientation: (Math.atan2(s, c) * 180 / Math.PI + 360) % 360,
+        ...(frame.origin[2] >= 0 ? { mountBottomMm: frame.origin[2] } : {}),
+        width, height, depth,
         thick: 18,
         shelves: 1,
         drawers: 0,
@@ -387,46 +425,108 @@ function ents(arg: string | undefined, m: Map<number, StepEntity>): StepEntity |
   return id != null ? m.get(id) : undefined;
 }
 
+/** Confirm the catalogue footprint against all vertices before assigning a parametric SKU. */
+function matchCornerOutline(points: number[][], catalogItemId: string | undefined) {
+  if (!catalogItemId || points.length !== 7) return null;
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.11;
+  if (!near(points[0]![0]!, points[6]![0]!) || !near(points[0]![1]!, points[6]![1]!)) return null;
+  const xs = points.map(p => p[0]!), ys = points.map(p => p[1]!);
+  const left = Math.min(...xs), top = Math.min(...ys);
+  const width = Math.max(...xs) - left, spanY = Math.max(...ys) - top;
+  const leg = Math.min(...ys.filter(y => y > top + 1)) - top;
+  for (const depth of near(width, spanY) ? [spanY, leg] : [spanY]) {
+    const coords = lCornerPlanPoints({ catalogItemId, width, depth });
+    if (!coords) continue;
+    for (const direction of [1, -1]) for (let start = 0; start < 6; start++) {
+      const matches = points.slice(0, 6).every(([x,y], i) => {
+        const j = (start + i * direction + 6) % 6;
+        return near(x! - left, coords[2*j]!) && near(y! - top, coords[2*j+1]!);
+      });
+      if (matches) return { width, depth, origin: [left, top] };
+    }
+  }
+  return null;
+}
+
 interface SweptDims {
+  outline?: number[][];
   length?: number;
   thickness?: number;
   height?: number;
+  /** Profile origin sits at (-XDim/2, -YDim/2), so the placement is the wall midpoint. */
+  centered?: boolean;
+  profileCenter?: [number, number];
   /** Phase-3 — perpendicular bulge (mm) when the profile encodes a circular arc. */
   arcBulge?: number;
 }
 
-function findFirstSweptSolid(repId: number | null, ents: Map<number, StepEntity>): SweptDims | null {
-  if (repId == null) return null;
-  const shape = ents.get(repId);
-  if (!shape) return null;
-  for (const ent of ents.values()) {
-    if (ent.type !== 'IFCEXTRUDEDAREASOLID') continue;
-    const args = splitArgs(ent.args);
-    const profileId = refId(args[0]);
-    const depth = Number(args[3]);
-    const profile = profileId != null ? ents.get(profileId) : undefined;
-    if (profile?.type === 'IFCRECTANGLEPROFILEDEF') {
-      // IfcRectangleProfileDef(ProfileType, ProfileName, Position, XDim, YDim)
-      const pa = splitArgs(profile.args);
-      const xDim = Number(pa[3]);
-      const yDim = Number(pa[4]);
-      return { length: xDim * 1000, thickness: yDim * 1000, height: depth * 1000 };
-    }
-    if (profile?.type === 'IFCARBITRARYCLOSEDPROFILEDEF') {
-      const pa = splitArgs(profile.args);
-      const outer = ents.get(refId(pa[2]) ?? -1);
-      const arc = recoverArc(outer, ents);
-      if (arc) {
-        return {
-          length: arc.chordLen * 1000,
-          thickness: 100,
-          height: depth * 1000,
-          arcBulge: arc.bulgeMm,
-        };
+function rectangleCentered(profile: StepEntity, ents: Map<number, StepEntity>, xDimM: number, yDimM: number): boolean {
+  const pa = splitArgs(profile.args);
+  const pos = ents.get(refId(pa[2]) ?? -1);
+  if (!pos || pos.type !== 'IFCAXIS2PLACEMENT2D') return false;
+  const origin = parsePoint(ents.get(refId(splitArgs(pos.args)[0]) ?? -1));
+  if (!origin) return false;
+  if (Math.abs(origin[0]) < 0.01 && Math.abs(origin[1]) < 0.01) return true;
+  return Math.abs(origin[0] + (xDimM * 1000) / 2) < 5 && Math.abs(origin[1] + (yDimM * 1000) / 2) < 5;
+}
+
+function sweptDimsOf(ent: StepEntity, ents: Map<number, StepEntity>): SweptDims | null {
+  if (ent.type !== 'IFCEXTRUDEDAREASOLID') return null;
+  const args = splitArgs(ent.args);
+  const profile = ents.get(refId(args[0]) ?? -1);
+  const depth = Number(args[3]);
+  if (!profile) return null;
+  if (profile.type === 'IFCRECTANGLEPROFILEDEF') {
+    const pa = splitArgs(profile.args);
+    const xDim = Number(pa[3]);
+    const yDim = Number(pa[4]);
+    return {
+      length: xDim * 1000,
+      thickness: yDim * 1000,
+      height: depth * 1000,
+      centered: rectangleCentered(profile, ents, xDim, yDim),
+      profileCenter: (placementFrame(ents.get(refId(pa[2]) ?? -1), ents)?.origin.slice(0, 2) as [number, number] | undefined) ?? [0, 0],
+    };
+  }
+  if (profile.type === 'IFCARBITRARYCLOSEDPROFILEDEF') {
+    const pa = splitArgs(profile.args);
+    const outer = ents.get(refId(pa[2]) ?? -1);
+    if (outer?.type === 'IFCPOLYLINE') {
+      const points = [...outer.args.matchAll(/#(\d+)/g)].map(m => parsePoint(ents.get(Number(m[1]))));
+      if (points.length === 7 && points.every((p): p is [number,number,number] => p !== null)) {
+        return { outline: points, height: depth * 1000 };
       }
+    }
+    const arc = recoverArc(outer, ents);
+    if (arc) {
+      return {
+        length: arc.chordLen * 1000,
+        thickness: 100,
+        height: depth * 1000,
+        arcBulge: arc.bulgeMm,
+      };
     }
   }
   return null;
+}
+
+function findFirstSweptSolid(repId: number | null, ents: Map<number, StepEntity>): SweptDims | null {
+  if (repId == null) return null;
+  const seen = new Set<number>();
+  const walk = (id: number): SweptDims | null => {
+    if (seen.has(id)) return null;
+    seen.add(id);
+    const ent = ents.get(id);
+    if (!ent) return null;
+    const direct = sweptDimsOf(ent, ents);
+    if (direct) return direct;
+    for (const match of ent.args.matchAll(/#(\d+)/g)) {
+      const hit = walk(Number(match[1]));
+      if (hit) return hit;
+    }
+    return null;
+  };
+  return walk(repId);
 }
 
 /**
@@ -508,11 +608,3 @@ function distancePointToSegment(px: number, py: number, ax: number, ay: number, 
   return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
 
-function distAlongWall(w: Wall, px: number, py: number): number {
-  const dx = w.end.x - w.start.x;
-  const dy = w.end.y - w.start.y;
-  const len2 = dx * dx + dy * dy;
-  if (len2 === 0) return 0;
-  const t = ((px - w.start.x) * dx + (py - w.start.y) * dy) / len2;
-  return Math.max(0, Math.min(1, t)) * Math.sqrt(len2);
-}

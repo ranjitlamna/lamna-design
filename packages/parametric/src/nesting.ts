@@ -10,6 +10,7 @@ export {
   nestPanelsTrueShape,
   nestPanelsGuillotine,
   validateGuillotineLayout,
+  sawLayoutError,
   GUILLOTINE_ALGORITHM_ID,
   TRUESHAPE_ALGORITHM_ID,
   optimizePanelOrientation,

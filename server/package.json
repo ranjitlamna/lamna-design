@@ -7,7 +7,7 @@
     "openapi:generate": "node scripts/generate-openapi.mjs",
     "openapi:check": "node scripts/openapi-route-check.mjs",
     "prebuild": "npm run openapi:generate",
-    "build": "prisma generate && tsc",
+    "build": "prisma generate && tsc -p tsconfig.build.json",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -27,6 +27,7 @@
   },
   "dependencies": {
     "@lamna/api-client": "0.1.0",
+    "@lamna/cutlist-engine": "0.1.0",
     "@lamna/dwg": "0.1.0",
     "@lamna/parametric": "0.1.0",
     "@lamna/types": "0.1.0",
@@ -57,7 +58,8 @@
     "prom-client": "^15.1.3",
     "ws": "^8.20.0",
     "yjs": "^13.6.30",
-    "zod": "^3.24.1"
+    "zod": "^3.24.1",
+    "jszip": "^3.10.1"
   },
   "devDependencies": {
     "@types/compression": "^1.7.5",

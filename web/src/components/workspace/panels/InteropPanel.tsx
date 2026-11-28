@@ -1,3 +1,4 @@
+import { isAxiosError } from 'axios';
 import { useRef, useState } from 'react';
 import {
   ArrowDownTrayIcon,
@@ -17,6 +18,17 @@ import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
 import { useOptionalDesignId } from '../dock/DesignContext';
 import { newId } from '../../../lib/ids';
+
+async function exportErrorMessage(error: unknown) {
+  if (isAxiosError(error) && error.response?.data instanceof Blob) {
+    const body = await error.response.data.text();
+    try {
+      const message = JSON.parse(body)?.error?.message;
+      if (typeof message === 'string') return message;
+    } catch { /* Non-JSON proxy response. Use the HTTP error below. */ }
+  }
+  return error instanceof Error ? error.message : 'Server export failed';
+}
 
 /**
  * DXF interop panel. Exports the active design as an AutoCAD R12 ASCII
@@ -83,7 +95,7 @@ export function InteropPanel() {
       URL.revokeObjectURL(url);
       setStatus({ kind: 'ok', msg: 'Server-rendered DXF downloaded.' });
     } catch (err) {
-      const m = err instanceof Error ? err.message : 'Server export failed';
+      const m = await exportErrorMessage(err);
       setStatus({ kind: 'err', msg: m });
     } finally {
       setBusy(null);
@@ -140,7 +152,7 @@ export function InteropPanel() {
       URL.revokeObjectURL(url);
       setStatus({ kind: 'ok', msg: 'Server DWG downloaded.' });
     } catch (err) {
-      const m = err instanceof Error ? err.message : 'DWG export failed';
+      const m = await exportErrorMessage(err);
       setStatus({ kind: 'err', msg: m });
     } finally {
       setBusy(null);

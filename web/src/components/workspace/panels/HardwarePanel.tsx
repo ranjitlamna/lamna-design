@@ -2,17 +2,13 @@ import { useMemo, useState } from 'react';
 import { WrenchScrewdriverIcon, MagnifyingGlassIcon, LinkIcon } from '@heroicons/react/24/outline';
 import { toast } from 'sonner';
 import { BUILTIN_SUPPLY_CATALOG, buildHardwareSchedule } from '@lamna/parametric';
+import { HardwareSheetButton } from '../HardwareSheetButton';
+import { ManufacturerFitting } from '../ManufacturerFitting';
+import { sensysArticle, runnerArticle, isBuiltInHinge } from '@lamna/parametric';
 import { useOptionalDesignId } from '../dock/DesignContext';
 import { useDesignStore } from '../../../stores/design.store';
 import { useLpDesignLinks, useLpHardware, type LpHardware } from '../../../hooks/useLamnaPlus';
 
-/**
- * Read-only view of the LamnaPlus hardware catalog (hinges, runners, handles,
- * fasteners) for the linked project. Lamna Design doesn't own hardware
- * inventory — LamnaPlus does — so the panel is intentionally a browser, not
- * an editor. Designers reference items by name in module notes; the next
- * iteration will add drag-to-attach onto modules.
- */
 export function HardwarePanel() {
   const designId = useOptionalDesignId();
   if (!designId) {
@@ -31,6 +27,7 @@ function HardwarePanelInner({ designId }: { designId: string }) {
     ? Number(linksQ.data.design.lamnaPlusProjectId)
     : null;
   const hwQ = useLpHardware(lpProjectId);
+  const [showLibrary,setShowLibrary] = useState(false);
   const [filter, setFilter] = useState('');
 
   const grouped = useMemo(() => {
@@ -41,7 +38,7 @@ function HardwarePanelInner({ designId }: { designId: string }) {
           (i) =>
             i.name.toLowerCase().includes(f) ||
             (i.category ?? '').toLowerCase().includes(f) ||
-            (i.vendor ?? '').toLowerCase().includes(f)
+            (i.vendor ?? '').toLowerCase().includes(f) || i.sizes?.some(s => (s.sku ?? '').toLowerCase().includes(f) || s.label.toLowerCase().includes(f))
         )
       : items;
     const map = new Map<string, LpHardware[]>();
@@ -53,6 +50,35 @@ function HardwarePanelInner({ designId }: { designId: string }) {
     return [...map.entries()].sort(([a], [b]) => a.localeCompare(b));
   }, [hwQ.data, filter]);
 
+  const moduleId = useDesignStore(s => s.selectedModuleId);
+  function attach(item: LpHardware, size: NonNullable<LpHardware['sizes']>[number]) {
+    const store = useDesignStore.getState();
+    const room = store.state.rooms.find(r => r.id === store.selectedRoomId);
+    const mod = room?.modules.find(m => m.id === moduleId);
+    if (!room || !mod || !size.sku) return;
+    const catalogItemId = 'lp:hardware:' + item.id + ':' + size.id;
+    const refs = mod.catalogAccessoryRefs ?? [];
+    if (refs.some(r => r.catalogItemId === catalogItemId)) { toast.message('Variant already attached'); return; }
+
+    const role = isBuiltInHinge(undefined,size.sku) ? 'hinge'
+      : runnerArticle({sku:size.sku,brand:item.vendor}) || item.category === 'drawer_channel' || item.category === 'tandem_system' ? 'runner' : item.category ?? 'accessory';
+    const upgrade = refs.find(r => r.catalogItemId.startsWith('built-in:') && r.hardwareSku === size.sku &&
+      (sensysArticle({sku:size.sku,brand:item.vendor}) || runnerArticle({sku:size.sku,brand:item.vendor})));
+    if (!upgrade && refs.length >= 50) { toast.error('At most 50 linked items per cabinet.'); return; }
+    const linked = {
+      catalogItemId, hardwareSku: size.sku, role, qty: upgrade?.qty ?? (role === 'runner' ? Math.max(1,mod.drawers) : 1), hingeMounts:upgrade?.hingeMounts, hardwareVariant: {
+        typeId: item.id, sizeId: size.id, name: item.name.slice(0,160), brand: item.vendor?.slice(0,120),
+        nominalSizeMm: size.nominalSizeMm, requiresMinSpaceMm: size.requiresMinSpaceMm,
+        sizeLabel: size.label, sheets: item.specFiles ?? [],
+      },
+    };
+    store.updateModule(room.id,mod.id,{catalogAccessoryRefs:upgrade ? refs.map(r=>r===upgrade?linked:r) : [...refs,linked]});
+    toast.success('Attached ' + size.sku);
+  }
+  if (lpProjectId && showLibrary) return <div className="flex h-full flex-col">
+    <button className="ws-button" onClick={()=>setShowLibrary(false)}>Back to project inventory</button>
+    <div className="min-h-0 flex-1"><BuiltInHardwareBrowser /></div>
+  </div>;
   if (!lpProjectId) {
     return <BuiltInHardwareBrowser />;
   }
@@ -61,7 +87,7 @@ function HardwarePanelInner({ designId }: { designId: string }) {
     <div className="h-full flex flex-col text-xs">
       <div className="border-b border-[color:var(--border)] px-3 py-2 flex items-center gap-2">
         <WrenchScrewdriverIcon className="size-3.5 text-[color:var(--muted-foreground)]" />
-        <span className="font-semibold">Hardware</span>
+        <span className="font-semibold">Hardware</span><button type="button" className="ws-button" onClick={()=>setShowLibrary(true)}>Manufacturer library</button>
         <span className="text-[10px] text-[color:var(--muted-foreground)] ml-auto">
           {hwQ.data?.length ?? 0} item(s)
         </span>
@@ -102,6 +128,12 @@ function HardwarePanelInner({ designId }: { designId: string }) {
                         {h.vendor ?? '—'}
                         {h.unit ? ` · ${h.unit}` : ''}
                       </div>
+                      {h.sizes?.map(size => <div key={size.id} className="mt-1 flex items-center justify-between gap-2">
+                        <div>{size.label} · {size.sku ?? 'Inventory SKU missing'}<ManufacturerFitting sku={size.sku} brand={h.vendor} /></div>
+                        <button type="button" className="ws-button" disabled={!moduleId || !size.sku}
+                          aria-label={'Attach ' + (size.sku ?? size.label)} onClick={() => attach(h,size)}>Attach</button>
+                      </div>)}
+                      {h.specFiles?.map(sheet => <HardwareSheetButton key={sheet.url} sheet={sheet} />)}
                     </div>
                     {h.unitPrice != null && (
                       <div className="font-mono text-[11px] tabular-nums">
@@ -150,7 +182,7 @@ function BuiltInHardwareBrowser() {
     return [...map.entries()].sort(([a], [b]) => a.localeCompare(b));
   }, [items]);
 
-  const attachSku = (skuId: string, name: string) => {
+  const attachSku = (skuId: string, name: string, hardwareSku?: string) => {
     if (!selectedRoomId || !selectedModuleId) {
       toast.error('Select a module on the plan first');
       return;
@@ -159,12 +191,14 @@ function BuiltInHardwareBrowser() {
     const mod = room?.modules.find((m) => m.id === selectedModuleId);
     if (!mod) return;
     const refs = mod.catalogAccessoryRefs ?? [];
-    if (refs.some((r) => r.catalogItemId === skuId)) {
+    if (refs.some((r) => r.catalogItemId === skuId || (hardwareSku && r.hardwareSku === hardwareSku))) {
       toast.message('SKU already attached');
       return;
     }
+    if (refs.length >= 50) { toast.error('At most 50 linked items per cabinet.'); return; }
     updateModule(selectedRoomId, selectedModuleId, {
-      catalogAccessoryRefs: [...refs, { catalogItemId: skuId, qty: 1 }],
+      catalogAccessoryRefs: [...refs, { catalogItemId: skuId, hardwareSku, qty: runnerArticle({catalogItemId:skuId}) ? Math.max(1,mod.drawers) : 1,
+        role: isBuiltInHinge(skuId) ? 'hinge' : runnerArticle({catalogItemId: skuId}) ? 'runner' : undefined }],
     });
     toast.success(`Attached ${name}`);
   };
@@ -203,10 +237,11 @@ function BuiltInHardwareBrowser() {
                   <div className="flex-1 min-w-0">
                     <div className="font-medium truncate">{h.name}</div>
                     <div className="text-[10px] text-[color:var(--muted-foreground)]">{h.skuCode ?? h.category}</div>
+                    <ManufacturerFitting catalogItemId={h.id} />
                   </div>
                   <button
                     type="button"
-                    onClick={() => attachSku(h.id!, h.name)}
+                    onClick={() => attachSku(h.id!, h.name, h.skuCode)}
                     className="shrink-0 rounded border border-[color:var(--border)] px-1.5 py-0.5 text-[10px] hover:bg-[color:var(--muted)]"
                     data-testid="hardware-attach-sku"
                   >

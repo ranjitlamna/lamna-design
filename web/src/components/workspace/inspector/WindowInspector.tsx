@@ -1,18 +1,18 @@
+import { OpeningGeometryFields } from './OpeningGeometryFields';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
-import { NumberField, SectionHeader } from './Field';
+import { SectionHeader } from './Field';
 import { TrashIcon } from '@heroicons/react/24/outline';
 
 export function WindowInspector({ windowId }: { windowId: string }) {
   const roomId = useDesignStore((s) => s.selectedRoomId);
-  const win = useDesignStore((s) =>
-    s.state.rooms.find((r) => r.id === s.selectedRoomId)?.windows?.find((w) => w.id === windowId)
-  );
+  const room = useDesignStore(s => s.state.rooms.find(r => r.id === s.selectedRoomId));
+  const win = room?.windows?.find(o => o.id === windowId);
   const updateWindow = useDesignStore((s) => s.updateWindow);
   const removeWindow = useDesignStore((s) => s.removeWindow);
   const clearSel = useWorkspaceStore((s) => s.clearSelection);
 
-  if (!roomId || !win) {
+  if (!roomId || !room || !win) {
     return <p className="p-4 text-xs text-[color:var(--muted-foreground)]">Window not found.</p>;
   }
 
@@ -37,10 +37,7 @@ export function WindowInspector({ windowId }: { windowId: string }) {
       </header>
 
       <SectionHeader title="Geometry" />
-      <NumberField label="Position" value={win.position} onChange={(position) => updateWindow(roomId, windowId, { position })} min={0} step={50} precision={0} />
-      <NumberField label="Sill height" value={win.sillHeight ?? 900} onChange={(sillHeight) => updateWindow(roomId, windowId, { sillHeight })} min={0} max={2500} step={50} precision={0} />
-      <NumberField label="Width" value={win.width} onChange={(width) => updateWindow(roomId, windowId, { width })} min={300} max={5000} step={50} precision={0} />
-      <NumberField label="Height" value={win.height} onChange={(height) => updateWindow(roomId, windowId, { height })} min={300} max={3000} step={50} precision={0} />
+      <OpeningGeometryFields key={win.id} room={room} opening={win} kind="window" update={patch => updateWindow(roomId, windowId, patch)} />
     </div>
   );
 }

@@ -13,7 +13,7 @@ import {
 } from '../../e2e/helpers/mock-api';
 import { test, expect } from '../../e2e/support/base-test';
 import { mockDesignState } from '../../e2e/support/fixture-design';
-import { qaPerf, qaRendererStats, qaSummary, waitForQaInspector, waitForSceneStable } from '../../e2e/support/inspector';
+import { qaCounts, qaPerf, qaRendererStats, qaSummary, waitForQaInspector, waitForSceneStable } from '../../e2e/support/inspector';
 
 const COUNTS = [50, 200, 500] as const;
 
@@ -43,16 +43,22 @@ test.describe('@nightly stress modules', () => {
       await blockOnboardingTour(page);
       await setupDesignApiFallback(page);
       await setupAuthMocks(page);
+      // This fixture supplies a synthetic session and measures single-user rendering.
+      await page.routeWebSocket('**/ws/design/**', () => {});
       await mockDesignState(page, id, stressState(n));
       await login(page);
 
       await page.goto(`/design/${id}`);
       await page.getByRole('button', { name: '3D (2)', exact: true }).click();
       await waitForQaInspector(page, 90_000);
+      // A quiet empty scene is not "loaded". Wait until the mesh count clears the module count.
+      await expect.poll(async () => (await qaCounts(page, 'main')).byType.Mesh ?? 0, { timeout: 90_000 }).toBeGreaterThan(n);
       await waitForSceneStable(page, 'main', { timeoutMs: 90_000, quietMs: 1_000 });
 
       const summary = await qaSummary(page);
       expect(summary.modules).toBe(n);
+      const counts = await qaCounts(page, 'main');
+      expect(counts.byType.Mesh ?? 0).toBeGreaterThan(n);
 
       let cdp: Record<string, number> = {};
       try {
@@ -65,6 +71,7 @@ test.describe('@nightly stress modules', () => {
       }
 
       const renderer = await qaRendererStats(page, 'main');
+      expect(renderer.sceneTriangles ?? 0).toBeGreaterThan(n);
       const perf = await qaPerf(page);
       const out = {
         modules: n,

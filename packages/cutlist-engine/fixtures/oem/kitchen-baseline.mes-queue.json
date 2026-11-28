@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "source": "lamnaplus",
+  "jobName": "Kitchen Baseline",
+  "jobCode": "KITCHEN-BASE",
+  "runId": 1,
+  "generatedAt": "2026-07-04T00:00:00.000Z",
+  "cuts": [
+    {
+      "queueId": 1,
+      "jobCode": "KITCHEN-BASE",
+      "boardCode": "A1",
+      "boardNumber": 1,
+      "material": "PLY-WBP-18",
+      "thicknessMm": 18,
+      "boardWidthMm": 1220,
+      "boardLengthMm": 2440,
+      "cutNumber": 1,
+      "stage": "rip",
+      "axis": "y",
+      "positionMm": 560,
+      "lengthMm": 2440,
+      "releasedParts": [],
+      "status": "PENDING"
+    },
+    {
+      "queueId": 2,
+      "jobCode": "KITCHEN-BASE",
+      "boardCode": "A1",
+      "boardNumber": 1,
+      "material": "PLY-WBP-18",
+      "thicknessMm": 18,
+      "boardWidthMm": 1220,
+      "boardLengthMm": 2440,
+      "cutNumber": 2,
+      "stage": "crosscut",
+      "axis": "x",
+      "positionMm": 560,
+      "lengthMm": 400,
+      "releasedParts": [
+        "2"
+      ],
+      "status": "PENDING"
+    },
+    {
+      "queueId": 3,
+      "jobCode": "KITCHEN-BASE",
+      "boardCode": "A1",
+      "boardNumber": 1,
+      "material": "PLY-WBP-18",
+      "thicknessMm": 18,
+      "boardWidthMm": 1220,
+      "boardLengthMm": 2440,
+      "cutNumber": 3,
+      "stage": "crosscut",
+      "axis": "x",
+      "positionMm": 720,
+      "lengthMm": 560,
+      "releasedParts": [
+        "1"
+      ],
+      "status": "PENDING"
+    },
+    {
+      "queueId": 4,
+      "jobCode": "KITCHEN-BASE",
+      "boardCode": "A1",
+      "boardNumber": 1,
+      "material": "PLY-WBP-18",
+      "thicknessMm": 18,
+      "boardWidthMm": 1220,
+      "boardLengthMm": 2440,
+      "cutNumber": 4,
+      "stage": "crosscut",
+      "axis": "x",
+      "positionMm": 400,
+      "lengthMm": 300,
+      "releasedParts": [
+        "3"
+      ],
+      "status": "PENDING"
+    }
+  ]
+}

@@ -16,6 +16,8 @@ interface Slot {
   ws: WebSocket | null;
   listeners: Set<Listener>;
   lastHello?: RealtimeMsg;
+  retry?: ReturnType<typeof setTimeout>;
+  failures: number;
 }
 
 const slots = new Map<string, Slot>();
@@ -27,7 +29,7 @@ export function attachDesignRealtime(
 ): { send: (payload: unknown) => void; detach: () => void } {
   let slot = slots.get(designId);
   if (!slot) {
-    slot = { url, ws: null, listeners: new Set() };
+    slot = { url, ws: null, listeners: new Set(), failures: 0 };
     slots.set(designId, slot);
   }
   slot.url = url;
@@ -50,6 +52,7 @@ export function attachDesignRealtime(
       if (!cur) return;
       cur.listeners.delete(listener);
       if (cur.listeners.size === 0) {
+        clearTimeout(cur.retry);
         cur.ws?.close();
         cur.ws = null;
         slots.delete(designId);
@@ -59,6 +62,7 @@ export function attachDesignRealtime(
 }
 
 function ensureOpen(slot: Slot) {
+  if (!slot.listeners.size || slot.retry) return;
   if (slot.ws && (slot.ws.readyState === WebSocket.OPEN || slot.ws.readyState === WebSocket.CONNECTING)) {
     return;
   }
@@ -66,6 +70,7 @@ function ensureOpen(slot: Slot) {
   try {
     ws = new WebSocket(slot.url);
   } catch {
+    scheduleReconnect(slot);
     return;
   }
   slot.ws = ws;
@@ -73,8 +78,11 @@ function ensureOpen(slot: Slot) {
     for (const l of slot.listeners) l.onOpen?.();
   };
   ws.onclose = () => {
-    if (slot.ws === ws) slot.ws = null;
+    if (slot.ws !== ws) return;
+    slot.ws = null;
+    slot.lastHello = undefined;
     for (const l of slot.listeners) l.onClose?.();
+    scheduleReconnect(slot);
   };
   ws.onerror = () => {
     /* onclose follows */
@@ -86,7 +94,19 @@ function ensureOpen(slot: Slot) {
     } catch {
       return;
     }
+    if (msg.type === 'hello') {
+      slot.lastHello = msg;
+      slot.failures = 0;
+    }
     for (const l of slot.listeners) l.onMessage(msg);
-    if (msg.type === 'hello') slot.lastHello = msg;
   };
+}
+
+function scheduleReconnect(slot: Slot) {
+  if (!slot.listeners.size || slot.retry) return;
+  const delay = Math.min(1000 * 2 ** slot.failures++, 15000);
+  slot.retry = setTimeout(() => {
+    slot.retry = undefined;
+    ensureOpen(slot);
+  }, delay);
 }

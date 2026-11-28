@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { Circle, Line, Text } from 'react-konva';
 import { temporalStore, useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore, type Selection } from '../../../stores/workspace.store';
-import { solveCassowary } from '@lamna/parametric';
+import { openingPlacementError, solveCassowary } from '@lamna/parametric';
+import { toast } from 'sonner';
 import { placeModule, placementWarningsField } from '../../../lib/modulePlacement';
 import { snapHudFromResult } from '../../../lib/planSnaps';
 import type { ToolHandler, WorldPoint } from './types';
@@ -236,9 +237,22 @@ function applyDeltaAtomic(roomId: string, dx: number, dy: number) {
 }
 
 function commitMoveDelta(roomId: string, dx: number, dy: number) {
+  // Validate the final arrangement of the whole selection, including stacked openings.
+  if (openingStarts.size) applyDelta(roomId, dx, dy);
+  const room = useDesignStore.getState().state.rooms.find(r => r.id === roomId);
+  let error: string | undefined;
+  if (room) {
+    for (const sel of moving) {
+      if (sel.kind !== 'door' && sel.kind !== 'window') continue;
+      const opening = (sel.kind === 'door' ? room.doors : room.windows)?.find(o => o.id === sel.id);
+      if (opening) error = openingPlacementError(room, opening, sel.kind);
+      if (error) break;
+    }
+  }
   restoreCapturedPositions();
   resumeTemporal();
-  applyDeltaAtomic(roomId, dx, dy);
+  if (error) toast.error(error);
+  else applyDeltaAtomic(roomId, dx, dy);
   phase = 'pick';
   origin = null;
   cursor = null;

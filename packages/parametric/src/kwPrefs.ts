@@ -9,6 +9,7 @@
  * The function is pure and only mutates copies; the design-store wraps it
  * inside an immer producer when calling.
  */
+import { isSlidingWardrobe } from './carcassConstruction.js';
 import type {
   CatalogItem,
   KitchenWardrobePrefs,
@@ -24,6 +25,7 @@ export const SANE_KW_PREFS_DEFAULTS: KitchenWardrobePrefs[] = [
     category: 'kitchen',
     carcassMaterial: 'bwr-ply-18',
     backMaterial: 'hdhmr-6',
+    backThicknessMm: 6,
     extFinish: 'laminate-walnut',
     intFinish: 'laminate-white',
     edgeBand: 'pvc-2mm',
@@ -40,6 +42,7 @@ export const SANE_KW_PREFS_DEFAULTS: KitchenWardrobePrefs[] = [
     category: 'wardrobe',
     carcassMaterial: 'bwr-ply-18',
     backMaterial: 'hdhmr-6',
+    backThicknessMm: 6,
     extFinish: 'laminate-walnut',
     intFinish: 'laminate-white',
     edgeBand: 'pvc-2mm',
@@ -114,6 +117,7 @@ export function applyKwPrefs(mod: Module, prefs: KitchenWardrobePrefs | undefine
     out.skirtingSpec = { ...skirtSeed, ...(mod.skirtingSpec ?? {}) };
   }
 
+  if (mod.backThickMm == null && prefs.backThicknessMm != null) out.backThickMm = prefs.backThicknessMm;
   // Ext / int / back / edges go on `faceFinish` + `edgeBands` (added in the
   // 2026-05-07 schema bump).
   if (prefs.extFinish || prefs.intFinish || prefs.backMaterial) {
@@ -155,7 +159,7 @@ export function applyKwPrefs(mod: Module, prefs: KitchenWardrobePrefs | undefine
     };
   }
 
-  if (prefs.hingeSku) {
+  if (prefs.hingeSku && !isSlidingWardrobe(out)) {
     const refs = [...(out.catalogAccessoryRefs ?? [])].filter((r) => r.role !== 'hinge');
     refs.push({ catalogItemId: prefs.hingeSku, role: 'hinge', qty: 2 });
     out.catalogAccessoryRefs = refs;

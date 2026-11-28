@@ -11,6 +11,13 @@ export type DxfSemanticRole =
   | 'door'
   | 'window'
   | 'cabinet'
+  | 'cabinetInterior'
+  | 'lighting'
+  | 'furniture'
+  | 'tiling'
+  | 'unitMark'
+  | 'worktop'
+  | 'cutout'
   | 'dim'
   | 'notes'
   | 'roomLabel';
@@ -20,6 +27,13 @@ const LAMNA: Record<DxfSemanticRole, string> = {
   door: 'LMN_OPENINGS',
   window: 'LMN_OPENINGS',
   cabinet: 'LMN_CABINETS',
+  cabinetInterior: 'LMN_CABINET_INTERNALS',
+  lighting: 'LMN_LIGHTS',
+  furniture: 'LMN_FURNITURE',
+  tiling: 'LMN_FLOOR_TILE',
+  unitMark: 'LMN_UNIT_MARKS',
+  worktop: 'LMN_WORKTOPS',
+  cutout: 'LMN_WORKTOP_OPENINGS',
   dim: 'LMN_DIMS',
   notes: 'LMN_NOTES',
   roomLabel: 'LMN_NOTES',
@@ -30,6 +44,13 @@ const AIA: Record<DxfSemanticRole, string> = {
   door: 'A-DOOR',
   window: 'A-GLAZ',
   cabinet: 'A-FURN',
+  cabinetInterior: 'A-FURN-INT',
+  lighting: 'E-LITE-FIXT',
+  furniture: 'A-FURN-EQPM',
+  tiling: 'A-FLOR-PATT',
+  unitMark: 'A-FURN-IDEN',
+  worktop: 'A-FURN-TOPS',
+  cutout: 'A-FURN-TOPS-OPEN',
   dim: 'A-DIMS',
   notes: 'A-ANNO',
   roomLabel: 'A-ROOM',
@@ -51,6 +72,13 @@ export function builtInLayerRows(
       { name: LAMNA.wall, hex: '#1f2937' },
       { name: LAMNA.door, hex: '#7c3aed' },
       { name: LAMNA.cabinet, hex: '#0e7490' },
+      { name: LAMNA.lighting, hex: '#ad6820' },
+      { name: LAMNA.furniture, hex: '#634979' },
+      { name: LAMNA.tiling, hex: '#6c737a' },
+      { name: LAMNA.cabinetInterior, hex: '#94a3b8' },
+    { name: LAMNA.unitMark, hex: '#195253' },
+      { name: LAMNA.worktop, hex: '#236b78' },
+      { name: LAMNA.cutout, hex: '#bf5c12' },
       { name: LAMNA.dim, hex: '#dc2626' },
       { name: LAMNA.notes, hex: '#ea580c' },
     ];
@@ -60,6 +88,13 @@ export function builtInLayerRows(
     { name: AIA.door, hex: '#b45309' },
     { name: AIA.window, hex: '#0369a1' },
     { name: AIA.cabinet, hex: '#0e7490' },
+    { name: AIA.lighting, hex: '#ad6820' },
+    { name: AIA.furniture, hex: '#634979' },
+    { name: AIA.tiling, hex: '#6c737a' },
+    { name: AIA.cabinetInterior, hex: '#94a3b8' },
+    { name: AIA.unitMark, hex: '#195253' },
+    { name: AIA.worktop, hex: '#236b78' },
+    { name: AIA.cutout, hex: '#bf5c12' },
     { name: AIA.dim, hex: '#dc2626' },
     { name: AIA.notes, hex: '#64748b' },
     { name: AIA.roomLabel, hex: '#15803d' },

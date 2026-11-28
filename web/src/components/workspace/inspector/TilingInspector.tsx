@@ -1,5 +1,7 @@
 import { useDesignStore } from '../../../stores/design.store';
 import { NumberField, ColorField, SectionHeader } from './Field';
+import { tileJointOrigin } from '@lamna/parametric';
+import { TilingPatternSchema } from '@lamna/types';
 
 /**
  * Tiling inspector: targets the wall-treatment tile pattern of a wall (the
@@ -11,11 +13,33 @@ export function TilingInspector({ wallId }: { wallId: string }) {
     s.state.rooms.find((r) => r.id === s.selectedRoomId)?.wallTreatments?.find((t) => t.wallId === wallId)
   );
   const setTilePattern = useDesignStore((s) => s.setWallTilePattern);
+  const floor = useDesignStore(s => s.state.rooms.find(r => r.id === s.selectedRoomId)?.floorTilings?.find(t => t.id === wallId));
+  const updateFloor = useDesignStore(s => s.updateFloorTiling);
 
   if (!roomId) {
     return <p className="p-4 text-xs text-[color:var(--muted-foreground)]">Pick a wall.</p>;
   }
   const tile = treatment?.tilePattern;
+  if (floor) {
+    const origin = tileJointOrigin(floor);
+    return <div className="space-y-1 p-3">
+      <SectionHeader title="Floor tile setting-out" />
+      <label className="block text-xs">Layout pattern
+        <select className="ws-input" value={floor.pattern ?? 'grid'} onChange={e =>
+          updateFloor(roomId,wallId,{ pattern: TilingPatternSchema.parse(e.target.value), origin })}>
+          {TilingPatternSchema.options.map(p => <option key={p} value={p}>{p}</option>)}
+        </select>
+      </label>
+      <NumberField label="Tile width" value={floor.tileWidth} min={1} onChange={tileWidth => updateFloor(roomId,wallId,{ tileWidth })} />
+      <NumberField label="Tile height" value={floor.tileHeight} min={1} onChange={tileHeight => updateFloor(roomId,wallId,{ tileHeight })} />
+      <NumberField label="Grout width" value={floor.grout} min={0} max={50} onChange={grout => updateFloor(roomId,wallId,{ grout })} />
+      <NumberField label="Joint origin X" value={origin.x} onChange={x => updateFloor(roomId,wallId,{ origin:{...origin,x} })} />
+      <NumberField label="Joint origin Y" value={origin.y} onChange={y => updateFloor(roomId,wallId,{ origin:{...origin,y} })} />
+      <NumberField label="Layout rotation" value={floor.rotation ?? 0} min={-180} max={180} unit="°" onChange={rotation => updateFloor(roomId,wallId,{ rotation, origin })} />
+      <ColorField label="Tile colour" value={floor.color} onChange={color => updateFloor(roomId,wallId,{ color })} />
+      {floor.pattern && !['grid','running-bond'].includes(floor.pattern) && <p className="text-xs">The issued plan requires a separate setting-out detail for this pattern.</p>}
+    </div>;
+  }
 
   return (
     <div className="p-3">

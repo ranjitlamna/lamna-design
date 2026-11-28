@@ -1,3 +1,4 @@
+import { ceilingDownlights } from '@lamna/parametric';
 import type { FalseCeiling, Point2D } from '@lamna/types';
 import { useDesignStore } from '../../../stores/design.store';
 import { NumberField, ColorField, ToggleField, SectionHeader } from './Field';
@@ -7,7 +8,6 @@ import {
   insertPolygonVertex,
   mergeFalseCeiling,
   removePolygonVertex,
-  syncCoveLights,
   traceFalseCeilingPolygon,
   updatePolygonVertex,
 } from '../../../lib/falseCeilingOps';
@@ -16,7 +16,6 @@ export function FalseCeilingInspector() {
   const roomId = useDesignStore((s) => s.selectedRoomId);
   const room = useDesignStore((s) => s.state.rooms.find((r) => r.id === s.selectedRoomId));
   const setFalseCeiling = useDesignStore((s) => s.setFalseCeiling);
-  const setLights = useDesignStore((s) => s.setLights);
 
   if (!roomId || !room) {
     return <p className="p-4 text-xs text-[color:var(--muted-foreground)]">Pick a room.</p>;
@@ -31,19 +30,10 @@ export function FalseCeilingInspector() {
   const outline = traceFalseCeilingPolygon(room);
   const poly = fc?.polygon && fc.polygon.length >= 3 ? fc.polygon : outline;
   const customPoly = !!(fc?.polygon && fc.polygon.length >= 3);
+  const fittedLights = enabled ? ceilingDownlights(poly, lights).length : 0;
   const coveOn = (fc?.coveHeightMm ?? 0) > 0;
 
-  const commit = (next: FalseCeiling, coveLights?: ReturnType<typeof applyCoveToggle>['coveLights']) => {
-    setFalseCeiling(roomId, next);
-    if (coveLights) {
-      setLights(roomId, syncCoveLights(room.lights, coveLights));
-    } else if ((next.coveHeightMm ?? 0) > 0) {
-      const ring = next.polygon && next.polygon.length >= 3 ? next.polygon : outline;
-      const z = ceilingMountZMm(wallH, next.dropMm);
-      const { coveLights: synced } = applyCoveToggle(next, true, ring, z);
-      setLights(roomId, syncCoveLights(room.lights, synced));
-    }
-  };
+  const commit = (next: FalseCeiling) => setFalseCeiling(roomId, next);
 
   const patch = (p: Partial<FalseCeiling>) => {
     commit(mergeFalseCeiling(fc, { enabled: true, ...p }));
@@ -63,14 +53,7 @@ export function FalseCeilingInspector() {
       <ToggleField
         label="Enabled"
         value={enabled}
-        onChange={(v) => {
-          if (!v) {
-            setFalseCeiling(roomId, null);
-            setLights(roomId, syncCoveLights(room.lights, []));
-            return;
-          }
-          commit(mergeFalseCeiling(fc, { enabled: true }));
-        }}
+        onChange={enabled => commit(mergeFalseCeiling(fc, { enabled }))}
       />
       {enabled && (
         <>
@@ -94,6 +77,7 @@ export function FalseCeilingInspector() {
             unit=""
           />
 
+          {fittedLights < lights && <p role="status">This outline fits {fittedLights} of {lights} recessed lights with the required clearance.</p>}
           <SectionHeader title="Polygon" />
           <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug -mt-1 mb-1">
             Custom ring overrides the wall outline (bulkhead over part of the room).
@@ -129,10 +113,10 @@ export function FalseCeilingInspector() {
           <p className="text-[10px] text-[color:var(--muted-foreground)] mb-1">
             {customPoly ? `${poly.length} custom vertices` : 'Using room outline'}
           </p>
-          <div className="max-h-40 overflow-auto space-y-1">
+          <div className="space-y-2">
             {poly.map((pt, i) => (
-              <div key={i} className="flex items-center gap-1">
-                <span className="text-[10px] tabular-nums text-[color:var(--muted-foreground)] w-4">{i + 1}</span>
+              <fieldset key={i} className="min-w-0 border-0 p-0">
+                <legend className="text-xs font-medium">Vertex {i + 1}</legend>
                 <NumberField
                   label="X"
                   value={Math.round(pt.x)}
@@ -152,9 +136,9 @@ export function FalseCeilingInspector() {
                   onClick={() => writePolygon(removePolygonVertex(poly, i))}
                   aria-label={`Delete vertex ${i + 1}`}
                 >
-                  ×
+                  Remove vertex
                 </button>
-              </div>
+              </fieldset>
             ))}
           </div>
 
@@ -165,8 +149,8 @@ export function FalseCeilingInspector() {
             value={coveOn}
             onChange={(v) => {
               const z = ceilingMountZMm(wallH, drop);
-              const { ceiling, coveLights } = applyCoveToggle(fc, v, poly, z);
-              commit(ceiling, coveLights);
+              const { ceiling } = applyCoveToggle(fc, v, poly, z);
+              commit(ceiling);
             }}
           />
           {coveOn && (

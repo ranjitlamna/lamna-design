@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   parseVisionWallPolylineJson,
+  polygonFromWalls,
+  roomFromWallPolygon,
   sketchToWallsFromPolyline2D,
 } from './sketchToWalls.js';
 
@@ -33,6 +35,19 @@ describe('sketchToWalls', () => {
     );
     expect(walls).toHaveLength(4);
     expect(walls[3]!.end).toEqual({ x: 0, y: 0 });
+  });
+
+  it('turns a closed polygon into a room and back into the same corners', () => {
+    const points: [number, number][] = [
+      [0, 0],
+      [3600, 0],
+      [3600, 3000],
+      [0, 3000],
+    ];
+    const room = roomFromWallPolygon(points, { id: 'hall', name: 'Hall' });
+    expect(room?.modules).toEqual([]);
+    expect(polygonFromWalls(room?.walls ?? [])).toEqual(points);
+    expect(polygonFromWalls(room!.walls.slice(0, 3))).toBeNull();
   });
 
   it('parses vision JSON with markdown fence', () => {

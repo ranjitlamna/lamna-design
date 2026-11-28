@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { ChevronDownIcon, ChevronRightIcon } from '@heroicons/react/24/outline';
-import { generateCutlist } from '@lamna/parametric';
+import { generateCutlist, resolveWorkscopeRooms } from '@lamna/parametric';
 import type { CutlistRow } from '@lamna/types';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
@@ -59,8 +59,9 @@ function resolveStatus(
 export function JobTreePanel() {
   const designId = useOptionalDesignId();
   const state = useDesignStore((s) => s.state);
+  const orderRooms = useMemo(() => resolveWorkscopeRooms(state), [state]);
   const revision = useDesignStore((s) => s.revision);
-  const [openRooms, setOpenRooms] = useState<Set<string>>(() => new Set(state.rooms.map((r) => r.id)));
+  const [openRooms, setOpenRooms] = useState<Set<string>>(() => new Set(orderRooms.map((r) => r.id)));
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   const woQ = useWorkOrders();
@@ -90,13 +91,13 @@ export function JobTreePanel() {
 
   const partsByModule = useMemo(() => {
     const map = new Map<string, ReturnType<typeof generateCutlist>>();
-    for (const room of state.rooms) {
+    for (const room of orderRooms) {
       for (const mod of room.modules) {
         map.set(mod.id, generateCutlist([mod]));
       }
     }
     return map;
-  }, [state.rooms]);
+  }, [orderRooms]);
 
   const totalPartRows = useMemo(
     () => [...partsByModule.values()].reduce((n, rows) => n + rows.length, 0),
@@ -121,7 +122,7 @@ export function JobTreePanel() {
         <div className="min-w-0">
           <div className="font-semibold truncate">{state.designName ?? 'Design'}</div>
           <div className="text-[color:var(--muted-foreground)]">
-            r{revision} · {state.rooms.length} rooms · {totalPartRows} part rows
+            r{revision} · {orderRooms.length} rooms · {totalPartRows} part rows
           </div>
         </div>
         <StatusChip status={rootStatus} />
@@ -171,7 +172,7 @@ export function JobTreePanel() {
       ) : null}
 
       <div className="max-h-[360px] overflow-y-auto border-t border-[color:var(--border)] pt-1">
-        {state.rooms.map((room) => {
+        {orderRooms.map((room) => {
           const open = openRooms.has(room.id);
           return (
             <div key={room.id}>

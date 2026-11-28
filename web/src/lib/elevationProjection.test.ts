@@ -273,6 +273,18 @@ describe('elevationProjection', () => {
     };
     const features = projectElevationFeatures(elevRoom, pickElevationWall(elevRoom)!);
     expect(features.filter((f) => f.kind === 'groove')).toHaveLength(2);
+    const host = pickElevationWall(elevRoom)!;
+    const route = features.find(f => f.name === 'g-h')!.path!;
+    expect(route).toHaveLength(2);
+    expect(route[1]![0] - route[0]![0]).toBeCloseTo(864);
+    expect(route[1]![1]).toBeCloseTo(route[0]![1]);
+    const reverse = projectElevationFeatures(elevRoom, { ...host, start: host.end, end: host.start });
+    const other = reverse.find(f => f.name === 'g-h')!.path!;
+    for (const [i, point] of route.entries()) {
+      expect(other[i]![0]).toBeCloseTo(wallLen(host) - point[0]);
+      expect(other[i]![1]).toBeCloseTo(point[1]);
+    }
+
   });
 
   it('one-click elevation scene includes hardware centre dims (D4)', () => {

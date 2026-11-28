@@ -25,10 +25,9 @@ export async function ensureTenant(user: RequestUser): Promise<void> {
   if (seen.has(k)) return;
   try {
     await prisma.$transaction(async (tx) => {
-      await tx.org.upsert({
-        where: { id: user.orgId },
-        update: {},
-        create: { id: user.orgId, name: user.orgId },
+      await tx.org.createMany({
+        data: [{ id: user.orgId, name: user.orgId }],
+        skipDuplicates: true,
       });
       await tx.user.upsert({
         where: { id: user.id },

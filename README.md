@@ -182,6 +182,7 @@ server {
 |---|---|
 | `VITE_API_URL` | Lamna Design API base, typically `https://design.example.com/api/v1` |
 | `VITE_LAMNAPLUS_API_URL` | LamnaPlus base for client-side proxies |
+| `VITE_LAMNAPLUS_WEB_URL` | LamnaPlus web origin for opening a published factory run |
 
 ---
 

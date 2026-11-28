@@ -46,6 +46,7 @@ const advanced: {
   Icon: (props: { className?: string }) => React.ReactNode;
 }[] = [
   { to: '/admin/templates', label: 'Design templates', Icon: DocumentDuplicateIcon },
+  { to: '/admin/estimator-templates', label: 'Estimator templates', Icon: ClipboardDocumentListIcon },
   { to: '/admin/webhooks', label: 'Webhooks', Icon: CodeBracketSquareIcon },
   { to: '/admin/api-keys', label: 'API keys', Icon: KeyIcon },
   { to: '/admin/business-units', label: 'Business units', Icon: BuildingOfficeIcon },

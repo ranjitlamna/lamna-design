@@ -27,6 +27,17 @@ const shelf = {
 };
 
 describe('canonicalizeCutlistRows', () => {
+  it('changes the factory fingerprint when a different laminate master has the same printed code', () => {
+    const finishCatalogue = { manufacturer: 'Stylam', code: '7404 SD', laminateMasterId: 147 };
+    expect(canonicalizeCutlistRows([{ ...left, finishCatalogue }]))
+      .not.toBe(canonicalizeCutlistRows([{ ...left, finishCatalogue: { ...finishCatalogue, laminateMasterId: 148 } }]));
+  });
+  it('changes the factory fingerprint when a different sheet is chosen without changing the part', () => {
+    const sheet = { projectId: 19, materialId: 4, catalogueName: 'Oak BWR', finish: 'Oak', core: 'BWR' as const,
+      thick: 18, width: 1220, length: 2440, hasGrain: true };
+    expect(canonicalizeCutlistRows([{ ...left, stockSelection: sheet }]))
+      .not.toBe(canonicalizeCutlistRows([{ ...left, stockSelection: { ...sheet, materialId: 5 } }]));
+  });
   it('is stable under row reorder', () => {
     expect(canonicalizeCutlistRows([shelf, left])).toBe(canonicalizeCutlistRows([left, shelf]));
   });
