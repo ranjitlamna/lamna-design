@@ -1,3 +1,4 @@
+import { worktopCabinetClearance } from '@lamna/parametric';
 import { useDesignStore } from '../../../stores/design.store';
 import { useId } from 'react';
 import { useMaterials } from '../../../hooks/useMaterials';
@@ -15,17 +16,18 @@ const EDGE_PROFILES = ['square', 'eased', 'bullnose', 'mitred', 'ogee'] as const
 export function WorktopInspector({ worktopId, roomId }: { worktopId: string; roomId: string }) {
   const listId = useId();
   const materials = useMaterials();
-  const worktop = useDesignStore((s) =>
-    s.state.rooms.find((r) => r.id === roomId)?.worktops?.find((w) => w.id === worktopId)
-  );
+  const room = useDesignStore((s) => s.state.rooms.find((r) => r.id === roomId));
+  const worktop = room?.worktops?.find((w) => w.id === worktopId);
+  const locked = useDesignStore(s => s.workflowLocked);
   const update = useDesignStore((s) => s.updateWorktop);
   const remove = useDesignStore((s) => s.removeWorktop);
 
-  if (!worktop) {
+  if (!room || !worktop) {
     return <p className="p-4 text-xs text-[color:var(--muted-foreground)]">Worktop not found.</p>;
   }
   const set = (patch: Parameters<typeof update>[2]) => update(roomId, worktopId, patch);
 
+  const clearance = worktopCabinetClearance(worktop, room);
   const xs = worktop.polygon.map((p) => p.x);
   const ys = worktop.polygon.map((p) => p.y);
   const aabb = {
@@ -53,6 +55,14 @@ export function WorktopInspector({ worktopId, roomId }: { worktopId: string; roo
 
       <SectionHeader title="Geometry" />
       <NumberField label="Top Z" value={worktop.topZ} onChange={(topZ) => set({ topZ })} min={300} />
+      {clearance && clearance.overlapMm > 0.5 && (
+        <div className="my-2">
+          <p role="status" className="text-xs text-amber-700">Worktop underside is {Math.round(clearance.overlapMm)} mm below the cabinet tops.</p>
+          <button type="button" className="ws-btn" disabled={locked} onClick={() => set({ topZ: clearance.fitTopZ })}>
+            Fit height to cabinets
+          </button>
+        </div>
+      )}
       <NumberField label="Thickness" value={worktop.thickness} onChange={(thickness) => set({ thickness })} min={10} max={120} />
       <NumberField label="Overhang" value={worktop.overhang} onChange={(overhang) => set({ overhang })} min={0} max={300} />
       <NumberField label="Footprint W" value={aabb.w} onChange={() => undefined} disabled />

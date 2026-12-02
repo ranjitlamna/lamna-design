@@ -1,3 +1,4 @@
+import { worktopMountedDecorElevations } from '@lamna/parametric';
 import { BUILTIN_SUPPLY_CATALOG, componentFittingIssue, componentFittingOptions, drawerSystemFamilies, fittingRef, hingeCountForHeightMm, hingeFamilies, isSlidingWardrobe, panelsOf, resolveDrawerRunner, resolveDrawerSystem, resolveHingeSku, runnerFamilies, supplierHingeArticle, withWidthMatchedBottle } from '@lamna/parametric';
 import { coveLightsFromPolygon, syncCoveLights } from '../lib/falseCeilingOps';
 import { sharedHistoryPatch } from '../lib/sharedHistory';
@@ -1779,16 +1780,23 @@ export const useDesignStore = create<DesignStore>()(
           const r = s.state.rooms.find((x) => x.id === roomId);
           if (!r?.worktops) return;
           const a = r.worktops.find((x) => x.id === id);
-          if (a) {
-            Object.assign(a, patch);
-            if (patch.polygon) a.outlineLocked = patch.outlineLocked ?? true;
-            if (!patch.polygon && !a.outlineLocked && a.sourceModuleIds?.length &&
-                (patch.overhang != null || patch.thickness != null || patch.topZ != null || patch.outlineLocked === false)) {
-              const supports = r.modules.filter(m => a.sourceModuleIds!.includes(m.id));
-              const rebuilt = buildWorktopFromModules(supports, { ...a, room: r, styles: r.moduleStyles });
-              if (rebuilt) Object.assign(a, { polygon: rebuilt.polygon, cutouts: rebuilt.cutouts });
+          if (!a) return;
+          const next = { ...a, ...patch };
+          if (patch.polygon) next.outlineLocked = patch.outlineLocked ?? true;
+          if (!patch.polygon && !next.outlineLocked && next.sourceModuleIds?.length &&
+              (patch.overhang != null || patch.thickness != null || patch.topZ != null || patch.outlineLocked === false)) {
+            const supports = r.modules.filter(m => next.sourceModuleIds!.includes(m.id));
+            const rebuilt = buildWorktopFromModules(supports, { ...next, room: r, styles: r.moduleStyles });
+            if (rebuilt) Object.assign(next, { polygon: rebuilt.polygon, cutouts: rebuilt.cutouts });
+          }
+          if (next.topZ !== a.topZ) {
+            const heights = worktopMountedDecorElevations(r, r.worktops.map(top => top.id === id ? next : top));
+            for (const item of r.decor ?? []) {
+              const z = heights.get(item.id);
+              if (z !== undefined) item.z = z;
             }
           }
+          Object.assign(a, next);
           s.revision += 1;
         }),
       removeWorktop: (roomId, id) =>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Link } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { toast } from 'sonner';
@@ -14,6 +14,7 @@ import {
   type RenderJob,
 } from '../../hooks/useRender';
 import { useEnqueueBakeAll } from '../../hooks/useBakeView';
+import { worktopCabinetClearance } from '@lamna/parametric';
 import { useDesignStore } from '../../stores/design.store';
 import { buildTourShareUrl, useCreateShareToken, type ShareToken } from '../../hooks/useShare';
 import type { DesignTour } from '@lamna/types';
@@ -77,6 +78,13 @@ export function RenderPanel({ designId }: Props) {
   const refineJob = useRefineRenderJob();
   const acceptRefine = useAcceptRenderRefine();
   const bakeAll = useEnqueueBakeAll(designId);
+  const activeRoom = useDesignStore(s => s.state.rooms.find(room => room.id === s.selectedRoomId) ?? s.state.rooms[0]);
+  const intersectingWorktops = useMemo(() => activeRoom?.worktops?.flatMap((top, index) => {
+    const clearance = worktopCabinetClearance(top, activeRoom);
+    return clearance && clearance.overlapMm > 0.5 ? [{ top, index, ...clearance }] : [];
+  }) ?? [], [activeRoom]);
+  const updateWorktop = useDesignStore(s => s.updateWorktop);
+  const workflowLocked = useDesignStore(s => s.workflowLocked);
   const tours = useDesignStore((s) => s.state.tours) ?? EMPTY_TOURS;
   const createTourShare = useCreateShareToken();
   const requestZoomExtents = useWorkspaceStore((s) => s.requestZoomExtents);
@@ -286,6 +294,15 @@ export function RenderPanel({ designId }: Props) {
       className={`bg-white rounded-lg border border-slate-200 ${isMobile ? 'p-3 pb-20' : 'p-4'}`}
       data-testid={isMobile ? 'render-panel-mobile' : 'render-panel'}
     >
+      {activeRoom && intersectingWorktops.map(({ top, index, overlapMm, fitTopZ }) =>
+        <div key={top.id} className="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
+          <span role="status">Worktop {index + 1} ({top.material}) sits {Math.round(overlapMm)} mm inside its supporting cabinets.</span>
+          <button type="button" className="ws-btn" disabled={workflowLocked}
+            aria-label={`Fit worktop ${index + 1} to cabinets`}
+            onClick={() => updateWorktop(activeRoom.id, top.id, { topZ: fitTopZ })}>
+            Fit to cabinets
+          </button>
+        </div>)}
       <div
         className={`mb-3 rounded-md border p-3 text-[11px] ${
           photorealDefault

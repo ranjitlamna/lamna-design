@@ -1,8 +1,29 @@
-import type { CatalogItem, DecorInstance, Point2D, Space } from '@lamna/types';
+import type { CatalogItem, DecorInstance, Point2D, Space, Worktop } from '@lamna/types';
 import { displayWorktopTopZ, resolveCabinetStack } from './cabinetStack.js';
 import { pointInPolygon } from './placementWarnings.js';
 import { modulePlanOutline } from './planDrawScale.js';
 import { modulePlanCenter } from './worktop.js';
+
+const countertopAppliance = /^built-in:decor:app-(?:hob-|induction-|cooktop-|mw-counter$|otg$)/;
+
+/** Keep objects seated on a single moved slab, not objects manually offset above it. */
+export function worktopMountedDecorElevations(room: Space, tops: Worktop[]): Map<string, number> {
+  const changed = new Map<string, number>();
+  for (const item of room.decor ?? []) {
+    const id = item.catalogItemId;
+    const appliance = countertopAppliance.test(id);
+    if (!appliance && !/^built-in:decor:(acc-|plant-tabletop|lt-table)/.test(id)) continue;
+    if (id === 'built-in:decor:acc-curtains') continue;
+    const onSurface = (top: Worktop) => !top.hidden && pointInPolygon(item.position, top.polygon) &&
+      (appliance || !(top.cutouts ?? []).some(hole => pointInPolygon(item.position, hole)));
+    const supports = (room.worktops ?? []).filter(top => onSurface(top) &&
+      Math.abs(displayWorktopTopZ(top, room.modules, room.moduleStyles) - item.z) <= .5);
+    if (supports.length !== 1) continue;
+    const next = tops.find(top => top.id === supports[0]!.id);
+    if (next && onSurface(next) && next.topZ !== supports[0]!.topZ) changed.set(item.id, next.topZ);
+  }
+  return changed;
+}
 
 export function snapshotFurnitureModel(item: CatalogItem): DecorInstance['catalogModel'] {
   if (!item.decorKind) return undefined;

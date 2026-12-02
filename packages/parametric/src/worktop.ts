@@ -2,11 +2,29 @@ import type { Module, Point2D, Space, Worktop } from '@lamna/types';
 import polygonClipping, { type Pair, type Polygon } from 'polygon-clipping';
 import { modulePlanCorners, modulePlanOutline, modulePlanPoint } from './planDrawScale.js';
 import { wallSolids, wallChordPlanCorners } from './wallSolids.js';
-import { cabinetHeightRule, worktopTopZForModules, type CabinetStackStyle } from './cabinetStack.js';
+import { cabinetHeightRule, displayWorktopTopZ, worktopTopZForModules, type CabinetStackStyle } from './cabinetStack.js';
 
 export function supportsWorktop(m: Module): boolean {
   return !m.hidden && (m.type === 'base' || m.type === 'corner') &&
     cabinetHeightRule({ moduleType: m.type, catalogItemId: m.catalogItemId, heightMm: m.height, depthMm: m.depth }) === 'base-excludes-skirt-and-top';
+}
+
+/** A repair suggestion only: opening or rendering a design never moves its slab. */
+export function worktopCabinetClearance(
+  top: Worktop,
+  room: Pick<Space, 'modules' | 'moduleStyles'>,
+): { fitTopZ: number; overlapMm: number } | undefined {
+  if (top.hidden || top.polygon.length < 3 || (!top.sourceModuleIds?.length && top.thickness > 120)) return;
+  const slab: Polygon = [top.polygon, ...(top.cutouts ?? []).filter(hole => hole.length >= 3)]
+    .map(ring => ring.map(({ x, y }): Pair => [x, y]));
+  const supports = room.modules.filter(module =>
+    supportsWorktop(module) && (!top.sourceModuleIds?.length || top.sourceModuleIds.includes(module.id)) &&
+    polygonClipping.intersection(slab, slabPolygon(module, 0)).length > 0
+  );
+  if (!supports.length) return;
+  const fitTopZ = worktopTopZForModules(supports, { thicknessMm: top.thickness, styles: room.moduleStyles });
+  const overlapMm = fitTopZ - displayWorktopTopZ(top, room.modules, room.moduleStyles);
+  return { fitTopZ, overlapMm: Math.max(0, overlapMm) };
 }
 
 /**
