@@ -182,7 +182,7 @@ export async function create(
     ...room, projectMaterialRules: room.projectMaterialRules ?? defaults.rules,
   })) : parsed.rooms;
   const state = recordDrawingReferences(await captureProductionMethods({ ...parsed, rooms, designName: input.name }, orgId));
-  await assertCatalogPlacementsAllowed(orgId, null, state);
+  await assertCatalogPlacementsAllowed(orgId, null, state, actorId);
   const lpProjectId = parsePlusProjectId(input.projectId);
   const design = await prisma.$transaction(async (tx) => {
     if (project && input.projectName && project.name !== input.projectName) {
@@ -255,7 +255,7 @@ export async function update(
     const newRev = currentRev + 1;
     const previous = existing.currentVersion && parseState(existing.currentVersion.state);
     const registered = recordDrawingReferences(validatedState, validatedState.sheets, previous ?? undefined);
-    await assertCatalogPlacementsAllowed(orgId, previous, registered);
+    await assertCatalogPlacementsAllowed(orgId, previous, registered, actorId);
     const version = await tx.designVersion.create({
       data: {
         designId: id,

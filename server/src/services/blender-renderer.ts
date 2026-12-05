@@ -11,31 +11,59 @@
  * placeholder in-memory queue.
  */
 import fs from 'node:fs/promises';
-import { CatalogAccessoryRefSchema, DecorInstanceSchema } from '@lamna/types';
-import { moduleFittingPlacements, moduleRunnerPlacements, panelsOf } from '@lamna/parametric';
-import { catalogFurnitureParts, furnitureSubject, type FurniturePart } from '@lamna/parametric';
+import { ArchitecturalLightStyleSchema, BeamSchema, CatalogAccessoryRefSchema, ColumnSchema, DecorInstanceSchema, FillerSchema, FinishSampleSizeSchema, StairSchema, SweepSolidSchema, TileFinishSchema } from '@lamna/types';
+import { architecturalLightGeometry, computeStair, moduleFittingPlacements, moduleRunnerPlacements, ogeeWorktopMesh, panelsOf, stairMonoStringerDropMm, stairTreadFront, wallLength } from '@lamna/parametric';
+import { bedLinenMesh, drapedLinenMesh, builtInFurnitureModelUrl, furnitureModelUrl, furnitureModelFit, catalogFurnitureParts, furnitureLampSettings, supportsPendantPhotometry, supplierLampOptics, supplierUpholstery, furnitureSubject, type FurniturePart } from '@lamna/parametric';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
-import type { Space, Wall } from '@lamna/types';
-import { moduleCarcassCenterYMm, modulePlanCenter, pointInPolygon, openingTrim, displayWorktopTopZ, stockSurface, colorForMaterialName, wallSolids, blenderSunFromDesignState, looseRecordToModule, moduleToBlenderBoxes } from '@lamna/parametric';
+import type { LightFixture, RenderLightingInput, Space, Wall, WallTreatment, WindowOpening, Worktop } from '@lamna/types';
+import { automaticWorktopForDisplay, moduleCarcassCenterYMm, modulePlanCenter, worktopReplacesAutomaticTop, openingInfill, openingTrim, displayWorktopTopZ, stockSurface, edgeBandStockSurface, colorForMaterialName, wallSolidChords, wallFinishSlices, wallPaintRoughness, type WallFinishSlice, blenderSunFromDesignState, looseRecordToModule, moduleToBlenderBoxes } from '@lamna/parametric';
 import { prisma } from '../db.js';
 import { env } from '../config/env.js';
 import { loadPinnedDesignState, requireDesignVersionId } from './pinned-design-version.js';
+import { renderSwatchPath } from './render-catalogue-swatches.js';
+import { cataloguePhotoSpanMm } from './catalogue-photo-span.js';
+import { floorTileCoverageMesh, isLegacyFullRoomBoardLayout, renderSweepMesh, roomStructureBoxes, sweepFinishAppearance, visibleFloorTileRegions, wallJointChords, type SweepMeshData } from '@lamna/parametric';
 import { buildReleaseManifest } from './release-manifest.js';
 import { logger } from '../logger.js';
-import type { BlenderStillKind } from './render-kinds.js';
+import { renderTimeoutMs, type BlenderStillKind } from './render-kinds.js';
 import { findMaterialAlbedoUrl, fsPathFromUploadUrl } from '../lib/materialAlbedo.js';
-import { productionSelection, tileJointOrigin, closedRoomBoundary, kelvinToRgbHex, falseCeilingHeightMm, falseCeilingPolygon, ceilingCoveEdges, ceilingDownlights } from '@lamna/parametric';
+import { findCabinetSurfaceMap } from '../lib/cabinetSurfaceMap.js';
+import { DOWNWARD_GLOBE_IES, supportsPendantGlobeFinish } from '@lamna/parametric';
+import { CabinetMapSnapshotSchema, LaminateMapCoverageSchema, LaminateMapSnapshotSchema, WorktopMapSnapshotSchema, verifyPinnedCabinetMaps,
+  type CabinetMapSnapshot, type LaminateMapCoverage, type LaminateMapSnapshot, type WorktopMapSnapshot } from './render-cabinet-maps.js';
+import { LIGHT_DEFAULTS, productionSelection, tileJointOrigin, patternedFloorTiles, closedRoomBoundary, roomSkirting, kelvinToRgbHex, falseCeilingHeightMm, falseCeilingPolygon, ceilingCoveEdges, resolveCeilingDownlights, COVE_LIGHT_ID_PREFIX, floorFinishFallbackColor, floorFinishRoughness, cabinetRoughnessMapRange } from '@lamna/parametric';
+import { doorPresentationParts } from '@lamna/parametric';
+import { fillerDisplayBox, scribedFillerDisplayMesh } from '@lamna/parametric';
 import { cameraForScene, type BlenderSubjectRoom } from './blender-camera.js';
+import type { BlenderCamera } from '@lamna/parametric';
+import { personalModelFile, personalModelPrefix } from '../lib/personal-model.js';
+import { nativeRenderProgressFromLine, nativeRenderProgressReporter, type NativeRenderProgress } from './render-progress.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export type RenderEngine = 'eevee' | 'cycles-cpu' | 'cycles-gpu';
+export type CyclesDevice = 'cpu' | 'gpu' | 'unknown';
 
 interface BlenderModule {
-  geometry?: import('@lamna/parametric').CustomBodyMesh;
+  key?: string;
+  shutterRoutes?: import('@lamna/parametric').ShutterRouterBit[];
+  photoAnchor?: [number, number];
+  oakStockUvOrigin?: [number, number];
+  routedCore?: { name: string; color: string };
+  sample?: import('@lamna/types').PanelSample;
+  cabinetFront?: true;
+  cabinetGlass?: true;
+  automaticCountertop?: true;
+  kind?: 'door' | 'window';
+  glazing?: WindowOpening['glazing'];
+  laminateMasterId?: number;
+  innerFace?: { index: number; id?: number; name: string; color: string; albedo?: string; roughness?: number; metalness?: number; clearcoat?: number; surfaceRelief?: 'hpl-suede'; cabinetRoughness?: string; cabinetNormal?: string; cabinetRoughnessRange?: [number, number] };
+  edgeBand?: { code: string; faces: number[]; roughness?: number; clearcoat?: number; surfaceRelief?: 'hpl-suede'; finish?: { color: string; albedo?: string } };
+  geometry?: import('@lamna/parametric').RenderBodyMesh;
   x: number;
   z: number;
   width: number;
@@ -45,15 +73,23 @@ interface BlenderModule {
   color?: string;
   metallic?: number;
   roughness?: number;
+  clearcoat?: number;
+  surfaceRelief?: 'hpl-suede';
+  pressFrameYaw?: number;
+  cornerRadiusMm?: number;
   /** Design `Module.material` name — used to stamp org albedo maps. */
   materialName?: string;
   /** Absolute filesystem path to a JPEG/PNG albedo (K5). */
   albedo?: string;
+  cabinetRoughness?: string;
+  cabinetRoughnessRange?: [number, number];
+  cabinetNormal?: string;
   /** Vertical centre in mm. Omit → sit on floor (`height/2`). */
   y?: number;
 }
 
 interface BlenderWall {
+  jointWithWallId?: string;
   bottom?: number;
   height?: number;
   color?: string;
@@ -62,9 +98,20 @@ interface BlenderWall {
   length: number;
   angleDeg: number;
   thickness: number;
+  paintRoughness?: number;
+  finishes?: Array<WallFinishSlice & {
+    paintRoughness?: number;
+    laminateAlbedo?: string;
+    laminateRoughness?: number;
+    laminateRoughnessRange?: [number, number];
+    laminateClearcoat?: number;
+    laminateRoughnessMap?: string;
+    laminateNormalMap?: string;
+  }>;
 }
 
 interface BlenderLight {
+  id?: string;
   x: number;
   z: number;
   y: number;
@@ -72,12 +119,23 @@ interface BlenderLight {
   size: number;
   color?: string;
   kind?: string;
+  rotationDeg?: number;
   beamDeg?: number;
+  emitterDiameterMm?: number;
   /** Phase 11 (q6) — IES profile preset key (see {@link IES_PRESETS}). */
   ies?: string;
   iesText?: string;
+  iesRotationDeg?: LightFixture['iesRotationDeg'];
   /** Optional aim direction; defaults to straight down. */
   aim?: { x: number; y: number; z: number };
+  housing?: NonNullable<ReturnType<typeof architecturalLightGeometry>> & { style: string };
+  on?: boolean;
+  target?: LightFixture['target'];
+  headTargets?: LightFixture['headTargets'];
+  headOutputPercent?: LightFixture['headOutputPercent'];
+  beamEdgeSoftness?: LightFixture['beamEdgeSoftness'];
+  normalizeBeamFlux?: boolean;
+  normalizeLuminousOutput?: boolean;
 }
 
 /**
@@ -96,6 +154,8 @@ interface BlenderReflectionProbe {
 }
 
 interface BlenderRoom {
+  hasAuthoredFixtures?: true;
+  cataloguePhotoSpansMm?: Record<string, readonly [number, number]>;
   id?: string;
   minX?: number;
   minZ?: number;
@@ -104,24 +164,48 @@ interface BlenderRoom {
   height: number;
   walls: BlenderWall[];
   modules: BlenderModule[];
+  stairs?: ReturnType<typeof exportStairs>;
+  structures?: ReturnType<typeof roomStructureBoxes>;
+  sweeps?: Array<SweepMeshData & { id: string } & ReturnType<typeof sweepFinishAppearance>>;
   fittings?: Array<{sku: string; right: boolean; runnerAsset?: string; mirror?: boolean; x: number; y: number; z: number; yaw: number}>;
-  furniture?: { id: string; parts: FurniturePart[]; supplier?: {
+  furniture?: { id: string; parts: FurniturePart[]; iesText?: string; lampOptics?: ReturnType<typeof supplierLampOptics>; supplier?: {
     catalogId: string; url: string; variant?: string; file?: string; size: number[]; center: number[]; yaw: number;
+    upholstery?: ReturnType<typeof supplierUpholstery>;
   } }[];
   subjects?: BlenderSubjectRoom['subjects'];
   trim?: BlenderModule[];
   ceiling?: {
     polygon: ReturnType<typeof falseCeilingPolygon>; height: number; color: string;
-    fixtures: ReturnType<typeof ceilingDownlights>; cove: ReturnType<typeof ceilingCoveEdges>;
+    fixtures: ReturnType<typeof resolveCeilingDownlights>['positions'];
+    cove: Array<ReturnType<typeof ceilingCoveEdges>[number] & { fixtureId?: string }>;
     coveHeight: number; coveColor: string;
   };
   floorOutline?: Array<{x: number; y: number}>;
-  floorFinish?: { polygon: Array<{x: number; y: number}>; materialId: string; materialName: string; color: string; albedo?: string };
-  floorTilings?: Space['floorTilings'];
-  worktops?: Array<Pick<NonNullable<Space['worktops']>[number], 'id' | 'polygon' | 'cutouts' | 'topZ' | 'thickness' | 'material' | 'finishRotationDeg' | 'finishRepeat'> & { color: string; materialName?: string; albedo?: string }>;
+  floorFinish?: { polygon: Array<{x: number; y: number}>; materialId: string; materialName: string; color: string;
+    repeat?: Space['floorFinishRepeat']; mirrored?: boolean; albedo?: string; roughnessMap?: string; normalMap?: string;
+    roughness?: number; roughnessRange?: [number, number] };
+  floorTilings?: (NonNullable<Space['floorTilings']>[number] & {
+    legacyFullRoomBoardLayout?: true;
+    coverageMesh?: ReturnType<typeof floorTileCoverageMesh>;
+    faces?: Pick<ReturnType<typeof patternedFloorTiles>, 'positions' | 'uv' | 'indices'>;
+  })[];
+  worktops?: Array<Pick<NonNullable<Space['worktops']>[number], 'id' | 'polygon' | 'cutouts' | 'topZ' | 'thickness' | 'material' | 'materialId' | 'edgeProfile' | 'finishRotationDeg' | 'finishRepeat' | 'renderRoughness' | 'renderBaseColor'> & { color: string; materialName?: string; albedo?: string; roughnessMap?: string; normalMap?: string; metallic?: number; clearcoat?: number; profileMesh?: ReturnType<typeof ogeeWorktopMesh> }>;
   lights: BlenderLight[];
   /** Phase 11 (q6) — reflection probes for EEVEE/Cycles glossy fidelity. */
   reflectionProbes?: BlenderReflectionProbe[];
+}
+
+function exportStairs(raw: unknown) {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap(item => {
+    const parsed = StairSchema.safeParse(item);
+    if (!parsed.success || parsed.data.hidden) return [];
+    const stair = parsed.data;
+    const { treads, railPath } = computeStair(stair);
+    return [{ id: stair.id, riserHeight: stair.riserHeight, railing: stair.railing, stringerStyle: stair.stringerStyle,
+      ...(stair.stringerStyle === 'mono' && { monoStringerDropMm: stairMonoStringerDropMm(stair.riserHeight) }),
+      railPath, treads: treads.map(t => ({ ...t, front: t.isLanding ? undefined : stairTreadFront(stair, t) })) }];
+  });
 }
 
 /**
@@ -146,10 +230,38 @@ export const IES_PRESETS = {
 export type IesPresetKey = keyof typeof IES_PRESETS;
 export const IES_PRESET_KEYS = Object.keys(IES_PRESETS) as IesPresetKey[];
 
-interface BlenderLighting {
+export interface BlenderLighting {
   hdri?: string;
+  backdropHdri?: 'park.hdr' | 'city.hdr' | 'courtyard.hdr' | 'night.hdr';
+  backdropExposure?: number;
+  independentBackdropExposure?: boolean;
+  backdropReflections?: boolean;
+  backdropRotationDeg?: number;
+  backdropElevationDeg?: number;
+  environmentRotationDeg?: number;
+  skyColorPercent?: number;
+  highlightGlow?: number;
+  cyclesDetail?: boolean;
+  cyclesProof?: boolean;
+  interiorProfile?: 'photographic-v1';
+  physicalWindowLight?: boolean;
+  autoExposure?: boolean;
+  nightHighlightRolloff?: boolean;
   hdriStrength?: number;
+  presentationFill?: boolean;
+  presentationFillPercent?: number;
+  softbox?: RenderLightingInput['softbox'];
   exposure?: number;
+  whiteBalanceKelvin?: number;
+  whiteBalanceTint?: number;
+  fixtureWarmthPercent?: number;
+  meterWhiteBalance?: boolean;
+  tone?: 'soft' | 'balanced' | 'crisp';
+  eeveeIndirect?: boolean;
+  fixtureOutputPercent?: number;
+  balanceDaylight?: boolean;
+  sunDiameterDeg?: number;
+  fixtureOutputOverrides?: Record<string, number>;
   timeOfDay?: 'dawn' | 'noon' | 'dusk' | 'night';
   sun?: {
     azimuthDeg: number;
@@ -162,12 +274,21 @@ interface BlenderLighting {
 export interface BlenderScene {
   rooms: BlenderRoom[];
   lighting?: BlenderLighting;
-  camera?: { pos: [number, number, number]; target: [number, number, number]; fovDeg: number };
+  camera?: BlenderCamera;
+}
+
+function embeddedIesText(uri: unknown): string | undefined {
+  if (typeof uri !== 'string' || uri.length > 300000) return;
+  const inline = /^data:[^,]*;base64,([a-z0-9+/=]+)$/i.exec(uri);
+  if (!inline) return;
+  const text = Buffer.from(inline[1]!, 'base64').toString('utf8');
+  if (/^IES(?:NA)?[:A-Z0-9-]*/i.test(text.trimStart()) && /^TILT=NONE\s*$/im.test(text)) return text;
 }
 
 export function projectStateToScene(
   stateJson: string,
-  camera?: BlenderScene['camera']
+  camera?: BlenderScene['camera'],
+  photographicFronts = false,
 ): BlenderScene {
   let parsed: unknown;
   try {
@@ -180,10 +301,16 @@ export function projectStateToScene(
   const stateRooms = [...(Array.isArray(data?.rooms) ? data.rooms : []), ...(Array.isArray(data?.floors) ? data.floors.flatMap(f => Array.isArray(f?.rooms) ? f.rooms : []) : [])];
   for (const building of data?.buildings ?? []) for (const floor of building.floors ?? []) stateRooms.push(...(floor.rooms ?? []));
   const visited = new Set<string>();
+  let sweepVertices = 0;
   for (const r of stateRooms as Array<Record<string, unknown>>) {
     if (!r || typeof r !== 'object' || (typeof r.id === 'string' && visited.has(r.id))) continue;
     if (typeof r.id === 'string') visited.add(r.id);
     const trim: BlenderModule[] = [];
+    const wallTreatments = Array.isArray(r.wallTreatments)
+      ? (r.wallTreatments as WallTreatment[]).filter(treatment => !treatment.hidden) : [];
+    const wallSource = Array.isArray(r.walls) ? r.walls as Wall[] : [];
+    const finishBoundary = wallTreatments.length && wallSource.every(w => w.start && w.end)
+      ? closedRoomBoundary({ walls: wallSource })?.map(([x, y]) => ({ x, y })) : undefined;
     const walls = Array.isArray(r.walls)
       ? (r.walls as Array<Record<string, unknown>>).flatMap((w): BlenderWall[] => {
           if (w.hidden) return [];
@@ -203,12 +330,31 @@ export function projectStateToScene(
           const wall: Wall = { ...w, id: String(w.id ?? ''), start: { x: sx, y: sz },
             end: hasEnd ? { x: Number(end.x), y: Number(end.y) } : { x: sx + length * Math.cos(angle), y: sz + length * Math.sin(angle) },
             height: Number(w.height ?? r.height ?? 2700), thickness: Number(w.thickness ?? 120) };
-          const treatments = Array.isArray(r.wallTreatments) ? r.wallTreatments as NonNullable<Space['wallTreatments']> : [];
-          const treatment = treatments.find(t => t.wallId === wall.id && !t.hidden && !t.shapeMask);
+          const treatments = wallTreatments.filter(t => t.wallId === wall.id);
+          const treatment = treatments.find(t => !t.shapeMask);
           const doors = Array.isArray(r.doors) ? r.doors : [], windows = Array.isArray(r.windows) ? r.windows : [];
           trim.push(...openingTrim(wall, doors, windows));
-          return wallSolids(wall, doors, windows)
-            .map(span => ({ ...span, color: treatment?.paintColor }));
+          if (!wall.hidden) {
+            for (const door of doors) if (!door.hidden && door.wallId === wall.id) trim.push(...doorPresentationParts(wall, door));
+            for (const win of windows) if (!win.hidden && win.wallId === wall.id) {
+              const span = wallLength(wall);
+              const available = Math.max(0, Math.min(span, win.position + win.width) - Math.max(0, win.position));
+              if (available < win.width - 0.01) {
+                logger.warn({ wallId: wall.id, windowId: win.id, requestedMm: win.width, availableMm: available },
+                  'Render window clipped to host wall; position is the opening start offset');
+              }
+              trim.push(openingInfill(wall, win, 'window'));
+            }
+          }
+          const solids = wallSolidChords(wall, doors, windows);
+          if (!treatments.length) return solids.map(({ chord }) => chord);
+          return solids.map(part => {
+            const finishes = wallFinishSlices(part, wall, treatments, finishBoundary).map(face => face.paintSheen
+              ? { ...face, paintRoughness: wallPaintRoughness(face.paintSheen) } : face);
+            return { ...part.chord, color: treatment?.paintColor,
+              ...(treatment?.paintSheen && { paintRoughness: wallPaintRoughness(treatment.paintSheen) }),
+              ...(finishes.length && { finishes }) };
+          });
 
         })
       : [];
@@ -217,6 +363,7 @@ export function projectStateToScene(
       : [];
     const selection = productionSelection(Array.isArray(r.modules) ? r.modules : []);
     const worktops = (Array.isArray(r.worktops) ? r.worktops as NonNullable<Space['worktops']> : []).filter(t => selection.includesWorktop(t) && !t.hidden && t.polygon?.length >= 3);
+    const automaticWorktops: Worktop[] = [];
     const subjects: NonNullable<BlenderSubjectRoom['subjects']> = [];
     const fittings: NonNullable<BlenderRoom['fittings']> = [];
     const modules = Array.isArray(r.modules)
@@ -229,6 +376,8 @@ export function projectStateToScene(
           if (Array.isArray(m.catalogAccessoryRefs)) {
             const refs = CatalogAccessoryRefSchema.array().max(50).safeParse(m.catalogAccessoryRefs);
             if (refs.success) {
+              // Size the drawer boards and place their fittings from the same selection.
+              mod.catalogAccessoryRefs = refs.data;
               const yaw = mod.orientation ?? 0;
               const rad = yaw * Math.PI / 180;
               const solids = panelsOf(mod, undefined, {style});
@@ -244,14 +393,25 @@ export function projectStateToScene(
             }
           }
           const top = moduleCarcassCenterYMm(mod, style) + mod.height / 2;
-          if (mod.type !== 'massing') subjects.push({ x: center.x, z: center.y, width: mod.width, depth: mod.depth,
+          if (mod.type !== 'massing') subjects.push({ cabinet: true, x: center.x, z: center.y, width: mod.width, depth: mod.depth,
             yaw: ((mod.orientation ?? 0) % 360 + 360) % 360, top, bottom: Math.min(mod.mountBottomMm ?? 0, top - mod.height) });
-          const covered = worktops.some(top => top.sourceModuleIds?.includes(mod.id) || pointInPolygon(center, top.polygon));
+          const covered = worktops.some(top => worktopReplacesAutomaticTop(top, mod));
+          const automatic = covered ? undefined : automaticWorktopForDisplay(mod, style);
+          if (automatic) automaticWorktops.push(automatic);
           const inserts = Array.isArray(r.wardrobeInternals) ? r.wardrobeInternals.filter(insert => insert.moduleId === mod.id) : [];
-          const compiled = moduleToBlenderBoxes(mod, style, !covered, inserts);
+          const compiled = moduleToBlenderBoxes(mod, style, !covered && !automatic, inserts, photographicFronts);
           const color = typeof m.color === 'string' ? m.color : undefined;
           return compiled.map((b) => {
             const out: BlenderModule = {
+              ...(b.cabinetFront && { cabinetFront: true }),
+              ...(b.cabinetGlass && { cabinetGlass: true }),
+              ...(b.automaticCountertop && { automaticCountertop: true }),
+              ...(b.cabinetRoughnessRange && { cabinetRoughnessRange: b.cabinetRoughnessRange }),
+              ...(b.shutterRoutes && { shutterRoutes: b.shutterRoutes }),
+              ...(b.routedCore && { routedCore: { name: b.routedCore, color: colorForMaterialName(b.routedCore) } }),
+              ...(b.sample && { sample: b.sample }),
+              ...(b.photoAnchor && { photoAnchor: b.photoAnchor }),
+              ...(b.oakStockUvOrigin && { oakStockUvOrigin: b.oakStockUvOrigin }),
               ...(b.geometry ? { geometry: b.geometry } : {}),
               x: b.x,
               z: b.z,
@@ -260,51 +420,114 @@ export function projectStateToScene(
               depth: b.depth,
               rotation: b.rotation ?? Number(m.orientation ?? m.rotation ?? 0),
               materialName: b.materialName ?? (typeof m.material === 'string' ? m.material : undefined),
+              laminateMasterId: b.laminateMasterId,
+              ...(b.edgeBand && { edgeBand: b.edgeBand }),
+              ...(b.innerFace && { innerFace: { ...b.innerFace, color: colorForMaterialName(b.innerFace.name, b.innerFace.id) } }),
             };
-            out.color = b.color ?? (color && /^#[0-9a-f]{6}$/i.test(color) ? color : colorForMaterialName(out.materialName ?? 'White Laminate'));
+            out.color = b.color ?? (color && /^#[0-9a-f]{6}$/i.test(color) ? color : colorForMaterialName(out.materialName ?? 'White Laminate', b.laminateMasterId));
             const surface = stockSurface(out.materialName ?? '');
             out.metallic = b.metallic ?? surface?.metalness;
             out.roughness = b.roughness ?? surface?.roughness;
+            out.clearcoat = b.clearcoat ?? surface?.clearcoat;
+            if (b.surfaceRelief) out.surfaceRelief = b.surfaceRelief;
+            if (b.geometry && b.surfaceRelief === 'hpl-suede' && mod.orientation) out.pressFrameYaw = mod.orientation;
+            if (b.cornerRadiusMm !== undefined) out.cornerRadiusMm = b.cornerRadiusMm;
+            if (out.innerFace && out.innerFace.name === out.materialName) out.innerFace.color = out.color;
             if (typeof b.y === 'number') out.y = b.y;
             return out;
           });
         })
       : [];
-    const lights = Array.isArray(r.lights)
-      ? (r.lights as Array<Record<string, unknown>>).filter(l => l.on !== false && !l.hidden).map((l) => {
+    if (Array.isArray(r.fillers)) {
+      for (const filler of r.fillers) {
+        const parsed = FillerSchema.safeParse(filler);
+        if (!parsed.success || parsed.data.hidden || parsed.data.top <= parsed.data.bottom) continue;
+        const f = parsed.data;
+        const box = fillerDisplayBox(f);
+        const geometry = scribedFillerDisplayMesh(f, wallSource,
+          Array.isArray(r.doors) ? r.doors : [], Array.isArray(r.windows) ? r.windows : []);
+        const stock = stockSurface(f.material);
+        modules.push({
+          key: 'filler:' + f.id,
+          ...box,
+          // Other module records store the unrotated minimum around this centre.
+          x: box.x - box.width / 2,
+          z: box.z - box.depth / 2,
+          ...(geometry && { geometry }),
+          color: colorForMaterialName(f.material),
+          materialName: f.material,
+          roughness: stock?.roughness ?? .85,
+          metallic: stock?.metalness ?? 0,
+          clearcoat: stock?.clearcoat,
+        });
+      }
+    }
+    const authoredLights = Array.isArray(r.lights) ? r.lights as LightFixture[] : [];
+    const ceilingRoom = { walls: wallSource, falseCeiling: r.falseCeiling as Space['falseCeiling'], lights: authoredLights };
+    const ceilingDownlights = resolveCeilingDownlights(ceilingRoom);
+    const lights = ([...authoredLights, ...ceilingDownlights.generated] as Array<Record<string, unknown>>)
+      .filter(l => !l.hidden && (l.on !== false || l.style || l.kind === 'recessed')).map((l) => {
           const iesRaw = typeof l.iesPreset === 'string' ? l.iesPreset : typeof l.ies === 'string' ? l.ies : undefined;
           const ies = iesRaw && (IES_PRESET_KEYS as string[]).includes(iesRaw) ? iesRaw : undefined;
+          const preset = typeof l.kind === 'string' && typeof l.iesPreset === 'string' && Object.hasOwn(LIGHT_DEFAULTS, l.iesPreset)
+            ? LIGHT_DEFAULTS[l.iesPreset as keyof typeof LIGHT_DEFAULTS] : undefined;
           const out: BlenderLight = {
+            ...(typeof l.id === 'string' && { id: l.id }),
+            ...(typeof l.emitterDiameterMm === 'number' && { emitterDiameterMm: l.emitterDiameterMm }),
             x: Number(l.x ?? 0),
             z: Number(l.y ?? l.z ?? 0),
             y: Number(typeof l.kind === 'string' ? l.z ?? 2400 : l.height ?? l.y ?? 2400),
             // Blender uses radiant watts. Specify a nominal white-light efficacy for lumen inputs.
-            power: Number(l.power ?? (typeof l.kind === 'string' ? Number(l.lumens ?? 800) / 300 : 600)),
+            power: Number(l.power ?? (typeof l.kind === 'string' ? Number(l.lumens ?? preset?.lumens ?? 800) / 300 : 600)),
             size: Number(l.size ?? (typeof l.length === 'number' ? l.length / 1000 : 1.5)),
             kind: typeof l.kind === 'string' ? l.kind : undefined,
             beamDeg: typeof l.beamDeg === 'number' ? l.beamDeg : undefined,
             color: typeof l.color === 'string' ? l.color : typeof l.kind === 'string'
-              ? '#' + kelvinToRgbHex(Number(l.kelvin ?? 3000)).toString(16).padStart(6, '0') : undefined,
+              ? '#' + kelvinToRgbHex(Number(l.kelvin ?? preset?.kelvin ?? 3000)).toString(16).padStart(6, '0') : undefined,
+            ...(l.kind === 'recessed' && l.on === false && { on: false }),
           };
-          if (ies !== undefined) out.ies = ies;
-          if (typeof l.iesUrl === 'string' && l.iesUrl.length <= 300000) {
-            const inline = /^data:[^,]*;base64,([a-z0-9+/=]+)$/i.exec(l.iesUrl);
-            if (inline) {
-              const iesText = Buffer.from(inline[1]!, 'base64').toString('utf8');
-              if (/^IES(?:NA)?[:A-Z0-9-]*/i.test(iesText.trimStart()) && /^TILT=NONE\s*$/im.test(iesText)) out.iesText = iesText;
-            }
+          if (typeof l.kind === 'string' && l.power == null) {
+            out.normalizeBeamFlux = true;
+            if (typeof l.color !== 'string') out.normalizeLuminousOutput = true;
           }
+          const style = ArchitecturalLightStyleSchema.safeParse(l.style);
+          if (style.success) {
+            const geometry = architecturalLightGeometry({
+              style: style.data,
+              length: typeof l.length === 'number' && l.length > 0 ? l.length : undefined,
+              rotationDeg: typeof l.rotationDeg === 'number' ? l.rotationDeg : undefined,
+              profileDirection: l.profileDirection === 'up' || l.profileDirection === 'side' ? l.profileDirection : undefined,
+            });
+            if (geometry) {
+              out.housing = { ...geometry, style: style.data };
+              out.normalizeBeamFlux = !geometry.area && l.power == null;
+              if (!geometry.area && typeof l.beamEdgeSoftness === 'number') out.beamEdgeSoftness = l.beamEdgeSoftness;
+            }
+            out.on = l.on !== false;
+          }
+          if (ies !== undefined) out.ies = ies;
+          if (typeof l.iesRotationDeg === 'number' && Number.isFinite(l.iesRotationDeg)) out.iesRotationDeg = l.iesRotationDeg;
+          const iesText = embeddedIesText(l.iesUrl);
+          if (iesText) out.iesText = iesText;
           if (l.aim && typeof l.aim === 'object') {
             const a = l.aim as Record<string, unknown>;
             out.aim = { x: Number(a.x ?? 0), y: Number(a.y ?? -1), z: Number(a.z ?? 0) };
           }
+          if ((out.kind === 'strip' || out.kind === 'cove') && !out.housing && !out.ies && !out.iesText &&
+              typeof l.rotationDeg === 'number' && Number.isFinite(l.rotationDeg)) {
+            out.rotationDeg = l.rotationDeg;
+          }
           if (l.target && typeof l.target === 'object') {
-            const target = l.target as { x: number; y: number };
-            out.aim = { x: target.x - out.x, y: -out.y, z: target.y - out.z };
+            const target = l.target as NonNullable<LightFixture['target']>;
+            if (out.housing) out.target = target;
+            out.aim = { x: target.x - out.x, y: (target.z ?? 0) - out.y, z: target.y - out.z };
+          }
+          if (out.housing?.style === 'magnetic-track') {
+            if (Array.isArray(l.headTargets)) out.headTargets = l.headTargets;
+            if (Array.isArray(l.headOutputPercent)) out.headOutputPercent = l.headOutputPercent;
           }
           return out;
-        })
-      : [];
+        });
 
     // Spaces don't carry explicit width/depth — derive the footprint from the
     // wall bounding box when present so floors/cameras match the drawn plan.
@@ -346,13 +569,59 @@ export function projectStateToScene(
         }))
       : defaultProbes(width, depth, height).map(p => ({ ...p, x: p.x + floorX, z: p.z + floorZ }));
 
-    const ceilingRoom = { walls: Array.isArray(r.walls) ? r.walls as Wall[] : [], falseCeiling: r.falseCeiling as Space['falseCeiling'] };
     const outline = falseCeilingPolygon(ceilingRoom);
     const floorId = typeof r.floorFinishId === 'string' ? r.floorFinishId : undefined;
     const floorName = typeof r.floorFinishName === 'string' ? r.floorFinishName : floorId;
+    const floorRepeat = FinishSampleSizeSchema.safeParse(r.floorFinishRepeat);
+    const floorSheen = TileFinishSchema.safeParse(r.floorFinishSheen);
+    const floorRoughness = floorSheen.success ? floorFinishRoughness(floorSheen.data) : undefined;
     const ring = ceilingRoom.walls.every(w => w.start && w.end) ? closedRoomBoundary(ceilingRoom) : null;
+    if (ring && r.wallSkirting) trim.push(...roomSkirting({ walls: ceilingRoom.walls, wallSkirting: r.wallSkirting as Space['wallSkirting'],
+      doors: r.doors as Space['doors'], windows: r.windows as Space['windows'] }));
     const floorOutline = ring?.map(([x, y]) => ({ x, y }));
+    if (ring) {
+      for (const joint of wallJointChords(wallSource, Array.isArray(r.doors) ? r.doors : [],
+        Array.isArray(r.windows) ? r.windows : [])) {
+        const paint = wallTreatments.find(t => t.wallId === joint.wallId && !t.shapeMask);
+        walls.push({ ...joint, ...(paint?.paintColor && { color: paint.paintColor }),
+          ...(paint?.paintSheen && { paintRoughness: wallPaintRoughness(paint.paintSheen) }) });
+      }
+    }
+    const stairs = exportStairs(r.stairs);
+    const columns = Array.isArray(r.columns) ? r.columns.flatMap(raw => {
+      const col = ColumnSchema.safeParse(raw);
+      return col.success ? [col.data] : [];
+    }) : [];
+    const beams = Array.isArray(r.beams) ? r.beams.flatMap(raw => {
+      const beam = BeamSchema.safeParse(raw);
+      return beam.success ? [beam.data] : [];
+    }) : [];
+    const structures = roomStructureBoxes({ columns, beams }, height);
+    const sweeps = Array.isArray(r.sweepSolids) ? r.sweepSolids.flatMap(raw => {
+      const parsed = SweepSolidSchema.safeParse(raw);
+      if (!parsed.success) return [];
+      const mesh = renderSweepMesh(parsed.data, {
+        modules: Array.isArray(r.modules) ? r.modules as Space['modules'] : [], walls: wallSource, moduleStyles,
+      });
+      if (!mesh) return [];
+      sweepVertices += mesh.positions.length / 3;
+      if (sweepVertices > 500_000) throw new Error('Native render exceeds 500,000 modeled profile vertices. Simplify the profiles or paths.');
+      return [{ id: parsed.data.id, ...sweepFinishAppearance(parsed.data.materialId), ...mesh }];
+    }) : [];
     const fc = ceilingRoom.falseCeiling;
+    const ceilingZ = fc && outline.length >= 3 ? falseCeilingHeightMm(ceilingRoom) : 0;
+    // The native light list omits switched-off lamps; use the saved design to
+    // distinguish a managed cove bank from a legacy geometry-only ceiling.
+    const hasCoveBank = fc?.coveHeightMm && Array.isArray(r.lights) && r.lights.some(l =>
+      l?.kind === 'cove' && typeof l.id === 'string' && l.id.startsWith(COVE_LIGHT_ID_PREFIX));
+    const decor = Array.isArray(r.decor) ? r.decor.flatMap(raw => {
+      const parsed = DecorInstanceSchema.safeParse(raw);
+      return parsed.success ? [parsed.data] : [];
+    }) : [];
+    // An off lamp still represents an authored fixture, even when its mesh
+    // emits nothing. Only unconfigured rooms should get the automatic fill.
+    const hasAuthoredFixtures = (Array.isArray(r.lights) && r.lights.some(light => light && !light.hidden))
+      || decor.some(item => furnitureLampSettings(item) && (!furnitureModelUrl(item) || supplierLampOptics(item)));
     rooms.push({
       id: typeof r.id === 'string' ? r.id : undefined,
       minX: floorX,
@@ -362,38 +631,66 @@ export function projectStateToScene(
       height,
       walls,
       modules,
+      ...(stairs.length && { stairs }),
+      ...(structures.length && { structures }),
+      ...(sweeps.length && { sweeps }),
       fittings,
-      ...(Array.isArray(r.decor) && { furniture: r.decor.flatMap(raw => {
-        const item = DecorInstanceSchema.safeParse(raw);
-        if (!item.success) return [];
-        const parts = catalogFurnitureParts(item.data);
-        const subject = furnitureSubject(parts);
+      ...(!lights.length && hasAuthoredFixtures && { hasAuthoredFixtures: true as const }),
+      ...(Array.isArray(r.decor) && { furniture: decor.flatMap(d => {
+        const parts = catalogFurnitureParts(d);
+        const subject = furnitureSubject(parts, d);
         if (subject) subjects.push(subject);
-        const d = item.data, m = d.catalogModel;
-        const supplier = m?.modelUrl ? { catalogId: d.catalogItemId, url: m.modelUrl, variant: d.supplierVariant,
-          size: [m.defaultWidth*(d.sizeFactors?.width ?? 1)*d.scale, m.defaultDepth*(d.sizeFactors?.depth ?? 1)*d.scale,
-            m.defaultHeight*(d.sizeFactors?.height ?? 1)*d.scale],
-          center: [d.position.x, d.position.y, d.z], yaw: d.orientation*Math.PI/180 } : undefined;
-        return parts.length ? [{ id: d.id, parts, supplier }] : [];
+        const fit = furnitureModelFit(d);
+        const url = furnitureModelUrl(d);
+        const supplier = fit && url ? { catalogId: d.catalogItemId, url, variant: d.supplierVariant, upholstery: supplierUpholstery(d),
+          size: [fit.width, fit.depth, fit.height],
+          center: [d.position.x, d.position.y, fit.bottom], yaw: d.orientation*Math.PI/180 } : undefined;
+        const iesText = d.lamp?.globeDistribution === 'downward' && supportsPendantGlobeFinish(d)
+          ? DOWNWARD_GLOBE_IES : supportsPendantPhotometry(d) ? embeddedIesText(d.lamp?.iesUrl) : undefined;
+        const lampOptics = supplier && supplierLampOptics(d);
+        return parts.length ? [{ id: d.id, supplier, ...(iesText && { iesText }), ...(lampOptics?.lumens && { lampOptics }), parts: parts.map(part =>
+          part.linen ? { ...part, mesh: drapedLinenMesh(part, decor) ?? bedLinenMesh(part.linen, part.curtainPanel) } : part) }] : [];
       }) }),
       subjects,
       trim,
       ceiling: fc && outline.length >= 3 ? {
-        polygon: outline, height: falseCeilingHeightMm(ceilingRoom), color: fc.color ?? '#f8fafc',
-        fixtures: ceilingDownlights(outline, fc.lights ?? 0),
-        cove: fc.coveHeightMm ? ceilingCoveEdges(outline, fc.coveInsetMm ?? 80) : [],
+        polygon: outline, height: ceilingZ, color: fc.color ?? '#f8fafc',
+        fixtures: ceilingDownlights.positions,
+        cove: fc.coveHeightMm ? ceilingCoveEdges(outline, fc.coveInsetMm ?? 80).map((edge, i) =>
+          hasCoveBank ? { ...edge, fixtureId: COVE_LIGHT_ID_PREFIX + i } : edge) : [],
         coveHeight: fc.coveHeightMm ?? 0, coveColor: fc.coveColor ?? '#fff8e7',
       } : undefined,
       ...(floorOutline && { floorOutline }),
       ...(floorOutline && floorId && floorName && { floorFinish: { materialId: floorId, materialName: floorName,
-        color: colorForMaterialName(floorName), polygon: floorOutline } }),
-      floorTilings: (Array.isArray(r.floorTilings) ? r.floorTilings as NonNullable<Space['floorTilings']> : [])
+        color: floorFinishFallbackColor(floorName, floorId.startsWith('lp-')), polygon: floorOutline,
+        ...(floorRoughness !== undefined && { roughness: floorRoughness, roughnessRange: cabinetRoughnessMapRange(floorRoughness) }),
+        ...(floorRepeat.success && { repeat: floorRepeat.data }),
+        ...(r.floorFinishMirror === true && { mirrored: true }) } }),
+      floorTilings: visibleFloorTileRegions((Array.isArray(r.floorTilings) ? r.floorTilings as NonNullable<Space['floorTilings']> : [])
         .filter(tile => !tile.hidden && tile.polygon?.length >= 3 && tile.tileWidth > 0 && tile.tileHeight > 0)
-        .map(tile => ({ ...tile, origin: tileJointOrigin(tile) })),
-      worktops: worktops.map(top => ({ id: top.id, polygon: top.polygon, cutouts: top.cutouts, thickness: top.thickness,
-        material: top.material, materialName: top.material, finishRotationDeg: top.finishRotationDeg, finishRepeat: top.finishRepeat,
-        color: colorForMaterialName(top.material ?? 'countertop'),
-        topZ: displayWorktopTopZ(top, Array.isArray(r.modules) ? r.modules : [], moduleStyles) })),
+        .map(tile => ({ ...tile, origin: tileJointOrigin(tile), ...(floorId && floorOutline &&
+          isLegacyFullRoomBoardLayout(tile, floorOutline) && { legacyFullRoomBoardLayout: true as const }) })))
+        .map(({ cutouts, ...tile }) => {
+          const resolved = { ...tile, ...(cutouts && { coverageMesh: floorTileCoverageMesh({ ...tile, cutouts }) }) };
+          if (!tile.pattern || tile.pattern === 'grid' || tile.pattern === 'running-bond') return resolved;
+          const { positions, uv, indices } = patternedFloorTiles({ ...tile, cutouts }, tile.origin, true);
+          return { ...resolved, ...(indices.length && { faces: { positions, uv, indices } }) };
+        }),
+      worktops: [...worktops, ...automaticWorktops].map(top => {
+        const stock = automaticWorktops.includes(top) ? stockSurface(top.material) : undefined;
+        return {
+          id: top.id, polygon: top.polygon, cutouts: top.cutouts, thickness: top.thickness,
+          material: top.material, materialName: top.material, edgeProfile: top.edgeProfile,
+          ...(top.materialId && { materialId: top.materialId }),
+          ...(top.edgeProfile === 'ogee' && { profileMesh: ogeeWorktopMesh(top.polygon, top.cutouts ?? [], top.thickness) }),
+          finishRotationDeg: top.finishRotationDeg, finishRepeat: top.finishRepeat,
+          renderRoughness: top.renderRoughness ?? stock?.roughness,
+          ...(stock && { metallic: stock.metalness, clearcoat: stock.clearcoat }),
+          ...(top.renderBaseColor && { renderBaseColor: top.renderBaseColor }),
+          color: top.renderBaseColor ?? colorForMaterialName(top.material ?? 'countertop'),
+          topZ: displayWorktopTopZ(top, Array.isArray(r.modules) ? r.modules : [], moduleStyles),
+        };
+      }),
       lights,
       reflectionProbes,
     });
@@ -413,30 +710,138 @@ export function projectStateToScene(
 
 /** Resolve uploaded finish samples in the rendering organisation's library. */
 export async function stampOrgAlbedoOnScene(scene: BlenderScene, orgId: string): Promise<void> {
-  const surfaces = scene.rooms.flatMap(room => [...room.modules, ...(room.worktops ?? []), ...(room.floorFinish ? [room.floorFinish] : [])]);
-  const names = new Set(surfaces.flatMap(s => s.materialName ? [s.materialName] : []));
-  if (names.size === 0) return;
+  const worktops = scene.rooms.flatMap(room => room.worktops ?? []);
+  const parts = scene.rooms.flatMap(room => room.modules);
+  // Catalogue faces are resolved only from the job's snapshot of the selected ID.
+  const surfaces = [...parts.filter(part => part.laminateMasterId === undefined), ...worktops.filter(top => !top.materialId)];
   const floors = scene.rooms.flatMap(room => room.floorFinish ? [room.floorFinish] : []);
+  const innerFaces = parts.flatMap(part => part.innerFace && part.innerFace.id === undefined ? [part.innerFace] : []);
+  const names = new Set([...surfaces.flatMap(s => s.materialName ? [s.materialName] : []), ...innerFaces.map(face => face.name)]);
+  const ids = [...new Set([...floors.map(f => f.materialId), ...worktops.flatMap(top => top.materialId ?? [])])];
+  if (!names.size && !ids.length) return;
   const mats = await prisma.material.findMany({
-    where: { orgId, OR: [{ name: { in: [...names] } }, { id: { in: floors.map(f => f.materialId) } }] },
+    where: { orgId, OR: [{ name: { in: [...names] } }, { id: { in: ids } }] },
     select: { id: true, name: true },
   });
   const paths = new Map<string, string>();
+  const frontNames = new Set(parts.filter(part => part.cabinetFront && part.laminateMasterId === undefined).map(p => p.materialName));
+  const floorIds = new Set(floors.map(floor => floor.materialId));
+  const cabinetMaps = new Map<string, Pick<BlenderModule, 'cabinetRoughness' | 'cabinetNormal'>>();
+  const floorMaps = new Map<string, Pick<NonNullable<BlenderRoom['floorFinish']>, 'roughnessMap' | 'normalMap'>>();
+  const samples = new Map<string, { name: string; albedo?: string }>();
   for (const mat of mats) {
     const url = await findMaterialAlbedoUrl(orgId, mat.id);
     const local = url && fsPathFromUploadUrl(url);
+    samples.set(mat.id, { name: mat.name, albedo: local || undefined });
     if (local) paths.set(mat.name, local);
+    if (frontNames.has(mat.name) || floorIds.has(mat.id)) {
+      const [roughness, normal] = await Promise.all([findCabinetSurfaceMap(orgId, mat.id, 'roughness'),
+        findCabinetSurfaceMap(orgId, mat.id, 'normal')]);
+      if (frontNames.has(mat.name) && (roughness || normal)) {
+        cabinetMaps.set(mat.name, { cabinetRoughness: roughness?.file, cabinetNormal: normal?.file });
+      }
+      if (floorIds.has(mat.id)) floorMaps.set(mat.id, { roughnessMap: roughness?.file, normalMap: normal?.file });
+    }
   }
-  for (const floor of floors) {
-    const sample = mats.find(m => m.id === floor.materialId);
-    if (sample && floor.materialName === floor.materialId) {
-      floor.materialName = sample.name;
-      floor.color = colorForMaterialName(sample.name);
+  for (const surface of [...floors, ...worktops.filter(top => top.materialId)]) {
+    // A name can change or be shared by two products. The saved floor ID does not.
+    const sample = samples.get(surface.materialId!);
+    surface.albedo = sample?.albedo;
+    if (sample) {
+      surface.materialName = sample.name;
+      surface.color = 'material' in surface
+        ? surface.renderBaseColor ?? colorForMaterialName(sample.name)
+        : floorFinishFallbackColor(sample.name);
     }
   }
   for (const surface of surfaces) {
     if (surface.materialName) surface.albedo = paths.get(surface.materialName);
   }
+  for (const floor of floors) {
+    const maps = floorMaps.get(floor.materialId);
+    floor.roughnessMap = maps?.roughnessMap;
+    floor.normalMap = maps?.normalMap;
+  }
+  for (const part of parts) {
+    if (!part.cabinetFront || part.laminateMasterId || !part.materialName) continue;
+    const maps = cabinetMaps.get(part.materialName);
+    if (!maps) continue;
+    Object.assign(part, maps);
+    if (part.innerFace && cabinetBackSharesOuter(part)) Object.assign(part.innerFace, maps);
+  }
+  for (const face of innerFaces) face.albedo = paths.get(face.name);
+}
+
+function cabinetBackSharesOuter(part: BlenderModule) {
+  const back = part.innerFace;
+  return back && part.laminateMasterId === undefined && back.id === undefined && back.name === part.materialName;
+}
+
+/** Empty snapshot means no uploaded maps, even if the live library now has them. */
+export function applyPinnedCabinetMaps(scene: BlenderScene, snapshot: CabinetMapSnapshot) {
+  const filesFor = (name?: string) => name && Object.hasOwn(snapshot, name) ? snapshot[name] : undefined;
+  const disk = (file?: string) => file ? renderSwatchPath(file) : undefined;
+  for (const room of scene.rooms) for (const part of room.modules) {
+    if (!part.cabinetFront) continue;
+    if (part.laminateMasterId === undefined) {
+      const files = filesFor(part.materialName);
+      part.albedo = disk(files?.albedo);
+      part.cabinetRoughness = disk(files?.roughness);
+      part.cabinetNormal = disk(files?.normal);
+    }
+    const back = part.innerFace;
+    if (back && back.id === undefined) {
+      back.albedo = disk(filesFor(back.name)?.albedo);
+      back.cabinetRoughness = cabinetBackSharesOuter(part) ? part.cabinetRoughness : undefined;
+      back.cabinetNormal = cabinetBackSharesOuter(part) ? part.cabinetNormal : undefined;
+    }
+  }
+}
+
+export function applyPinnedLaminateMaps(scene: BlenderScene, snapshot: LaminateMapSnapshot, coverage?: LaminateMapCoverage) {
+  for (const room of scene.rooms) {
+    for (const part of room.modules) {
+      if (!coverage && !part.cabinetFront) continue;
+      const outer = part.laminateMasterId && part.albedo ? snapshot[part.laminateMasterId] : undefined;
+      if (outer?.roughness) {
+        part.cabinetRoughness = renderSwatchPath(outer.roughness);
+        // Older proofs used the roughness texture without remapping it to the chosen sheen.
+        if (coverage !== 'assigned-surfaces-v2') delete part.cabinetRoughnessRange;
+      }
+      if (outer?.normal) part.cabinetNormal = renderSwatchPath(outer.normal);
+      const back = part.innerFace;
+      const inner = back?.id && back.albedo ? snapshot[back.id] : undefined;
+      if (back && inner?.roughness) {
+        back.cabinetRoughness = renderSwatchPath(inner.roughness);
+        if (coverage !== 'assigned-surfaces-v2') delete back.cabinetRoughnessRange;
+      }
+      if (back && inner?.normal) back.cabinetNormal = renderSwatchPath(inner.normal);
+    }
+    if (!coverage) continue;
+    for (const wall of room.walls) for (const face of wall.finishes ?? []) {
+      const maps = face.laminate && face.laminateAlbedo ? snapshot[face.laminate.id] : undefined;
+      if (maps?.roughness) face.laminateRoughnessMap = renderSwatchPath(maps.roughness);
+      if (maps?.normal) face.laminateNormalMap = renderSwatchPath(maps.normal);
+    }
+  }
+}
+
+export function applyPinnedWorktopMaps(scene: BlenderScene, snapshot: WorktopMapSnapshot) {
+  for (const room of scene.rooms) for (const top of room.worktops ?? []) {
+    if (!top.materialId || !Object.hasOwn(snapshot, top.materialId)) continue;
+    const maps = snapshot[top.materialId]!;
+    top.albedo = maps.albedo ? renderSwatchPath(maps.albedo) : undefined;
+    top.roughnessMap = maps.roughness ? renderSwatchPath(maps.roughness) : undefined;
+    top.normalMap = maps.normal ? renderSwatchPath(maps.normal) : undefined;
+  }
+}
+
+export function applyPinnedFloorFinish(room: BlenderRoom | undefined, swatch?: string, maps?: LaminateMapSnapshot[string]) {
+  const floor = room?.floorFinish;
+  if (!floor?.materialId.startsWith('lp-') || !swatch) return;
+  floor.albedo = swatch;
+  floor.roughnessMap = maps?.roughness ? renderSwatchPath(maps.roughness) : undefined;
+  floor.normalMap = maps?.normal ? renderSwatchPath(maps.normal) : undefined;
 }
 
 function defaultProbes(width: number, depth: number, height: number): BlenderReflectionProbe[] {
@@ -472,9 +877,9 @@ async function loadLatestDesignState(designId: string): Promise<string | null> {
   return v?.state ?? null;
 }
 
-async function sceneFromState(designId: string, state: string | null): Promise<BlenderScene | null> {
+async function sceneFromState(designId: string, state: string | null, photographicFronts = false): Promise<BlenderScene | null> {
   if (!state) return null;
-  const scene = projectStateToScene(state);
+  const scene = projectStateToScene(state, undefined, photographicFronts);
   const designRow = await prisma.design.findUnique({
     where: { id: designId },
     select: { orgId: true },
@@ -487,45 +892,77 @@ async function sceneFromState(designId: string, state: string | null): Promise<B
         OR: [{ orgId: designRow.orgId }, { orgId: null }] }, select: { id: true, modelUrl: true } });
       const allowed = new Map(entries.map(e => [e.id, e.modelUrl]));
       for (const model of models) {
-        if (allowed.get(model.catalogId) === model.url) model.file = path.join(env.UPLOAD_DIR, path.basename(model.url));
+        if (builtInFurnitureModelUrl(model.catalogId, model.variant) === model.url) {
+          const file = path.basename(model.url);
+          const packed = path.resolve(__dirname, '../../scripts/furniture', file);
+          model.file = await fs.access(packed).then(() => packed, () => path.resolve(__dirname, '../../../web/public/furniture', file));
+        } else if (allowed.get(model.catalogId) === model.url) {
+          model.file = model.url.startsWith(personalModelPrefix) ? personalModelFile(model.url) : path.resolve(env.UPLOAD_DIR, path.basename(model.url));
+        }
       }
     }
   }
   return scene;
 }
 
-async function sceneForDesign(designId: string, designVersionId: string): Promise<BlenderScene | null> {
-  return sceneFromState(designId, await loadPinnedDesignState(designId, designVersionId));
+async function sceneForDesign(designId: string, designVersionId: string, photographicFronts = false): Promise<BlenderScene | null> {
+  return sceneFromState(designId, await loadPinnedDesignState(designId, designVersionId), photographicFronts);
 }
 
 function runBlender(
   args: string[],
   cwd: string,
-  extraEnv?: Record<string, string>
-): Promise<{ code: number; stderr: string }> {
+  extraEnv?: Record<string, string>,
+  timeoutMs = env.BLENDER_TIMEOUT_MS,
+  reportProgress?: (progress: NativeRenderProgress) => void,
+): Promise<{ code: number; stderr: string; timedOut: boolean }> {
   return new Promise((resolve) => {
     const child = spawn(env.BLENDER_PATH || 'blender', args, {
       cwd,
       env: { ...process.env, ...(extraEnv || {}) },
+      // A verbose background render can fill an unread stdout pipe and stall.
+      stdio: ['ignore', reportProgress ? 'pipe' : 'ignore', 'pipe'],
     });
     let stderr = '';
     let killed = false;
     const timer = setTimeout(() => {
       killed = true;
       child.kill('SIGKILL');
-    }, env.BLENDER_TIMEOUT_MS);
+    }, timeoutMs);
     child.stderr?.on('data', (chunk) => {
-      stderr += chunk.toString();
+      stderr = (stderr + chunk.toString()).slice(-8192);
     });
+    if (reportProgress && child.stdout) {
+      createInterface({ input: child.stdout }).on('line', line => {
+        const progress = nativeRenderProgressFromLine(line);
+        if (progress) reportProgress(progress);
+      });
+    }
     child.on('close', (code) => {
       clearTimeout(timer);
-      resolve({ code: killed ? -1 : code ?? -1, stderr });
+      resolve({ code: killed ? -1 : code ?? -1, stderr, timedOut: killed });
     });
     child.on('error', (err) => {
       clearTimeout(timer);
-      resolve({ code: -1, stderr: stderr + String(err) });
+      resolve({ code: -1, stderr: stderr + String(err), timedOut: killed });
     });
   });
+}
+
+let cyclesProbe: { expires: number; result: Promise<CyclesDevice> } | undefined;
+
+/** Probe once per worker and cache inline API probes across health requests. */
+export async function probeCyclesDevice(): Promise<CyclesDevice> {
+  if (!env.BLENDER_PATH) return 'unknown';
+  if (cyclesProbe && cyclesProbe.expires > Date.now()) return cyclesProbe.result;
+  const scriptPath = path.resolve(__dirname, '../../scripts/blender-render.py');
+  const result = runBlender(['--background', '--python-exit-code', '1', '--python', scriptPath, '--', '--probe-cycles-device'],
+    path.dirname(scriptPath), undefined, 8_000).then(({ code, stderr }): CyclesDevice => {
+    const device = code === 0 && stderr.match(/^\[lamna-cycles-device\] (gpu|cpu)\r?$/m)?.[1];
+    return device === 'cpu' || device === 'gpu' ? device : 'unknown';
+  });
+  cyclesProbe = { expires: Date.now() + 120_000, result };
+  return result;
 }
 
 /** Equirectangular horizontal tier for `panorama_360` (2:1 aspect in Blender). */
@@ -545,25 +982,103 @@ export async function renderWithBlender(params: {
   lighting?: BlenderLighting;
   /** Phase 12 — picks the Blender render engine. Defaults to `eevee` for
    *  stills (panoramas always use Cycles regardless). `cycles-gpu` enables
-   *  CUDA/OPTIX/HIP/METAL device discovery inside the Python script. */
+   *  CUDA/OPTIX/HIP/METAL/oneAPI device discovery inside the Python script. */
   engine?: RenderEngine;
   panoResolution?: PanoResolutionTier;
   camera?: BlenderScene['camera'];
   roomId?: string;
   designVersionId?: string;
-}): Promise<{ outputUrl: string }> {
+  threads?: number;
+}): Promise<{
+  outputUrl: string;
+  renderCompute?: RenderEngine;
+  meteredExposure?: number;
+  softboxMeter?: { mode: string; watts: number };
+  resolvedWhiteBalance?: { kelvin: number; tint: number };
+  resolvedDaylightBalance?: { hdriStrength: number; fixtureOutputPercent: number };
+}> {
+  const reportProgress = nativeRenderProgressReporter(params.jobId);
+  reportProgress({ phase: 'preparing' });
   const designVersionId = requireDesignVersionId(params.designVersionId, `Render job ${params.jobId}`);
-  const scene = await sceneForDesign(params.designId, designVersionId);
+  const scene = await sceneForDesign(params.designId, designVersionId, params.lighting?.interiorProfile === 'photographic-v1');
   if (!scene) throw new Error(`No DesignVersion for design ${params.designId}`);
   selectRenderRoom(scene, params.roomId);
+  const job = await prisma.renderJob.findUnique({ where: { id: params.jobId }, select: { payload: true } });
+  const payload = job?.payload;
+  const settings = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : undefined;
+  if (settings?.cabinetMapSnapshot !== undefined) {
+    const snapshot = CabinetMapSnapshotSchema.parse(settings.cabinetMapSnapshot);
+    await verifyPinnedCabinetMaps(snapshot);
+    applyPinnedCabinetMaps(scene, snapshot);
+  }
+  const files = settings?.catalogueSwatches;
+  if (files && typeof files === 'object' && !Array.isArray(files)) {
+    for (const file of Object.values(files)) {
+      if (typeof file !== 'string') continue;
+      const span = cataloguePhotoSpanMm(file);
+      if (span) for (const room of scene.rooms) (room.cataloguePhotoSpansMm ??= {})[renderSwatchPath(file)] = span;
+    }
+  }
+  const bands = settings?.edgeBandFinishes;
+  const swatchPath = (id: number | undefined) => {
+    const file = id && files && typeof files === 'object' && !Array.isArray(files) ? files[String(id)] : undefined;
+    return typeof file === 'string' ? renderSwatchPath(file) : undefined;
+  };
+  const floorId = typeof settings?.floorLaminateMasterId === 'number' ? settings.floorLaminateMasterId : undefined;
+  const floorSwatch = swatchPath(floorId);
+  for (const room of scene.rooms) for (const wall of room.walls) for (const face of wall.finishes ?? []) {
+    if (!face.laminate) continue;
+    const { name, id, sheen } = face.laminate;
+    const surface = stockSurface(name, sheen, id);
+    face.laminateAlbedo = swatchPath(id);
+    face.laminateRoughness = surface?.roughness;
+    if (sheen && surface) face.laminateRoughnessRange = cabinetRoughnessMapRange(surface.roughness);
+    face.laminateClearcoat = surface?.clearcoat;
+  }
+  for (const room of scene.rooms) for (const part of room.modules) {
+    part.albedo = swatchPath(part.laminateMasterId) ?? part.albedo;
+    if (part.innerFace) part.innerFace.albedo = swatchPath(part.innerFace.id) ?? part.innerFace.albedo;
+    if (part.edgeBand && bands && typeof bands === 'object' && !Array.isArray(bands)) {
+      const band = bands[part.edgeBand.code];
+      if (band && typeof band === 'object' && !Array.isArray(band) && typeof band.id === 'number' && typeof band.name === 'string') {
+        const albedo = swatchPath(band.id);
+        part.edgeBand.finish = { color: colorForMaterialName(band.name, band.id), albedo };
+        if (part.edgeBand.roughness === undefined) {
+          const surface = edgeBandStockSurface(band.name, band.id);
+          if (surface) {
+            part.edgeBand.roughness = surface.roughness;
+            part.edgeBand.clearcoat = surface.clearcoat;
+            part.edgeBand.surfaceRelief = surface.surfaceRelief;
+          }
+        }
+      }
+    }
+  }
+  if (settings?.laminateMapSnapshot !== undefined) {
+    const snapshot = LaminateMapSnapshotSchema.parse(settings.laminateMapSnapshot);
+    await verifyPinnedCabinetMaps(snapshot);
+    const coverage = LaminateMapCoverageSchema.optional().parse(settings.laminateMapCoverage);
+    applyPinnedLaminateMaps(scene, snapshot, coverage);
+    applyPinnedFloorFinish(scene.rooms[0], floorSwatch, floorId ? snapshot[floorId] : undefined);
+  } else {
+    applyPinnedFloorFinish(scene.rooms[0], floorSwatch);
+  }
+  if (settings?.worktopMapSnapshot !== undefined) {
+    const snapshot = WorktopMapSnapshotSchema.parse(settings.worktopMapSnapshot);
+    await verifyPinnedCabinetMaps(snapshot, 'worktop');
+    applyPinnedWorktopMaps(scene, snapshot);
+  }
   // An explicitly submitted viewport can be an intentional off-centre detail.
   // Automatic furnishing composition applies only when the request has no pose.
-  const framed = params.camera ?? cameraForScene(scene);
+  const stillSettings = params.kind !== 'panorama_360' ? settings : undefined;
+  const stillFormat = stillSettings?.stillFormat;
+  const aspect = stillFormat === 'portrait' ? 9 / 16 : stillFormat === 'square' ? 1 : 16 / 9;
+  const framed = params.camera ?? cameraForScene(scene, aspect);
   if (framed) scene.camera = framed;
   (scene as { renderTrace?: { designVersionId: string; camera: string; still4k: string; workerBuildId: string } }).renderTrace = {
     designVersionId,
     camera: params.camera ? 'saved-view' : 'automatic',
-    still4k: '3840x2160',
+    still4k: stillFormat === 'portrait' ? '2160x3840' : stillFormat === 'square' ? '2880x2880' : '3840x2160',
     workerBuildId: buildReleaseManifest().renderScriptHash,
   };
   // Caller-supplied lighting wins; otherwise inherit whatever the design has;
@@ -574,6 +1089,10 @@ export async function renderWithBlender(params: {
     ...(scene.lighting || {}),
     ...(params.lighting ?? {}),
   };
+  if (scene.lighting.timeOfDay === 'night') {
+    scene.lighting.sun = params.lighting?.sun;
+    scene.lighting.hdri = params.lighting?.hdri === 'park.hdr' ? 'night.hdr' : params.lighting?.hdri ?? 'night.hdr';
+  }
 
   const uploadDir = path.resolve(env.UPLOAD_DIR);
   const renderDir = path.join(uploadDir, 'renders');
@@ -581,7 +1100,9 @@ export async function renderWithBlender(params: {
 
   const scenePath = path.join(renderDir, `${params.jobId}.scene.json`);
   const outputPath = path.join(renderDir, `${params.jobId}.png`);
-  await fs.writeFile(scenePath, JSON.stringify(scene), 'utf8');
+  await fs.writeFile(scenePath, JSON.stringify({
+    ...scene, ...(framed && stillSettings?.stillFocus && { stillFocus: stillSettings.stillFocus }),
+  }), 'utf8');
 
   const scriptPath = path.resolve(__dirname, '../../scripts/blender-render.py');
 
@@ -589,6 +1110,9 @@ export async function renderWithBlender(params: {
   const panoRes = params.kind === 'panorama_360' ? (params.panoResolution ?? '4k') : '4k';
   const blenderArgs = [
     '--background',
+    ...(params.threads ? ['--threads', String(params.threads)] : []),
+    '--log', 'render',
+    '--log-level', '1',
     '--python-exit-code', '1',
     '--python',
     scriptPath,
@@ -602,22 +1126,28 @@ export async function renderWithBlender(params: {
   ];
   if (params.kind === 'panorama_360') {
     blenderArgs.push('--pano-resolution', panoRes);
+  } else if (stillFormat === 'portrait' || stillFormat === 'square') {
+    blenderArgs.push('--still-format', stillFormat);
   }
 
-  const { code, stderr } = await runBlender(
+  const timeoutMs = renderTimeoutMs(params.kind, env.BLENDER_TIMEOUT_MS, env.BLENDER_HQ_TIMEOUT_MS,
+    params.engine, scene.lighting?.cyclesDetail);
+  const { code, stderr, timedOut } = await runBlender(
     blenderArgs,
     path.dirname(scriptPath),
     {
       ...(env.HDRI_DIR ? { HDRI_DIR: env.HDRI_DIR } : {}),
-      ...(params.engine === 'cycles-cpu' ? { BLENDER_USE_CYCLES: '1' } : {}),
-      ...(params.engine === 'cycles-gpu'
-        ? { BLENDER_USE_CYCLES: '1', BLENDER_CYCLES_DEVICE: 'GPU' }
-        : {}),
-    }
+      BLENDER_USE_CYCLES: params.engine === 'cycles-cpu' || params.engine === 'cycles-gpu' ? '1' : '0',
+      BLENDER_CYCLES_DEVICE: params.engine === 'cycles-gpu' ? 'GPU' : 'CPU',
+    },
+    timeoutMs,
+    reportProgress,
   );
   await fs.unlink(scenePath).catch(() => undefined);
+  if (scene.lighting?.autoExposure) await fs.unlink(path.join(renderDir, `.${params.jobId}.png.linear.exr`)).catch(() => undefined);
   if (code !== 0) {
-    logger.error({ jobId: params.jobId, code, stderr: stderr.slice(-2000) }, 'blender render failed');
+    logger.error({ jobId: params.jobId, code, timedOut, timeoutMs, stderr: stderr.slice(-2000) }, 'blender render failed');
+    if (timedOut) throw new Error(`Render timed out after ${Math.ceil(timeoutMs / 1000)} seconds. Retry the saved shot.`);
     throw new Error(`Blender exited with code ${code}`);
   }
 
@@ -629,7 +1159,16 @@ export async function renderWithBlender(params: {
   }
 
   const publicUrl = `/uploads/renders/${params.jobId}.png`;
-  return { outputUrl: publicUrl };
+  const compute = stderr.match(/^\[lamna-render-compute\] (eevee|cycles-cpu|cycles-gpu)\r?$/m)?.[1];
+  const exposure = stderr.match(/^\[lamna-render-exposure\] (-?\d+\.\d+)\r?$/m)?.[1];
+  const fill = stderr.match(/^\[lamna-softbox-result\] (metered|manual|fixed) ([\d.e+-]+)\r?$/m);
+  const whiteBalance = stderr.match(/^\[lamna-render-white-balance\] (\d{4,5}) (-?\d{1,2})\r?$/m);
+  const daylightBalance = stderr.match(/^\[lamna-daylight-balance\] (\d+\.\d+) (\d{1,3})\r?$/m);
+  return { outputUrl: publicUrl, renderCompute: compute as RenderEngine | undefined,
+    ...(daylightBalance && { resolvedDaylightBalance: { hdriStrength: Number(daylightBalance[1]), fixtureOutputPercent: Number(daylightBalance[2]) } }),
+    ...(whiteBalance && { resolvedWhiteBalance: { kelvin: Number(whiteBalance[1]), tint: Number(whiteBalance[2]) } }),
+    ...(fill && Number.isFinite(Number(fill[2])) && { softboxMeter: { mode: fill[1]!, watts: Number(fill[2]) } }),
+    ...(exposure !== undefined && { meteredExposure: Number(exposure) }) };
 }
 
 export const blenderEnabled = (): boolean => Boolean(env.BLENDER_PATH);

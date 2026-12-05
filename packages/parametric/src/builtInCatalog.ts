@@ -223,7 +223,7 @@ export const BUILTIN_CATALOG_TAXONOMY: CatalogGroup[] = [
         slug: 'water',
         label: 'Water',
         icon: 'BeakerIcon',
-        categories: [{ slug: 'appliance-water', label: 'Purifiers · geysers' }],
+        categories: [{ slug: 'appliance-water', label: 'Purifiers · geysers' }, { slug: 'appliance-sanitary', label: 'Basins · WCs · showers' }],
       },
       {
         slug: 'electronics',
@@ -273,7 +273,7 @@ export const BUILTIN_CATALOG_TAXONOMY: CatalogGroup[] = [
         slug: 'plants',
         label: 'Plants',
         icon: 'SunIcon',
-        categories: [{ slug: 'decor-plants', label: 'Tabletop → floor' }],
+        categories: [{ slug: 'decor-plants', label: 'Tabletop → floor' }, { slug: 'decor-flowers', label: 'Flowers' }],
       },
       {
         slug: 'art',
@@ -291,7 +291,21 @@ export const BUILTIN_CATALOG_TAXONOMY: CatalogGroup[] = [
         slug: 'accessories',
         label: 'Accessories',
         icon: 'GiftIcon',
-        categories: [{ slug: 'decor-accessories', label: 'Vases · books · cushions' }],
+        categories: [
+          { slug: 'decor-accessories', label: 'General accessories' },
+          { slug: 'decor-objects', label: 'Decor & sculpture' },
+          { slug: 'decor-vessels', label: 'Vases & vessels' },
+          { slug: 'decor-study', label: 'Study & leisure' },
+          { slug: 'decor-textiles', label: 'Soft furnishings' },
+        ],
+      },
+      {
+        slug: 'kitchen-styling', label: 'Kitchen & dining', icon: 'TableCellsIcon',
+        categories: [{ slug: 'decor-tableware', label: 'Kitchen & tableware' }, { slug: 'decor-produce', label: 'Fruit & produce' }],
+      },
+      {
+        slug: 'bath-utility', label: 'Bath & utility', icon: 'SwatchIcon',
+        categories: [{ slug: 'decor-bath', label: 'Bathroom accessories' }, { slug: 'decor-storage', label: 'Storage & utility' }],
       },
       {
         slug: 'outdoor',

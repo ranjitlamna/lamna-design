@@ -55,10 +55,12 @@ export function renderCreditsPricingMatrix(): {
   aiViewport: number;
   stillHd: number;
   stillFhd: number;
+  stillHdByEngine: Record<RenderEngine, number>;
+  stillFhdByEngine: Record<RenderEngine, number>;
 } {
   const engines: RenderEngine[] = ['eevee', 'cycles-cpu', 'cycles-gpu'];
-  const still = Object.fromEntries(
-    engines.map((engine) => [engine, computeRenderCreditCost({ kind: 'still_4k', engine })])
+  const stillByEngine = (kind: StillRenderKind) => Object.fromEntries(
+    engines.map((engine) => [engine, computeRenderCreditCost({ kind, engine })])
   ) as Record<RenderEngine, number>;
   const pano = {} as Record<'4k' | '6k' | '8k', Record<RenderEngine, number>>;
   for (const panoResolution of ['4k', '6k', '8k'] as const) {
@@ -70,11 +72,13 @@ export function renderCreditsPricingMatrix(): {
     ) as Record<RenderEngine, number>;
   }
   return {
-    still,
+    still: stillByEngine('still_4k'),
     pano,
     aiViewport: env.RENDER_CREDIT_AI_VIEWPORT,
     stillHd: env.RENDER_CREDIT_HD,
     stillFhd: env.RENDER_CREDIT_FHD,
+    stillHdByEngine: stillByEngine('still_hd'),
+    stillFhdByEngine: stillByEngine('still_fhd'),
   };
 }
 

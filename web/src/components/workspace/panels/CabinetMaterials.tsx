@@ -1,16 +1,99 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { MANUFACTURER_LAMINATES, namedBoardCore, panelsOf, panelFinishKey } from '@lamna/parametric';
-import { StockCoreSchema, type Module } from '@lamna/types';
+import { useQuery } from '@tanstack/react-query';
+import { isAxiosError } from 'axios';
+import { designApi } from '../../../lib/api';
+import { parseSwatchSpanMm, readSwatchPhoto } from '../../../lib/swatchPhoto';
+import { useAuthStore } from '../../../stores/auth.store';
+import { MANUFACTURER_LAMINATES, matchFrontGrain, namedBoardCore, panelsOf, panelFinishKey, panelInnerFace, type PanelSolid } from '@lamna/parametric';
+import { estimatedCatalogueSpan, sampleFromCatalogueCrop } from '../../../lib/cataloguePanelPreview';
+import { defaultPanelSheenLabel } from '../../../lib/panelSheenLabel';
+import { PanelSheenSchema, StockCoreSchema, type LaminateSample, type Module } from '@lamna/types';
+import { toast } from 'sonner';
 import { useDesignStore } from '../../../stores/design.store';
 import { isCabinetFaceKey, useWorkspaceStore, type CabinetFaceKey } from '../../../stores/workspace.store';
 import { lpLaminateSwatchUrl, useLpLaminateCatalogue } from '../../../hooks/useLamnaPlus';
 import { PanelMaterialsFields } from '../inspector/PanelMaterialsFields';
-import { SectionHeader, TextField } from '../inspector/Field';
+import { Field, NumberField, SectionHeader, TextField } from '../inspector/Field';
+
+function PanelSampleSize({ finishId, open, sample, onChange, side, panel, grainMatch }: {
+  finishId?: number; open: boolean; sample?: LaminateSample; onChange: (value?: LaminateSample) => void; side: string;
+  panel: Pick<PanelSolid, 'id' | 'boxSize'>;
+  grainMatch?: { label: string; apply: (source: LaminateSample) => void };
+}) {
+  const orgId = useAuthStore(s => s.user?.orgId);
+  const photo = useQuery({
+    queryKey: ['lp', 'render-photo-size', orgId, finishId], staleTime: 60_000, retry: false,
+    enabled: open && !!finishId,
+    queryFn: async ({ signal }) => {
+      const { data, headers } = await designApi.get<Blob>(`/lamnaplus/laminate-catalogue/${finishId}/swatch?rendition=render`,
+        { responseType: 'blob', signal, timeout: 8000 });
+      const { canvas, sourceWidth, sourceHeight } = await readSwatchPhoto(data);
+      return { width: canvas.width, height: canvas.height, sourceWidth, sourceHeight,
+        spanMm: parseSwatchSpanMm(headers['x-lamna-photo-span-mm']) };
+    },
+  });
+  const missingPhoto = isAxiosError(photo.error) && photo.error.response?.status === 404;
+  const estimatedSpan = photo.data && estimatedCatalogueSpan(photo.data.width, photo.data.height);
+  const automaticSpan = photo.data?.spanMm ?? (estimatedSpan && [estimatedSpan[0] * 1000, estimatedSpan[1] * 1000] as const);
+  const automaticSample = automaticSpan?.every(mm => Number.isFinite(mm) && mm >= 1 && mm <= 100000)
+    ? sampleFromCatalogueCrop(panel.id, panel.boxSize, automaticSpan) : undefined;
+  const grainSource = sample ?? automaticSample;
+  function resize(widthMm: number, heightMm: number) {
+    if (!sample) return;
+    if (Math.min(widthMm, heightMm) < 1 || Math.max(widthMm, heightMm) > 100000) {
+      toast.error('Both sample dimensions must be between 1 and 100,000 mm.'); return;
+    }
+    onChange({ ...sample, widthMm: Math.round(widthMm * 100) / 100, heightMm: Math.round(heightMm * 100) / 100 });
+  }
+  return <>
+    <label className="flex items-center gap-2"><input type="checkbox" checked={!!sample}
+      disabled={!sample && !!finishId && photo.isLoading}
+      onChange={e => {
+        if (!e.target.checked) { onChange(undefined); return; }
+        onChange(automaticSample ?? { widthMm: 600, heightMm: 600, lockProportions: false,
+          rotationDeg: 0, offsetXmm: 0, offsetYmm: 0 });
+      }} />{side} custom sample size</label>
+    {photo.data && !sample && <p className="text-xs text-[color:var(--muted-foreground)]">{side} native render scale: {photo.data.spanMm
+      ? `${photo.data.spanMm.join(' × ')} mm (supplier-layout estimate)` : 'estimated'}</p>}
+    {photo.isError && !photo.data && <p className="text-xs text-amber-800" role="status">
+      {missingPhoto ? `${side} catalogue photo unavailable. Finish appearance is approximate.`
+        : `${side} photo could not be loaded. Its availability is unverified.`}
+    </p>}
+    {!sample && photo.isLoading && <span role="status" className="text-slate-500">Loading photo proportions…</span>}
+    {grainMatch && grainSource && <button type="button" className="ws-input text-xs"
+      title="Continue this sample across fronts on the same plane with the same outer laminate. Reapply after resizing."
+      onClick={() => grainMatch.apply(grainSource)}>{grainMatch.label}</button>}
+    {sample && <>
+      {photo.data && <p>{side} source photo: {photo.data.sourceWidth} × {photo.data.sourceHeight} px</p>}
+      <p>Sample size is the area shown in the photo, not the full sheet.</p>
+      {finishId && <Field label={side + ' photo tiling'}>
+        <select className="ws-input" value={sample.wrap ?? 'repeat'} onChange={e =>
+          onChange({ ...sample, wrap: e.target.value === 'mirror' ? 'mirror' : 'repeat' })}>
+          <option value="mirror">Mirror at edges</option>
+          <option value="repeat">Repeat</option>
+        </select>
+      </Field>}
+      <NumberField label={side + ' sample width'} value={sample.widthMm} min={1} max={100000}
+        onChange={w => resize(w, sample.lockProportions ? w * sample.heightMm / sample.widthMm : sample.heightMm)} />
+      <NumberField label={side + ' sample height'} value={sample.heightMm} min={1} max={100000}
+        onChange={h => resize(sample.lockProportions ? h * sample.widthMm / sample.heightMm : sample.widthMm, h)} />
+      <label className="flex items-center gap-2"><input type="checkbox" checked={!!sample.lockProportions}
+        onChange={e => onChange({ ...sample, lockProportions: e.target.checked })} />{side} lock sample proportions</label>
+      {finishId && <button type="button" className="ws-input text-xs" disabled={photo.isFetching}
+        aria-label={side + ' match height to photo proportions'} onClick={() => {
+          if (photo.data) resize(sample.widthMm, sample.widthMm * photo.data.height / photo.data.width);
+          else void photo.refetch();
+        }}>{photo.isError ? 'Retry loading photo proportions' : 'Match height to photo proportions'}</button>}
+    </>}
+  </>;
+}
 
 export function CabinetMaterials({ mod, roomId }: { mod: Module; roomId: string }) {
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
   const moduleId = mod.id;
   const selection = useWorkspaceStore(s => s.selection);
   const updateModule = useDesignStore(s => s.updateModule);
+  const applyLaminateSheen = useDesignStore(s => s.applyLaminateSheen);
   const style = useDesignStore(s => s.state.rooms.find(room => room.id === roomId)?.moduleStyles?.find(item => item.moduleId === moduleId));
   const panels = useMemo(() => panelsOf(mod, undefined, { style }), [mod, style]);
   const fronts = useMemo(() => panels.filter(panel => panel.frontKey), [panels]);
@@ -28,6 +111,40 @@ export function CabinetMaterials({ mod, roomId }: { mod: Module; roomId: string 
     (selection.kind === 'module-panel' && panel.id === selection.id) ||
     (selection.kind === 'module-door-leaf' && panel.frontKey === selection.id)
   ) : undefined;
+  const [finishScope, setFinishScope] = useState('cabinet');
+  const [laminateScope, setLaminateScope] = useState('cabinet');
+  function fillMissingFinishes() {
+    const source = pickedPanel?.panelMaterials;
+    if (!pickedPanel || !source?.outer || !source.inner || !source.edgeBandCode) return;
+    const ds = useDesignStore.getState();
+    let count = 0;
+    for (const room of ds.state.rooms) {
+      if (finishScope !== 'design' && room.id !== roomId) continue;
+      for (const unit of room.modules) {
+        if (unit.type === 'massing' || unit.importMeshGeometry || (finishScope === 'cabinet' && unit.id !== moduleId)) continue;
+        const unitStyle = room.moduleStyles?.find(row => row.moduleId === unit.id);
+        const overrides = { ...unit.panelMaterials };
+        let changed = false;
+        for (const part of panelsOf(unit, undefined, { style: unitStyle })) {
+          if (Boolean(part.frontKey) !== Boolean(pickedPanel.frontKey)) continue;
+          const spec = part.panelMaterials;
+          if ((spec?.outer && spec.outer.id !== source.outer.id) || (spec?.inner && spec.inner.id !== source.inner.id)) continue;
+          if (spec?.outer && spec.inner && spec.edgeBandCode) continue;
+          const key = panelFinishKey(part);
+          overrides[key] = {
+            ...overrides[key],
+            ...(!spec?.outer && { outer: source.outer }),
+            ...(!spec?.inner && { inner: source.inner }),
+            ...(!spec?.edgeBandCode && { edgeBandCode: source.edgeBandCode }),
+          };
+          changed = true;
+          count++;
+        }
+        if (changed) ds.updateModule(room.id, unit.id, { panelMaterials: overrides });
+      }
+    }
+    toast.success(count ? `Filled missing finishes on ${count} panels.` : 'No matching panels need these finishes.');
+  }
   const interiorPreview = useWorkspaceStore(s => s.interiorPreview?.roomId === roomId && s.interiorPreview?.moduleId === moduleId);
   const panelMaterials = useMemo(() => [...new Set(panels.map(p => p.material))], [panels]);
   const [specifiedMaterial, setSpecifiedMaterial] = useState('');
@@ -106,6 +223,93 @@ export function CabinetMaterials({ mod, roomId }: { mod: Module; roomId: string 
             } });
           }}
         />}
+        {pickedPanel && <details className="rounded border p-2 text-xs" onToggle={e => setAppearanceOpen(e.currentTarget.open)}>
+          <summary className="cursor-pointer">Render appearance</summary>
+          {(pickedPanel.panelMaterials?.outer || pickedPanel.panelMaterials?.inner) && <Field label="Matching laminate scope">
+            <select aria-label="Matching laminate scope" className="ws-input" value={laminateScope} onChange={event => setLaminateScope(event.target.value)}>
+              <option value="cabinet">This cabinet</option>
+              <option value="room">This room</option>
+            </select>
+          </Field>}
+          {(panelInnerFace(pickedPanel.role, pickedPanel.boxSize) === undefined ? ['outer'] as const : ['outer', 'inner'] as const)
+            .map(side => {
+              const key = panelFinishKey(pickedPanel);
+              const label = side === 'outer' ? 'Outer face sheen' : 'Inner face sheen';
+              const finish = pickedPanel.panelMaterials?.[side];
+              const sheen = mod.panelSheen?.[key]?.[side];
+              const sample = mod.panelSamples?.[key]?.[side];
+              const sampleLabel = side === 'outer' ? 'Outer' : 'Inner';
+              const setSample = (value?: LaminateSample) => {
+                const samples = { ...mod.panelSamples };
+                const pair = { ...samples[key] };
+                if (value) pair[side] = value;
+                else delete pair[side];
+                if (pair.outer || pair.inner) samples[key] = pair;
+                else delete samples[key];
+                set({ panelSamples: samples });
+              };
+              return <div key={side} className="space-y-1">
+                <PanelSampleSize finishId={finish?.id} open={appearanceOpen} sample={sample} onChange={setSample}
+                  side={sampleLabel} panel={pickedPanel}
+                  grainMatch={side === 'outer' && finish && pickedPanel.frontKey ? {
+                    label: laminateScope === 'room' ? 'Match grain across room fronts' : 'Match grain across cabinet fronts',
+                    apply: source => {
+                      if (laminateScope === 'room') {
+                        const count = useDesignStore.getState().matchRoomFrontGrain(roomId, moduleId, pickedPanel.id, source);
+                        toast(count ? `Updated grain on ${count} matching fronts.` : 'No matching fronts need alignment.');
+                        return;
+                      }
+                      const match = matchFrontGrain(panels, pickedPanel, mod.panelSamples, source);
+                      if (!match) { toast('No matching fronts in this cabinet.'); return; }
+                      if (match.changed || !sample) {
+                        match.samples[key] = { ...match.samples[key], outer: source };
+                        set({ panelSamples: match.samples });
+                      }
+                      toast.success(match.changed ? `Matched grain on ${match.matches + 1} cabinet fronts.` : 'Cabinet fronts already aligned.');
+                    },
+                  } : undefined} />
+                {sample && <div className="space-y-1">
+                  {finish && <button type="button" className="ws-input text-xs"
+                    title="Apply only the width and height to matching unscaled faces throughout this design."
+                    onClick={() => {
+                      const count = useDesignStore.getState().fillLaminateSampleSizes(finish.id, side, sample);
+                      toast(count ? `Applied sample size to ${count} matching ${side} faces.` : 'No matching faces need a sample size.');
+                    }}>Fill missing {sampleLabel.toLowerCase()} sample sizes in design</button>}
+                  <NumberField label={sampleLabel + ' pattern rotation'} value={sample.rotationDeg} unit="°" min={-360} max={360} onChange={rotationDeg => setSample({ ...sample, rotationDeg })} />
+                  <NumberField label={sampleLabel + ' pattern offset X'} value={sample.offsetXmm} precision={2} onChange={offsetXmm => setSample({ ...sample, offsetXmm })} />
+                  <NumberField label={sampleLabel + ' pattern offset Y'} value={sample.offsetYmm} precision={2} onChange={offsetYmm => setSample({ ...sample, offsetYmm })} />
+                </div>}
+                <Field label={label}>
+                  <select aria-label={label} className="ws-input" value={sheen ?? ''} onChange={event => {
+                    const value = PanelSheenSchema.optional().parse(event.target.value || undefined);
+                    set({ panelSheen: { ...mod.panelSheen, [key]: { ...mod.panelSheen?.[key], [side]: value } } });
+                  }}>
+                    <option value="">{defaultPanelSheenLabel(finish)}</option>
+                    <option value="matte">Matte</option>
+                    <option value="satin">Satin</option>
+                    <option value="suede-hpl">Suede HPL (approximate)</option>
+                    <option value="gloss">Gloss</option>
+                  </select>
+                </Field>
+                {sheen && finish && <button type="button" className="ws-input text-xs"
+                  title={finish.name}
+                  onClick={() => {
+                    const count = applyLaminateSheen(roomId, finish.id, side, sheen, laminateScope === 'cabinet' ? moduleId : undefined);
+                    toast.success(count ? `Updated sheen on ${count} matching ${side} faces.` : 'Matching faces already use this sheen.');
+                  }}>
+                  Apply {side} sheen to matching laminate
+                </button>}
+              </div>;
+            })}
+        </details>}
+        {pickedPanel?.panelMaterials?.inner && pickedPanel.panelMaterials.outer && pickedPanel.panelMaterials.edgeBandCode && <div className="space-y-1 text-xs">
+          <label className="block">Fill missing finishes on {pickedPanel.frontKey ? 'fronts' : 'body panels'}
+            <select className="ws-input w-full" value={finishScope} onChange={e => setFinishScope(e.target.value)}>
+              <option value="cabinet">This cabinet</option><option value="room">This room</option><option value="design">Entire design</option>
+            </select>
+          </label>
+          <button type="button" className="ws-input" onClick={fillMissingFinishes}>Apply missing finishes</button>
+        </div>}
         {fronts.length > 0 && <label className="flex items-center gap-2 text-[11px]">
           <input type="checkbox" checked={interiorPreview} onChange={event =>
             useWorkspaceStore.getState().setInteriorPreview(event.target.checked ? { roomId, moduleId } : null)} />

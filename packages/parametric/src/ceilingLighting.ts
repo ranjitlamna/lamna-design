@@ -1,5 +1,51 @@
-import type { Point2D } from '@lamna/types';
+import type { LightFixture, Point2D, Space } from '@lamna/types';
+import { roomPolygon } from './roomPolygon.js';
 import { pointInPolygon } from './placementWarnings.js';
+import { falseCeilingHeightMm, falseCeilingPolygon } from './layoutConflicts.js';
+
+export const COVE_LIGHT_ID_PREFIX = 'fc-cove-';
+export const CEILING_DOWNLIGHT_DEFAULTS = { lumens: 450, kelvin: 3500, beamDeg: 55 } as const;
+
+/** Keep a grid aperture attached to one recessed fitting, including when switched off. */
+export function ceilingFixtureGrid(ring: Point2D[], count: number, heightMm: number, fixtures: LightFixture[]):
+Array<Point2D & { fixtureId?: string }> {
+  const recessed = fixtures.filter(l => l?.kind === 'recessed' && !l.hidden && typeof l.id === 'string'
+    && l.id && Math.abs(l.z - heightMm) <= 1);
+  return ceilingDownlights(ring, count).map(pt => {
+    const atPoint = recessed.find(l => Math.hypot(l.x - pt.x, l.y - pt.y) <= 1);
+    return atPoint ? { ...pt, fixtureId: atPoint.id } : pt;
+  });
+}
+
+/** Supply fittings at automatic grid positions that do not already have one. */
+export function resolveCeilingDownlights(room: Pick<Space, 'walls' | 'lights' | 'falseCeiling'>) {
+  const ceiling = room.falseCeiling;
+  if (!ceiling?.enabled || !ceiling.lights) return { positions: [], generated: [] };
+  const outline = falseCeilingPolygon(room);
+  const height = falseCeilingHeightMm(room);
+  const settings = ceiling.downlights ?? CEILING_DOWNLIGHT_DEFAULTS;
+  const generated: LightFixture[] = [];
+  const positions = ceilingFixtureGrid(outline, ceiling.lights, height, room.lights ?? []).map((point, index) => {
+    if (point.fixtureId) return point;
+    const id = `fc-grid-downlight-${index}`;
+    generated.push({
+      id, kind: 'recessed', style: 'cob-downlight', x: point.x, y: point.y, z: height,
+      ...settings, on: settings.lumens > 0,
+    });
+    return { ...point, fixtureId: id };
+  });
+  return { positions, generated };
+}
+
+/** Start a fixture within its selected room, including rooms away from the plan origin. */
+export function initialFixturePosition(room: Pick<Space, 'walls'>): Point2D {
+  return ceilingDownlights(roomPolygon(room), 1)[0] ?? room.walls[0]?.start ?? { x: 0, y: 0 };
+}
+
+export function ceilingFixtureHeightAt(room: Pick<Space, 'walls' | 'falseCeiling'>, point: Point2D): number {
+  const dropped = room.falseCeiling?.enabled && pointInPolygon(point, falseCeilingPolygon(room));
+  return falseCeilingHeightMm(dropped ? room : { walls: room.walls });
+}
 
 export function ceilingCoveEdges(ring: Point2D[], inset: number) {
   if (ring.length < 3) return [];

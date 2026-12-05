@@ -25,6 +25,8 @@ function resolveKitchenKwPrefs(kwPrefs: Parameters<typeof getKwPrefs>[0]) {
 }
 
 export interface KitchenRunKitOptions {
+  /** Leave spare wall space at the end unless equal spacing is requested. */
+  spacing?: 'contiguous' | 'equal';
   /** Number of base cabinets along the longest wall span. Default 3. */
   baseCount?: number;
   /** Base module width mm. Default 600. */
@@ -150,7 +152,7 @@ export function buildKitchenRunModules(
       tallModules: primary.tallModules,
       applianceModules: primary.applianceModules,
       wallSpanMm: primary.wallSpanMm,
-      gapMm: primary.gapMm,
+      gapMm: Math.max(primary.gapMm, secondary.gapMm),
     };
   }
 
@@ -265,18 +267,21 @@ function buildKitchenRunOnEdge(
   const position = (offset: number) => ({ x: start.x + ux*offset - uy*half, y: start.y + uy*offset + ux*half });
 
   let preferred = 2 * half;
+  const spacing = opts.spacing === 'equal' ? floorLayout.gapMm : 0;
+  const occupiedIntervals: { start: number; end: number }[] = [];
   for (const stub of floorStubs) {
     const maximum = wallSpanMm - stub.width;
     const offsets = [preferred];
     for (let v = 2 * half; v <= maximum; v += 10) offsets.push(v);
     offsets.sort((a,b) => Math.abs(a-preferred) - Math.abs(b-preferred));
-    preferred += stub.width + floorLayout.gapMm;
     for (const offset of offsets) {
       if (offset > maximum + 0.5) continue;
       const at = position(offset);
       const mod = finalizeModule(stub.item, stub.id, at.x, at.y, angle, kwBase);
       if (cabinetConflicts(room, mod, occupied).length) continue;
       occupied.push(mod);
+      occupiedIntervals.push({ start: offset, end: offset + mod.width });
+      preferred = offset + mod.width + spacing;
       if (stub.role === 'tall') tallModules.push(mod);
       else if (stub.role === 'appliance') applianceModules.push(mod);
       else baseModules.push(mod);
@@ -307,7 +312,8 @@ function buildKitchenRunOnEdge(
     tallModules,
     applianceModules,
     wallSpanMm,
-    gapMm: floorLayout.gapMm,
+    gapMm: occupiedIntervals.sort((a, b) => a.start - b.start)
+      .reduce((largest, interval, index, row) => index ? Math.max(largest, interval.start - row[index - 1]!.end) : largest, 0),
   };
 }
 

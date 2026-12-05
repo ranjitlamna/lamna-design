@@ -1,27 +1,43 @@
 import { useDesignStore } from '../../../stores/design.store';
 import { NumberField, ColorField, SectionHeader } from './Field';
-import { tileJointOrigin } from '@lamna/parametric';
-import { TilingPatternSchema } from '@lamna/types';
+import { patternedTileIssue, tileJointOrigin } from '@lamna/parametric';
+import { FloorSurfaceMaterialSchema, TileFinishSchema, TilingPatternSchema, WallTileMaterialSchema, type FloorTiling, type WallTreatment } from '@lamna/types';
 
-/**
- * Tiling inspector: targets the wall-treatment tile pattern of a wall (the
- * existing data model). Phase D will add floor-tiling polygons on top.
- */
+type TileAppearance = Pick<FloorTiling, 'finish' | 'groutColor'>;
+
+function TileAppearanceFields({ tile, onChange, wall = false }: {
+  tile: TileAppearance;
+  onChange: (patch: Partial<TileAppearance>) => void;
+  wall?: boolean;
+}) {
+  const finishLabel = wall ? 'Wall tile finish' : 'Tile finish';
+  return <>
+    <label className="block text-xs">{finishLabel}
+      <select aria-label={finishLabel} className="ws-input capitalize" value={tile.finish ?? 'satin'}
+        onChange={event => onChange({ finish: TileFinishSchema.parse(event.target.value) })}>
+        {TileFinishSchema.options.map(finish => <option key={finish} value={finish}>{finish}</option>)}
+      </select>
+    </label>
+    <ColorField label={wall ? 'Wall grout colour' : 'Grout colour'} value={tile.groutColor ?? '#898681'}
+      onChange={groutColor => onChange({ groutColor })} />
+  </>;
+}
+
 export function TilingInspector({ wallId }: { wallId: string }) {
   const roomId = useDesignStore((s) => s.selectedRoomId);
   const treatment = useDesignStore((s) =>
-    s.state.rooms.find((r) => r.id === s.selectedRoomId)?.wallTreatments?.find((t) => t.wallId === wallId)
+    s.state.rooms.find((r) => r.id === s.selectedRoomId)?.wallTreatments?.find((t) => t.wallId === wallId && !t.shapeMask)
   );
-  const setTilePattern = useDesignStore((s) => s.setWallTilePattern);
   const floor = useDesignStore(s => s.state.rooms.find(r => r.id === s.selectedRoomId)?.floorTilings?.find(t => t.id === wallId));
+  const roomFinish = useDesignStore(s => s.state.rooms.find(r => r.id === s.selectedRoomId)?.floorFinishId);
   const updateFloor = useDesignStore(s => s.updateFloorTiling);
 
   if (!roomId) {
     return <p className="p-4 text-xs text-[color:var(--muted-foreground)]">Pick a wall.</p>;
   }
-  const tile = treatment?.tilePattern;
   if (floor) {
     const origin = tileJointOrigin(floor);
+    const issue = patternedTileIssue(floor);
     return <div className="space-y-1 p-3">
       <SectionHeader title="Floor tile setting-out" />
       <label className="block text-xs">Layout pattern
@@ -30,29 +46,64 @@ export function TilingInspector({ wallId }: { wallId: string }) {
           {TilingPatternSchema.options.map(p => <option key={p} value={p}>{p}</option>)}
         </select>
       </label>
-      <NumberField label="Tile width" value={floor.tileWidth} min={1} onChange={tileWidth => updateFloor(roomId,wallId,{ tileWidth })} />
-      <NumberField label="Tile height" value={floor.tileHeight} min={1} onChange={tileHeight => updateFloor(roomId,wallId,{ tileHeight })} />
+      <label className="block text-xs">Surface material
+        <select className="ws-input" value={floor.surfaceMaterial ?? 'ceramic'} onChange={event =>
+          updateFloor(roomId, wallId, { surfaceMaterial: FloorSurfaceMaterialSchema.parse(event.target.value) })}>
+          <option value="ceramic">Ceramic</option>
+          <option value="natural-oak">Natural oak</option>
+          <option value="grey-marble">Grey marble</option>
+          <option value="white-marble">White marble</option>
+          <option value="room-finish">Use room finish</option>
+        </select>
+      </label>
+      {floor.surfaceMaterial?.endsWith('-marble') && <NumberField label="Stone sample size" unit="mm" min={50} max={10000}
+        value={floor.stoneRepeatMm ?? 1000} onChange={stoneRepeatMm => updateFloor(roomId, wallId, { stoneRepeatMm })} />}
+      {floor.surfaceMaterial === 'natural-oak' && <NumberField label="Oak sample size" unit="mm" min={50} max={10000}
+        value={floor.woodRepeatMm ?? 1800} onChange={woodRepeatMm => updateFloor(roomId, wallId, { woodRepeatMm })} />}
+      {floor.surfaceMaterial === 'room-finish' && <>
+        {!roomFinish && <p role="status" className="text-xs text-amber-700">Select a floor finish in Room settings.</p>}
+        <NumberField label="Finish sample width" unit="mm" min={50} max={10000}
+          value={floor.roomFinishRepeat?.widthMm ?? 1000}
+          onChange={widthMm => updateFloor(roomId, wallId, { roomFinishRepeat: { widthMm, heightMm: floor.roomFinishRepeat?.heightMm ?? 1000 } })} />
+        <NumberField label="Finish sample height" unit="mm" min={50} max={10000}
+          value={floor.roomFinishRepeat?.heightMm ?? 1000}
+          onChange={heightMm => updateFloor(roomId, wallId, { roomFinishRepeat: { widthMm: floor.roomFinishRepeat?.widthMm ?? 1000, heightMm } })} />
+      </>}
+      <NumberField label={floor.pattern === 'hexagon' ? 'Tile width (tip to tip)' : 'Tile width'} value={floor.tileWidth} min={1} onChange={tileWidth => updateFloor(roomId,wallId,{ tileWidth })} />
+      <NumberField label={floor.pattern === 'hexagon' ? 'Tile height (flat to flat)' : 'Tile height'} value={floor.tileHeight} min={1} onChange={tileHeight => updateFloor(roomId,wallId,{ tileHeight })} />
       <NumberField label="Grout width" value={floor.grout} min={0} max={50} onChange={grout => updateFloor(roomId,wallId,{ grout })} />
       <NumberField label="Joint origin X" value={origin.x} onChange={x => updateFloor(roomId,wallId,{ origin:{...origin,x} })} />
       <NumberField label="Joint origin Y" value={origin.y} onChange={y => updateFloor(roomId,wallId,{ origin:{...origin,y} })} />
       <NumberField label="Layout rotation" value={floor.rotation ?? 0} min={-180} max={180} unit="°" onChange={rotation => updateFloor(roomId,wallId,{ rotation, origin })} />
       <ColorField label="Tile colour" value={floor.color} onChange={color => updateFloor(roomId,wallId,{ color })} />
-      {floor.pattern && !['grid','running-bond'].includes(floor.pattern) && <p className="text-xs">The issued plan requires a separate setting-out detail for this pattern.</p>}
+      <TileAppearanceFields tile={floor} onChange={appearance => updateFloor(roomId, wallId, appearance)} />
+      {issue && <p role="status" className="text-xs text-amber-700">{issue}</p>}
     </div>;
   }
 
   return (
     <div className="p-3">
-      <header className="pb-2 border-b border-[color:var(--border)] mb-2">
-        <p className="text-[10px] uppercase tracking-wider text-[color:var(--muted-foreground)]">Wall tiling</p>
-        <h3 className="text-sm font-semibold">on wall {wallId.slice(0, 6)}</h3>
-      </header>
+      <WallTilingFields roomId={roomId} wallId={wallId} tile={treatment?.tilePattern} />
+    </div>
+  );
+}
 
+export function WallTilingFields({ roomId, wallId, tile, onChange }: {
+  roomId: string;
+  wallId: string;
+  tile?: WallTreatment['tilePattern'];
+  onChange?: (tile: NonNullable<WallTreatment['tilePattern']> | null) => void;
+}) {
+  const setTilePattern = useDesignStore((s) => s.setWallTilePattern);
+  const changeTile = onChange ?? (pattern => setTilePattern(roomId, wallId, pattern));
+  return (
+    <>
+      <SectionHeader title="Wall tiling" />
       {!tile ? (
         <button
           type="button"
           onClick={() =>
-            setTilePattern(roomId, wallId, {
+            changeTile({
               tileWidth: 300,
               tileHeight: 600,
               grout: 2,
@@ -65,20 +116,28 @@ export function TilingInspector({ wallId }: { wallId: string }) {
         </button>
       ) : (
         <>
-          <SectionHeader title="Tile" />
-          <NumberField label="Tile W" value={tile.tileWidth} onChange={(tileWidth) => setTilePattern(roomId, wallId, { ...tile, tileWidth })} min={50} max={2000} step={10} />
-          <NumberField label="Tile H" value={tile.tileHeight} onChange={(tileHeight) => setTilePattern(roomId, wallId, { ...tile, tileHeight })} min={50} max={2000} step={10} />
-          <NumberField label="Grout" value={tile.grout} onChange={(grout) => setTilePattern(roomId, wallId, { ...tile, grout })} min={0} max={50} step={1} />
-          <ColorField label="Color" value={tile.color} onChange={(color) => setTilePattern(roomId, wallId, { ...tile, color })} />
+          <label className="block text-xs">Wall tile material
+            <select className="ws-input" value={tile.surfaceMaterial ?? 'ceramic'} onChange={event =>
+              changeTile({ ...tile, surfaceMaterial: WallTileMaterialSchema.parse(event.target.value) })}>
+              <option value="ceramic">Ceramic</option><option value="grey-marble">Grey marble</option><option value="white-marble">White marble</option>
+            </select>
+          </label>
+          {tile.surfaceMaterial?.endsWith('-marble') && <NumberField label="Wall stone sample size" unit="mm" min={50} max={10000}
+            value={tile.stoneRepeatMm ?? 1000} onChange={stoneRepeatMm => changeTile({ ...tile, stoneRepeatMm })} />}
+          <NumberField label="Wall tile width" value={tile.tileWidth} onChange={(tileWidth) => changeTile({ ...tile, tileWidth })} min={50} max={2000} step={10} />
+          <NumberField label="Wall tile height" value={tile.tileHeight} onChange={(tileHeight) => changeTile({ ...tile, tileHeight })} min={50} max={2000} step={10} />
+          <NumberField label="Wall grout width" value={tile.grout} onChange={(grout) => changeTile({ ...tile, grout })} min={0} max={50} step={1} />
+          <ColorField label="Wall tile colour" value={tile.color} onChange={(color) => changeTile({ ...tile, color })} />
+          <TileAppearanceFields wall tile={tile} onChange={appearance => changeTile({ ...tile, ...appearance })} />
           <button
             type="button"
-            onClick={() => setTilePattern(roomId, wallId, null)}
+            onClick={() => changeTile(null)}
             className="mt-2 text-[11px] text-red-600 hover:text-red-700"
           >
             Remove tile pattern
           </button>
         </>
       )}
-    </div>
+    </>
   );
 }

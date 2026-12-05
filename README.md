@@ -172,7 +172,8 @@ server {
 | `UPLOAD_DIR` | Filesystem path for GLBs, render PNGs, label PDFs |
 | `REDIS_URL` | Enables BullMQ render queue |
 | `BLENDER_PATH` | Absolute path to a Blender executable |
-| `BLENDER_TIMEOUT_MS` | Per-job kill switch (default 5min) |
+| `BLENDER_TIMEOUT_MS` | Time limit for HD and Full HD renders and Blender conversions. Defaults to 5 minutes. |
+| `BLENDER_HQ_TIMEOUT_MS` | Time limit for 4K stills and panoramas. Defaults to four times the standard limit, capped at 30 minutes. The worker and queue watchdog use the same limit. |
 | `HDRI_DIR` | Directory of `.hdr` / `.exr` env maps |
 | `DEFAULT_HDRI` | Fallback HDRI filename when render request omits one |
 
@@ -219,7 +220,7 @@ npm --workspace server run data:drop-legacy -- --apply         # for real
      --kind   still_4k
    ```
    (use `server/scripts/blender-render.py` directly with a hand-written scene JSON to verify Blender + HDRI loading independent of the queue).
-5. Increase `BLENDER_TIMEOUT_MS` if your Cycles panoramas exceed 5 minutes.
+5. Set `BLENDER_HQ_TIMEOUT_MS` on the server and worker if large Cycles stills or panoramas need a different time budget.
 6. Tail the worker logs: `npm --workspace server run render:worker`.
 
 ### Realtime collaboration

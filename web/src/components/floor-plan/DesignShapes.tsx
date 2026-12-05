@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
-import { Arc, Circle, Group, Line, Rect, Text, Wedge } from 'react-konva';
-import { leaderNoteLayout, angularDimensionGeometry, arcGeometry, computeStair, isArcWall } from '@lamna/parametric';
+import { Arc, Arrow, Circle, Group, Line, Rect, Text, Wedge } from 'react-konva';
+import { architecturalHeadOutput, architecturalLightGeometry, architecturalLightTarget, leaderNoteLayout, angularDimensionGeometry, arcGeometry, computeStair, isArcWall } from '@lamna/parametric';
 import type {
   AngularDimension,
   AreaTag,
@@ -485,6 +485,7 @@ export function LightFixtureShape({
   const fill = off ? 'rgba(148, 163, 184, 0.4)' : 'rgba(251, 191, 36, 0.85)';
   const stroke = off ? '#64748b' : '#b45309';
   const r = 120;
+  const housing = architecturalLightGeometry(fixture);
   return (
     <Group
       x={fixture.x}
@@ -498,17 +499,36 @@ export function LightFixtureShape({
       }}
     >
       {/* Beam cone for spot/wall-wash */}
-      {(fixture.kind === 'spot' || fixture.kind === 'wall-wash' || fixture.kind === 'track') && fixture.target && (
-        <Line
-          points={[0, 0, fixture.target.x - fixture.x, fixture.target.y - fixture.y]}
-          stroke="#fbbf24"
-          strokeWidth={6}
-          dash={[40, 24]}
-          opacity={off ? 0.25 : 0.6}
-        />
-      )}
+      {(fixture.kind === 'spot' || fixture.kind === 'wall-wash' || fixture.kind === 'track') &&
+        (housing?.points ?? [{ x: 0, y: 0 }]).map((point, head) => {
+          const target = architecturalLightTarget(fixture, head);
+          return target && <Line
+            key={head}
+            points={[point.x, point.y, target.x - fixture.x, target.y - fixture.y]}
+            stroke="#fbbf24"
+            strokeWidth={6}
+            dash={[40, 24]}
+            opacity={off ? 0.25 : 0.25 + 0.35 * architecturalHeadOutput(fixture, head)}
+          />;
+        })}
       {/* Strip / cove rendered as a thick line of length `length` */}
-      {(fixture.kind === 'strip' || fixture.kind === 'cove') && fixture.length ? (
+      {housing && (housing.area || housing.heads > 1) ? (
+        <>
+          <Group rotation={fixture.rotationDeg ?? 0}>
+            <Rect x={-housing.width / 2} y={-Math.max(30, housing.depth / 2)}
+              width={housing.width} height={Math.max(60, housing.depth)}
+              fill={fill} stroke={stroke} strokeWidth={6} />
+          </Group>
+          {housing.profileFace && fixture.profileDirection === 'side' && (
+            <Arrow points={[0, 0, housing.profileFace.normal.x * 260, housing.profileFace.normal.y * 260]}
+              stroke={stroke} fill={stroke} strokeWidth={8} pointerLength={44} pointerWidth={38} listening={false} />
+          )}
+          {housing.heads > 1 && housing.points.map(({ x, y }, index) => (
+            <Circle key={index} x={x} y={y} radius={30}
+              fill={architecturalHeadOutput(fixture, index) > 0 ? fill : '#94a3b8'} stroke={stroke} strokeWidth={8} />
+          ))}
+        </>
+      ) : (fixture.kind === 'strip' || fixture.kind === 'cove') && fixture.length ? (
         <Rect
           x={-fixture.length / 2}
           y={-30}

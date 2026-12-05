@@ -11,6 +11,13 @@ function emit() {
   listeners.forEach((l) => l());
 }
 
+export function tileFloorPolygon(roomId: string, points: WorldPoint[]) {
+  useDesignStore.getState().addFloorTiling(roomId, {
+    id: newId('tile'), polygon: points.slice(), origin: { ...points[0]! },
+    tileWidth: 600, tileHeight: 600, grout: 3, color: '#cccccc',
+  });
+}
+
 /**
  * Polygon-based floor tiling. Click each corner; double-click (or click on
  * the first vertex within 100mm) to commit. ESC cancels.
@@ -18,17 +25,8 @@ function emit() {
 export const tileTool: ToolHandler = {
   cursor: 'crosshair',
   onPointerDown: (world, ctx) => {
-    const ds = useDesignStore.getState();
     if (polygon.length >= 3 && Math.hypot(world.x - polygon[0].x, world.y - polygon[0].y) < 200) {
-      ds.addFloorTiling(ctx.roomId, {
-        id: newId('tile'),
-        polygon: polygon.slice(),
-        origin: { ...polygon[0]! },
-        tileWidth: 600,
-        tileHeight: 600,
-        grout: 3,
-        color: '#cccccc',
-      });
+      tileFloorPolygon(ctx.roomId, polygon);
       polygon = [];
       cursor = null;
       emit();

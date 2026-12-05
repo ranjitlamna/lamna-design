@@ -648,9 +648,67 @@ function pickFaceForSolid(
   return undefined;
 }
 
+/** Interior side in BoxGeometry face order (+X, -X, +Y, -Y, +Z, -Z).
+ * Limit the inference to carcass parts with a known inner side and thickness axis. */
+export function panelInnerFace(role: PanelRole, dimensions: [number, number, number]) {
+  const index = ({ 'side-L': 0, 'side-R': 1, bottom: 2, 'drawer-bottom': 2,
+    top: 3, back: 4, 'drawer-back': 4, front: 5, shutter: 5, 'drawer-front': 5 } as Partial<Record<PanelRole, number>>)[role];
+  return index !== undefined && dimensions[Math.floor(index / 2)] === Math.min(...dimensions) ? index : undefined;
+}
+
 export function panelFinishKey(solid: Pick<PanelSolid, 'id' | 'moduleId'>): string {
   const prefix = solid.moduleId + '-';
   return solid.id.startsWith(prefix) ? solid.id.slice(prefix.length) : solid.id;
+}
+
+/** Lay matching, coplanar front faces out on one continuous print at the current cabinet dimensions. */
+export function matchFrontGrain(panels: PanelSolid[], anchor: PanelSolid, samples: Module['panelSamples'],
+  source = samples?.[panelFinishKey(anchor)]?.outer) {
+  const finishId = anchor.panelMaterials?.outer?.id;
+  if (!anchor.frontKey || !finishId || !source || panelInnerFace(anchor.role, anchor.boxSize) !== 5) return;
+  const updated = { ...samples };
+  let matches = 0, changed = 0;
+  for (const panel of panels) {
+    if ((panel.id === anchor.id && panel.moduleId === anchor.moduleId) || !panel.frontKey || panel.panelMaterials?.outer?.id !== finishId ||
+      panelInnerFace(panel.role, panel.boxSize) !== 5) continue;
+    const frontZ = panel.origin[2] + panel.boxSize[2] / 2;
+    if (Math.abs(frontZ - anchor.origin[2] - anchor.boxSize[2] / 2) > .1) continue;
+    const key = panelFinishKey(panel);
+    matches++;
+    const offsetXmm = source.offsetXmm + anchor.origin[0] - panel.origin[0];
+    const offsetYmm = source.offsetYmm + anchor.origin[1] - panel.origin[1];
+    const current = samples?.[key]?.outer;
+    if (current && current.widthMm === source.widthMm && current.heightMm === source.heightMm &&
+      current.rotationDeg === source.rotationDeg && (current.wrap ?? 'repeat') === (source.wrap ?? 'repeat') &&
+      Math.abs(current.offsetXmm - offsetXmm) < 1e-6 &&
+      Math.abs(current.offsetYmm - offsetYmm) < 1e-6) continue;
+    updated[key] = { ...updated[key], outer: { ...source, offsetXmm, offsetYmm } };
+    changed++;
+  }
+  return matches ? { samples: updated, matches, changed } : undefined;
+}
+
+/** BoxGeometry material slots, in cabinet-local coordinates before installation rotation. */
+export function panelEdgeBandSurface(panel: Pick<PanelSolid, 'panelMaterials' | 'f' | 'b' | 'l' | 'r' | 'shape' | 'thicknessAxis'> & Partial<Pick<PanelSolid, 'role'>>) {
+  const code = panel.panelMaterials?.edgeBandCode?.trim().toUpperCase();
+  if (!code || panel.shape?.kind === 'contour' || panel.shape?.holesMm?.length) return;
+  const taped = (edge: string) => !!edge.trim() && !/^(?:0(?:\.0+)?|none|bare|nil)$/i.test(edge.trim());
+  const thickness = panel.thicknessAxis.findIndex(axis => Math.abs(axis) === 1);
+  if (thickness < 0) return;
+  if (![panel.f, panel.b, panel.l, panel.r].every(taped)) {
+    // Horizontal carcass boards use cabinet front/back (+Z/-Z) and left/right (-X/+X).
+    if (thickness === 1 && (panel.role === 'top' || panel.role === 'bottom' || panel.role === 'shelf')) {
+      const faces = [panel.r, panel.l, '', '', panel.f, panel.b].flatMap((edge, i) => taped(edge) ? [i] : []);
+      return faces.length ? { code, faces } : undefined;
+    }
+    if (thickness === 0 && (panel.role === 'side-L' || panel.role === 'side-R') && !taped(panel.l) && !taped(panel.r)) {
+      const faces = [panel.f, panel.b].flatMap((edge, i) => taped(edge) ? [4 + i] : []);
+      return faces.length ? { code, faces } : undefined;
+    }
+    return;
+  }
+  const faces = [0, 1, 2, 3, 4, 5].filter(index => Math.floor(index / 2) !== thickness);
+  return { code, faces };
 }
 
 function attachShutterFaces(
@@ -664,8 +722,11 @@ function attachShutterFaces(
     const rule = mod.materialRule;
     const override = mod.panelMaterials?.[panelFinishKey(base)];
     const core = isFront(base.role, base.name) ? rule?.shutterCore : rule?.carcassCore;
-    const specification = rule || override ? {
-      core: core || undefined, inner: rule?.inner, edgeBandCode: rule?.edgeBandCode || undefined, ...override,
+    const face = finishFace[base.role];
+    const inheritedLaminate = face && mod.faceFinish?.[face] ? mod.faceLaminate?.[face] : mod.outerLaminate;
+    const outer = inheritedLaminate?.name === legacy.material ? inheritedLaminate : undefined;
+    const specification = rule || override || outer ? {
+      core: core || undefined, inner: rule?.inner, edgeBandCode: rule?.edgeBandCode || undefined, ...(outer && { outer }), ...override,
     } : undefined;
     const solid = specification ? {
       ...legacy,
@@ -673,9 +734,9 @@ function attachShutterFaces(
       stockCore: specification.core ? namedBoardCore(specification.core) : legacy.stockCore,
       panelMaterials: specification,
     } : legacy;
-    const face = pickFaceForSolid(mod, solid, defs);
-    if (!face?.regions.length) return solid;
-    const resolved = resolveShutterFace(face, solid.width, solid.length);
+    const shutterFace = pickFaceForSolid(mod, solid, defs);
+    if (!shutterFace?.regions.length) return solid;
+    const resolved = resolveShutterFace(shutterFace, solid.width, solid.length);
     const info = shutterFaceMachiningInfo(resolved);
     return { ...solid, shutterFace: resolved, info: [solid.info, info].filter(Boolean).join('; ') };
   });

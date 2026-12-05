@@ -229,7 +229,7 @@ export function projectElevationFeatures(room: Space, wall: Wall): ElevationFeat
 
   for (const sweep of room.sweepSolids ?? []) {
     if (sweep.hidden) continue;
-    const resolved = resolveBoundSweep(sweep, { modules: room.modules, walls: room.walls });
+    const resolved = resolveBoundSweep(sweep, room);
     if (pathLengthMm(resolved) < 1) continue;
     const axes = wallAxes(wall);
     if (!axes) continue;

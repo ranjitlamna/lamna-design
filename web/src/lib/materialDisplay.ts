@@ -7,4 +7,5 @@ export interface LamnaDesignMaterialDragPayload {
   name: string;
   id: string;
   stockCore?: StockCore;
+  laminateMasterId?: number;
 }

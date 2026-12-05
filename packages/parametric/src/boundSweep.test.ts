@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Module, SweepSolid, Wall } from '@lamna/types';
 import { generateCutlist } from './engine.js';
 import { pathLengthMm, resolveBoundSweep } from './boundSweep.js';
+import { panelsOf } from './panelsOf.js';
 
 function shutterModule(width: number): Module {
   return {
@@ -60,6 +61,30 @@ describe('bound sweeps (A7)', () => {
     const wide = resolveBoundSweep(moulding(), { modules: [shutterModule(1200)], walls: [] });
     expect(pathLengthMm(wide)).toBeGreaterThan(pathLengthMm(narrow));
     expect(pathLengthMm(wide) - pathLengthMm(narrow)).toBeCloseTo(2 * 300, 0);
+  });
+
+  it('places a rotated binding around the installed cabinet origin', () => {
+    const mod = { ...shutterModule(900), x: 3000, y: 1000, orientation: 90, mountBottomMm: 1640,
+      catalogItemId: 'built-in:cabinet:kwall-test' };
+    const origin = resolveBoundSweep(moulding(), { modules: [shutterModule(900)], walls: [] });
+    const rotated = resolveBoundSweep(moulding(), { modules: [mod], walls: [] });
+    for (const [i, p] of origin.path.entries()) {
+      expect(rotated.path[i]!.x).toBeCloseTo(3000 - p.y);
+      expect(rotated.path[i]!.y).toBeCloseTo(1000 + p.x);
+      expect(rotated.pathElevations![i]).toBeCloseTo(origin.pathElevations![i]! + 1640);
+    }
+  });
+
+  it('uses the authored toe kick on a panel hosted by a base cabinet', () => {
+    const mod = { ...shutterModule(900), type: 'base' as const, height: 720, customPanelsRaw: undefined };
+    const trim = moulding();
+    const shutter = panelsOf(mod).find(p => p.role === 'shutter')!;
+    trim.bindTo = { kind: 'panel', moduleId: mod.id, panelId: shutter.id, face: 'front' };
+    const before = resolveBoundSweep(trim, { modules: [mod], walls: [] });
+    const after = resolveBoundSweep(trim, { modules: [mod], walls: [],
+      moduleStyles: [{ moduleId: mod.id, toeKick: { enabled: true, height: 150 } }] });
+    expect(after.path).toEqual(before.path);
+    expect(after.pathElevations).toEqual(before.pathElevations!.map(z => z + 50));
   });
 
   it('cutlist emits bound moulding as part.kind=profile with running length (one row)', () => {

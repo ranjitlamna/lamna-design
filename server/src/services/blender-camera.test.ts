@@ -53,4 +53,33 @@ describe('cameraForScene', () => {
     const camera = cameraForScene({ rooms: [room], camera: saved });
     expect(camera).toEqual(saved);
   });
+
+  it('replaces an inferred exterior shot through an opening in a concave room', () => {
+    const floorOutline = [[0, 0], [6000, 0], [6000, 3000], [3000, 3000], [3000, 6000], [0, 6000]]
+      .map(([x, y]) => ({ x: x!, y: y! }));
+    const camera = cameraForScene({
+      rooms: [{ width: 6000, depth: 6000, height: 2700, floorOutline,
+        walls: [{ x: 0, z: 0, length: 6000, angleDeg: 0 }],
+        subjects: [{ x: 4400, z: 1500, width: 1900, depth: 850, top: 1100, yaw: 0, furnitureFrontDeg: 0 }] }],
+      camera: { pos: [5.75, 5.75, 1.5], target: [4.4, 1.5, .55], fovDeg: 42 },
+    })!;
+    expect(camera.pos[0] < 3 || camera.pos[1] < 3).toBe(true);
+    expect(camera.target[0]).toBeCloseTo(4.4);
+  });
+
+  it('looks down an unfurnished corridor from inside its floor boundary', () => {
+    const camera = cameraForScene({ rooms: [{
+      width: 13400, depth: 1200, height: 2700, minX: 0, minZ: 4000,
+      floorOutline: [{ x: 0, y: 4000 }, { x: 13400, y: 4000 }, { x: 13400, y: 5200 }, { x: 0, y: 5200 }],
+      walls: [
+        { x: 0, z: 4000, length: 13400, angleDeg: 0, thickness: 150 },
+        { x: 13400, z: 4000, length: 1200, angleDeg: 90, thickness: 150 },
+        { x: 13400, z: 5200, length: 13400, angleDeg: 180, thickness: 150 },
+        { x: 0, z: 5200, length: 1200, angleDeg: 270, thickness: 150 },
+      ],
+    }], camera: { pos: [6.7, 15.52, 1.6], target: [6.7, 4.6, 1.05], fovDeg: 42 } })!;
+    expect(camera.pos[0]).toBeGreaterThan(0);
+    expect(camera.pos[1]).toBeCloseTo(4.6);
+    expect(camera.target[0] - camera.pos[0]).toBeGreaterThan(10);
+  });
 });

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { DecorInstance } from '@lamna/types';
+import type { DecorInstance, LightFixture } from '@lamna/types';
 import type { SnapResult } from '@lamna/parametric';
 import type { CameraState } from '../hooks';
 
@@ -13,6 +13,7 @@ export interface ToolContext {
   /** Current room id (always defined when a tool fires). */
   roomId: string;
   placeDecor: (roomId: string, decor: DecorInstance) => void;
+  placeLight: (roomId: string, light: LightFixture) => void;
   camera: CameraState;
   screenToWorld: (p: { x: number; y: number }) => WorldPoint;
   worldToScreen: (p: WorldPoint) => { x: number; y: number };

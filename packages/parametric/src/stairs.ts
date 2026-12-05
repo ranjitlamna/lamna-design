@@ -40,6 +40,20 @@ export interface StairFootprint {
   railPath: { left: Array<{ p: Point2D; z: number }>; right: Array<{ p: Point2D; z: number }> };
 }
 
+/** The edge a person crosses when entering a tread from below. */
+export function stairTreadFront(s: Pick<Stair, 'kind' | 'steps' | 'turn'>, t: TreadGeometry) {
+  const upper = t.index > Math.floor(s.steps / 2);
+  const corners = s.kind === 'spiral' ? [0, 1, 3] :
+    s.kind === 'L' && upper ? (s.turn === 'left' ? [3, 2, 0] : [0, 1, 3]) :
+      s.kind === 'U' && upper ? [1, 2, 0] : [0, 3, 1];
+  return corners.map(i => t.polygon[i]!) as [Point2D, Point2D, Point2D];
+}
+
+/** Seat the 80 mm beam below the tread, with clearance for the slope to the next one. */
+export function stairMonoStringerDropMm(riserHeight: number) {
+  return riserHeight + 83;
+}
+
 /**
  * Sawtooth profile for an open-stringer stair. Returns one closed
  * polyline (in the stringer's local 2D space) per side; the renderer
@@ -104,7 +118,7 @@ export function computeStair(s: Stair): StairFootprint {
       const z = (i + 1) * s.riserHeight;
       treads.push({ polygon: poly, index: i + 1, topZ: z });
       railLeft.push({ p: poly[0]!, z });
-      railRight.push({ p: poly[1]!, z });
+      railRight.push({ p: poly[3]!, z });
     }
     const totalRun = s.steps * s.treadDepth;
     const env = [
@@ -191,7 +205,7 @@ export function computeStair(s: Stair): StairFootprint {
   for (let i = 0; i < half; i++) {
     const t = treads[i]!;
     railLeft.push({ p: t.polygon[0]!, z: t.topZ });
-    railRight.push({ p: t.polygon[1]!, z: t.topZ });
+    railRight.push({ p: t.polygon[3]!, z: t.topZ });
   }
   // Landing miter — outside corner depends on turn direction.
   const landingZ = half * s.riserHeight;
@@ -204,8 +218,9 @@ export function computeStair(s: Stair): StairFootprint {
   }
   for (let i = half; i < treads.length; i++) {
     const t = treads[i]!;
-    railLeft.push({ p: t.polygon[0]!, z: t.topZ });
-    railRight.push({ p: t.polygon[1]!, z: t.topZ });
+    const [left, right] = stairTreadFront(s, t);
+    railLeft.push({ p: left, z: t.topZ });
+    railRight.push({ p: right, z: t.topZ });
   }
   return {
     treads: [
@@ -245,7 +260,7 @@ function computeUStair(
     const z = (i + 1) * s.riserHeight;
     treads.push({ polygon: poly, index: i + 1, topZ: z });
     railLeft.push({ p: poly[0]!, z });
-    railRight.push({ p: poly[1]!, z });
+    railRight.push({ p: poly[3]!, z });
   }
   const landingX = half * s.treadDepth;
   const landingPoly = [
@@ -269,8 +284,8 @@ function computeUStair(
     ];
     const z = (half + i + 1) * s.riserHeight;
     treads.push({ polygon: poly, index: half + i + 1, topZ: z });
-    railLeft.push({ p: poly[0]!, z });
-    railRight.push({ p: poly[1]!, z });
+    railLeft.push({ p: poly[1]!, z });
+    railRight.push({ p: poly[2]!, z });
   }
   treads.push({ polygon: landingPoly, index: half, topZ: landingZ, isLanding: true });
   const env = [

@@ -75,12 +75,14 @@ function applyLayerVisibilitySnapshot(map: Record<string, boolean> | undefined) 
 export function saveCameraViewFromActivePreview(): 'ok' | 'no-camera' {
   const pose = getPreviewCameraPoseOrNull();
   if (!pose) return 'no-camera';
-  const bookmarks = useDesignStore.getState().state.cameraBookmarks ?? [];
+  const { state, selectedRoomId } = useDesignStore.getState();
+  const bookmarks = state.cameraBookmarks ?? [];
   const editorViewMode = useWorkspaceStore.getState().viewMode;
   useDesignStore.getState().addCameraBookmark({
     id: newId('cam'),
     name: `Scene ${bookmarks.length + 1}`,
     ...pose,
+    roomId: selectedRoomId ?? state.rooms[0]?.id,
     editorViewMode,
     layerVisibility: snapshotLayerVisibility(),
     createdAt: new Date().toISOString(),
@@ -92,12 +94,14 @@ export function saveCameraViewFromActivePreview(): 'ok' | 'no-camera' {
 export function saveRenderCompareAsScene(payload: RenderCompareScenePayload): 'ok' | 'no-camera' {
   const pose = getPreviewCameraPoseOrNull();
   if (!pose) return 'no-camera';
-  const bookmarks = useDesignStore.getState().state.cameraBookmarks ?? [];
+  const { state, selectedRoomId } = useDesignStore.getState();
+  const bookmarks = state.cameraBookmarks ?? [];
   const editorViewMode = useWorkspaceStore.getState().viewMode;
   useDesignStore.getState().addCameraBookmark({
     id: newId('cam'),
     name: `Render ${bookmarks.length + 1}`,
     ...pose,
+    roomId: selectedRoomId ?? state.rooms[0]?.id,
     editorViewMode,
     layerVisibility: snapshotLayerVisibility(),
     renderCompareUrl: payload.renderUrl,
@@ -128,8 +132,10 @@ export function updateSceneFromCurrentView(id: string): void {
     toast.message('Open a 3D view first — scenes capture the 3D camera.');
     return;
   }
-  useDesignStore.getState().updateCameraBookmark(id, {
+  const design = useDesignStore.getState();
+  design.updateCameraBookmark(id, {
     ...pose,
+    roomId: design.selectedRoomId ?? design.state.rooms[0]?.id,
     editorViewMode: useWorkspaceStore.getState().viewMode,
     layerVisibility: snapshotLayerVisibility(),
   });

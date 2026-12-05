@@ -1,7 +1,7 @@
 import { OpeningGeometryFields } from './OpeningGeometryFields';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
-import { NumberField, SectionHeader, Field } from './Field';
+import { ColorField, NumberField, SectionHeader, Field } from './Field';
 import { TrashIcon } from '@heroicons/react/24/outline';
 
 export function DoorInspector({ doorId }: { doorId: string }) {
@@ -39,6 +39,33 @@ export function DoorInspector({ doorId }: { doorId: string }) {
       <SectionHeader title="Geometry" />
       <OpeningGeometryFields key={door.id} room={room} opening={door} kind="door" update={patch => updateDoor(roomId, doorId, patch)} />
       <NumberField label="Thickness" value={door.thickness ?? 40} onChange={(thickness) => updateDoor(roomId, doorId, { thickness })} min={20} max={80} step={5} precision={0} />
+
+      <SectionHeader title="Appearance" />
+      <Field label="Door leaf style">
+        <select className="ws-input" value={door.presentationStyle ?? 'flush'} onChange={e =>
+          updateDoor(roomId, doorId, { presentationStyle: e.target.value === 'recessed-panel' ? 'recessed-panel' : 'flush' })}>
+          <option value="flush">Flush</option>
+          <option value="recessed-panel">Recessed panel</option>
+        </select>
+      </Field>
+      <Field label="Door surface">
+        <select className="ws-input" value={door.presentationFinish ?? 'solid-colour'} onChange={e =>
+          updateDoor(roomId, doorId, { presentationFinish: e.target.value === 'wood-veneer' ? 'wood-veneer' : 'solid-colour' })}>
+          <option value="solid-colour">Solid colour</option>
+          <option value="wood-veneer">Wood veneer</option>
+        </select>
+      </Field>
+      <ColorField label="Door leaf colour" value={door.presentationColor ?? '#805438'}
+        onChange={presentationColor => updateDoor(roomId, doorId, { presentationColor })} />
+      <Field label="Door lever finish">
+        <select className="ws-input" value={door.leverFinish ?? 'none'} onChange={e =>
+          updateDoor(roomId, doorId, { leverFinish: e.target.value as 'none' | 'brushed-steel' | 'matte-black' })}>
+          <option value="none">None</option>
+          <option value="brushed-steel">Brushed steel</option>
+          <option value="matte-black">Matte black</option>
+        </select>
+      </Field>
+      <p className="text-[10px] text-[color:var(--muted-foreground)]">Appearance settings apply to the closed door in 3D and renders.</p>
 
       <SectionHeader title="Swing" />
       <Field label="Direction">

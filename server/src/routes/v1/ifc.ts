@@ -201,17 +201,8 @@ router.post(
     const detail = await designs.getDetail(user.orgId, req.params.id!);
     const ifMatch = req.header('if-match');
     const expectedRevision = parseIfMatch(ifMatch) ?? detail.currentRevision;
-    const state = detail.state as {
-      floors?: Array<{
-        rooms?: Array<{
-          walls?: unknown[];
-          doors?: unknown[];
-          windows?: unknown[];
-          modules?: unknown[];
-        }>;
-      }>;
-    };
-    const room = state.floors?.[0]?.rooms?.[0];
+    const state = detail.state;
+    const room = state.floors?.[0]?.rooms?.[0] ?? state.rooms[0];
     if (!room) {
       throw BadRequest('Design has no floor/room to merge into — create one first.');
     }
@@ -220,7 +211,7 @@ router.post(
     room.windows = [...(room.windows ?? []), ...mapped.windows];
     room.modules = [...(room.modules ?? []), ...mapped.modules];
     const updated = await designs.update(user.orgId, user.id, detail.id, {
-      state: state as never,
+      state,
       expectedRevision,
       message: 'ifc-import',
     });

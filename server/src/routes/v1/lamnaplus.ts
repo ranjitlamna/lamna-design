@@ -1,10 +1,16 @@
 import { StockCoreSchema } from '@lamna/types';
+import { servedPhotoSpanMm } from '../../services/catalogue-photo-span.js';
 import { Router } from 'express';
+import multer from 'multer';
 import { z } from 'zod';
 import { asyncHandler } from '../../middleware/error-handler.js';
 import { validateBody, validateParams, validateQuery } from '../../middleware/validate.js';
 import { prisma } from '../../db.js';
-import { Unauthorized, BadRequest } from '../../errors.js';
+import { Unauthorized, BadRequest, Conflict, HttpError, NotFound } from '../../errors.js';
+import { env } from '../../config/env.js';
+import { requireRole } from '../../middleware/auth.js';
+import { CABINET_MAPS, deleteCabinetSurfaceMap, findCabinetSurfaceMap, laminateSurfaceMapKey, saveCabinetSurfaceMap, validCabinetSurfaceMap } from '../../lib/cabinetSurfaceMap.js';
+import * as audit from '../../services/audit.service.js';
 import {
   LamnaPlusError,
   listLaminateCatalogue,
@@ -36,6 +42,7 @@ import {
 } from '../../services/lamnaplus-quote.service.js';
 import { resolveEffectiveLpProjectId } from '../../lib/lp-project-id.js';
 import { stampReplaceImportIntent } from '../../services/cutlist-replace-intent.js';
+import { renderTextureId, swatchExtension } from '../../services/render-catalogue-swatches.js';
 
 const router = Router();
 
@@ -54,6 +61,24 @@ const LaminateCatalogueQuery = z.object({
   pageSize: z.coerce.number().int().min(1).max(200).default(24),
   search: z.string().trim().max(120).optional(),
 });
+
+const LaminateMapsParams = z.object({ id: z.coerce.number().int().safe().positive() });
+const LaminateMapParams = LaminateMapsParams.extend({ kind: z.enum(CABINET_MAPS) });
+const mapUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: env.MAX_UPLOAD_MB * 1024 * 1024, files: 1 } });
+
+async function laminateMapStatus(orgId: string, id: number, photo: string) {
+  const key = laminateSurfaceMapKey(id, photo);
+  const [roughness, normal] = await Promise.all(CABINET_MAPS.map(kind => findCabinetSurfaceMap(orgId, key, kind)));
+  return { photo, roughness: !!roughness, normal: !!normal };
+}
+
+async function currentLaminatePhoto(token: string, id: number) {
+  const { bytes, type } = await readLaminateSwatch(token, id, 'render').catch(error => {
+    if (error instanceof LamnaPlusError && error.status === 404) throw NotFound('The render photo is unavailable');
+    throw new HttpError(502, 'CATALOGUE_UNAVAILABLE', 'Could not load the LamnaPlus render photo');
+  });
+  return renderTextureId(bytes, swatchExtension(type));
+}
 
 const UpsertMappingBody = z.object({
   lamnaPlusProjectId: z.coerce.number().int().min(1),
@@ -98,13 +123,56 @@ router.get(
 router.get(
   '/laminate-catalogue/:id/swatch',
   validateParams(z.object({ id: z.coerce.number().int().positive() })),
+  validateQuery(z.object({ rendition: z.enum(['catalogue', 'render']).optional() })),
   asyncHandler(async (req, res) => {
     const user = req.user;
     if (!user?.token) throw Unauthorized();
-    const swatch = await withLpErrors(readLaminateSwatch(user.token, Number(req.params.id)));
+    const swatch = await readLaminateSwatch(user.token, Number(req.params.id), req.query.rendition === 'render' ? 'render' : 'catalogue');
+    const span = req.query.rendition === 'render' && servedPhotoSpanMm(swatch.bytes, swatch.type);
+    if (span) {
+      res.set('X-Lamna-Photo-Span-Mm', span.join(','));
+      res.append('Access-Control-Expose-Headers', 'X-Lamna-Photo-Span-Mm');
+    }
     res.set('Cache-Control', 'private, no-store').type(swatch.type).send(swatch.bytes);
   })
 );
+
+router.get('/laminate-catalogue/:id/surface-maps', requireRole('designer'), validateParams(LaminateMapsParams),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const { id } = LaminateMapsParams.parse(req.params);
+    const photo = await currentLaminatePhoto(user.token, id);
+    res.set('Cache-Control', 'private, no-store').json(await laminateMapStatus(user.orgId, id, photo));
+  }));
+
+router.post('/laminate-catalogue/:id/surface-maps/:kind', requireRole('designer'), validateParams(LaminateMapParams),
+  mapUpload.single('file'), asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const { id, kind } = LaminateMapParams.parse(req.params);
+    const bytes = req.file?.buffer;
+    if (!bytes || !validCabinetSurfaceMap(bytes, kind)) {
+      throw BadRequest(`Upload a valid ${kind === 'normal' ? 'RGB or RGBA ' : ''}PNG up to 4096 × 4096 pixels`);
+    }
+    const photo = await currentLaminatePhoto(user.token, id);
+    if (req.body.photo !== photo) throw Conflict('The render photo changed. Reopen the finish and align the map to the new photo.');
+    await saveCabinetSurfaceMap(user.orgId, laminateSurfaceMapKey(id, photo), kind, bytes);
+    await audit.record({ orgId: user.orgId, actorId: user.id, action: `laminate.${kind}.upload`, subjectType: 'LaminateMaster', subjectId: String(id) });
+    res.json(await laminateMapStatus(user.orgId, id, photo));
+  }));
+
+router.delete('/laminate-catalogue/:id/surface-maps/:kind', requireRole('designer'), validateParams(LaminateMapParams),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const { id, kind } = LaminateMapParams.parse(req.params);
+    const photo = await currentLaminatePhoto(user.token, id);
+    if (req.query.photo !== photo) throw Conflict('The render photo changed. Reopen the finish to see its current maps.');
+    await deleteCabinetSurfaceMap(user.orgId, laminateSurfaceMapKey(id, photo), kind);
+    await audit.record({ orgId: user.orgId, actorId: user.id, action: `laminate.${kind}.delete`, subjectType: 'LaminateMaster', subjectId: String(id) });
+    res.json(await laminateMapStatus(user.orgId, id, photo));
+  }));
 
 router.get(
   '/projects',

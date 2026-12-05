@@ -17,6 +17,7 @@ import {
 import type { CatalogItem, Module, Space } from '@lamna/types';
 import { dispatchOpenKwWizard } from '../../../lib/kwWizardPrompt';
 import { catalogPlacementRefusal } from '../../../lib/catalogPlacement';
+import { catalogueLightAt } from '../../../lib/placeCatalogLight';
 import { toast } from 'sonner';
 import type { ToolHandler } from './types';
 
@@ -63,6 +64,10 @@ export const furnishTool: ToolHandler = {
     const room = resolveRoom(ctx.roomId);
     const p = ctx.snap(world);
     const ds0 = useDesignStore.getState();
+    if (item.photometrics) {
+      ctx.placeLight(ctx.roomId, catalogueLightAt(item.photometrics, p, room ?? undefined));
+      return;
+    }
     if (item.decorKind) {
       if (room) ctx.placeDecor(ctx.roomId, placeCatalogDecor(item, room, p, newId('decor')));
       return;

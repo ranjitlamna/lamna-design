@@ -1,4 +1,3 @@
-import type { ConnectionOptions } from 'bullmq';
 import { Redis, type RedisOptions } from 'ioredis';
 
 /** ioredis is a runtime dependency. Optional settings use the two-argument constructor. */
@@ -10,7 +9,7 @@ export function openRedis(url: string, options?: RedisOptions): Redis {
  * BullMQ ships its own ioredis. Pass parsed options so Queue/Worker construct
  * that copy. A client from the app's ioredis is a different class and fails tsc.
  */
-export function bullMqConnection(url: string): ConnectionOptions {
+export function bullMqConnection(url: string) {
   const parsed = new URL(url);
   const dbRaw = parsed.pathname.replace(/^\//, '');
   const db = dbRaw === '' ? undefined : Number(dbRaw);

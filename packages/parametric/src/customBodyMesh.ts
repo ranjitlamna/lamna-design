@@ -2,9 +2,100 @@ import earcut from 'earcut';
 import type { Module } from '@lamna/types';
 
 export type CustomBodyMesh = NonNullable<Module['importMeshGeometry']>;
+export type RenderBodyMesh = CustomBodyMesh & { uv?: number[]; cornerNormals?: number[]; cornerUvMetres?: number[] };
+
+/** Project each triangle in body-local metres so its finish follows the object when rotated. */
+export function customBodyCornerUvMetres({ positions, index }: CustomBodyMesh): number[] {
+  const count = index?.length ?? positions.length / 3;
+  const coordinates: number[] = [];
+  for (let first = 0; first < count; first += 3) {
+    const [a, b, c] = [0, 1, 2].map(i => (index?.[first + i] ?? first + i) * 3);
+    const [ux, uy, uz] = [0, 1, 2].map(i => positions[b! + i]! - positions[a! + i]!);
+    const [vx, vy, vz] = [0, 1, 2].map(i => positions[c! + i]! - positions[a! + i]!);
+    const nx = uy! * vz! - uz! * vy!, ny = uz! * vx! - ux! * vz!, nz = ux! * vy! - uy! * vx!;
+    const horizontal = Math.abs(ny) >= Math.max(Math.abs(nx), Math.abs(nz));
+    const facingZ = Math.abs(nz) >= Math.abs(nx);
+    const u = horizontal || facingZ ? 0 : 2;
+    const v = horizontal ? 2 : 1;
+    const sign = horizontal ? -Math.sign(ny) : facingZ ? Math.sign(nz) : -Math.sign(nx);
+    for (const vertex of [a!, b!, c!]) coordinates.push(positions[vertex + u]! * (horizontal ? 1 : sign || 1),
+      positions[vertex + v]! * (horizontal ? sign || 1 : 1));
+  }
+  return coordinates;
+}
+
+/** One normal per triangle corner. Smooth across paired edges below the crease angle. */
+export function meshCornerNormals({ positions, index }: CustomBodyMesh, angleDeg: number): number[] {
+  const count = index?.length ?? positions.length / 3;
+  const threshold = Math.cos(angleDeg * Math.PI / 180) - 1e-9;
+  const vertexIds = new Map<string, number>();
+  const vertices = Array.from({ length: positions.length / 3 }, (_, vertex) => {
+    const i = vertex * 3;
+    const key = [0, 1, 2].map(axis => Math.round(positions[i + axis]! * 1e6)).join(',');
+    if (!vertexIds.has(key)) vertexIds.set(key, vertexIds.size);
+    return vertexIds.get(key)!;
+  });
+  const cornerVertex = (corner: number) => index?.[corner] ?? corner;
+  const parent = Int32Array.from({ length: count }, (_, i) => i);
+  const root = (i: number): number => {
+    while (parent[i] !== i) {
+      parent[i] = parent[parent[i]!]!;
+      i = parent[i]!;
+    }
+    return i;
+  };
+  const edges = new Map<string, [number, number, number, number] | null>();
+  const seams: Array<[number, number, number, number, string]> = [];
+  const faces: number[][] = [];
+  for (let first = 0; first < count; first += 3) {
+    const [a, b, c] = [0, 1, 2].map(i => cornerVertex(first + i) * 3);
+    const u = [0, 1, 2].map(i => positions[b! + i]! - positions[a! + i]!);
+    const v = [0, 1, 2].map(i => positions[c! + i]! - positions[a! + i]!);
+    const face = [u[1]! * v[2]! - u[2]! * v[1]!, u[2]! * v[0]! - u[0]! * v[2]!, u[0]! * v[1]! - u[1]! * v[0]!];
+    const length = Math.hypot(...face);
+    faces.push(length ? face.map(axis => axis / length) : face);
+    if (!length) continue;
+    for (let side = 0; side < 3; side++) {
+      const start = first + side, end = first + (side + 1) % 3;
+      const from = vertices[cornerVertex(start)]!, to = vertices[cornerVertex(end)]!;
+      const key = from < to ? from + ':' + to : to + ':' + from;
+      const prior = edges.get(key);
+      if (prior === undefined) {
+        edges.set(key, [start, end, from, to]);
+      } else if (prior) {
+        if (prior[2] === to && prior[3] === from) seams.push([prior[0], prior[1], start, end, key]);
+        edges.set(key, null);
+      } else {
+        // A third incident face makes this edge ambiguous.
+        edges.set(key + ':nonmanifold', null);
+      }
+    }
+  }
+  for (const [a, b, c, d, key] of seams) {
+    if (edges.has(key + ':nonmanifold')) continue;
+    const left = faces[Math.floor(a / 3)]!, right = faces[Math.floor(c / 3)]!;
+    if (left.reduce((dot, axis, i) => dot + axis * right[i]!, 0) < threshold) continue;
+    parent[root(a)] = root(d);
+    parent[root(b)] = root(c);
+  }
+  const sums = new Float64Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    const face = faces[Math.floor(i / 3)]!, offset = root(i) * 3;
+    for (let axis = 0; axis < 3; axis++) sums[offset + axis] = sums[offset + axis]! + face[axis]!;
+  }
+  const normals = new Array<number>(count * 3);
+  for (let i = 0; i < count; i++) {
+    const offset = root(i) * 3;
+    const length = Math.hypot(sums[offset]!, sums[offset + 1]!, sums[offset + 2]!);
+    const face = faces[Math.floor(i / 3)]!;
+    for (let axis = 0; axis < 3; axis++)
+      normals[i * 3 + axis] = length > 1e-12 ? sums[offset + axis]! / length : face[axis]!;
+  }
+  return normals;
+}
 
 /** Module-local metres in the editor's Y-up frame. The profile is drawn in plan X/Z. */
-export function customBodyMesh(mod: Module): CustomBodyMesh | undefined {
+export function customBodyMesh(mod: Module): RenderBodyMesh | undefined {
   if (mod.importMeshGeometry) return mod.importMeshGeometry;
   if (mod.type !== 'massing') return undefined;
   const halfW = mod.width / 2;
@@ -14,6 +105,16 @@ export function customBodyMesh(mod: Module): CustomBodyMesh | undefined {
     { u: -halfW, v: -halfD }, { u: halfW, v: -halfD },
     { u: halfW, v: halfD }, { u: -halfW, v: halfD },
   ];
+  return extrudePlanMesh(outline, mod.height, undefined, !!mod.outerLaminate);
+}
+
+/** A vertical prism from a centre-relative X/Z outline and height in millimetres. */
+export function extrudePlanMesh(
+  outline: ReadonlyArray<{ u: number; v: number }>,
+  height: number,
+  uvFrame?: { width: number; depth: number; rotation: number },
+  wrapCurvedLaminate = false,
+): RenderBodyMesh {
   // CAD rings may repeat the first point at the end or contain adjacent duplicates.
   const ring = outline.filter((p, i) => {
     const prev = outline[(i + outline.length - 1) % outline.length]!;
@@ -26,14 +127,44 @@ export function customBodyMesh(mod: Module): CustomBodyMesh | undefined {
   }, 0);
   if (n < 3 || !signedArea2) throw new Error('The massing profile needs a closed outline with a nonzero area.');
   if (signedArea2 < 0) ring.reverse();
+  const edges = ring.map((p, i) => {
+    const q = ring[(i + 1) % n]!;
+    return { u: q.u - p.u, v: q.v - p.v, length: Math.hypot(q.u - p.u, q.v - p.v) };
+  });
+  // Keep the established independent projection for flat panels and sharp chamfers.
+  const wrap = wrapCurvedLaminate && edges.some((edge, i) => {
+    const next = edges[(i + 1) % n]!;
+    const dot = (edge.u * next.u + edge.v * next.v) / (edge.length * next.length);
+    return dot > Math.cos(Math.PI / 9) && Math.abs(edge.u * next.v - edge.v * next.u) > 1e-6;
+  });
+  const stations = new Float64Array(n);
+  let perimeter = 0;
+  if (wrap) {
+    // Put the single join at the rear of the body in its original local frame.
+    const seam = ring.reduce((best, point, i) => point.v < ring[best]!.v ||
+      (point.v === ring[best]!.v && point.u < ring[best]!.u) ? i : best, 0);
+    for (let offset = 0; offset < n; offset++) {
+      const i = (seam + offset) % n;
+      stations[i] = perimeter;
+      perimeter += edges[i]!.length;
+    }
+  }
   const cap = earcut(ring.flatMap(p => [p.u, p.v]));
-  const mid = mod.height / 2000;
+  const mid = height / 2000;
   const positions = [-mid, mid].flatMap(y => ring.flatMap(p => [p.u / 1000, y, p.v / 1000]));
   const index: number[] = [];
+  const angle = (uvFrame?.rotation ?? 0) * Math.PI / 180;
+  const c = Math.cos(angle), s = Math.sin(angle);
+  const uvRing = uvFrame && ring.map(({ u, v }) => ({
+    u: .5 + (u * c + v * s) / uvFrame.width,
+    v: .5 + (-u * s + v * c) / uvFrame.depth,
+  }));
+  const uv = uvRing && [0, 1].flatMap(top => uvRing.flatMap(p => [p.u, top ? 1 - p.v : p.v]));
   for (let i = 0; i < cap.length; i += 3) {
     const a = cap[i]!, b = cap[i + 1]!, c = cap[i + 2]!;
     index.push(a, b, c, a + n, c + n, b + n);
   }
+  const cornerUvMetres = wrap ? customBodyCornerUvMetres({ positions, index }) : undefined;
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n;
     // Side faces use their own normals so triangulation cannot soften a machined top edge.
@@ -41,15 +172,29 @@ export function customBodyMesh(mod: Module): CustomBodyMesh | undefined {
     for (const vertex of [i, i + n, j + n, j]) {
       positions.push(positions[3 * vertex]!, positions[3 * vertex + 1]!, positions[3 * vertex + 2]!);
     }
+    if (uv && uvRing) {
+      const a = uvRing[i]!, b = uvRing[j]!;
+      const useWidth = Math.abs(b.u - a.u) >= Math.abs(b.v - a.v);
+      const from = useWidth ? a.u : a.v, to = useWidth ? b.u : b.v;
+      uv.push(from, 0, from, 1, to, 1, to, 0);
+    }
+    if (cornerUvMetres) {
+      const from = (perimeter / 2 - stations[i]!) / 1000;
+      const to = from - edges[i]!.length / 1000;
+      cornerUvMetres.push(from, -mid, from, mid, to, mid, from, -mid, to, mid, to, -mid);
+    }
     index.push(start, start + 1, start + 2, start, start + 2, start + 3);
   }
-  return { positions, index };
+  return { positions, index, ...(uv && { uv }), ...(cornerUvMetres && { cornerUvMetres }) };
 }
 
 /** Bake the editor's XYZ Euler angles around the local origin for downstream renderers. */
-export function orientedCustomBodyMesh(mod: Module): CustomBodyMesh | undefined {
-  const body = customBodyMesh(mod);
-  if (!body) return undefined;
+export function orientedCustomBodyMesh(mod: Module): RenderBodyMesh | undefined {
+  const source = customBodyMesh(mod);
+  if (!source) return undefined;
+  const body = mod.outerLaminate && !source.cornerUvMetres
+    ? { ...source, cornerUvMetres: customBodyCornerUvMetres(source) }
+    : source;
   const deg = Math.PI / 180;
   const ax = mod.type === 'massing' ? (mod.massingPitchDeg ?? 0) * deg : 0;
   const ay = -(mod.orientation ?? 0) * deg;

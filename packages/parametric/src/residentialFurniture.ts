@@ -1,0 +1,56 @@
+/** Original residential furnishings. Dimensions are the overall envelopes in millimetres. */
+type Model = [style: string, name: string, width: number, depth: number, height: number];
+
+const beds: Model[] = [
+  ['arch', 'Arched linen bed', 1700, 2140, 1220],
+  ['double-arch', 'Twin-arch upholstered bed', 1930, 2160, 1280],
+  ['scallop', 'Scalloped velvet bed', 1750, 2150, 1250],
+  ['wing', 'Wingback reading bed', 1850, 2170, 1320],
+  ['horizontal', 'Horizontal bolster bed', 1760, 2130, 1140],
+  ['channel', 'Vertical channel bed', 1960, 2160, 1290],
+  ['tufted', 'Diamond button-tufted bed', 1900, 2180, 1370],
+  ['spindle', 'Oak spindle bed', 1670, 2110, 1120],
+  ['poster', 'Turned four-poster bed', 1800, 2170, 1960],
+  ['canopy', 'Open canopy bed', 1950, 2200, 2130],
+  ['house', 'House-frame children’s bed', 1090, 1990, 1560],
+  ['daybed', 'Spindle daybed', 2070, 1030, 920],
+  ['drawer', 'Drawer plinth bed', 1710, 2150, 1090],
+  ['bookcase', 'Bookcase headboard bed', 1710, 2320, 1250],
+  ['cane', 'Woven cane bed', 1690, 2100, 1170],
+  ['tatami', 'Low tatami platform bed', 1950, 2290, 690],
+  ['floating', 'Cantilever platform bed', 1810, 2190, 960],
+  ['sleigh', 'Curved sleigh bed', 1810, 2370, 1270],
+  ['iron', 'Iron hoop bed', 1600, 2090, 1230],
+  ['chevron', 'Chevron timber bed', 1810, 2130, 1180],
+  ['wrap', 'Wraparound bouclé bed', 1950, 2230, 1150],
+  ['quilted', 'Grid-quilted bed', 1880, 2170, 1380],
+  ['trundle', 'Pull-out trundle bed', 1100, 2080, 930],
+  ['shelf', 'Bed with floating nightstands', 2690, 2130, 1140],
+];
+
+const sofas: Model[] = [
+  ['crescent', 'Crescent curved sofa', 2480, 1160, 810],
+  ['cloud', 'Cloud lounge sofa', 2390, 1070, 770],
+  ['chester', 'Rolled-arm button sofa', 2320, 980, 810],
+  ['camel', 'Camelback sofa', 2110, 920, 1000],
+  ['lawson', 'Lawson loose-back sofa', 2280, 990, 910],
+  ['tuxedo', 'Tuxedo channel sofa', 2210, 930, 810],
+  ['openframe', 'Exposed oak-frame sofa', 2010, 905, 840],
+  ['slipper', 'Armless slipper sofa', 1760, 920, 790],
+  ['rail', 'Spindle-back settee sofa', 1810, 870, 920],
+  ['recamier', 'Récamier chaise sofa', 1930, 800, 955],
+  ['loveseat', 'Shell-back loveseat sofa', 1470, 905, 930],
+  ['track', 'Track-arm bench sofa', 2460, 990, 830],
+  ['bolster', 'Bolster day sofa', 2020, 875, 750],
+  ['chaise', 'Terminal chaise sofa', 2790, 1610, 855],
+  ['corner', 'Corner conversation sofa', 3060, 1740, 850],
+  ['pit', 'Sunken pit sofa', 3300, 1780, 725],
+];
+
+export const residentialCollections = ([
+  ['bed', beds, 'decor-bedding'],
+  ['sofa', sofas, 'decor-seating'],
+] as const).map(([kind, entries, category]) => ({
+  kind, category, mount: 'floor' as const,
+  models: entries.map(([style, name, w, d, h]): Model => [`studio-${kind}-${style}`, name, w, d, h]),
+}));

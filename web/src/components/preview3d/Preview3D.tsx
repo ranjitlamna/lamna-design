@@ -1,12 +1,28 @@
+import { designApi } from '../../lib/api';
+import { insetFramedSwatch, parseSwatchSpanMm, readSwatchPhoto } from '../../lib/swatchPhoto';
+import { worktopGeometry } from '../../lib/worktopGeometry';
+import { roomStructureBoxes, ROOM_STRUCTURE_COLOR } from '@lamna/parametric';
+import { oakFrontMapping, oakFrontMetreUvs, oakFrontRoughness, oakFrontScan, type OakFrontMapping } from '../../lib/oakFrontAppearance';
+import { readIesPhotometry, typeCIntensitySampler, type IesPhotometry } from '../../lib/iesPhotometry';
+import { useQuery } from '@tanstack/react-query';
+import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
+import { useOptionalDesignId } from '../workspace/dock/DesignContext';
+import { useAuthStore } from '../../stores/auth.store';
 import type React from 'react';
-import { moduleFittingPlacements, moduleRunnerPlacements, sensysPlatePreviews } from '@lamna/parametric';
-import { PreviewEnvironment } from './PreviewEnvironment';
-import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
+import { architecturalHeadOutput, architecturalLightGeometry, architecturalLightTarget, cabinetPresetRecess, cabinetPullParts, fixtureBeamDegrees, moduleFittingPlacements, moduleRunnerPlacements, sensysPlatePreviews, spotBeamOptics, symmetricFixtureBeam, type CabinetPullPart, type ShutterRouterBit } from '@lamna/parametric';
+import { cabinetGlassParts, GLASS_FRAME_FINISH } from '@lamna/parametric';
+import { RoomTapeMeasure } from './RoomTapeMeasure';
+import { PreviewEnvironment, type PreviewLightReadiness } from './PreviewEnvironment';
+import { ViewportMirrorBudget, ViewportMirrorPane } from './ViewportMirror';
+import { Component, Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Canvas, invalidate, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import {
   useGLTF,
   OrbitControls,
   RoundedBox,
+  RoundedBoxGeometry,
   Edges,
   Grid,
   PointerLockControls,
@@ -54,6 +70,7 @@ import { toast } from 'sonner';
 import { temporalStore, useDesignStore } from '../../stores/design.store';
 import { placeModule, placementWarningsField } from '../../lib/modulePlacement';
 import { ensureThreeMeshBVH } from '../../lib/threeBvh';
+import { pickCentreSurface, registerBeamImpact, registerSurfaceTarget, spotBeamImpact } from '../../lib/previewSurfaceTarget';
 import {
   useWorkspaceStore,
   isCabinetFaceKey,
@@ -67,14 +84,19 @@ import {
   registerViewportSnapshotCapture,
   registerSupplierInstance,
   registerHiResViewportSnapshotCapture,
+  registerStillFramingCapture,
   registerPresentationCameraApply,
   applyPresentationCameraNow,
   notifyPresentationFitDone,
+  trackViewportMaterialTexture,
+  type StillPreviewBackdrop,
 } from '../../lib/previewViewportSnapshot';
+import { STILL_PREVIEW_SIZE, stillFramingCamera } from '../../lib/viewportBlenderCamera';
 import {
   applyFitPerspectiveCamera,
   applyFurnishedRoomCamera,
   applyInteriorPresentationCamera,
+  applyWalkthroughCamera,
   bounds3dForPresentation,
   bounds3dForRoom,
   nextCameraFitFrames,
@@ -88,24 +110,32 @@ import { ParametricDimGizmo } from './ParametricDimGizmo';
 import { GltfCatalogModule } from './GltfCatalogModule';
 import { catalogModuleViewport } from '../../lib/catalogViewport';
 import { catalogFacePushPullEnabled, panelSolidsToMergedBoxSpecs } from '../../lib/catalogPushPull';
+import { routedShutterGeometry } from '../../lib/routedShutterGeometry';
+import { addCatalogueMetreUvs, estimatedCatalogueSpan, setCatalogueMetreTransform, setCatalogueMirrorSampling } from '../../lib/cataloguePanelPreview';
+import { oakFloorMaterial } from '../../lib/oakFloorMaterial';
+import { ceramicFloorMaterial } from '../../lib/ceramicFloorMaterial';
+import { curtainViewportOpacity, curtainViewportSheet, curtainWeaveUv } from '../../lib/curtainViewport';
+import { applyCurtainWeave } from '../../lib/curtainWeaveShader';
+import { metreBumpNormal } from '../../lib/metreBumpShader';
+import weaveTone from '../../../../server/scripts/surfaces/weave-tone.png?url';
+import weaveRoughness from '../../../../server/scripts/surfaces/weave-roughness.png?url';
+import ceramicTone from '../../../../server/scripts/surfaces/ceramic-tone.png?url';
+import ceramicRoughness from '../../../../server/scripts/surfaces/ceramic-roughness.png?url';
 import { snapWardrobeOffsetMm } from '../../lib/wardrobeUvSnap';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MeshPushPullBody } from './MeshPushPullBody';
 import { importMeshToBufferGeometry } from '../../lib/meshPushPull';
 import { QaSceneProbe } from '../../qa/QaSceneProbe';
 import { recomputeSmoothNormals } from '../../lib/meshEdit';
-import { applyMaterialToInsert, applyMaterialToModuleFace, applyMaterialToPanel } from '../../lib/facePaint';
+import { applyMaterialToInsert, applyMaterialToModule, applyMaterialToModuleFace, applyMaterialToPanel } from '../../lib/facePaint';
 import { Sketch3DLayer, Sketch3DToolbar } from './Sketch3DLayer';
 import { SceneInfer3dLayer } from './SceneInfer3dLayer';
 import { Sweep3DLayer } from './Sweep3DLayer';
 import { useLayerVisibility } from '../../hooks/useLayerVisibility';
 import { useCatalog } from '../../hooks/useCatalog';
-import { useMaterials } from '../../hooks/useMaterials';
+import { useDesignMaterials, useMaterials } from '../../hooks/useMaterials';
 import { isCoveLightId } from '../../lib/falseCeilingOps';
-import { wallFaceOverlayMm } from '../../lib/wallTreatmentMask';
 import type {
-  Beam,
-  Column,
   DecorInstance,
   Door,
   FalseCeiling,
@@ -128,41 +158,76 @@ import type {
 } from '@lamna/types';
 import {
   wallSolids,
+  wallJointChords,
+  isLegacyFullRoomBoardLayout,
+  visibleFloorTileRegions,
+  type FloorTileRegion,
   openingTrim,
+  roomSkirting,
+  fillerDisplayBox,
+  scribedFillerDisplayMesh,
+  openingInfill,
+  doorPresentationParts,
   wardrobeBoard,
   modulePlanCenter,
   colorForMaterialName as colorForMaterial,
+  floorFinishFallbackColor,
+  floorFinishRoughness,
   stockSurface,
+  edgeBandStockSurface,
+  cabinetRoughnessMapRange,
+  worktopRenderRoughness,
+  worktopMarbleTexture,
+  wallPaintRoughness,
   shutterFaceSurfaces,
+  laminateSampleUv,
+  panelPhotoAnchor,
   buildRoof,
   catalogCandelaRatio,
   computeLuxGrid,
   computeStair,
+  stairMonoStringerDropMm,
+  stairTreadFront,
+  panelInnerFace,
+  panelEdgeBandSurface,
+  panelFinishKey,
+  type PanelSolid,
+  bedLinenMesh,
+  drapedLinenMesh,
+  type FurniturePart,
+  type BedLinen,
   catalogFurnitureParts,
+  furnitureModelUrl,
+  supplierUpholstery,
+  furnitureModelFit,
+  supplierLampOptics,
   luxRampColor,
-  latheSolid,
-  resolveSweepProfile,
-  sweepProfile,
+  renderSweepMesh,
+  sweepFinishAppearance,
   sunDirection,
-  wallLength,
-  wallPointAtDistance,
+  wallSolidChords,
+  wallFinishSlices,
+  type WallFinishSlice,
   wardrobeLedStripsAsLightFixtures,
   explodePanelSolid,
   slidingLeafTravel,
   slidingWardrobeLayout,
   customBodyMesh,
+  customBodyCornerUvMetres,
   lCornerExtents,
   panelsOf,
-  resolveBoundSweep,
   resolveCabinetStack,
   productionRoom,
   moduleCarcassCenterYMm,
   displayWorktopTopZ,
   pointInPolygon,
+  worktopReplacesAutomaticTop,
+  automaticWorktopForDisplay,
   DEFAULT_PANEL_KEYWORDS,
   type CabinetStack,
   tileJointOrigin,
-  falseCeilingHeightMm, ceilingCoveEdges, ceilingDownlights,
+  patternedFloorTiles,
+  falseCeilingHeightMm, ceilingCoveEdges, resolveCeilingDownlights,
   falseCeilingPolygon, closedRoomBoundary, kelvinToRgbHex,
 } from '@lamna/parametric';
 
@@ -196,11 +261,125 @@ const HATCH_COLOR_BY_SLUG: Record<string, string> = {
  * from the catalog (`textureUrl`, roughness, metalness) render correctly.
  * Entries are capped; eviction disposes the GPU material.
  */
-interface MatOpts {
+
+function trackPanelPhotoCrop(geometries: THREE.BufferGeometry[], solid: PanelSolid, outer?: THREE.Texture,
+  inner?: THREE.Texture, innerFace?: number, tapeFaces?: readonly number[]) {
+  if (!geometries.length || (!outer && !inner)) return;
+  let active = true;
+  const span = (tex?: THREE.Texture) => tex?.image instanceof HTMLCanvasElement
+    ? photoSpans.get(tex.image) ?? estimatedCatalogueSpan(tex.image.width, tex.image.height) : undefined;
+  const apply = () => {
+    if (!active) return;
+    const crop = { sizeMm: solid.boxSize, anchor: panelPhotoAnchor(solid.id), innerFace, outer: span(outer), inner: span(inner), tapeFaces };
+    for (const geometry of geometries) addCatalogueMetreUvs(geometry, crop);
+    invalidate();
+  };
+  const pending = [...new Set([outer, inner])].flatMap(t => t && !t.image ? swatchLoads.get(t) ?? [] : []);
+  if (pending.length) trackViewportMaterialTexture(Promise.all(pending).then(apply));
+  else apply();
+  return () => { active = false; };
+}
+
+function MappedPanelBox({ solid, sample, bands, preset }: { solid: PanelSolid; sample?: import('@lamna/types').PanelSample;
+  bands?: import('@lamna/types').ProjectSettings['bands']; preset?: ShutterRouterBit }) {
+  const taped = useMemo(() => {
+    const edge = panelEdgeBandSurface(solid);
+    return edge && bands?.some(b => b.code === edge.code) ? edge.faces : [];
+  }, [solid, bands]);
+  const geometry = useMemo(() => {
+    const [w,h,d] = solid.boxSize;
+    const inner = panelInnerFace(solid.role, solid.boxSize);
+    const routed = (solid.shutterFace || preset) && routedShutterGeometry(solid, sample, taped, preset);
+    const catalogue = solid.panelMaterials?.outer?.id || solid.panelMaterials?.inner?.id;
+    const withPhotoUvs = (g: THREE.BufferGeometry) => catalogue || taped.length
+      ? addCatalogueMetreUvs(g, { sizeMm: solid.boxSize, anchor: panelPhotoAnchor(solid.id), tapeFaces: taped }) : g;
+    if (routed) return withPhotoUvs(routed);
+    const g = new THREE.BoxGeometry(w*M, h*M, d*M);
+    const uv = g.getAttribute('uv');
+    for (let face = 0; face < 6; face++) {
+      const mapping = face === inner ? sample?.inner : sample?.outer;
+      if (!mapping || taped.includes(face)) continue;
+      const width = face < 2 ? d : w;
+      const height = face === 2 || face === 3 ? d : h;
+      for (let i = face*4; i < face*4+4; i++) {
+        uv.setXY(i, ...laminateSampleUv((uv.getX(i)-.5)*width, (uv.getY(i)-.5)*height, mapping));
+      }
+    }
+    return withPhotoUvs(g);
+  }, [solid, sample, taped, preset]);
+  useEffect(() => {
+    const outerId = (solid.panelMaterials?.outer ?? solid.panelMaterials?.inner)?.id;
+    if (!outerId) return;
+    const innerFace = panelInnerFace(solid.role, solid.boxSize);
+    const outer = sample?.outer ? undefined : catalogueSwatch(outerId);
+    const inner = innerFace === undefined || sample?.inner ? undefined : catalogueSwatch(solid.panelMaterials?.inner?.id ?? outerId);
+    return trackPanelPhotoCrop([geometry], solid, outer, inner, innerFace, taped);
+  }, [geometry, solid, sample, taped]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  return <primitive object={geometry} attach="geometry" />;
+}
+
+type CabinetSurfaceMaps = Pick<import('@lamna/types').Material, 'cabinetRoughness' | 'cabinetNormal'>;
+
+function panelSurfaceMaterials(s: PanelSolid, pbrFor: (name: string) => import('@lamna/types').PbrMaps | undefined,
+  sheen?: NonNullable<import('@lamna/types').Module['panelSheen']>[string],
+  bands?: import('@lamna/types').ProjectSettings['bands'], sample?: import('@lamna/types').PanelSample,
+  cabinetMaps?: CabinetSurfaceMaps, hasPreset = false) {
+  const finish = (name: string, laminateMasterId?: number, surface?: import('@lamna/types').PanelSheen,
+    custom?: import('@lamna/types').LaminateSample, maps?: CabinetSurfaceMaps) => {
+    const pbr = pbrFor(name);
+    const oak = oakFrontMapping(s.role, name, laminateMasterId, pbr, !!custom);
+    const appearance = stockSurface(name, surface, laminateMasterId);
+    return mat(colorForMaterial(name, laminateMasterId), {
+      roughness: oak ? .45 : .65, metalness: oak ? 0 : .05,
+      ...appearance, pbr, laminateMasterId, oakFront: oak,
+      catalogueMetres: !!laminateMasterId && !custom,
+      catalogueMirror: custom?.wrap === 'mirror',
+      ...(!laminateMasterId && maps),
+      cabinetRoughnessRange: !laminateMasterId && maps?.cabinetRoughness && surface && appearance
+        ? cabinetRoughnessMapRange(appearance.roughness) : undefined,
+    });
+  };
+  const outerId = (s.panelMaterials?.outer ?? s.panelMaterials?.inner)?.id;
+  const outerMaps = s.role === 'shutter' || s.role === 'drawer-front' ? cabinetMaps : undefined;
+  const outer = finish(s.material, outerId, sheen?.outer, sample?.outer,
+    outerMaps);
+  const inner = s.panelMaterials?.inner;
+  const index = panelInnerFace(s.role, s.boxSize);
+  const edge = panelEdgeBandSurface(s);
+  const band = edge && bands?.find(item => item.code === edge.code);
+  const hasLocalMaps = !!(outerMaps?.cabinetNormal || outerMaps?.cabinetRoughness);
+  const showInner = index !== undefined && (sheen?.inner || (inner && (inner.id !== outerId || sheen?.outer))
+    || (outerId && (!!sample?.inner !== !!sample?.outer ||
+      (sample?.inner?.wrap === 'mirror') !== (sample?.outer?.wrap === 'mirror')))
+    || (!outerId && hasLocalMaps && !!sample?.inner !== !!sample?.outer));
+  const cutCore = s.shutterFace?.grooves.length && s.panelMaterials?.outer && s.panelMaterials.core;
+  if (!showInner && !band && !cutCore) return outer;
+  const faces = Array<THREE.MeshStandardMaterial>(s.shutterFace || hasPreset ? 7 : 6).fill(outer);
+  if (cutCore) faces[6] = mat(colorForMaterial(cutCore), { roughness: .85, metalness: 0 });
+  if (showInner && index !== undefined) faces[index] = finish(inner?.name ?? s.material, inner?.id ?? outerId,
+    sheen?.inner ?? (!inner ? sheen?.outer : undefined), sample?.inner, !inner ? outerMaps : undefined);
+  if (edge && band) {
+    const material = mat(colorForMaterial(band.laminate.name, band.laminate.id), { laminateMasterId: band.laminate.id, catalogueMetres: true, roughness: .48,
+      ...edgeBandStockSurface(band.laminate.name, band.laminate.id, sheen?.edge) });
+    for (const face of edge.faces) faces[face] = material;
+  }
+  return faces;
+}
+
+interface MatOpts extends CabinetSurfaceMaps {
+  cabinetRoughnessRange?: [number, number];
+  catalogueMetres?: boolean;
+  catalogueMirror?: boolean;
+  mirrorFloorPhoto?: boolean;
+  oakFront?: OakFrontMapping;
+  surfaceRelief?: 'hpl-suede';
+  laminateMasterId?: number;
   transparent?: boolean;
   opacity?: number;
   roughness?: number;
   metalness?: number;
+  clearcoat?: number;
   textureUrl?: string;
   /**
    * Full PBR map set (albedo/normal/roughness/metalness/ao/displacement +
@@ -211,29 +390,144 @@ interface MatOpts {
 }
 
 const TEX_LOADER = new THREE.TextureLoader();
+const swatchLoads = new WeakMap<THREE.Texture, Promise<boolean>>();
+const photoSpans = new WeakMap<HTMLCanvasElement, readonly [number, number]>();
+const framedCataloguePhotos = new WeakSet<HTMLCanvasElement>();
+
+function catalogueSwatchKey(id: number) {
+  return `laminate/${useAuthStore.getState().user?.orgId}/${id}`;
+}
+
+function catalogueSwatch(id: number) {
+  return getOrCreateTexture(catalogueSwatchKey(id), () => {
+    const texture = new THREE.Texture();
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 4;
+    const load = designApi.get<Blob>(`/lamnaplus/laminate-catalogue/${id}/swatch?rendition=render`, {
+      responseType: 'blob', timeout: 8000,
+    }).then(async response => {
+      const { canvas: image, framed } = await readSwatchPhoto(response.data);
+      if (framed) framedCataloguePhotos.add(image);
+      const span = parseSwatchSpanMm(response.headers['x-lamna-photo-span-mm']);
+      if (span) photoSpans.set(image, [span[0] / 1000, span[1] / 1000]);
+      texture.image = image;
+      texture.needsUpdate = true;
+      return true;
+    }).catch(() => false);
+    swatchLoads.set(texture, load);
+    trackViewportMaterialTexture(load);
+    return texture;
+  });
+}
+
+function mirroredCatalogueSwatch(masterId: number, original: THREE.Texture, trimRim = false) {
+  return getOrCreateTexture(catalogueSwatchKey(masterId) + (trimRim ? '|floor-mirror' : '|sample-mirror'), () => {
+    const texture = original.clone();
+    setCatalogueMirrorSampling(texture);
+    const trim = () => {
+      const image = original.image;
+      if (trimRim && image instanceof HTMLCanvasElement && framedCataloguePhotos.has(image)) {
+        texture.source = new THREE.Source(insetFramedSwatch(image));
+        texture.needsUpdate = true;
+      }
+    };
+    const pending = swatchLoads.get(original);
+    if (pending && !original.image) {
+      const load = pending.then(loaded => {
+        if (loaded) trim();
+        return loaded;
+      });
+      swatchLoads.set(texture, load);
+      if (trimRim) trackViewportMaterialTexture(load);
+    } else trim();
+    return texture;
+  });
+}
+
+const mirroredPhotoNormals = THREE.ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;',
+  'mapN.xy *= normalScale * (1.0 - 2.0 * mod(floor(vNormalMapUv), 2.0));');
 
 /** Lazy texture loader. Pixels stream in async. Color maps are sRGB. The cache is capped. */
-function loadTex(url: string, sRGB: boolean, repeat: number): THREE.Texture {
-  const k = `${url}|${sRGB ? 's' : 'l'}|${repeat}`;
+function loadTex(url: string, sRGB: boolean, repeat: number, track = false, mirror = false): THREE.Texture {
+  const k = `${url}|${sRGB ? 's' : 'l'}|${repeat}${mirror ? '|mirror' : ''}`;
   return getOrCreateTexture(k, () => {
+    let ready: (() => void) | undefined;
+    if (track) trackViewportMaterialTexture(new Promise<void>(resolve => { ready = resolve; }));
     const t = TEX_LOADER.load(url, () => {
-      // Three triggers a render via the on-load callback; nothing else needed.
-    });
+      ready?.();
+      if (track) invalidate();
+    }, undefined, ready);
     if (sRGB) t.colorSpace = THREE.SRGBColorSpace;
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.wrapS = t.wrapT = mirror ? THREE.MirroredRepeatWrapping : THREE.RepeatWrapping;
     t.repeat.set(repeat, repeat);
     return t;
   });
 }
 
+const doorVeneerPhoto = new URL('../../../../server/scripts/surfaces/teak-veneer-diff.jpg', import.meta.url).href;
+
+function VeneeredDoorPart({ part }: { part: ReturnType<typeof doorPresentationParts>[number] }) {
+  const { width, height, depth, color } = part;
+  const geometry = useMemo(() => {
+    const box = new THREE.BoxGeometry(width * M, height * M, depth * M);
+    const { position, normal, uv } = box.attributes;
+    for (let i = 0; i < position.count; i++) {
+      const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
+      const nx = normal.getX(i), ny = normal.getY(i), nz = normal.getZ(i);
+      // Match the native veneer mapping in physical metres and follow each part's long axis.
+      const [u, v, length, span] = Math.abs(ny) > .5 ? [x, -z * ny, width, depth]
+        : Math.abs(nz) > .5 ? [x * nz, y, width, height] : [-z * nx, y, depth, height];
+      uv.setXY(i, .5 + (span > length ? v : u), .5 + (span > length ? -u : v));
+    }
+    return box;
+  }, [width, height, depth]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  const key = 'door-wood-veneer|' + color;
+  let material = getCachedMaterial(key);
+  if (!material) {
+    material = new THREE.MeshStandardMaterial({ color, roughness: .44, map: loadTex(doorVeneerPhoto, true, 1, true) });
+    material.customProgramCacheKey = () => 'door-wood-veneer';
+    material.onBeforeCompile = shader => {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>',
+        THREE.ShaderChunk.map_fragment.replace('diffuseColor *= sampledDiffuseColor;',
+          'diffuseColor.rgb = min(vec3(1.0), diffuseColor.rgb * (dot(sampledDiffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)) / 0.263));'));
+    };
+    setCachedMaterial(key, material);
+  }
+  useEffect(() => {
+    pinCachedMaterial(key);
+    return () => unpinCachedMaterial(key);
+  }, [key]);
+  return <mesh name="Door wood veneer" geometry={geometry} material={material}
+    position={[(part.x + width / 2) * M, part.y * M, (part.z + depth / 2) * M]}
+    rotation={[0, -part.rotation * Math.PI / 180, 0]} castShadow receiveShadow />;
+}
+
 function mat(color: string, opts?: MatOpts): THREE.MeshStandardMaterial {
-  const pbr = opts?.pbr;
+  const catalogueKey = opts?.laminateMasterId ? catalogueSwatchKey(opts.laminateMasterId) : '';
+  const oak = catalogueKey ? undefined : opts?.oakFront;
+  const trimCatalogueFloorRim = Boolean(catalogueKey && opts?.mirrorFloorPhoto);
+  // A catalogue ID owns the finish even when its swatch cannot be loaded.
+  const pbr = catalogueKey ? undefined : oak ? oakFrontScan : opts?.pbr;
+  const mirror = Boolean(opts?.mirrorFloorPhoto && pbr?.albedo);
   const key = [
+    catalogueKey,
+    opts?.catalogueMetres ?? false,
+    opts?.catalogueMirror ?? false,
+    trimCatalogueFloorRim,
+    mirror,
+    opts?.cabinetRoughness ?? '',
+    opts?.cabinetRoughnessRange?.join(',') ?? '',
+    opts?.cabinetNormal ?? '',
+    oak ?? '',
+    opts?.surfaceRelief ?? '',
     color,
     opts?.transparent ?? false,
     opts?.opacity ?? 1,
     opts?.roughness ?? 0.7,
     opts?.metalness ?? 0.05,
+    opts?.clearcoat ?? 0,
     opts?.textureUrl ?? '',
     pbr?.albedo ?? '',
     pbr?.normal ?? '',
@@ -246,28 +540,68 @@ function mat(color: string, opts?: MatOpts): THREE.MeshStandardMaterial {
   ].join('|');
   let m = getCachedMaterial(key);
   if (!m) {
-    const baseColor = pbr?.tint ?? color;
-    m = new THREE.MeshStandardMaterial({
+    // A colour photograph already contains its albedo; only a specified tint should multiply it.
+    const baseColor = pbr?.tint ?? (pbr?.albedo ? '#ffffff' : color);
+    const nominalRoughness = opts?.roughness ?? pbr?.roughnessScalar ?? 0.7;
+    const appearance = {
       color: baseColor,
-      roughness: opts?.roughness ?? pbr?.roughnessScalar ?? 0.7,
+      roughness: opts?.cabinetRoughness ? 1 : nominalRoughness,
       metalness: opts?.metalness ?? pbr?.metalnessScalar ?? 0.05,
       transparent: opts?.transparent ?? false,
       opacity: opts?.opacity ?? 1,
-    });
+    };
+    m = opts?.clearcoat ? new THREE.MeshPhysicalMaterial({
+      ...appearance, clearcoat: opts.clearcoat, clearcoatRoughness: nominalRoughness * .7,
+    }) : new THREE.MeshStandardMaterial(appearance);
     const repeat = pbr?.repeat ?? 1;
-    if (pbr?.albedo) {
-      const t = loadTex(pbr.albedo, true, repeat);
+    if (catalogueKey) {
+      const material = m;
+      const original = catalogueSwatch(opts!.laminateMasterId!);
+      // Share the decoded photo, not its UV channel or wrapping mode.
+      const swatch = opts?.catalogueMetres ? getOrCreateTexture(catalogueKey+'|metres', () => {
+        const texture = original.clone();
+        const configure = () => {
+          const image = original.image;
+          if (!(image instanceof HTMLCanvasElement)) return false;
+          setCatalogueMetreTransform(texture, image.width, image.height, photoSpans.get(image));
+          return true;
+        };
+        if (original.image) configure();
+        else {
+          const load = swatchLoads.get(original)!.then(loaded => loaded && configure());
+          swatchLoads.set(texture, load);
+          trackViewportMaterialTexture(load);
+        }
+        return texture;
+      }) : opts?.catalogueMirror ? mirroredCatalogueSwatch(opts.laminateMasterId!, original, trimCatalogueFloorRim) : original;
+      const applySwatch = () => {
+        material.map = swatch;
+        material.color.set('#ffffff');
+        material.needsUpdate = true;
+      };
+      if (swatch.image) applySwatch();
+      else void swatchLoads.get(swatch)?.then(loaded => {
+        if (!loaded || getCachedMaterial(key) !== material) return;
+        applySwatch();
+        invalidate();
+      });
+    } else if (pbr?.albedo) {
+      const t = loadTex(pbr.albedo, true, repeat, !!oak || mirror, mirror);
       m.map = t;
     } else if (opts?.textureUrl) {
       const t = loadTex(opts.textureUrl, true, repeat);
       m.map = t;
     }
-    if (pbr?.normal) {
-      const t = loadTex(pbr.normal, false, repeat);
+    if (opts?.cabinetNormal) {
+      m.normalMap = loadTex(opts.cabinetNormal, false, 1, true, mirror);
+    } else if (pbr?.normal) {
+      const t = loadTex(pbr.normal, false, repeat, !!oak || mirror, mirror);
       m.normalMap = t;
     }
-    if (pbr?.roughness) {
-      const t = loadTex(pbr.roughness, false, repeat);
+    if (opts?.cabinetRoughness) {
+      m.roughnessMap = loadTex(opts.cabinetRoughness, false, 1, true, mirror);
+    } else if (pbr?.roughness) {
+      const t = loadTex(pbr.roughness, false, repeat, !!oak || mirror, mirror);
       m.roughnessMap = t;
     }
     if (pbr?.metalness) {
@@ -283,6 +617,59 @@ function mat(color: string, opts?: MatOpts): THREE.MeshStandardMaterial {
       m.displacementMap = t;
       m.displacementScale = 0.005;
     }
+    if (mirror && m.normalMap) {
+      m.customProgramCacheKey = () => 'floor-photo-mirrored-normal';
+      m.onBeforeCompile = shader => {
+        // Mirroring reverses one tangent axis in each odd tile.
+        shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', mirroredPhotoNormals);
+      };
+    } else if (oak) {
+      m.customProgramCacheKey = () => `oak-front-${oak}-${!!opts?.cabinetRoughness}`;
+      m.onBeforeCompile = shader => {
+        if (oak === 'metres') shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', oakFrontMetreUvs);
+        if (!opts?.cabinetRoughness) shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', oakFrontRoughness);
+      };
+    } else if (opts?.surfaceRelief === 'hpl-suede' && ((!pbr?.roughness && !opts?.cabinetRoughness) || (!pbr?.normal && !pbr?.displacement && !opts?.cabinetNormal))) {
+      // The press plate has its own 32 mm repeat, independent of the printed decor.
+      const plate = getOrCreateTexture('hpl-suede-press', () => {
+        let ready!: () => void;
+        trackViewportMaterialTexture(new Promise<void>(resolve => { ready = resolve; }));
+        const texture = TEX_LOADER.load('/tile-surfaces/hpl-suede.png', () => { ready(); invalidate(); }, undefined, ready);
+        texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+        texture.anisotropy = 4;
+        return texture;
+      });
+      const bump = !pbr?.normal && !pbr?.displacement && !opts?.cabinetNormal;
+      const rough = !pbr?.roughness && !opts?.cabinetRoughness;
+      if (bump) { m.bumpMap = plate; m.bumpScale = .00005; }
+      if (rough) m.roughnessMap = plate;
+      m.customProgramCacheKey = () => `hpl-suede-${bump}-${rough}-metres`;
+      m.onBeforeCompile = shader => {
+        shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `
+          #include <uv_vertex>
+          vec3 pressPosition = position * vec3(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz), length(modelMatrix[2].xyz)) / .032;
+          vec3 faceAxis = abs(normal);
+          vec2 pressUv = faceAxis.x > max(faceAxis.y, faceAxis.z) ? pressPosition.zy :
+            faceAxis.y > faceAxis.z ? pressPosition.xz : pressPosition.xy;
+          ${bump ? 'vBumpMapUv = pressUv;' : ''}
+          ${rough ? 'vRoughnessMapUv = pressUv;' : ''}
+        `);
+        if (rough) shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>',
+          'float roughnessFactor = roughness + .24 * (texture2D(roughnessMap, vRoughnessMapUv).g - .5);');
+        if (bump) shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', metreBumpNormal);
+      };
+    }
+    if (m.roughnessMap && opts?.cabinetRoughnessRange) {
+      const [low, high] = opts.cabinetRoughnessRange.map(v => v.toFixed(6));
+      const compile = m.onBeforeCompile;
+      const program = m.customProgramCacheKey();
+      m.onBeforeCompile = function(shader, renderer) {
+        compile.call(this, shader, renderer);
+        shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>',
+          `float roughnessFactor = mix(${low}, ${high}, texture2D(roughnessMap, vRoughnessMapUv).g);`);
+      };
+      m.customProgramCacheKey = () => `${program}|cabinet-sheen:${low}:${high}`;
+    }
     m.needsUpdate = true;
     setCachedMaterial(key, m);
   }
@@ -292,6 +679,8 @@ function mat(color: string, opts?: MatOpts): THREE.MeshStandardMaterial {
 /** Highlight without mutating the shared `mat()` cache (R-06). */
 function withEmissive(base: THREE.MeshStandardMaterial, intensity: number): THREE.MeshStandardMaterial {
   const m = base.clone();
+  m.onBeforeCompile = base.onBeforeCompile;
+  m.customProgramCacheKey = base.customProgramCacheKey;
   m.userData.lamnaHighlightClone = true;
   m.emissive = new THREE.Color('#0ea5e9');
   m.emissiveIntensity = intensity;
@@ -555,10 +944,44 @@ function OrbitFpsFrameTicker() {
   return null;
 }
 
-/** Registers JPEG/PNG/hi-res snapshot of the WebGL canvas for render compare + AI Render. */
-function ViewportSnapshotRegistrar() {
-  const { gl, scene, camera } = useThree();
+const previewBackdrops = new Map<StillPreviewBackdrop['hdri'], Promise<THREE.DataTexture>>();
+
+function loadPreviewBackdrop(name: StillPreviewBackdrop['hdri']) {
+  const cached = previewBackdrops.get(name);
+  if (cached) return cached;
+  const pending = new HDRLoader().loadAsync(`${import.meta.env.BASE_URL}lighting/${name}`).then(texture => {
+    texture.mapping = THREE.EquirectangularReflectionMapping;
+    return texture;
+  }).catch(() => {
+    previewBackdrops.delete(name);
+    throw new Error('The exterior backdrop could not load. Try Preview still framing again.');
+  });
+  previewBackdrops.set(name, pending);
+  return pending;
+}
+
+/** Shift latitude without moving the room lights or changing the cached HDR panorama. */
+function shiftPreviewBackdrop(texture: THREE.DataTexture, degrees: number) {
+  const { data, width, height } = texture.image;
+  const rows = Math.round(-degrees * height / 180);
+  if (!rows || !data) return texture;
+  const pixels = data.slice() as typeof data;
+  const stride = data.length / height;
+  for (let y = 0; y < height; y += 1) {
+    const start = THREE.MathUtils.clamp(y + rows, 0, height - 1) * stride;
+    pixels.set(data.subarray(start, start + stride), y * stride);
+  }
+  const shifted = texture.clone();
+  shifted.source = new THREE.Source({ data: pixels, width, height });
+  shifted.needsUpdate = true;
+  return shifted;
+}
+
+/** Registers snapshots of the WebGL canvas for framing, comparison and Preview. */
+function ViewportSnapshotRegistrar({ environment }: { environment: PreviewLightReadiness }) {
+  const { gl, scene, camera, invalidate } = useThree();
   useEffect(() => {
+    let active = true;
     registerViewportSnapshotCapture(() => {
       try {
         return gl.domElement.toDataURL('image/jpeg', 0.72);
@@ -573,29 +996,123 @@ function ViewportSnapshotRegistrar() {
         return null;
       }
     }, 'png');
-    registerHiResViewportSnapshotCapture(() => {
-      if (cameraRefs.camera !== camera || gl.getContext().isContextLost() || !applyPresentationCameraNow()) return null;
-      const pr = gl.getPixelRatio();
+    const renderFrame = (captureCamera: THREE.Camera, mime: 'image/png' | 'image/jpeg',
+      dimensions?: readonly [number, number], pixelRatio = gl.getPixelRatio(),
+      backdrop?: { texture: THREE.DataTexture; exposure: number; rotationDeg: number }) => {
+      const size = gl.getSize(new THREE.Vector2());
+      const previousPixelRatio = gl.getPixelRatio();
+      const viewport = gl.getViewport(new THREE.Vector4());
+      const scissor = gl.getScissor(new THREE.Vector4());
+      const scissorTest = gl.getScissorTest();
+      const toneMapping = gl.toneMapping;
+      const exposure = gl.toneMappingExposure;
+      const renderTarget = gl.getRenderTarget();
+      const background = scene.background;
+      const backgroundIntensity = scene.backgroundIntensity;
+      const backgroundBlurriness = scene.backgroundBlurriness;
+      const backgroundRotation = scene.backgroundRotation.clone();
+      const guides = ['Workspace floor grid', 'Workspace origin axes', 'Workspace contact shadow preview'].flatMap(name => {
+        const object = scene.getObjectByName(name);
+        return object ? [{ object, visible: object.visible }] : [];
+      });
+      scene.traverseVisible(object => {
+        if (object.userData.lamnaBeamGuide || (backdrop && object.userData.lamnaClearWindowPane)) {
+          guides.push({ object, visible: object.visible });
+        }
+      });
+      const { state, selectedRoomId } = useDesignStore.getState();
+      const selected = state.rooms.find(room => room.id === selectedRoomId) ?? state.rooms[0];
+      const room = selected && productionRoom(selected);
+      const walls = room?.walls.filter(wall => !wall.hidden) ?? [];
+      const outline = closedRoomBoundary({ walls })?.map(([x, y]) => ({ x, y }));
+      const roomHeight = Math.max(0, ...walls.map(wall => wall.height)) || 2700;
+      const eye = captureCamera.getWorldPosition(new THREE.Vector3());
+      // The editor leaves the top open. Close it for a capture taken inside the room.
+      let ceiling: THREE.Mesh<THREE.ShapeGeometry, THREE.MeshStandardMaterial> | undefined;
+      if (outline && eye.y > 0 && eye.y < roomHeight * M && pointInPolygon({ x: eye.x / M, y: eye.z / M }, outline)) {
+        const shape = new THREE.Shape(outline.map(point => new THREE.Vector2(point.x * M, point.y * M)));
+        const geometry = new THREE.ShapeGeometry(shape).rotateX(Math.PI / 2);
+        ceiling = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: '#f8f6f2', roughness: .85 }));
+        ceiling.position.y = roomHeight * M + (room?.falseCeiling?.enabled ? .001 : 0);
+      }
       try {
-        const target = Math.min(2.5, Math.max(pr * 1.5, 2));
-        gl.setPixelRatio(target);
-        gl.render(scene, camera);
-        gl.render(scene, camera);
-        return gl.domElement.toDataURL('image/png');
+        gl.setRenderTarget(null);
+        if (pixelRatio !== previousPixelRatio) gl.setPixelRatio(pixelRatio);
+        if (dimensions) gl.setSize(...dimensions, false);
+        gl.setScissorTest(false);
+        // This direct render bypasses the editor's postprocessing composer.
+        gl.toneMapping = THREE.ACESFilmicToneMapping;
+        gl.toneMappingExposure = .82;
+        if (backdrop) {
+          scene.background = backdrop.texture;
+          scene.backgroundIntensity = 2 ** backdrop.exposure;
+          scene.backgroundBlurriness = 0;
+          scene.backgroundRotation.set(0, THREE.MathUtils.degToRad(backdrop.rotationDeg), 0);
+        }
+        for (const guide of guides) guide.object.visible = false;
+        if (ceiling) scene.add(ceiling);
+        gl.render(scene, captureCamera);
+        return gl.domElement.toDataURL(mime, .9);
       } catch {
         return null;
       } finally {
-        gl.setPixelRatio(pr);
+        if (ceiling) {
+          scene.remove(ceiling);
+          ceiling.geometry.dispose();
+          ceiling.material.dispose();
+        }
+        if (pixelRatio !== previousPixelRatio) gl.setPixelRatio(previousPixelRatio);
+        if (dimensions) gl.setSize(size.x, size.y, false);
+        gl.setRenderTarget(renderTarget);
+        gl.setViewport(viewport);
+        gl.setScissor(scissor);
+        gl.setScissorTest(scissorTest);
+        gl.toneMapping = toneMapping;
+        gl.toneMappingExposure = exposure;
+        scene.background = background;
+        scene.backgroundIntensity = backgroundIntensity;
+        scene.backgroundBlurriness = backgroundBlurriness;
+        scene.backgroundRotation.copy(backgroundRotation);
+        for (const guide of guides) guide.object.visible = guide.visible;
+        invalidate();
       }
+    };
+    registerHiResViewportSnapshotCapture(() => {
+      if (cameraRefs.camera !== camera || gl.getContext().isContextLost() || !applyPresentationCameraNow()) return null;
+      return renderFrame(camera, 'image/png', undefined, Math.min(2.5, Math.max(gl.getPixelRatio() * 1.5, 2)));
     });
     registerPresentationCameraApply(() => fitPreviewCameraToActiveRoom(undefined, 'interior'));
+    registerStillFramingCapture(async (still, format, backdrop) => {
+      const image = backdrop && { texture: await loadPreviewBackdrop(backdrop.hdri), exposure: backdrop.exposure, rotationDeg: backdrop.rotationDeg };
+      // Direct lights are available while the HDR is streaming. That fallback is not the selected lighting.
+      const deadline = performance.now() + 10_000;
+      while (active && environment.status === 'loading') {
+        if (performance.now() >= deadline) throw new Error('Preview lighting is still loading. Try the capture again.');
+        await new Promise(resolve => setTimeout(resolve, 32));
+      }
+      if (!active || cameraRefs.camera !== camera || gl.getContext().isContextLost()) return null;
+      if (environment.status === 'failed') throw new Error('The preview lighting could not load. Check the connection and reload the design.');
+      const framingCamera = stillFramingCamera(still, format);
+      framingCamera.layers.mask = camera.layers.mask;
+      if (!image || !backdrop?.elevationDeg) {
+        return renderFrame(framingCamera, 'image/jpeg', STILL_PREVIEW_SIZE[format], undefined, image);
+      }
+      const texture = shiftPreviewBackdrop(image.texture, backdrop.elevationDeg);
+      try {
+        return renderFrame(framingCamera, 'image/jpeg', STILL_PREVIEW_SIZE[format], undefined, { ...image, texture });
+      } finally {
+        if (texture !== image.texture) texture.dispose();
+      }
+    });
     return () => {
+      active = false;
       registerViewportSnapshotCapture(null, 'jpeg');
       registerViewportSnapshotCapture(null, 'png');
       registerHiResViewportSnapshotCapture(null);
       registerPresentationCameraApply(null);
+      registerStillFramingCapture(null);
     };
-  }, [gl, scene, camera]);
+  }, [gl, scene, camera, invalidate, environment]);
   return null;
 }
 
@@ -634,7 +1151,8 @@ function InitialCameraFit({ roomId }: { roomId?: string }) {
   const roomRevision = useDesignStore((s) => {
     const id = s.selectedRoomId ?? s.state.rooms[0]?.id;
     const room = s.state.rooms.find((r) => r.id === id);
-    return `${room?.id ?? ''}:${room?.modules.some(m => !m.hidden) ? 'furnished' : 'empty'}:${room?.walls.length ?? 0}`;
+    const furnished = room?.modules.some(m => !m.hidden) || (room?.decor?.length ?? 0) > 0;
+    return `${room?.id ?? ''}:${furnished ? 'furnished' : 'empty'}:${room?.walls.length ?? 0}`;
   });
   const bookmark = useRef<import('@lamna/types').CameraBookmark | null>(null);
   useEffect(() => {
@@ -674,7 +1192,16 @@ function InitialCameraFit({ roomId }: { roomId?: string }) {
     if (viewMode !== '3d' && viewMode !== 'split' && viewMode !== 'walkthrough') return;
     if (useWorkspaceStore.getState().aiViewportCaptureActive) return;
     if (framesLeft.current <= 0) return;
-    const fitted = fitPreviewCameraToActiveRoom(roomId, viewMode === 'walkthrough' ? 'orbit' : 'interior');
+    if (viewMode === 'walkthrough') {
+      const { state, selectedRoomId } = useDesignStore.getState();
+      const room = state.rooms.find(candidate => candidate.id === (roomId ?? selectedRoomId)) ?? state.rooms[0];
+      const camera = cameraRefs.camera as THREE.PerspectiveCamera | null;
+      if (!room || !camera) return;
+      applyWalkthroughCamera(room, camera);
+      framesLeft.current = 0;
+      return;
+    }
+    const fitted = fitPreviewCameraToActiveRoom(roomId, 'interior');
     framesLeft.current = nextCameraFitFrames(framesLeft.current, fitted);
   });
 
@@ -783,6 +1310,8 @@ export function Preview3D() {
   const capturing = useWorkspaceStore((s) => s.aiViewportCaptureActive);
   const room = useMemo(() => editableRoom && capturing ? productionRoom(editableRoom) : editableRoom, [editableRoom, capturing]);
   const zoomFitRequestId = useWorkspaceStore((s) => s.zoomFitRequestId);
+  const tapeRoom = useRef<THREE.Group>(null);
+  const measuring = useWorkspaceStore(s => s.activeTool === 'measure');
   const presentationFitRequestId = useWorkspaceStore((s) => s.presentationFitRequestId);
 
   // Fires only on explicit zoom-extents requests; room is read imperatively
@@ -825,8 +1354,10 @@ export function Preview3D() {
     registerPreviewCameraCapture(() => {
       const cam = cameraRefs.camera as THREE.PerspectiveCamera | null;
       if (!cam) return null;
-      const tgt = cameraRefs.controls?.target ?? new THREE.Vector3(0, 0, 0);
       const vm = useWorkspaceStore.getState().viewMode;
+      const tgt = vm === 'walkthrough'
+        ? cam.getWorldDirection(new THREE.Vector3()).add(cam.position)
+        : cameraRefs.controls?.target ?? new THREE.Vector3(0, 0, 0);
       return {
         position: [cam.position.x, cam.position.y, cam.position.z] as [number, number, number],
         target: [tgt.x, tgt.y, tgt.z] as [number, number, number],
@@ -849,6 +1380,8 @@ export function Preview3D() {
   const qualityFx = bakeView ? 'low' : qualityFxRaw;
   const isWalk = viewMode === 'walkthrough';
   const sky = sunForHour(daylightHour);
+  const envPreset = room ? iblPresetForRoom(room, sky.envPreset) : sky.envPreset;
+  const environment = useMemo<PreviewLightReadiness>(() => ({ status: 'loading' }), [envPreset]);
   // SketchUp-style pale-sky viewport (the only editor layout).
   const bgColor = '#cfe9f8';
 
@@ -892,21 +1425,24 @@ export function Preview3D() {
       <XR store={xrStore}>
       <color attach="background" args={[bgColor]} />
       <InitialCameraFit roomId={room?.id} />
-      <axesHelper args={[3]} />
+      <axesHelper name="Workspace origin axes" args={[3]} />
       <ambientLight intensity={sky.ambient} color={sky.ambientColor} />
       <directionalLight
         position={sky.sunPos}
         intensity={sky.sunIntensity}
         color={sky.sunColor}
         castShadow
+        shadow-normalBias={0.003}
+        shadow-bias={-0.00002}
         shadow-mapSize-width={1024}
         shadow-mapSize-height={1024}
       />
       <SunLight />
       {lightsOn && isWalk && <InteriorLights />}
       <Suspense fallback={null}>
-        <PreviewEnvironment preset={iblPresetForRoom(room, sky.envPreset)} environmentIntensity={room.ibl?.intensity ?? 1} />
+        <PreviewEnvironment preset={envPreset} readiness={environment} environmentIntensity={room.ibl?.intensity ?? 1} />
         <Grid
+          name="Workspace floor grid"
           args={[20, 20]}
           cellSize={0.5}
           cellThickness={0.6}
@@ -917,9 +1453,12 @@ export function Preview3D() {
           cellColor="#9db4c4"
           sectionColor="#7191a8"
         />
-        <RoomScene room={room} />
+        <group ref={tapeRoom}><RoomScene room={room} /></group>
+        <LightingAimSurface space={room} room={tapeRoom} />
+        {measuring && !isWalk && <RoomTapeMeasure key={room.id} room={tapeRoom} />}
         {qualityFx !== 'low' && (
           <ContactShadows
+            name="Workspace contact shadow preview"
             position={[0, 0.001, 0]}
             opacity={0.4}
             scale={30}
@@ -950,13 +1489,13 @@ export function Preview3D() {
           <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
         </EffectComposer>
       )}
+      <ViewportSnapshotRegistrar key={room.id} environment={environment} />
       {isWalk ? (
         <WalkthroughControls />
       ) : (
         <>
           <MiddleOrbitNavSync />
           <OrbitFpsFrameTicker />
-          <ViewportSnapshotRegistrar />
           <SketchUpOrbitControls />
           <PresenceCameraPublisher />
         </>
@@ -1015,6 +1554,25 @@ function WalkthroughControls() {
   return <PointerLockControls />;
 }
 
+function LightingAimSurface({ space, room }: { space: Space; room: { current: THREE.Group | null } }) {
+  const camera = useThree(s => s.camera);
+  const lid = useMemo(() => {
+    const outline = closedRoomBoundary(space)?.map(([x, y]) => ({ x, y }));
+    const height = Math.max(0, ...space.walls.filter(wall => !wall.hidden).map(wall => wall.height)) || 2700;
+    return outline && { height: height * M, outline };
+  }, [space.walls]);
+  useEffect(() => registerSurfaceTarget((id, frame) => {
+    if (id === space.id && room.current && camera instanceof THREE.PerspectiveCamera) {
+      if (frame) frame.camera.layers.mask = camera.layers.mask;
+      return pickCentreSurface(frame?.camera ?? camera, room.current, frame?.ndc, frame?.clearGlass,
+        frame?.highlightDistanceMm, frame?.includeNormal, lid, frame?.highlightRadiusMm);
+    }
+  }), [camera, space.id, room, lid]);
+  useEffect(() => registerBeamImpact((id, fixtureId) => id === space.id && room.current
+    ? spotBeamImpact(room.current, fixtureId) : undefined), [space.id, room]);
+  return null;
+}
+
 export function RoomScene({ room, localCoordinates = false }: { room: Space; localCoordinates?: boolean }) {
   const layerViz = useLayerVisibility();
   // Primitives only â€” a fresh `{x,y,rot}` object each snapshot loops React 18 + zustand.
@@ -1031,6 +1589,10 @@ export function RoomScene({ room, localCoordinates = false }: { room: Space; loc
     return b?.rotationDeg ?? 0;
   });
   const wallSegments = useMemo(() => buildWallSegments(room), [room]);
+  const structures = useMemo(() => {
+    const top = Math.max(0, ...wallSegments.map(seg => (seg.position[1] + seg.size[1] / 2) / M));
+    return roomStructureBoxes(room, top || 2700);
+  }, [room, wallSegments]);
   const visibleWallIds = useMemo(
     () =>
       new Set(
@@ -1064,14 +1626,34 @@ export function RoomScene({ room, localCoordinates = false }: { room: Space; loc
   const treatmentsByWall = useMemo(() => {
     const m = new Map<string, WallTreatment>();
     for (const t of room.wallTreatments ?? []) {
-      if (t.hidden) continue;
+      if (t.hidden || t.shapeMask) continue;
       const host = room.walls.find((w) => w.id === t.wallId);
       if (host?.hidden) continue;
       m.set(t.wallId, t);
     }
     return m;
   }, [room.wallTreatments, room.walls]);
+  const wallFinishes = useMemo(() => {
+    const treatments = room.wallTreatments?.filter(t => !t.hidden) ?? [];
+    if (!treatments.length) return [];
+    const boundary = closedRoomBoundary({ walls: room.walls })?.map(([x, y]) => ({ x, y }));
+    return room.walls.flatMap(wall => {
+      const finishes = treatments.filter(t => t.wallId === wall.id);
+      if (!finishes.length) return [];
+      const thickness = wall.layers?.length ? wall.layers.reduce((sum, layer) => sum + layer.thickness, 0) : wall.thickness;
+      return wallSolidChords(wall, room.doors ?? [], room.windows ?? []).flatMap((part, partIndex) =>
+        wallFinishSlices(part, wall, finishes, boundary).map((face, index) => ({
+          key: wall.id + ':' + partIndex + ':' + index, chord: part.chord, face, thickness,
+        })));
+    });
+  }, [room.walls, room.doors, room.windows, room.wallTreatments]);
   const ceilingHeightMm = falseCeilingHeightMm(room);
+  const ceilingOutline = useMemo(() => falseCeilingPolygon({ walls: room.walls, falseCeiling: room.falseCeiling }),
+    [room.walls, room.falseCeiling]);
+  const ceilingDownlights = useMemo(() => resolveCeilingDownlights({
+    walls: room.walls, lights: room.lights, falseCeiling: room.falseCeiling,
+  }), [room.walls, room.lights, room.falseCeiling]);
+  const fittedLamps = useMemo(() => new Set(ceilingDownlights.positions.map(p => p.fixtureId)), [ceilingDownlights]);
 
   const highlightWallId = useWorkspaceStore((s) => {
     if (s.selection.kind !== 'wall' || !s.selection.id) return null;
@@ -1103,10 +1685,10 @@ export function RoomScene({ room, localCoordinates = false }: { room: Space; loc
       position={localCoordinates ? [0, 0, 0] : [buildingX * M, 0, buildingY * M]}
       rotation={[0, localCoordinates ? 0 : (buildingRot * Math.PI) / 180, 0]}
     >
-      {wallSegments.filter((seg) => visibleWallIds.has(seg.wallId)).map((seg, i) => {
+      {wallSegments.filter(seg => visibleWallIds.has(seg.wallId) &&
+        (!seg.jointWithWallId || visibleWallIds.has(seg.jointWithWallId))).map((seg, i) => {
         const treatment = treatmentsByWall.get(seg.wallId);
-        const masked = !!treatment?.shapeMask;
-        const wallMat = treatment && !masked ? wallTreatmentMaterial(treatment) : mat('#e2e8f0');
+        const wallMat = mat(treatment?.paintColor ?? '#e2e8f0', { roughness: wallPaintRoughness(treatment?.paintSheen) });
         const wall = room.walls.find((w) => w.id === seg.wallId);
         // Multi-layer wall: split the slice perpendicular to the wall
         // axis into one box per layer (e.g. brick + insulation + drywall).
@@ -1115,7 +1697,7 @@ export function RoomScene({ room, localCoordinates = false }: { room: Space; loc
         // section view already does the hatched fill; this produces the
         // matching 3D wall assembly so walkthroughs read like the
         // construction docs.
-        if (wall?.layers && wall.layers.length > 0) {
+        if (!seg.jointWithWallId && wall?.layers && wall.layers.length > 0) {
           const totalLayerThick = wall.layers.reduce((s, l) => s + l.thickness, 0);
           // Use the wall's nominal thickness as the bounding extent,
           // letting layers render at their declared sizes inside it.
@@ -1142,31 +1724,6 @@ export function RoomScene({ room, localCoordinates = false }: { room: Space; loc
             </group>
           );
         }
-        // Per-side override: build a 6-material array so the inside (+Z)
-        // and outside (-Z) faces can paint with their own colours. We
-        // only spend the extra materials when at least one override is
-        // set, falling back to the single-material path otherwise.
-        const insideOverride = treatment?.inside?.paintColor;
-        const outsideOverride = treatment?.outside?.paintColor;
-        if (!masked && (insideOverride || outsideOverride)) {
-          const baseMat = wallMat;
-          const inMat = insideOverride ? mat(insideOverride, { roughness: 0.85 }) : baseMat;
-          const outMat = outsideOverride ? mat(outsideOverride, { roughness: 0.85 }) : baseMat;
-          // BoxGeometry face order: px, nx, py, ny, pz, nz. Inside â‰ˆ +Z, outside â‰ˆ -Z.
-          const materials = [baseMat, baseMat, baseMat, baseMat, inMat, outMat];
-          return (
-            <mesh
-              key={`${seg.wallId}-${i}`}
-              position={seg.position}
-              rotation={seg.rotation}
-              material={materials}
-              castShadow
-              receiveShadow
-            >
-              <boxGeometry args={seg.size} />
-            </mesh>
-          );
-        }
         return (
           <mesh
             key={`${seg.wallId}-${i}`}
@@ -1181,13 +1738,8 @@ export function RoomScene({ room, localCoordinates = false }: { room: Space; loc
         );
       })}
 
-      {(room.wallTreatments ?? [])
-        .filter((t) => t.shapeMask && !t.hidden)
-        .map((t) => {
-          const wall = room.walls.find((w) => w.id === t.wallId);
-          if (!wall || wall.hidden || !visibleWallIds.has(wall.id)) return null;
-          return <WallTreatmentMaskOverlay key={`mask-${t.wallId}`} wall={wall} treatment={t} />;
-        })}
+      {wallFinishes.filter(({ chord }) => visibleWallIds.has(chord.wallId)).map(({ key, chord, face, thickness }) =>
+        <WallFinishSurface key={key} chord={chord} face={face} thickness={thickness} />)}
 
       {openingFrames.filter((f) => visibleWallIds.has(f.wallId) && (f.kind === 'door' ? visibleDoorIds.has(f.id) : visibleWindowIds.has(f.id))).map((frame, i) =>
         frame.kind === 'window' ? (
@@ -1195,33 +1747,34 @@ export function RoomScene({ room, localCoordinates = false }: { room: Space; loc
             key={`win-${i}`}
             position={frame.position}
             rotation={frame.rotation}
-            material={mat('#bae6fd', { transparent: true, opacity: 0.45 })}
+            userData={{ lamnaClearWindowPane: frame.glazing !== 'frosted' }}
+            material={frame.glazing === 'frosted'
+              ? mat('#e7edeb', { transparent: true, opacity: .96, roughness: .56 })
+              : mat('#bae6fd', { transparent: true, opacity: frame.glazing === 'anti-reflective' ? .12 : .45 })}
           >
             <boxGeometry args={frame.size} />
           </mesh>
-        ) : (
-          <mesh
-            key={`door-${i}`}
-            position={frame.position}
-            rotation={frame.rotation}
-            material={mat('#7c3a1a')}
-            castShadow
-          >
-            <boxGeometry args={frame.size} />
+        ) : frame.doorParts?.map(part => part.materialName === 'stained-teak-veneer'
+          ? <VeneeredDoorPart key={part.key} part={part} /> : (
+          <mesh key={part.key}
+            position={[(part.x + part.width / 2) * M, part.y * M, (part.z + part.depth / 2) * M]}
+            rotation={[0, -part.rotation * Math.PI / 180, 0]}
+            material={mat(part.color, { roughness: part.roughness, metalness: part.metallic })}
+            castShadow receiveShadow>
+            {part.cornerRadiusMm ? <RoundedBoxGeometry args={[part.width * M, part.height * M, part.depth * M]}
+              radius={part.cornerRadiusMm * M} smoothness={2} />
+              : <boxGeometry args={[part.width * M, part.height * M, part.depth * M]} />}
           </mesh>
-        )
+        ))
       )}
 
       <OpeningTrimLayer room={room} />
-      {(room.columns ?? [])
-        .filter((col) => !col.hidden)
-        .map((col) => (
-        <ColumnMesh key={col.id} col={col} />
-      ))}
-      {(room.beams ?? [])
-        .filter((beam) => !beam.hidden)
-        .map((beam) => (
-        <BeamMesh key={beam.id} beam={beam} />
+      {structures.map(box => (
+        <mesh key={box.kind + ':' + box.id} name={'structure:' + box.id}
+          position={[box.x * M, box.y * M, box.z * M]} rotation={[0, -box.rotation * Math.PI / 180, 0]}
+          material={mat(ROOM_STRUCTURE_COLOR, { roughness: .85, metalness: 0 })} castShadow receiveShadow>
+          <boxGeometry args={[box.width * M, box.height * M, box.depth * M]} />
+        </mesh>
       ))}
       {(room.sweepSolids ?? [])
         .filter((sw) => !sw.hidden)
@@ -1233,8 +1786,14 @@ export function RoomScene({ room, localCoordinates = false }: { room: Space; loc
         .map((m) => {
         const style = (room.moduleStyles ?? []).find((ms) => ms.moduleId === m.id);
         const wis = (room.wardrobeInternals ?? []).filter((w) => w.moduleId === m.id);
+        const covered = (m.worktopCutout || m.countertopSpec?.edgeProfile) &&
+          (room.worktops ?? []).some(top => worktopReplacesAutomaticTop(top, m));
+        const automatic = covered ? undefined : automaticWorktopForDisplay(m, style);
         return (
-          <ModuleMesh key={m.id} roomId={room.id} room={room} mod={m} style={style} wardrobeInternals={wis} />
+          <Fragment key={m.id}>
+            <ModuleMesh roomId={room.id} room={room} mod={m} style={style} wardrobeInternals={wis} suppressCounter={!!automatic} />
+            {automatic && <WorktopMesh roomId={room.id} worktop={automatic} ownerModuleId={m.id} />}
+          </Fragment>
         );
       })}
       <MassingGizmoLayer room={room} />
@@ -1251,23 +1810,24 @@ export function RoomScene({ room, localCoordinates = false }: { room: Space; loc
       {(room.lights ?? [])
         .filter((l) => !l.hidden && !isCoveLightId(l.id))
         .map((l) => (
-        <LightMesh key={l.id} fixture={l} />
+        <LightMesh key={l.id} fixture={l} fittedLens={fittedLamps.has(l.id)} />
       ))}
+      {ceilingDownlights.generated.map(l => <LightMesh key={l.id} fixture={l} />)}
       {(room.fillers ?? [])
         .filter((f) => !f.hidden)
         .map((f) => (
-        <FillerMesh key={f.id} filler={f} />
+        <FillerMesh key={f.id} filler={f} walls={room.walls} doors={room.doors} windows={room.windows} />
       ))}
       {(room.worktops ?? [])
         .filter((w) => !w.hidden)
         .map((w) => (
         <WorktopMesh
           key={w.id}
+          roomId={room.id}
           worktop={{ ...w, topZ: displayWorktopTopZ(w, room.modules, room.moduleStyles) }}
         />
       ))}
       <DecorLayer room={room} />
-      {room.floorFinishId && <RoomFloorFinish room={room} />}
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
         position={[0, 0, 0]}
@@ -1277,11 +1837,7 @@ export function RoomScene({ room, localCoordinates = false }: { room: Space; loc
         <planeGeometry args={[20, 20]} />
       </mesh>
 
-      {(room.floorTilings ?? [])
-        .filter((tiling) => !tiling.hidden)
-        .map((tiling) => (
-        <FloorTilingMesh key={tiling.id} tiling={tiling} />
-      ))}
+      <RoomFloorSurfaces room={room} />
 
       <LuxHeatmap room={room} />
       <RoofMesh room={room} />
@@ -1291,7 +1847,7 @@ export function RoomScene({ room, localCoordinates = false }: { room: Space; loc
         <FalseCeilingMesh
           ceiling={room.falseCeiling}
           heightMm={ceilingHeightMm}
-          walls={room.walls}
+          points={ceilingOutline}
         />
       )}
 
@@ -1313,116 +1869,158 @@ export function RoomScene({ room, localCoordinates = false }: { room: Space; loc
   );
 }
 
-function WallTreatmentMaskOverlay({ wall, treatment }: { wall: Wall; treatment: WallTreatment }) {
-  const len = wallLength(wall);
-  const box = wallFaceOverlayMm(len, wall.height, treatment.shapeMask);
-  if (box.width < 8 || box.height < 8) return null;
-  const overlayThick = Math.max(8, wall.thickness * 0.08);
-  const seg = buildWallSliceAlong(wall, box.startAlong, box.width, box.bottom, box.height, overlayThick);
-  const color = treatment.tilePattern?.color ?? treatment.paintColor ?? '#f59e0b';
-  const material = treatment.tilePattern
-    ? wallTreatmentMaterial(treatment)
-    : mat(color, { roughness: 0.85 });
-  const faceOffset = (wall.thickness * M) / 2 + 0.003;
-  return (
-    <group position={seg.position} rotation={seg.rotation}>
-      <mesh position={[0, 0, faceOffset]} material={material} renderOrder={3}>
-        <boxGeometry args={[seg.size[0], seg.size[1], 0.008]} />
-      </mesh>
-    </group>
-  );
-}
-
-/**
- * Build a material for a treated wall. Paint colour wins as the base; a tile
- * pattern, when present, drives a procedurally-tiled diffuse map (no texture
- * file required so this stays self-contained).
- */
-function wallTreatmentMaterial(t: WallTreatment): THREE.MeshStandardMaterial {
-  if (t.tilePattern) {
-    const key = `wallTile|${t.tilePattern.color}|${t.tilePattern.tileWidth}x${t.tilePattern.tileHeight}|${t.tilePattern.grout}`;
-    let m = getCachedMaterial(key);
-    if (!m) {
-      const tex = makeTilePatternTexture(
-        t.tilePattern.color,
-        t.tilePattern.tileWidth,
-        t.tilePattern.tileHeight,
-        t.tilePattern.grout
-      );
-      m = new THREE.MeshStandardMaterial({
-        map: tex,
-        roughness: 0.45,
-        metalness: 0.02,
-      });
-      setCachedMaterial(key, m);
-    }
-    return m;
-  }
-  return mat(t.paintColor ?? '#e2e8f0', { roughness: 0.85 });
-}
-
-/**
- * Tiny procedural canvas texture: filled tile + grout border. We render at
- * one canvas per *unique* pattern so the cache is bounded by distinct tile
- * configurations rather than wall count.
- */
-function makeTilePatternTexture(
-  color: string,
-  tileW: number,
-  tileH: number,
-  grout: number
-): THREE.CanvasTexture {
-  const px = 128;
-  const aspect = tileH / tileW;
-  const cw = px;
-  const ch = Math.max(8, Math.round(px * aspect));
-  const canvas = document.createElement('canvas');
-  canvas.width = cw;
-  canvas.height = ch;
-  const c = canvas.getContext('2d')!;
-  c.fillStyle = '#1f2937'; // grout (dark)
-  c.fillRect(0, 0, cw, ch);
-  const inset = Math.max(1, Math.round((grout / tileW) * cw));
-  c.fillStyle = color;
-  c.fillRect(inset, inset, cw - inset * 2, ch - inset * 2);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  // Each tile maps to (tileW + grout) mm; we scale UVs so the texture repeats
-  // at that frequency relative to a 1m wall slice.
-  const repeat = 1000 / (tileW + grout);
-  tex.repeat.set(repeat, repeat * (1 / Math.max(0.001, aspect)));
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function RoomFloorFinish({ room }: { room: Space }) {
-  const library = useMaterials();
-  const sample = library.data?.find(m => m.id === room.floorFinishId);
-  const name = room.floorFinishName ?? sample?.name ?? room.floorFinishId!;
+function WallFinishSurface({ chord, face, thickness }: {
+  chord: ReturnType<typeof wallSolidChords>[number]['chord'];
+  face: WallFinishSlice;
+  thickness: number;
+}) {
+  const tile = face.tilePattern;
+  const laminate = face.laminate;
   const geometry = useMemo(() => {
-    const ring = closedRoomBoundary({ walls: room.walls });
-    if (!ring) return null;
-    const shape = new THREE.Shape(ring.map(([x, y]) => new THREE.Vector2(x * M, -y * M)));
-    return new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2);
-  }, [room.walls]);
-  useEffect(() => () => geometry?.dispose(), [geometry]);
-  return geometry && <mesh name="room-floor-finish" geometry={geometry} position={[0, .0005, 0]} receiveShadow
-    material={mat(colorForMaterial(name), { roughness: .7, ...stockSurface(name), pbr: sample?.pbr })} />;
+    const angle = chord.angleDeg * Math.PI / 180;
+    const dx = Math.cos(angle), dz = Math.sin(angle);
+    const offset = face.side * (thickness / 2 + .25 + face.layer * .1);
+    const x = chord.x - dz * offset, z = chord.z + dx * offset;
+    const from = face.from * chord.length, to = face.to * chord.length;
+    const corners = [[from, face.bottom], [to, face.bottom], [to, face.top], [from, face.top]] as const;
+    const mesh = new THREE.BufferGeometry();
+    mesh.setAttribute('position', new THREE.Float32BufferAttribute(corners.flatMap(([along, y]) =>
+      [(x + dx * along) * M, y * M, (z + dz * along) * M]), 3));
+    mesh.setIndex(face.side === 1 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]);
+    if (tile || laminate) {
+      const pitchX = laminate?.sampleWidthMm ?? tile!.tileWidth + tile!.grout;
+      const pitchY = laminate?.sampleHeightMm ?? tile!.tileHeight + tile!.grout;
+      const u0 = face.u / pitchX, u1 = (face.u + face.width) / pitchX;
+      const v0 = face.v / pitchY, v1 = (face.v + face.top - face.bottom) / pitchY;
+      mesh.setAttribute('uv', new THREE.Float32BufferAttribute([u0,v0,u1,v0,u1,v1,u0,v1], 2));
+    }
+    mesh.computeVertexNormals();
+    return mesh;
+  }, [chord, face, thickness, tile, laminate]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+
+  const tiled = useRectangularCeramicMaterial(tile);
+  const color = face.paintColor ?? '#e2e8f0';
+  const material = laminate ? mat(color, {
+    ...stockSurface(laminate.name, laminate.sheen, laminate.id), laminateMasterId: laminate.id,
+  }) : tiled ?? mat(color, { roughness: wallPaintRoughness(face.paintSheen) });
+
+  return <mesh name={laminate ? 'Wall laminate finish' : tile ? 'Wall ceramic finish' : 'Wall paint finish'}
+    geometry={geometry} material={material} receiveShadow />;
 }
 
-function FloorTilingMesh({ tiling }: { tiling: FloorTiling }) {
+function RoomFloorSurfaces({ room }: { room: Space }) {
+  const library = useMaterials();
+  const projectMaterials = useDesignMaterials(useOptionalDesignId());
+  const sample = library.data?.find(m => m.id === room.floorFinishId);
+  const projectSample = projectMaterials.data?.find(m => m.id === room.floorFinishId && m.source === 'lamnaplus');
+  const masterId = projectSample?.laminateMasterId;
+  const name = projectSample?.finishName ?? sample?.name ?? room.floorFinishName ?? room.floorFinishId ?? '';
+  const fallbackColor = floorFinishFallbackColor(name, room.floorFinishId?.startsWith('lp-'));
+  const sheenRoughness = room.floorFinishSheen ? floorFinishRoughness(room.floorFinishSheen) : undefined;
+  const roughness = sample?.cabinetRoughness ?? sample?.pbr?.roughness;
+  const normal = sample?.cabinetNormal ?? sample?.pbr?.normal;
+  const hasFloorMaps = Boolean(roughness || normal);
+  const floorWidthMm = room.floorFinishRepeat?.widthMm ?? 1000;
+  const floorHeightMm = room.floorFinishRepeat?.heightMm ?? 1000;
+  const floorPbr = hasFloorMaps ? { ...sample?.pbr, roughness, normal } : sample?.pbr;
+  const swatch = masterId ? catalogueSwatch(masterId) : undefined;
+  const [loadedSwatch, setLoadedSwatch] = useState<THREE.Texture>();
+  useEffect(() => {
+    let current = true;
+    if (swatch?.image) setLoadedSwatch(swatch);
+    else if (swatch) void swatchLoads.get(swatch)?.then(loaded => {
+      if (current && loaded) setLoadedSwatch(swatch);
+    });
+    return () => { current = false; };
+  }, [swatch]);
+  const roomFinish = room.floorFinishId ? {
+    color: fallbackColor, pbr: floorPbr, mirrored: room.floorFinishMirror,
+    cataloguePhoto: swatch && swatch === loadedSwatch
+      ? room.floorFinishMirror ? mirroredCatalogueSwatch(masterId!, swatch, true) : swatch
+      : undefined,
+  } : undefined;
+  const boundary = useMemo(() => room.floorFinishId && closedRoomBoundary({ walls: room.walls }),
+    [room.floorFinishId, room.walls]);
+  const geometry = useMemo(() => {
+    if (!boundary) return null;
+    const shape = new THREE.Shape(boundary.map(([x, y]) => new THREE.Vector2(x * M, -y * M)));
+    const floor = new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2);
+    if (hasFloorMaps || masterId || floorWidthMm !== 1000 || floorHeightMm !== 1000) {
+      const uv = floor.getAttribute('uv');
+      const positions = floor.getAttribute('position');
+      for (let i = 0; i < uv.count; i++) {
+        uv.setXY(i, positions.getX(i) / (floorWidthMm * M), positions.getZ(i) / (floorHeightMm * M));
+      }
+    }
+    return floor;
+  }, [boundary, floorWidthMm, floorHeightMm, hasFloorMaps, masterId]);
+  const floorTilings = useMemo(() => {
+    const outline = boundary && !sample?.pbr?.albedo && !masterId && /^natural[- ]oak$/i.test(name.trim()) ?
+      boundary.map(([x,y]) => ({ x,y })) : undefined;
+    return visibleFloorTileRegions((room.floorTilings ?? []).filter(tiling => !tiling.hidden && tiling.polygon.length >= 3)
+      .map(tiling => outline && isLegacyFullRoomBoardLayout(tiling, outline)
+        ? { ...tiling, surfaceMaterial: 'natural-oak' as const } : tiling));
+  }, [boundary, masterId, name, room.floorTilings, sample?.pbr?.albedo]);
+  useEffect(() => () => geometry?.dispose(), [geometry]);
+  return <>
+    {geometry && <mesh name="room-floor-finish" geometry={geometry} position={[0, .0005, 0]} receiveShadow
+      material={mat(fallbackColor, { roughness: .7, ...stockSurface(name, undefined, masterId),
+        ...(roughness && { roughness: 1 }),
+        ...(sheenRoughness !== undefined && { roughness: sheenRoughness, cabinetRoughnessRange: cabinetRoughnessMapRange(sheenRoughness) }),
+        pbr: floorPbr, mirrorFloorPhoto: room.floorFinishMirror,
+        laminateMasterId: masterId, catalogueMirror: room.floorFinishMirror })} />}
+    {floorTilings.map((tiling, index) => <FloorTilingMesh key={`${tiling.id}:${index}`} tiling={tiling}
+      roomFinish={tiling.surfaceMaterial === 'room-finish' ? roomFinish : undefined} />)}
+  </>;
+}
+
+type FloorTilingProps = { tiling: FloorTileRegion;
+  roomFinish?: { color: string; pbr?: import('@lamna/types').PbrMaps; cataloguePhoto?: THREE.Texture; mirrored?: boolean } };
+
+function FloorTilingMesh({ tiling, roomFinish }: FloorTilingProps) {
+  return tiling.pattern && tiling.pattern !== 'grid' && tiling.pattern !== 'running-bond'
+    ? <PatternedFloorTilingMesh tiling={tiling} roomFinish={roomFinish} />
+    : <RectangularFloorTilingMesh tiling={tiling} roomFinish={roomFinish} />;
+}
+
+function floorTileShape(tiling: FloorTileRegion) {
+  const planLoop = (ring: FloorTiling['polygon']) => ring.map(p => new THREE.Vector2(p.x * M, -p.y * M));
+  const shape = new THREE.Shape(planLoop(tiling.polygon));
+  shape.holes = (tiling.cutouts ?? []).map(ring => new THREE.Path(planLoop(ring)));
+  return shape;
+}
+
+function PatternedFloorTilingMesh({ tiling, roomFinish }: FloorTilingProps) {
+  const { grout, tiles } = useMemo(() => {
+    const grout = new THREE.ShapeGeometry(floorTileShape(tiling)).rotateX(-Math.PI / 2);
+    const layout = patternedFloorTiles(tiling, tileJointOrigin(tiling), true);
+    if (!layout.indices.length) return { grout, tiles: null };
+    const faceGeometry = new THREE.BufferGeometry();
+    const vertices: number[] = [];
+    for (let i = 0; i < layout.positions.length; i += 2)
+      vertices.push(layout.positions[i]! * M, .0014, layout.positions[i + 1]! * M);
+    faceGeometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    faceGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(layout.uv, 2));
+    faceGeometry.setIndex(layout.indices);
+    faceGeometry.computeVertexNormals();
+    return { grout, tiles: faceGeometry };
+  }, [tiling]);
+  useEffect(() => () => { grout.dispose(); tiles?.dispose(); }, [grout, tiles]);
+  const surface = useRectangularCeramicMaterial({ ...tiling, grout: 0 }, 1, roomFinish);
+  return <group name={`floor-tiling:${tiling.id}`}>
+    <mesh geometry={grout} position={[0, .001, 0]} receiveShadow
+      material={mat(tiles ? tiling.groutColor ?? '#898681' : tiling.color, { roughness: .8 })} />
+    {tiles && <mesh name="Patterned tile faces" geometry={tiles} receiveShadow material={surface} />}
+  </group>;
+}
+
+function RectangularFloorTilingMesh({ tiling, roomFinish }: FloorTilingProps) {
   const pitchX = tiling.tileWidth + tiling.grout;
   const pitchY = tiling.tileHeight + tiling.grout;
   const courses = tiling.pattern === 'running-bond' ? 2 : 1;
   const geom = useMemo(() => {
-    const shape = new THREE.Shape();
-    shape.moveTo(tiling.polygon[0]!.x * M, -tiling.polygon[0]!.y * M);
-    for (let i = 1; i < tiling.polygon.length; i++) {
-      const p = tiling.polygon[i]!;
-      shape.lineTo(p.x * M, -p.y * M);
-    }
-    shape.closePath();
-    const g = new THREE.ShapeGeometry(shape);
+    const g = new THREE.ShapeGeometry(floorTileShape(tiling));
     const origin = tileJointOrigin(tiling);
     const angle = (tiling.rotation ?? 0) * Math.PI / 180;
     const c = Math.cos(angle), s = Math.sin(angle);
@@ -1438,53 +2036,125 @@ function FloorTilingMesh({ tiling }: { tiling: FloorTiling }) {
     return g;
   }, [tiling, pitchX, pitchY, courses]);
 
-  const cacheKey = `floorTile|${tiling.color}|${pitchX}x${pitchY}|${tiling.grout}|${courses}`;
+  const material = useRectangularCeramicMaterial(tiling, courses, roomFinish);
+  useEffect(() => () => geom.dispose(), [geom]);
+
+  return <mesh name={`floor-tiling:${tiling.id}`} geometry={geom} material={material} receiveShadow />;
+}
+
+function useRectangularCeramicMaterial(
+  tile?: Pick<FloorTiling, 'tileWidth' | 'tileHeight' | 'grout' | 'groutColor' | 'color' | 'finish' | 'surfaceMaterial' | 'stoneRepeatMm' | 'woodRepeatMm' | 'roomFinishRepeat'>,
+  courses = 1,
+  roomFinish?: FloorTilingProps['roomFinish'],
+) {
+  const photo = roomFinish?.pbr?.albedo;
+  const cataloguePhoto = roomFinish?.cataloguePhoto;
+  const roomRoughness = roomFinish?.pbr?.roughness;
+  const roomNormal = roomFinish?.pbr?.normal;
+  const roomColor = roomFinish?.color;
+  const mirror = Boolean(roomFinish?.mirrored && (photo || cataloguePhoto));
+  const repeatX = tile?.roomFinishRepeat?.widthMm ?? 1000;
+  const repeatY = tile?.roomFinishRepeat?.heightMm ?? 1000;
+  const color = roomColor ?? tile?.color;
+  const gap = tile?.grout ?? 0;
+  const pitchX = (tile?.tileWidth ?? 1) + gap;
+  const pitchY = (tile?.tileHeight ?? 1) + gap;
+  const groutColor = tile?.groutColor ?? '#898681';
+  const roughness = floorFinishRoughness(tile?.finish ?? 'satin');
+  const stone = tile?.surfaceMaterial === 'grey-marble' ? 'marble-grey' : tile?.surfaceMaterial === 'white-marble' ? 'marble-white' : undefined;
+  const oak = tile?.surfaceMaterial === 'natural-oak';
+  const repeat = oak ? tile?.woodRepeatMm ?? 1800 : tile?.stoneRepeatMm ?? 1000;
+  const roomKey = roomColor ? JSON.stringify([photo, cataloguePhoto?.uuid, roomRoughness, roomNormal, repeatX, repeatY, mirror]) : '';
+  const cacheKey = color && `ceramicTile|${color}|${pitchX}x${pitchY}|${gap}|${courses}|${groutColor}|${roughness}|${stone ?? (oak ? 'oak' : '')}|${repeat}|${roomKey}`;
   const matRef = useMemo(() => {
+    if (!cacheKey || !color) return undefined;
     let m = getCachedMaterial(cacheKey);
+    if (!m && oak) {
+      m = oakFloorMaterial({ color, groutColor, pitchX, pitchY, gap, courses, repeat, roughness,
+        texture: suffix => loadTex('/tile-surfaces/oak-' + suffix + '.jpg', suffix === 'color', 1) });
+      setCachedMaterial(cacheKey, m);
+    }
+    if (!m && (stone || roomColor)) {
+      const texture = (suffix: string) => loadTex('/tile-surfaces/' + stone + '-' + suffix + '.jpg', suffix === 'color', 1);
+      m = new THREE.MeshStandardMaterial({
+        color: photo || cataloguePhoto ? '#ffffff' : color,
+        map: cataloguePhoto ?? (photo ? loadTex(photo, true, 1, true, mirror) : stone ? texture('color') : null),
+        roughnessMap: roomRoughness ? loadTex(roomRoughness, false, 1, true, mirror)
+          : stone ? texture('roughness') : loadTex(ceramicRoughness, false, 1, true),
+        ...(roomNormal ? { normalMap: loadTex(roomNormal, false, 1, true, mirror) } : {
+          bumpMap: stone ? texture('height') : loadTex(ceramicTone, false, 1, true),
+          bumpScale: roughness < .2 ? .000028 : .00007,
+        }),
+      });
+      m.customProgramCacheKey = () => roomColor ? `tile-room-finish-${mirror && !!roomNormal}` : 'tile-stone-finish';
+      m.onBeforeCompile = shader => {
+        shader.uniforms.stoneScale = { value: roomColor ? new THREE.Vector2(1000 / repeatX, 1000 / repeatY)
+          : new THREE.Vector2(pitchX / repeat, pitchY * courses / repeat) };
+        shader.uniforms.tilePitch = { value: new THREE.Vector2(pitchX, pitchY) };
+        shader.uniforms.tileCourses = { value: courses };
+        shader.uniforms.tileGap = { value: gap };
+        shader.uniforms.jointColor = { value: new THREE.Color(groutColor) };
+        shader.uniforms.stoneRoughness = { value: new THREE.Vector2(...(roughness < .2 ? [.09, .10] as const
+          : roughness > .5 ? [.52, .24] as const : [.24, .24] as const)) };
+        shader.vertexShader = 'uniform vec2 stoneScale; varying vec2 vTilePitchUv;\n' + shader.vertexShader.replace('#include <uv_vertex>', `
+          #include <uv_vertex>
+          vTilePitchUv = uv;
+          vec2 finishUv = ${roomColor ? 'position.xz' : 'uv'} * stoneScale;
+          #ifdef USE_MAP
+            vMapUv = finishUv;
+          #endif
+          #ifdef USE_BUMPMAP
+            vBumpMapUv = finishUv;
+          #endif
+          #ifdef USE_NORMALMAP
+            vNormalMapUv = finishUv;
+          #endif
+          vRoughnessMapUv = finishUv;
+        `);
+        shader.fragmentShader = 'varying vec2 vTilePitchUv; uniform vec2 tilePitch, stoneRoughness; uniform float tileCourses, tileGap; uniform vec3 jointColor;\n' + shader.fragmentShader
+          .replace('#include <map_fragment>', `
+            #include <map_fragment>
+            vec2 cell = vTilePitchUv * vec2(1.0, tileCourses);
+            if (tileCourses > 1.0) cell.x += mod(floor(cell.y), 2.0) * 0.5;
+            vec2 edges = (0.5 - abs(fract(cell) - 0.5)) * tilePitch;
+            float distanceToJoint = min(edges.x, edges.y);
+            float footprint = max(fwidth(distanceToJoint), 0.25);
+            float stoneFace = tileGap <= 0.0 ? 1.0 : smoothstep(tileGap*0.5-footprint, tileGap*0.5+footprint, distanceToJoint);
+            diffuseColor.rgb = mix(jointColor, diffuseColor.rgb, stoneFace);
+          `).replace('#include <roughnessmap_fragment>', `
+            #include <roughnessmap_fragment>
+            roughnessFactor = mix(0.8, stoneRoughness.x + stoneRoughness.y * roughnessFactor, stoneFace);
+          `);
+        if (mirror && roomNormal)
+          shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', mirroredPhotoNormals);
+      };
+      setCachedMaterial(cacheKey, m);
+    }
     if (!m) {
-      const canvas = document.createElement('canvas');
-      canvas.width = canvas.height = 512;
-      const ctx = canvas.getContext('2d')!;
-      const rowHeight = canvas.height / courses;
-      const gapX = canvas.width * tiling.grout / pitchX;
-      const gapY = rowHeight * tiling.grout / pitchY;
-      ctx.fillStyle = '#1f2937';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle = tiling.color;
-      for (let row = 0; row < courses; row++) {
-        const offset = row * canvas.width / 2;
-        for (let col = -1; col <= 0; col++) {
-          ctx.fillRect(offset + col*canvas.width + gapX/2, row*rowHeight + gapY/2,
-            canvas.width - gapX, rowHeight - gapY);
-        }
-      }
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.flipY = false;
-      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-      tex.colorSpace = THREE.SRGBColorSpace;
-      m = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 });
+      m = ceramicFloorMaterial({ color, groutColor, pitchX, pitchY, gap, courses, roughness,
+        tone: loadTex(ceramicTone, false, 1, true), roughnessMap: loadTex(ceramicRoughness, false, 1, true) });
       setCachedMaterial(cacheKey, m);
     }
     return m;
-  }, [cacheKey, tiling.color, tiling.grout, pitchX, pitchY, courses]);
+  }, [cacheKey, color, gap, pitchX, pitchY, courses, groutColor, roughness, stone, oak, repeat,
+    cataloguePhoto, photo, roomColor, roomRoughness, roomNormal, repeatX, repeatY, mirror]);
   useEffect(() => {
+    if (!cacheKey) return;
     pinCachedMaterial(cacheKey);
     return () => unpinCachedMaterial(cacheKey);
   }, [cacheKey]);
-
-  return <mesh name={`floor-tiling:${tiling.id}`} geometry={geom} material={matRef} receiveShadow />;
+  return matRef;
 }
 
 function FalseCeilingMesh({
   ceiling,
   heightMm,
-  walls,
+  points,
 }: {
   ceiling: FalseCeiling;
   heightMm: number;
-  walls: Wall[];
+  points: ReturnType<typeof falseCeilingPolygon>;
 }) {
-  const points = useMemo(() => falseCeilingPolygon({ walls, falseCeiling: ceiling }), [walls, ceiling]);
 
   const geom = useMemo(() => {
     if (points.length < 3) return null;
@@ -1509,9 +2179,6 @@ function FalseCeilingMesh({
         material={mat(ceiling.color ?? '#f8fafc', { roughness: 0.95 })}
         receiveShadow
       />
-      {ceiling.lights && ceiling.lights > 0 && points && (
-        <CeilingLights count={ceiling.lights} polygon={points} yM={yM - 0.05} />
-      )}
       {ceiling.coveHeightMm && ceiling.coveHeightMm > 0 && points && (
         <CoveStrip
           polygon={points}
@@ -1563,27 +2230,6 @@ function CoveStrip({
         </mesh>
       ))}
     </group>
-  );
-}
-
-function CeilingLights({
-  count,
-  polygon,
-  yM,
-}: {
-  count: number;
-  polygon: { x: number; y: number }[];
-  yM: number;
-}) {
-  const positions = useMemo(() => ceilingDownlights(polygon, count), [polygon,count]);
-  return (
-    <>
-      {positions.map((p, i) => (
-        <mesh key={i} position={[p.x*M, yM, p.y*M]} material={mat('#fde68a', { roughness: 0.2, metalness: 0.6 })}>
-          <cylinderGeometry args={[0.05, 0.05, 0.02, 16]} />
-        </mesh>
-      ))}
-    </>
   );
 }
 
@@ -1639,9 +2285,9 @@ function DecorLayer({ room }: { room: Space }) {
       {legacy.map(({ d, pose }) => (
         <DecorMesh key={d.id} d={d} pose={pose} />
       ))}
-      {catalog.map((d) => (
-        <CatalogDecorMesh key={d.id} inst={d} />
-      ))}
+      <ViewportMirrorBudget>
+        {catalog.map((d) => <CatalogDecorMesh key={d.id} inst={d} decor={catalog} />)}
+      </ViewportMirrorBudget>
     </group>
   );
 }
@@ -1653,7 +2299,33 @@ function DecorLayer({ room }: { room: Space }) {
  * scene reads correctly even before the team uploads bespoke meshes.
  */
 function SupplierFurniture({ inst, url }: { inst: DecorInstance; url: string }) {
-  const { scene, parser } = useGLTF(url);
+  const model = useGLTF(url);
+  return <SupplierFurnitureMesh inst={inst} url={url} model={model} />;
+}
+
+function PersonalFurniture({ inst, url }: { inst: DecorInstance; url: string }) {
+  const designId = useOptionalDesignId();
+  const userId = useAuthStore(s => s.user?.id);
+  const {data: model} = useQuery({
+    queryKey:['personal-furniture-mesh', userId, designId, url],
+    queryFn: async ({signal}) => {
+      const response = await designApi.get<ArrayBuffer>(url.slice('/api/v1'.length), {
+        params:{designId}, signal, responseType:'arraybuffer',
+      });
+      const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
+      return new GLTFLoader().parseAsync(response.data, '');
+    },
+    staleTime: Infinity, structuralSharing:false,
+  });
+  return model ? <SupplierFurnitureMesh inst={inst} url={url} model={model} /> : <ProceduralFurniture inst={inst} />;
+}
+
+type FurnitureMeshData = Pick<GLTF, 'scene'> & {
+  parser: Pick<GLTF['parser'], 'json' | 'associations' | 'getDependency' | 'assignFinalMaterial'>;
+};
+
+function SupplierFurnitureMesh({ inst, url, model }: { inst: DecorInstance; url: string; model: FurnitureMeshData }) {
+  const { scene, parser } = model;
   const { root, size, anchor } = useMemo(() => {
     const root = scene.clone(true);
     root.traverse(node => { if (node instanceof THREE.Mesh) node.castShadow = node.receiveShadow = true; });
@@ -1661,12 +2333,50 @@ function SupplierFurniture({ inst, url }: { inst: DecorInstance; url: string }) 
     const center = box.getCenter(new THREE.Vector3());
     return { root, size: box.getSize(new THREE.Vector3()), anchor: new THREE.Vector3(-center.x, -box.min.y, -center.z) };
   }, [scene]);
-  const model = inst.catalogModel!;
+  const fit = furnitureModelFit(inst)!;
+  const light = supplierLampOptics(inst);
+  const bulbMaterial = light?.material;
+  const bulbColor = light?.color;
+  const bulbLumens = light?.lumens ?? 0;
+  const upholstery = useMemo(() => supplierUpholstery(inst), [inst]);
   const valid = Math.min(size.x, size.y, size.z) > 0;
   useEffect(() => {
     if (!valid) return;
     let live = true;
     let detach: (() => void) | undefined;
+    const materialCopies = new Map<THREE.Material, THREE.Material>();
+    const instanceMaterial = (material: THREE.Material) => {
+      if (!(material instanceof THREE.MeshStandardMaterial)) return material;
+      const appliesFabric = upholstery && material.name.startsWith(upholstery.materialPrefix);
+      const isBulb = material.name === bulbMaterial && bulbLumens;
+      if (!appliesFabric && !isBulb) return material;
+      let instance = materialCopies.get(material);
+      if (!instance) {
+        const copy = material.clone();
+        if (appliesFabric && upholstery.color) {
+          copy.color.set(upholstery.color);
+          if (!upholstery.keepBaseColorTexture) copy.map = null;
+        }
+        if (appliesFabric && upholstery.profile) {
+          const profile = upholstery.profile;
+          copy.roughness = profile.roughness;
+          copy.roughnessMap = null;
+          copy.normalScale.set(profile.normalScale, Math.sign(copy.normalScale.y) * profile.normalScale);
+          if (copy instanceof THREE.MeshPhysicalMaterial) {
+            copy.sheen = profile.sheen > 0 ? 1 : 0;
+            copy.sheenColor.setRGB(profile.sheen, profile.sheen, profile.sheen);
+            copy.sheenRoughness = profile.sheenRoughness;
+          }
+        }
+        if (isBulb) {
+          copy.emissive.set(bulbColor!);
+          copy.emissiveIntensity = Math.min(5, bulbLumens / 100);
+        }
+        materialCopies.set(material, copy);
+        instance = copy;
+      }
+      return instance;
+    };
     type SceneNode = Parameters<Parameters<typeof scene.traverse>[0]>[0];
     const originals: SceneNode[] = [], copies: SceneNode[] = [];
     scene.traverse(node => originals.push(node));
@@ -1682,27 +2392,36 @@ function SupplierFurniture({ inst, url }: { inst: DecorInstance; url: string }) 
         ? parser.json.meshes[ref.meshes].primitives[ref.primitives] : undefined;
       const mapping = primitive?.extensions?.KHR_materials_variants?.mappings.find((m: { variants: number[] }) => m.variants.includes(index));
       const material = mapping ? await parser.getDependency('material', mapping.material) : node.material;
-      if (live) { copy.material = material; if (mapping) parser.assignFinalMaterial(copy); }
+      if (live) {
+        copy.material = material;
+        if (mapping) parser.assignFinalMaterial(copy);
+        copy.material = Array.isArray(copy.material) ? copy.material.map(instanceMaterial) : instanceMaterial(copy.material);
+      }
     })).then(() => {
       if (live && (!inst.supplierVariant || index >= 0)) detach = registerSupplierInstance(inst.id, url + '#' + (inst.supplierVariant ?? ''));
     }).catch(() => { /* The capture readiness check reports an unavailable material. */ });
-    return () => { live = false; detach?.(); };
-  }, [valid, inst.id, inst.supplierVariant, url, parser, scene, root]);
+    return () => { live = false; detach?.(); materialCopies.forEach(copy => copy.dispose()); };
+  }, [valid, inst.id, inst.supplierVariant, url, parser, scene, root, bulbMaterial, bulbColor, bulbLumens, upholstery]);
   if (!valid) return <ProceduralFurniture inst={inst} />;
-  const k = M * inst.scale;
-  return <group position={[inst.position.x*M, inst.z*M, inst.position.y*M]} rotation={[0, THREE.MathUtils.degToRad(inst.orientation), 0]}>
-    <group scale={[model.defaultWidth*k*(inst.sizeFactors?.width ?? 1)/size.x,
-      model.defaultHeight*k*(inst.sizeFactors?.height ?? 1)/size.y, model.defaultDepth*k*(inst.sizeFactors?.depth ?? 1)/size.z]}>
-      <group position={anchor}><primitive object={root} dispose={null} /></group>
+  return <>
+    <group position={[inst.position.x*M, fit.bottom*M, inst.position.y*M]} rotation={[0, THREE.MathUtils.degToRad(inst.orientation), 0]}>
+      <group scale={[fit.width*M/size.x, fit.height*M/size.y, fit.depth*M/size.z]}>
+        <group position={anchor}><primitive object={root} dispose={null} /></group>
+      </group>
     </group>
-  </group>;
+    {!!light?.lumens && light.centers.map(([x, y, z], index) => (
+      <pointLight key={index} position={[x*M, y*M, z*M]} color={light.color}
+        intensity={previewPointIntensity(new THREE.Color(light.color), light.lumens)} decay={2} />
+    ))}
+  </>;
 }
 
-function CatalogDecorMesh({ inst }: { inst: DecorInstance }) {
-  const url = inst.catalogModel?.modelUrl;
+function CatalogDecorMesh({ inst, decor }: { inst: DecorInstance; decor: DecorInstance[] }) {
+  const url = furnitureModelUrl(inst);
   return url ? <SupplierAssetBoundary key={url} fallback={<ProceduralFurniture inst={inst} />}>
-    <Suspense fallback={<ProceduralFurniture inst={inst} />}><SupplierFurniture inst={inst} url={url} /></Suspense>
-  </SupplierAssetBoundary> : <ProceduralFurniture inst={inst} />;
+    <Suspense fallback={<ProceduralFurniture inst={inst} />}>{url.startsWith('/api/v1/catalog/personal-models/')
+      ? <PersonalFurniture inst={inst} url={url} /> : <SupplierFurniture inst={inst} url={url} />}</Suspense>
+  </SupplierAssetBoundary> : <ProceduralFurniture inst={inst} decor={decor} />;
 }
 
 class SupplierAssetBoundary extends Component<{ fallback: React.ReactNode; children: React.ReactNode }, { failed: boolean }> {
@@ -1711,19 +2430,210 @@ class SupplierAssetBoundary extends Component<{ fallback: React.ReactNode; child
   render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
 
-function ProceduralFurniture({ inst }: { inst: DecorInstance }) {
-  const parts = catalogFurnitureParts(inst);
-  return <group>{parts.map((part, index) => part.cornerRadiusMm ? (
+const linenGeometries = new Map<string, THREE.BufferGeometry>();
+
+function clothGeometry(mesh: ReturnType<typeof bedLinenMesh>) {
+  const geo = new THREE.BufferGeometry();
+  const uv = new Float32Array(mesh.positions.length / 3 * 2);
+  for (let i = 0; i < uv.length/2; i++) {
+    uv[i*2] = (i % mesh.columns) / (mesh.columns-1);
+    uv[i*2+1] = (Math.floor(i/mesh.columns) % mesh.rows) / (mesh.rows-1);
+  }
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(mesh.positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setIndex(mesh.indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function linenGeometry(kind: BedLinen, panel?: FurniturePart['curtainPanel']) {
+  const key = kind === 'curtain' ? kind + '-' + (panel ?? 'left') : kind;
+  let geo = linenGeometries.get(key);
+  if (!geo) {
+    const mesh = bedLinenMesh(kind, panel);
+    geo = clothGeometry(kind === 'curtain' ? curtainViewportSheet(mesh) : mesh);
+    linenGeometries.set(key, geo);
+  }
+  return geo;
+}
+
+function DrapedGeometry({ part, decor }: { part: FurniturePart; decor: DecorInstance[] }) {
+  const fitted = useMemo(() => {
+    const mesh = drapedLinenMesh(part, decor);
+    if (!mesh) return undefined;
+    return clothGeometry(mesh);
+  }, [part, decor]);
+  useEffect(() => () => fitted?.dispose(), [fitted]);
+  return <primitive object={fitted ?? linenGeometry(part.linen!)} attach="geometry" dispose={null} />;
+}
+
+function ThrowMaterial({ part }: { part: FurniturePart }) {
+  const depth = part.size[2];
+  const texture = useMemo(() => {
+    const base = new THREE.Color(part.color);
+    const yarn = base.clone().lerp(new THREE.Color('#e4d6b9'), .58);
+    const mark = Math.min(.018, 9/Math.max(1,depth));
+    const pixels = new Uint8Array(1024*4);
+    for (let i = 0; i < 1024; i++) {
+      const v = Math.min(i+.5, 1024-i-.5)/(1024*mark);
+      const rgb = (v >= 3 && v < 3.5 || v >= 4.2 && v < 5.7 ? yarn : base).getHex();
+      pixels.set([rgb >> 16, (rgb >> 8) & 255, rgb & 255, 255], i*4);
+    }
+    const map = new THREE.DataTexture(pixels, 1, 1024);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.magFilter = THREE.LinearFilter;
+    map.minFilter = THREE.LinearMipmapLinearFilter;
+    map.generateMipmaps = true;
+    map.needsUpdate = true;
+    return map;
+  }, [part.color, depth]);
+  useEffect(() => () => texture.dispose(), [texture]);
+  return <meshPhysicalMaterial map={texture} roughness={part.roughness} sheen={.28} sheenColor={part.color} />;
+}
+
+function luminousPreviewIntensity(color: THREE.Color, nominal: number) {
+  return nominal / Math.max(.05, .2126 * color.r + .7152 * color.g + .0722 * color.b);
+}
+
+/** Match omnidirectional sources to the editor's daylight and exposure scale. */
+function previewPointIntensity(color: THREE.Color, lumens: number) {
+  return luminousPreviewIntensity(color, lumens * 6 / 800);
+}
+
+function FurnitureWelting({ part }: { part: FurniturePart }) {
+  const paths = useMemo(() => part.welting?.paths.map(path => {
+    const points = path.map(([x, y, z]) => new THREE.Vector3(x * M, y * M, z * M));
+    const curve = new THREE.CurvePath<THREE.Vector3>();
+    points.forEach((point, index) => curve.add(new THREE.LineCurve3(point, points[(index + 1) % points.length]!)));
+    return curve;
+  }) ?? [], [part.welting]);
+  if (!part.welting) return null;
+  return (
+    <group position={[part.center[0] * M, part.center[1] * M, part.center[2] * M]} rotation={[0, part.yaw, 0]}>
+      {paths.map((path, index) => (
+        <mesh key={index}>
+          <tubeGeometry args={[path, 320, part.welting!.radiusMm * M, 5, true]} />
+          <meshStandardMaterial color="#cbc9c3" roughness={.89} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+function FurnitureSurfaceGeometry({ mesh }: { mesh: NonNullable<FurniturePart['mesh']> }) {
+  const geometry = useMemo(() => {
+    const result = new THREE.BufferGeometry();
+    result.setAttribute('position', new THREE.Float32BufferAttribute(mesh.positions, 3));
+    result.setIndex(mesh.indices);
+    if (mesh.normals) result.setAttribute('normal', new THREE.Float32BufferAttribute(mesh.normals, 3));
+    else result.computeVertexNormals();
+    // Pressed steel has no UV seam. Supply its brush frame directly so the
+    // highlight follows the vertical grain even when the appliance is resized.
+    const normal = result.getAttribute('normal');
+    const tangent = new Float32Array(normal.count * 4);
+    for (let i = 0; i < normal.count; i++) {
+      const x = normal.getZ(i), z = -normal.getX(i);
+      const length = Math.hypot(x, z);
+      tangent.set(length > 1e-6 ? [x / length, 0, z / length, 1] : [1, 0, 0, 1], i * 4);
+    }
+    result.setAttribute('tangent', new THREE.BufferAttribute(tangent, 4));
+    return result;
+  }, [mesh]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  return <primitive attach="geometry" object={geometry} />;
+}
+
+function FurnitureMeshPart({ part }: { part: FurniturePart }) {
+  return <mesh position={[part.center[0]*M, part.center[1]*M, part.center[2]*M]}
+    rotation={[0, part.yaw, 0]} scale={[part.size[0]*M, part.size[1]*M, part.size[2]*M]}
+    castShadow receiveShadow>
+    <FurnitureSurfaceGeometry mesh={part.mesh!} />
+    <meshPhysicalMaterial color={part.color} roughness={part.roughness} metalness={part.metalness ?? 0}
+      clearcoat={part.finish === 'appliance-enamel' ? .35 : 0} clearcoatRoughness={.18}
+      anisotropy={part.finish === 'brushed-steel' ? .62 : 0} anisotropyRotation={Math.PI / 2} />
+  </mesh>;
+}
+
+function CurtainViewportMaterial({ part }: { part: FurniturePart }) {
+  const opacity = curtainViewportOpacity(part.curtainFabric);
+  const tone = useMemo(() => loadTex(weaveTone, false, 1, true), []);
+  const roughness = useMemo(() => loadTex(weaveRoughness, false, 1, true), []);
+  return <meshPhysicalMaterial color={part.color} roughness={part.roughness} sheen={.28}
+    sheenColor={part.color} side={THREE.DoubleSide} transparent={opacity < 1} opacity={opacity}
+    depthWrite={opacity === 1} forceSinglePass map={tone} bumpMap={tone} bumpScale={.00025 * .42}
+    roughnessMap={roughness} onBeforeCompile={applyCurtainWeave} />;
+}
+
+function CurtainViewportGeometry({ part }: { part: FurniturePart }) {
+  const { curtainPanel } = part;
+  const [width, height, depth] = part.size;
+  const geometry = useMemo(() => {
+    const sheet = curtainViewportSheet(bedLinenMesh('curtain', curtainPanel));
+    const mesh = clothGeometry(sheet);
+    mesh.setAttribute('uv', new THREE.BufferAttribute(curtainWeaveUv(sheet, [width, height, depth]), 2));
+    return mesh;
+  }, [curtainPanel, width, height, depth]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  return <primitive object={geometry} attach="geometry" />;
+}
+
+function FurnitureAreaEmitter({ part, lumens }: { part: FurniturePart; lumens: number }) {
+  initAreaLightUniforms();
+  const [x, y, z] = part.center;
+  const [width, thickness, depth] = part.size;
+  const color = new THREE.Color(part.color);
+  const intensity = luminousPreviewIntensity(color, lumens / (85 * width * depth * M * M));
+  return <group position={[x*M, (y - thickness/2)*M - .001, z*M]} rotation={[0, part.yaw, 0]}>
+    <rectAreaLight rotation={[-Math.PI / 2, 0, 0]} width={width*M} height={depth*M} color={color} intensity={intensity} />
+  </group>;
+}
+
+function ProceduralFurniture({ inst, decor }: { inst: DecorInstance; decor?: DecorInstance[] }) {
+  const parts = useMemo(() => catalogFurnitureParts(inst), [inst]);
+  return <group>{parts.map((part, index) => part.lightBulb && (part.lightBulb.downwardArea ?
+    <FurnitureAreaEmitter key={'bulb-' + index} part={part} lumens={part.lightBulb.lumens} /> :
+    <pointLight key={'bulb-' + index} position={[part.center[0]*M, part.center[1]*M, part.center[2]*M]}
+      color={part.color} intensity={previewPointIntensity(new THREE.Color(part.color), part.lightBulb.lumens)} decay={2} />
+  ))}{parts.map((part, index) => part.welting && <FurnitureWelting key={'welting-' + index} part={part} />)}{parts.map((part, index) => part.linen ? (
+    <mesh key={index} position={[part.center[0]*M, part.center[1]*M, part.center[2]*M]}
+      rotation={[0, part.yaw, 0]} scale={[part.size[0]*M, part.size[1]*M, part.size[2]*M]}
+      castShadow receiveShadow>
+      {part.linen === 'curtain' ? <CurtainViewportGeometry part={part} />
+        : decor && (part.linen === 'throw' || part.linen === 'quilt' || part.linen === 'cushion')
+        ? <DrapedGeometry part={part} decor={decor} />
+        : <primitive object={linenGeometry(part.linen, part.curtainPanel)} attach="geometry" dispose={null} />}
+      {part.linen === 'throw' ? <ThrowMaterial part={part} /> : part.linen === 'curtain' ? <CurtainViewportMaterial part={part} /> :
+        <meshPhysicalMaterial color={part.color} roughness={part.roughness} sheen={0.28} sheenColor={part.color} />}
+    </mesh>
+  ) : part.mesh ? (
+    part.planarMirror
+      ? <ViewportMirrorPane key={index} id={inst.id} part={part}><FurnitureMeshPart part={part} /></ViewportMirrorPane>
+      : <FurnitureMeshPart key={index} part={part} />
+  ) : part.cornerRadiusMm ? (
     <RoundedBox key={index} position={[part.center[0]*M, part.center[1]*M, part.center[2]*M]}
       rotation={[0, part.yaw, 0]} args={[part.size[0]*M, part.size[1]*M, part.size[2]*M]}
       radius={part.cornerRadiusMm*M} smoothness={3} castShadow receiveShadow>
-      <meshPhysicalMaterial color={part.color} roughness={part.roughness} sheen={part.sheen ?? 0} sheenColor={part.color} />
+      <meshPhysicalMaterial color={part.color} roughness={part.roughness} metalness={part.metalness ?? 0}
+        clearcoat={part.finish === 'appliance-enamel' ? .35 : 0} clearcoatRoughness={.18}
+        anisotropy={part.finish === 'brushed-steel' ? 0.48 : 0} anisotropyRotation={Math.PI / 2}
+        sheen={part.sheen ?? 0} sheenColor={part.color} />
     </RoundedBox>
+  ) : part.finish === 'pendant-clear-globe' || part.finish === 'pendant-etched-globe' ? (
+    <mesh key={index} position={[part.center[0]*M, part.center[1]*M, part.center[2]*M]}
+      scale={[part.size[0]*M, part.size[1]*M, part.size[2]*M]} receiveShadow>
+      <meshPhysicalMaterial color="#e5edf1"
+        roughness={part.finish === 'pendant-etched-globe' ? .24 : .08}
+        opacity={part.finish === 'pendant-etched-globe' ? .48 : .22} transparent depthWrite={false} />
+      <sphereGeometry args={[0.5, 24, 16]} />
+    </mesh>
   ) : (
     <mesh key={index} position={[part.center[0]*M, part.center[1]*M, part.center[2]*M]}
       rotation={[0, part.yaw, 0]} scale={[part.size[0]*M, part.size[1]*M, part.size[2]*M]}
-      material={mat(part.color, { roughness: part.roughness, metalness: part.metalness })} castShadow receiveShadow>
-      {part.shape === 'sphere' ? <sphereGeometry args={[0.5, 24, 16]} /> :
+      material={part.emission ? undefined : mat(part.color, { roughness: part.roughness, metalness: part.metalness })}
+      castShadow={part.finish !== 'pendant-inner-lamp'} receiveShadow>
+      {part.emission ? <meshStandardMaterial color={part.color} roughness={part.roughness} emissive={part.color} emissiveIntensity={part.emission} /> : null}
+      {part.profile ? <latheGeometry args={[part.profile.map(([r, y]) => new THREE.Vector2(r, y)), 48]} /> :
+        part.shape === 'sphere' ? <sphereGeometry args={[0.5, 24, 16]} /> :
         part.shape === 'cylinder' ? <cylinderGeometry args={[0.5, 0.5, 1, 32]} /> : <boxGeometry />}
     </mesh>
   ))}</group>;
@@ -1900,26 +2810,13 @@ function poseFor(d: DecorPlacement, index: number, aabb: RoomAabb, tallest: Retu
  * when the opening kind didn't store its own frame depth.
  */
 function OpeningTrimLayer({ room }: { room: Space }) {
-  const parts = useMemo(() => room.walls.flatMap(wall => openingTrim(wall, room.doors ?? [], room.windows ?? [])), [room]);
+  const parts = useMemo(() => [...roomSkirting(room), ...room.walls.flatMap(wall => openingTrim(wall, room.doors ?? [], room.windows ?? []))], [room]);
   return <group>{parts.map(p => (
     <mesh key={p.key} position={[(p.x + p.width/2)*M, p.y*M, (p.z + p.depth/2)*M]}
       rotation={[0, -p.rotation*Math.PI/180, 0]} material={mat(p.color)} castShadow receiveShadow>
       <boxGeometry args={[p.width*M, p.height*M, p.depth*M]} />
     </mesh>
   ))}</group>;
-}
-
-function ColumnMesh({ col }: { col: Column }) {
-  return (
-    <mesh
-      position={[(col.x + col.width / 2) * M, (col.height / 2) * M, (col.y + col.depth / 2) * M]}
-      material={mat('#94a3b8', { roughness: 0.85, metalness: 0 })}
-      castShadow
-      receiveShadow
-    >
-      <boxGeometry args={[col.width * M, col.height * M, col.depth * M]} />
-    </mesh>
-  );
 }
 
 /**
@@ -2027,7 +2924,7 @@ function LuxHeatmap({ room }: { room: Space }) {
   const enabled = useWorkspaceStore((s) => (s as unknown as { lights?: { heatmap?: boolean } }).lights?.heatmap ?? false);
   const grid = useMemo(() => {
     if (!enabled) return null;
-    const fixtures = (room.lights ?? []).filter((l) => !l.hidden);
+    const fixtures = [...(room.lights ?? []), ...resolveCeilingDownlights(room).generated].filter(l => !l.hidden);
     const wardrobeLeds = wardrobeLedStripsAsLightFixtures(room.modules ?? [], room.wardrobeInternals ?? [], {
       assumeDoorsOpen: true,
     });
@@ -2109,23 +3006,38 @@ function LuxHeatmap({ room }: { room: Space }) {
   );
 }
 
-function FillerMesh({ filler }: { filler: Filler }) {
-  const yaw = -((filler.orientation ?? 0) * Math.PI) / 180;
-  const cx = (filler.position.x + filler.width / 2) * M;
-  const cy = (filler.position.y + filler.depth / 2) * M;
-  const cz = ((filler.bottom + filler.top) / 2) * M;
-  const w = filler.width * M;
-  const d = filler.depth * M;
-  const h = (filler.top - filler.bottom) * M;
+function FillerMesh({ filler, walls, doors, windows }: {
+  filler: Filler;
+  walls: Wall[];
+  doors: Door[] | undefined;
+  windows: WindowOpening[] | undefined;
+}) {
+  const { data: materials } = useMaterials();
+  const pbr = materials?.find(material => material.name === filler.material)?.pbr;
+  const box = fillerDisplayBox(filler);
+  const geometry = useMemo(() => {
+    const body = scribedFillerDisplayMesh(filler, walls, doors, windows);
+    if (!body) return undefined;
+    const mesh = importMeshToBufferGeometry(body);
+    if (body.uv) mesh.setAttribute('uv', new THREE.Float32BufferAttribute(body.uv, 2));
+    return mesh;
+  }, [filler, walls, doors, windows]);
+  useEffect(() => () => geometry?.dispose(), [geometry]);
+  if (box.height <= 0) return null;
   return (
     <mesh
-      position={[cx, cz, cy]}
-      rotation={[0, yaw, 0]}
-      material={mat('#d6d3d1', { roughness: 0.85, metalness: 0.04 })}
+      name={`filler:${filler.id}`}
+      position={[box.x * M, box.y * M, box.z * M]}
+      rotation={[0, geometry ? 0 : -box.rotation * Math.PI / 180, 0]}
+      material={mat(pbr?.albedo ? '#ffffff' : colorForMaterial(filler.material), {
+        roughness: .85, metalness: 0, ...stockSurface(filler.material), pbr,
+      })}
       castShadow
       receiveShadow
     >
-      <boxGeometry args={[w, h, d]} />
+      {geometry
+        ? <primitive object={geometry} attach="geometry" />
+        : <boxGeometry args={[box.width * M, box.height * M, box.depth * M]} />}
     </mesh>
   );
 }
@@ -2136,10 +3048,52 @@ function FillerMesh({ filler }: { filler: Filler }) {
  * the cabinet tops. Edge profile only changes the material treatment
  * (true profile geometry would need a sweep â€” kept as a follow-up).
  */
-function WorktopMesh({ worktop }: { worktop: Worktop }) {
+function marbleWorktopMaterial(stone: string, roughness: number, mapped: Pick<MatOpts, 'cabinetRoughness' | 'cabinetNormal' | 'cabinetRoughnessRange'>) {
+  const { cabinetRoughness, cabinetNormal, cabinetRoughnessRange } = mapped;
+  const key = ['worktop', stone, roughness, cabinetRoughness, cabinetNormal, cabinetRoughnessRange?.join(',')].join('|');
+  const cached = getCachedMaterial(key);
+  if (cached) return cached;
+  const texture = (channel: string) => loadTex(`/tile-surfaces/${stone}-${channel}.jpg`, channel === 'color', 1);
+  const material = new THREE.MeshStandardMaterial({
+    map: texture('color'), roughness: cabinetRoughness ? 1 : roughness,
+    roughnessMap: cabinetRoughness ? loadTex(cabinetRoughness, false, 1) : texture('roughness'),
+    ...(cabinetNormal ? { normalMap: loadTex(cabinetNormal, false, 1) } : { bumpMap: texture('height'), bumpScale: .000072 }),
+  });
+  material.onBeforeCompile = shader => {
+    if (!cabinetRoughness) {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>',
+        'float roughnessFactor = mix(roughness * 0.49, min(1.0, roughness * 1.22), texture2D(roughnessMap, vRoughnessMapUv).g);');
+    } else if (cabinetRoughnessRange) {
+      const [low, high] = cabinetRoughnessRange.map(value => value.toFixed(6));
+      shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>',
+        `float roughnessFactor = mix(${low}, ${high}, texture2D(roughnessMap, vRoughnessMapUv).g);`);
+    }
+    if (stone === 'marble-black') {
+      shader.uniforms.blackStoneBase = { value: new THREE.Color('#1b1b1c') };
+      shader.fragmentShader = 'uniform vec3 blackStoneBase;\n' + shader.fragmentShader.replace('#include <map_fragment>',
+        '#include <map_fragment>\n diffuseColor.rgb = mix(blackStoneBase, diffuseColor.rgb, 0.56);');
+    }
+  };
+  material.customProgramCacheKey = () => [stone, Boolean(cabinetRoughness), cabinetRoughnessRange?.join(',')].join('|');
+  setCachedMaterial(key, material);
+  return material;
+}
+
+function WorktopMesh({ worktop, roomId, ownerModuleId }: { worktop: Worktop; roomId: string; ownerModuleId?: string }) {
   const materials = useMaterials();
-  const pbr = materials.data?.find(m => m.name === worktop.material)?.pbr;
-  const bevel = Math.min(worktop.thickness * M / 4, worktop.edgeProfile === 'bullnose' ? 0.012 : worktop.edgeProfile === 'eased' ? 0.004 : 0);
+  const selected = materials.data?.find(m => worktop.materialId ? m.id === worktop.materialId : m.name === worktop.material);
+  const pbr = selected?.pbr;
+  const materialName = selected?.name ?? worktop.material;
+  const stone = !pbr?.albedo && worktopMarbleTexture(materialName);
+  const stock = ownerModuleId ? stockSurface(materialName) : undefined;
+  const roughness = worktopRenderRoughness(materialName, worktop.renderRoughness ?? stock?.roughness ?? pbr?.roughnessScalar);
+  const mappedRoughness = worktop.materialId ? selected?.cabinetRoughness : undefined;
+  const mappedNormal = worktop.materialId ? selected?.cabinetNormal : undefined;
+  const mapped = {
+    cabinetRoughness: mappedRoughness,
+    cabinetNormal: mappedNormal,
+    cabinetRoughnessRange: mappedRoughness && worktop.renderRoughness !== undefined ? cabinetRoughnessMapRange(roughness) : undefined,
+  };
   const shape = useMemo(() => {
     const s = new THREE.Shape();
     const poly = worktop.polygon;
@@ -2159,33 +3113,42 @@ function WorktopMesh({ worktop }: { worktop: Worktop }) {
   }, [worktop.polygon, worktop.cutouts]);
   const geom = useMemo(() => {
     if (!shape) return null;
-    const geometry = new THREE.ExtrudeGeometry(shape, {
-      depth: worktop.thickness * M - 2 * bevel,
-      bevelEnabled: bevel > 0,
-      bevelSize: bevel,
-      bevelThickness: bevel,
-      bevelSegments: worktop.edgeProfile === 'bullnose' ? 6 : 2,
-    });
+    const geometry = worktopGeometry(shape, worktop.thickness * M, worktop.edgeProfile);
     const angle = THREE.MathUtils.degToRad(worktop.finishRotationDeg ?? 0);
     const cos = Math.cos(angle), sin = Math.sin(angle);
     const scaleU = 1000 / (worktop.finishRepeat?.widthMm ?? 1000);
     const scaleV = 1000 / (worktop.finishRepeat?.heightMm ?? 1000);
-    const uv = geometry.getAttribute('uv'), pos = geometry.getAttribute('position');
+    const uv = geometry.getAttribute('uv'), pos = geometry.getAttribute('position'), normal = geometry.getAttribute('normal');
+    const slabPlan = geometry.getAttribute('slabPlanUV');
     for (let i = 0; i < uv.count; i++) {
-      const x = pos.getX(i), y = pos.getY(i);
-      uv.setXY(i, (x * cos + y * sin) * scaleU, (y * cos - x * sin) * scaleV);
+      const depth = pos.getZ(i);
+      const x = slabPlan ? slabPlan.getX(i) : pos.getX(i) + depth * normal.getX(i);
+      const y = slabPlan ? slabPlan.getY(i) : pos.getY(i) + depth * normal.getY(i);
+      // Stock stone uses Blender world XY, while supplier photos use plan XY.
+      uv.setXY(i, (x * cos + y * sin) * scaleU, (y * cos - x * sin) * scaleV * (stone ? -1 : 1));
     }
     return geometry;
-  }, [shape, worktop.thickness, worktop.edgeProfile, worktop.finishRotationDeg, worktop.finishRepeat, bevel]);
-  const colour = colorForMaterial(worktop.material);
+  }, [shape, worktop.thickness, worktop.edgeProfile, worktop.finishRotationDeg, worktop.finishRepeat, stone]);
+  useEffect(() => () => geom?.dispose(), [geom]);
+  const colour = worktop.renderBaseColor ?? colorForMaterial(materialName);
   if (!geom) return null;
   return (
     <mesh
-      position={[0, worktop.topZ * M - bevel, 0]}
+      position={[0, worktop.topZ * M, 0]}
+      onClick={event => {
+        const ws = useWorkspaceStore.getState();
+        if (ws.activeTool !== 'select' || event.delta > 3) return;
+        event.stopPropagation();
+        const design = useDesignStore.getState();
+        if (design.selectedRoomId !== roomId) design.selectRoom(roomId);
+        design.selectModule(ownerModuleId ?? null);
+        ws.select(ownerModuleId ? { kind: 'module', id: ownerModuleId, parentId: roomId } : { kind: 'worktop', id: worktop.id, parentId: roomId });
+      }}
       rotation={[Math.PI / 2, 0, 0]}
       geometry={geom}
-      material={mat(pbr?.albedo ? '#ffffff' : colour, {
-        roughness: pbr?.roughnessScalar ?? 0.35, metalness: pbr?.metalnessScalar ?? 0.05,
+      material={stone ? marbleWorktopMaterial(stone, roughness, mapped) : mat(pbr?.albedo ? '#ffffff' : colour, {
+        roughness, metalness: stock?.metalness ?? pbr?.metalnessScalar ?? 0, clearcoat: stock?.clearcoat,
+        ...mapped,
         pbr: worktop.finishRepeat && pbr ? { ...pbr, repeat: 1 } : pbr,
       })}
       castShadow
@@ -2228,6 +3191,8 @@ function SunLight() {
       shadow-mapSize-width={2048}
       shadow-mapSize-height={2048}
       shadow-camera-near={0.5}
+      shadow-normalBias={0.004}
+      shadow-bias={-0.00002}
       shadow-camera-far={80}
       shadow-camera-left={-15}
       shadow-camera-right={15}
@@ -2237,78 +3202,33 @@ function SunLight() {
   );
 }
 
-function BeamMesh({ beam }: { beam: Beam }) {
-  const dx = beam.end.x - beam.start.x;
-  const dy = beam.end.y - beam.start.y;
-  const len = Math.hypot(dx, dy);
-  if (len === 0) return null;
-  const cx = (beam.start.x + beam.end.x) / 2;
-  const cy = (beam.start.y + beam.end.y) / 2;
-  const angle = -Math.atan2(dy, dx);
-  return (
-    <mesh
-      position={[cx * M, (2700 - beam.height / 2) * M, cy * M]}
-      rotation={[0, angle, 0]}
-      material={mat('#94a3b8', { roughness: 0.85 })}
-      castShadow
-    >
-      <boxGeometry args={[len * M, beam.height * M, beam.width * M]} />
-    </mesh>
-  );
-}
-
-function sweepSolidGeometry(sweep: SweepSolid): THREE.BufferGeometry | null {
-  const profile = resolveSweepProfile(
-    sweep.profileId,
-    sweep.customProfile ?? null,
-    sweep.profileSizeMm ?? 40
-  );
-  const ox = sweep.offsetX ?? 0;
-  const oy = sweep.offsetY ?? 0;
-  let meshData;
-  if (sweep.mode === 'lathe' && sweep.latheCenter) {
-    const center = {
-      x: sweep.latheCenter.x + ox,
-      y: sweep.elevation ?? 0,
-      z: sweep.latheCenter.y + oy,
-    };
-    meshData = latheSolid(profile, center, sweep.latheSegments ?? 32);
-  } else {
-    const path = sweep.path.map((p, i) => ({
-      x: p.x + ox,
-      y: sweep.pathElevations?.[i] ?? sweep.elevation ?? 0,
-      z: p.y + oy,
-    }));
-    meshData = sweepProfile(profile, path, {
-      closedPath: sweep.closedPath === true,
-      capEnds: sweep.closedPath !== true,
-    });
-  }
-  if (meshData.positions.length === 0) return null;
+function sweepSolidGeometry(meshData: NonNullable<ReturnType<typeof renderSweepMesh>>): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
   const pos = meshData.positions.map((v) => v * M);
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(meshData.normals, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(meshData.uvs, 2));
   g.setIndex(meshData.indices);
-  if (sweep.rotationDeg) g.rotateY((sweep.rotationDeg * Math.PI) / 180);
   return g;
 }
 
 function SweepSolidMesh({ sweep, roomId }: { sweep: SweepSolid; roomId: string }) {
   const room = useDesignStore((s) => s.state.rooms.find((r) => r.id === roomId));
-  const resolved = useMemo(
-    () => resolveBoundSweep(sweep, { modules: room?.modules ?? [], walls: room?.walls ?? [] }),
-    [sweep, room]
-  );
-  const geometry = useMemo(() => sweepSolidGeometry(resolved), [resolved]);
+  const geometry = useMemo(() => {
+    const mesh = renderSweepMesh(sweep, {
+      modules: room?.modules ?? [], walls: room?.walls ?? [], moduleStyles: room?.moduleStyles,
+    });
+    return mesh && sweepSolidGeometry(mesh);
+  }, [sweep, room?.modules, room?.walls, room?.moduleStyles]);
+  useEffect(() => () => geometry?.dispose(), [geometry]);
   const selection = useWorkspaceStore((s) => s.selection);
   const selected =
     selection.kind === 'sweep-solid' && selection.id === sweep.id && selection.parentId === roomId;
   const material = useMemo(() => {
-    const base = mat(selected ? '#38bdf8' : '#c4a574', { roughness: 0.75 });
+    const { color, roughness, metalness } = sweepFinishAppearance(sweep.materialId);
+    const base = selected ? mat('#38bdf8', { roughness: .75 }) : mat(color, { roughness, metalness });
     return selected ? withEmissive(base, 0.15) : base;
-  }, [selected]);
+  }, [selected, sweep.materialId]);
   useEffect(() => () => disposeHighlightClones([material]), [material]);
   const pick = useCallback(
     (e: ThreeEvent<MouseEvent>) => {
@@ -2320,7 +3240,7 @@ function SweepSolidMesh({ sweep, roomId }: { sweep: SweepSolid; roomId: string }
   );
   if (!geometry) return null;
   return (
-    <mesh geometry={geometry} material={material} castShadow receiveShadow onClick={pick} />
+    <mesh name={`sweep:${sweep.id}`} geometry={geometry} material={material} castShadow receiveShadow onClick={pick} />
   );
 }
 
@@ -2358,7 +3278,7 @@ function StairMesh({ stair }: { stair: Stair }) {
             >
               <extrudeGeometry args={[shape, { depth: slabHeight, bevelEnabled: false }]} />
             </mesh>
-            {!t.isLanding && <TreadNosing poly={poly} topZ={t.topZ} />}
+            {!t.isLanding && <TreadNosing front={stairTreadFront(stair, t)} topZ={t.topZ} />}
           </group>
         );
       })}
@@ -2449,7 +3369,7 @@ function StairStringers({
     for (const t of sorted) {
       const cx = (t.polygon[0]!.x + t.polygon[2]!.x) / 2;
       const cy = (t.polygon[0]!.y + t.polygon[2]!.y) / 2;
-      pts.push(new THREE.Vector3(cx * M, (t.topZ - 100) * M, cy * M));
+      pts.push(new THREE.Vector3(cx * M, (t.topZ - stairMonoStringerDropMm(stair.riserHeight)) * M, cy * M));
     }
     const geom = new THREE.TubeGeometry(
       new THREE.CatmullRomCurve3(pts),
@@ -2472,18 +3392,16 @@ function StairStringers({
  * A small chamfered nose at the front of each tread (~25 mm overhang) to
  * read like a real stair rather than a stack of flat slabs. Modeled as a
  * thin angled box riding on the leading edge of each tread polygon.
- * `poly[0]â†’poly[1]` is the tread's front edge by `computeStair` convention.
+ * The shared geometry identifies the edge crossed from the lower step.
  */
-function TreadNosing({ poly, topZ }: { poly: { x: number; y: number }[]; topZ: number }) {
+function TreadNosing({ front, topZ }: { front: ReturnType<typeof stairTreadFront>; topZ: number }) {
   const overhang = 25; // mm
   const thickness = 18; // mm
-  const a = poly[0]!;
-  const b = poly[1]!;
+  const [a, b, c] = front;
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const len = Math.hypot(dx, dy) || 1;
   // Outward normal pointing away from the tread (toward the next-lower step).
-  const c = poly[3]!; // back-left corner
   const inward = { x: c.x - a.x, y: c.y - a.y };
   const inLen = Math.hypot(inward.x, inward.y) || 1;
   const outX = -inward.x / inLen;
@@ -2689,41 +3607,56 @@ function GlassPanels({
  * mesh so it shows up in the post-processed bloom pass. We map the schema's
  * Kelvin temperature to a colour and the lumen output to intensity.
  */
-function LightMesh({ fixture }: { fixture: LightFixture }) {
-  if (fixture.on === false) return null;
+function LightMesh({ fixture, fittedLens = false }: { fixture: LightFixture; fittedLens?: boolean }) {
+  const housing = architecturalLightGeometry(fixture);
+  if (housing) return <ArchitecturalLightMesh fixture={fixture} housing={housing} />;
   const colour = new THREE.Color().setHex(kelvinToRgbHex(fixture.kelvin ?? 3000));
-  const intensity = Math.max(0.05, (fixture.lumens ?? 800) / 800);
-  const z = (fixture.z ?? 2400) * M;
+  const lumens = fixture.on === false ? 0 : Math.max(0, fixture.lumens ?? 800);
+  const intensity = luminousPreviewIntensity(colour, lumens / 800);
+  const mount = (fixture.z ?? 2400) * M;
+  const z = mount - (fittedLens ? .020 : 0);
   const x = fixture.x * M;
   const y = fixture.y * M;
-  switch (fixture.kind) {
+  const radius = (fixture.emitterDiameterMm || 100) / 2000;
+  const lens = fittedLens && <mesh name="Recessed aperture" position={[x, mount - .004, y]}>
+    <cylinderGeometry args={[radius, radius, .004, 32]} />
+    <meshStandardMaterial color={lumens ? colour : '#d2d0c9'} emissive={colour}
+      emissiveIntensity={lumens / 400} roughness={.4} />
+  </mesh>;
+  if (!lumens) return lens || null;
+  const beamDegrees = fixtureBeamDegrees(fixture);
+  switch (beamDegrees !== undefined ? 'spot' : fixture.kind) {
     case 'spot':
     case 'wall-wash':
     case 'track': {
       const tx = (fixture.target?.x ?? fixture.x) * M;
       const ty = (fixture.target?.y ?? fixture.y) * M;
-      const beam = ((fixture.beamDeg ?? 35) * Math.PI) / 180;
+      const tz = (fixture.target?.z ?? 0) * M;
+      const beam = spotBeamOptics(beamDegrees ?? 35, 25);
+      const symmetric = symmetricFixtureBeam(fixture);
       return (
         <group>
           <spotLight
             position={[x, z, y]}
-            onUpdate={light => { light.target.position.set(tx, 0, ty); light.target.updateMatrixWorld(true); }}
+            userData={{ lamnaSpotFixtureId: fixture.id }}
+            onUpdate={light => { light.target.position.set(tx, tz, ty); light.target.updateMatrixWorld(true); }}
             color={colour}
-            intensity={intensity * 8}
-            angle={beam / 2}
-            penumbra={0.4}
+            intensity={intensity * 8 * spotBeamOptics(35, 25).solidAngle / (symmetric?.solidAngle ?? beam.solidAngle)}
+            angle={symmetric?.previewAngle ?? beam.halfAngle}
+            penumbra={symmetric ? 1 : 1 - Math.acos(beam.innerCos) / beam.halfAngle}
             distance={20}
             castShadow
           />
-          <mesh position={[x, z, y]}>
-            <sphereGeometry args={[0.04, 12, 12]} />
+          {lens || <mesh position={[x, z, y]}>
+            <sphereGeometry args={[fixture.emitterDiameterMm ? fixture.emitterDiameterMm / 2000 : .04, 12, 12]} />
             <meshStandardMaterial color={colour} emissive={colour} emissiveIntensity={2} />
-          </mesh>
+          </mesh>}
           <DistributionEnvelope
             from={[x, z, y]}
-            to={[tx, 0, ty]}
+            to={[tx, tz, ty]}
             iesUrl={fixture.iesUrl}
-            beamDeg={fixture.beamDeg ?? 35}
+            iesRotationDeg={fixture.iesRotationDeg}
+            beamDeg={beamDegrees ?? 35}
             colour={colour}
           />
         </group>
@@ -2736,19 +3669,20 @@ function LightMesh({ fixture }: { fixture: LightFixture }) {
           <pointLight
             position={[x, z, y]}
             color={colour}
-            intensity={intensity * 6}
+            intensity={previewPointIntensity(colour, fixture.lumens ?? 800)}
             distance={15}
             decay={2}
           />
-          <mesh position={[x, z, y]}>
-            <sphereGeometry args={[0.05, 12, 12]} />
+          {lens || <mesh position={[x, z, y]}>
+            <sphereGeometry args={[fixture.emitterDiameterMm ? fixture.emitterDiameterMm / 2000 : .05, 12, 12]} />
             <meshStandardMaterial color={colour} emissive={colour} emissiveIntensity={3} />
-          </mesh>
+          </mesh>}
           {fixture.iesUrl && (
             <DistributionEnvelope
               from={[x, z, y]}
               to={[x, 0, y]}
               iesUrl={fixture.iesUrl}
+              iesRotationDeg={fixture.iesRotationDeg}
               beamDeg={120}
               colour={colour}
             />
@@ -2771,170 +3705,220 @@ function LightMesh({ fixture }: { fixture: LightFixture }) {
   }
 }
 
-/**
- * A faint translucent envelope showing where the fixture's photometric
- * distribution actually sends light. If `iesUrl` is set we parse the IES
- * candela table and revolve it as a `LatheGeometry`; otherwise we fall back
- * to a simple cone derived from `beamDeg`. The envelope is scaled to roughly
- * match the throw distance to the aim target so designers can visually
- * confirm spill and aim before kicking off a Blender render.
- */
-function DistributionEnvelope({
-  from,
-  to,
-  iesUrl,
-  beamDeg,
-  colour,
-}: {
+let areaLightUniformsReady = false;
+
+function initAreaLightUniforms() {
+  if (areaLightUniformsReady) return;
+  RectAreaLightUniformsLib.init();
+  areaLightUniformsReady = true;
+}
+
+function ArchitecturalAreaEmitter({ fixture, housing, color }: {
+  fixture: LightFixture;
+  housing: NonNullable<ReturnType<typeof architecturalLightGeometry>>;
+  color: THREE.Color;
+}) {
+  initAreaLightUniforms();
+  const face = housing.profileFace;
+  const center: [number, number, number] = face
+    ? [face.center.x * M, face.center.z * M, face.center.y * M]
+    : [0, -housing.height * M, 0];
+  const rotation: [number, number, number] = face?.normal.z === 0 ? [0, Math.PI, 0]
+    : [face?.normal.z === 1 ? Math.PI / 2 : -Math.PI / 2, 0, 0];
+  const width = housing.width * M * .96;
+  const breadth = (face?.breadth ?? housing.depth) * M * .82;
+  const on = fixture.on !== false;
+  // Preserve the editor's existing axial brightness while distributing it over the real aperture.
+  const intensity = luminousPreviewIntensity(color, (fixture.lumens ?? 800) / (85 * width * breadth));
+  return <group position={center} rotation={[0, -housing.angle, 0]}>
+    <group rotation={rotation}>
+      <mesh position={[0, 0, -.001]}>
+        <boxGeometry args={[width, breadth, .002]} />
+        <meshStandardMaterial color={on ? color : '#d2d0c9'} emissive={color} emissiveIntensity={on ? 2 : 0} />
+      </mesh>
+      {on && <rectAreaLight name="Architectural area emitter" position={[0, 0, -.005]}
+        width={width} height={breadth} color={color} intensity={intensity} />}
+    </group>
+  </group>;
+}
+
+function ArchitecturalLightMesh({ fixture, housing }: {
+  fixture: LightFixture;
+  housing: NonNullable<ReturnType<typeof architecturalLightGeometry>>;
+}) {
+  const width = housing.width * M, depth = housing.depth * M, height = housing.height * M;
+  const track = fixture.style === 'magnetic-track';
+  const round = fixture.style === 'cob-downlight' || fixture.style === 'mini-spot';
+  const miniMount = depth / 2;
+  const swivelMini = fixture.style === 'mini-spot' && !!fixture.target &&
+    (fixture.target.z ?? 0) * M < fixture.z * M - miniMount &&
+    Math.hypot(fixture.target.x - fixture.x, fixture.target.y - fixture.y) > 1;
+  const mountHeight = swivelMini ? miniMount : height;
+  const on = fixture.on !== false;
+  const color = new THREE.Color().setHex(kelvinToRgbHex(fixture.kelvin ?? 3000));
+  const casing = track || fixture.style === 'mini-spot' ? '#232329' : '#e8e8e5';
+  const beam = spotBeamOptics(fixture.beamDeg ?? 36, fixture.beamEdgeSoftness ?? 36);
+  const penumbra = 1 - Math.acos(beam.innerCos) / beam.halfAngle;
+  const beamIntensityScale = spotBeamOptics(36, 36).solidAngle / beam.solidAngle;
+  const optic = housing.optic;
+  const bezelProfile = useMemo(() => {
+    if (!optic) return [];
+    const lens = optic.lensRadiusMm * M, rim = optic.rimRadiusMm * M, recess = optic.recessMm * M;
+    return [[lens, 0], [rim - .0007, 0], [rim, -.0008], [rim, -recess + .0008],
+      [rim - .0007, -recess], [lens + .0007, -recess], [lens, 0]].map(([x, y]) => new THREE.Vector2(x, y));
+  }, [optic]);
+  return (
+    <group position={[fixture.x * M, fixture.z * M, fixture.y * M]}>
+      <mesh position={[0, -mountHeight / 2, 0]} rotation={[0, -housing.angle, 0]}>
+        {round ? <cylinderGeometry args={[depth / 2, depth / 2, mountHeight, 32]} />
+          : <boxGeometry args={[width, height, depth]} />}
+        <meshStandardMaterial color={casing} roughness={0.42} />
+      </mesh>
+      {housing.area ? <ArchitecturalAreaEmitter fixture={fixture} housing={housing} color={color} /> : housing.points.map((point, index) => {
+        const x = point.x * M, z = point.y * M;
+        const output = on ? architecturalHeadOutput(fixture, index) : 0;
+        const aim = architecturalLightTarget(fixture, index);
+        const target = new THREE.Vector3((aim?.x ?? fixture.x + point.x) * M, (aim?.z ?? 0) * M,
+          (aim?.y ?? fixture.y + point.y) * M);
+        const pivotHeight = track ? -height - 0.023 : -mountHeight;
+        const swivel = new THREE.Quaternion();
+        if ((track || swivelMini) && aim) {
+          const direction = target.clone().sub(new THREE.Vector3(fixture.x * M + x, fixture.z * M + pivotHeight, fixture.y * M + z));
+          if (direction.lengthSq() > 1e-12) {
+            swivel.setFromUnitVectors(new THREE.Vector3(0, -1, 0), direction.normalize());
+          }
+        }
+        const face = track ? -0.023 : mountHeight - height;
+        const lensRadius = optic ? optic.lensRadiusMm * M : track ? .017 : depth * .33;
+        return (
+          <Fragment key={index}>
+          <group position={[x, pivotHeight, z]} quaternion={swivel}>
+            {track && <mesh>
+              <cylinderGeometry args={[0.024, 0.024, 0.046, 24]} />
+              <meshStandardMaterial color={casing} roughness={0.42} />
+            </mesh>}
+            {swivelMini && <mesh name="Mini spot head" position={[0, face / 2, 0]}>
+              <cylinderGeometry args={[depth / 2, depth / 2, -face, 32]} />
+              <meshStandardMaterial color={casing} roughness={0.42} />
+            </mesh>}
+            {optic && <mesh position={[0, face, 0]}>
+              <latheGeometry args={[bezelProfile, 40]} />
+              <meshStandardMaterial color="#26272a" roughness={.38} metalness={.32} />
+            </mesh>}
+            <mesh position={[0, face - 0.001, 0]} rotation={[0, -housing.angle, 0]}>
+              <cylinderGeometry args={[lensRadius, lensRadius, 0.002, 24]} />
+              <meshStandardMaterial color={output > 0 ? color : '#d2d0c9'} emissive={color} emissiveIntensity={2 * output} />
+            </mesh>
+            {output > 0 && <spotLight position={[0, face - 0.005, 0]} color={color}
+              userData={{ lamnaSpotFixtureId: fixture.id }}
+              intensity={luminousPreviewIntensity(color, (fixture.lumens ?? 800) * output * beamIntensityScale / housing.points.length / 85)}
+              angle={beam.halfAngle} penumbra={penumbra} decay={2}
+              onUpdate={light => {
+                light.target.position.copy(target);
+                light.target.updateMatrixWorld(true);
+              }} />}
+          </group>
+          {output > 0 && fixture.iesUrl && <DistributionEnvelope
+            from={new THREE.Vector3(0, face - .005, 0).applyQuaternion(swivel).add(new THREE.Vector3(x, pivotHeight, z)).toArray()}
+            to={[target.x - fixture.x * M, target.y - fixture.z * M, target.z - fixture.y * M]}
+            iesUrl={fixture.iesUrl} iesRotationDeg={fixture.iesRotationDeg}
+            beamDeg={fixture.beamDeg ?? 36} colour={color}
+          />}
+          </Fragment>
+        );
+      })}
+    </group>
+  );
+}
+
+/** Relative optical reach from the uploaded Type C candela table. */
+function DistributionEnvelope({ from, to, iesUrl, iesRotationDeg = 0, beamDeg, colour }: {
   from: [number, number, number];
   to: [number, number, number];
   iesUrl?: string;
+  iesRotationDeg?: number;
   beamDeg: number;
   colour: THREE.Color;
 }) {
   const profile = useIesProfile(iesUrl);
-  const dx = to[0] - from[0];
-  const dy = to[1] - from[1];
-  const dz = to[2] - from[2];
+  const capturing = useWorkspaceStore(state => state.aiViewportCaptureActive);
+  const dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2];
   const dist = Math.max(0.5, Math.hypot(dx, dy, dz));
-  // Orient cone so its +Y (lathe axis) points along the aim vector.
-  const dir = useMemo(() => new THREE.Vector3(dx, dy, dz).normalize(), [dx, dy, dz]);
   const quat = useMemo(() => {
-    const q = new THREE.Quaternion();
-    // Default lathe axis is +Y; we want it to face -dir (because lathe profile
-    // grows downward in our coord space below).
-    q.setFromUnitVectors(new THREE.Vector3(0, -1, 0), dir);
-    return q;
-  }, [dir]);
-  const geom = useMemo(() => {
-    const points: THREE.Vector2[] = [];
-    if (profile && profile.length > 1) {
-      // profile[i] is normalized candela at angle i degrees from nadir.
-      // We sample the full 0-180Â° range so uplighters and wallwashers
-      // (which throw past horizontal) render with the correct lobe
-      // shape. The lathe profile must be monotonic in `depth` to
-      // produce a sensible solid; we enforce that by accepting samples
-      // only when the depth is strictly decreasing as angle grows past
-      // nadir, then mirror once the lobe turns back upward.
-      const max = Math.min(180, profile.length - 1);
-      let minDepth = Infinity;
-      for (let a = 0; a <= max; a += 2) {
-        const r = profile[a]!;
-        if (r <= 0.01) continue;
-        const theta = (a * Math.PI) / 180;
-        const radius = Math.sin(theta) * r * dist * 0.9;
-        const depth = Math.cos(theta) * r * dist * 0.9;
-        if (depth >= minDepth) continue;
-        minDepth = depth;
-        points.push(new THREE.Vector2(Math.max(radius, 0.001), depth));
-      }
-      if (points.length < 2) return null;
-      points.unshift(new THREE.Vector2(0, 0));
-      points.push(new THREE.Vector2(0, points[points.length - 1]!.y));
-    } else {
-      const half = (Math.min(170, Math.max(2, beamDeg)) * Math.PI) / 360;
-      const r = Math.sin(half) * dist;
-      const d = Math.cos(half) * dist;
-      points.push(new THREE.Vector2(0, 0));
-      points.push(new THREE.Vector2(r, d));
+    const backward = new THREE.Vector3(-dx, -dy, -dz);
+    if (backward.lengthSq() < 1e-12) backward.set(0, 1, 0);
+    backward.normalize();
+    // Match Blender's light frame, with local -Z pointing along the aim.
+    const up = new THREE.Vector3(0, 1, 0).addScaledVector(backward, -backward.y);
+    if (up.lengthSq() < 1e-12) up.set(0, 0, backward.y > 0 ? -1 : 1);
+    up.normalize();
+    const right = new THREE.Vector3().crossVectors(up, backward);
+    const basis = new THREE.Matrix4().makeBasis(right, up, backward);
+    const orientation = new THREE.Quaternion().setFromRotationMatrix(basis);
+    if (profile?.type === 1 && iesRotationDeg) {
+      orientation.multiply(new THREE.Quaternion().setFromAxisAngle(
+        new THREE.Vector3(0, 0, -1), THREE.MathUtils.degToRad(iesRotationDeg)));
     }
-    return new THREE.LatheGeometry(points, 28);
+    return orientation;
+  }, [dx, dy, dz, iesRotationDeg, profile]);
+  const geometry = useMemo(() => {
+    const intensity = profile && typeCIntensitySampler(profile);
+    if (!intensity) {
+      const half = spotBeamOptics(beamDeg, 0).halfAngle;
+      const length = Math.cos(half) * dist;
+      return new THREE.ConeGeometry(Math.sin(half) * dist, length, 28, 1, true)
+        .translate(0, -length / 2, 0).rotateX(Math.PI / 2);
+    }
+    const surface = new THREE.SphereGeometry(1, 72, 48).rotateX(Math.PI / 2);
+    const positions = surface.getAttribute('position');
+    for (let i = 0; i < positions.count; i++) {
+      const x = positions.getX(i), y = positions.getY(i), z = positions.getZ(i);
+      const vertical = THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(-z, -1, 1)));
+      const horizontal = THREE.MathUtils.radToDeg(Math.atan2(x, y)) + 180;
+      // At the same illuminance the reach varies with the square root of candela.
+      const reach = Math.sqrt(intensity(vertical, horizontal)) * dist;
+      positions.setXYZ(i, x * reach, y * reach, z * reach);
+    }
+    surface.computeBoundingSphere();
+    return surface;
   }, [profile, beamDeg, dist]);
-  if (!geom) return null;
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  if (capturing) return null;
+
   return (
-    <mesh position={from} quaternion={quat} geometry={geom}>
-      <meshBasicMaterial
-        color={colour}
-        transparent
-        opacity={0.08}
-        side={THREE.DoubleSide}
-        depthWrite={false}
-        blending={THREE.AdditiveBlending}
-      />
+    <mesh position={from} quaternion={quat} geometry={geometry} raycast={() => {}} userData={{ lamnaBeamGuide: true }}
+      name={profile?.type === 1 ? 'IES beam guide' : 'Beam angle guide'}>
+      <meshBasicMaterial color={colour} transparent opacity={0.08}
+        side={THREE.DoubleSide} depthWrite={false} blending={THREE.AdditiveBlending} />
     </mesh>
   );
 }
 
-const _iesCache = new Map<string, number[] | 'pending' | 'failed'>();
+const iesProfiles = new Map<string, Promise<IesPhotometry | null>>();
 
-/**
- * Loads + parses an IES (LM-63) photometric file and returns a 0..1
- * normalised candela curve sampled at 1Â° increments from nadir (0Â°) to the
- * file's max vertical angle. Supports both `data:` URIs (typical for
- * inline-uploaded profiles) and remote URLs. Cached per-URL so we don't
- * re-parse on every render.
- */
-function useIesProfile(iesUrl?: string): number[] | null {
-  const [, force] = useState(0);
+function useIesProfile(iesUrl?: string): IesPhotometry | null {
+  const [loaded, setLoaded] = useState<{ url: string; profile: IesPhotometry | null }>();
   useEffect(() => {
     if (!iesUrl) return;
-    const cached = _iesCache.get(iesUrl);
-    if (cached === 'pending' || Array.isArray(cached) || cached === 'failed') return;
-    _iesCache.set(iesUrl, 'pending');
-    (async () => {
-      try {
-        let text: string;
+    let current = true;
+    let request = iesProfiles.get(iesUrl);
+    if (!request) {
+      request = (async () => {
         if (iesUrl.startsWith('data:')) {
           const comma = iesUrl.indexOf(',');
           const meta = iesUrl.slice(0, comma);
           const body = iesUrl.slice(comma + 1);
-          text = meta.includes(';base64') ? atob(body) : decodeURIComponent(body);
-        } else {
-          text = await fetch(iesUrl).then((r) => r.text());
+          return readIesPhotometry(meta.includes(';base64') ? atob(body) : decodeURIComponent(body));
         }
-        const samples = parseIes(text);
-        _iesCache.set(iesUrl, samples ?? 'failed');
-      } catch {
-        _iesCache.set(iesUrl, 'failed');
-      }
-      force((n) => n + 1);
-    })();
-  }, [iesUrl]);
-  if (!iesUrl) return null;
-  const cached = _iesCache.get(iesUrl);
-  return Array.isArray(cached) ? cached : null;
-}
-
-function parseIes(text: string): number[] | null {
-  const tiltIdx = text.indexOf('TILT=');
-  if (tiltIdx < 0) return null;
-  // Skip past the TILT line to the numeric block
-  const after = text.slice(text.indexOf('\n', tiltIdx) + 1);
-  const tokens = after
-    .split(/[\s,]+/)
-    .map((t) => Number(t))
-    .filter((n) => Number.isFinite(n));
-  if (tokens.length < 13) return null;
-  const numV = tokens[3]!;
-  const numH = tokens[4]!;
-  const headerLen = 10;
-  const vAngles = tokens.slice(headerLen, headerLen + numV);
-  const candStart = headerLen + numV + numH;
-  const candelas = tokens.slice(candStart, candStart + numV * numH);
-  if (vAngles.length !== numV || candelas.length < numV) return null;
-  // Average across horizontal angles for a single representative profile.
-  const avg: number[] = new Array(numV).fill(0);
-  for (let h = 0; h < numH; h++) {
-    for (let v = 0; v < numV; v++) {
-      avg[v]! += candelas[h * numV + v]! / numH;
+        const response = await fetch(iesUrl);
+        return response.ok ? readIesPhotometry(await response.text()) : null;
+      })().catch(() => null);
+      iesProfiles.set(iesUrl, request);
     }
-  }
-  const max = Math.max(...avg);
-  if (max <= 0) return null;
-  // Resample to integer degree bins 0..ceil(maxAngle)
-  const maxAngle = Math.ceil(vAngles[vAngles.length - 1]!);
-  const out: number[] = new Array(maxAngle + 1).fill(0);
-  for (let deg = 0; deg <= maxAngle; deg++) {
-    // Find surrounding angles
-    let lo = 0;
-    while (lo + 1 < vAngles.length && vAngles[lo + 1]! < deg) lo++;
-    const hi = Math.min(lo + 1, vAngles.length - 1);
-    const a = vAngles[lo]!;
-    const b = vAngles[hi]!;
-    const t = b === a ? 0 : (deg - a) / (b - a);
-    out[deg] = ((avg[lo]! * (1 - t) + avg[hi]! * t) / max);
-  }
-  return out;
+    void request.then(profile => { if (current) setLoaded({ url: iesUrl, profile }); });
+    return () => { current = false; };
+  }, [iesUrl]);
+  return loaded?.url === iesUrl ? loaded?.profile ?? null : null;
 }
 
 /**
@@ -3335,22 +4319,66 @@ function WardrobeInsertsInModule({
   );
 }
 
-function ShutterFaceOverlays({ solid, hostMaterial, pbrFor }: {
-  solid: Parameters<typeof shutterFaceSurfaces>[0];
+function ShutterFaceOverlays({ solid, hostMaterial, pbrFor, sheen, sample, laminateMasterId, cabinetMapsFor }: {
+  solid: PanelSolid;
   hostMaterial: string;
   pbrFor: (name: string) => import('@lamna/types').PbrMaps | undefined;
+  sheen?: import('@lamna/types').PanelSheen;
+  sample?: import('@lamna/types').PanelSample['outer'];
+  laminateMasterId?: number;
+  cabinetMapsFor?: (name: string) => CabinetSurfaceMaps | undefined;
 }) {
-  const surfaces = useMemo(() => shutterFaceSurfaces(solid, hostMaterial).map(face => {
+  const surfaces = useMemo(() => shutterFaceSurfaces(solid, hostMaterial, sample).map(face => {
     const mesh = importMeshToBufferGeometry(face.geometry);
     mesh.setAttribute('uv', new THREE.Float32BufferAttribute(face.geometry.uv, 2));
+    if (laminateMasterId && !sample && face.material === hostMaterial) addCatalogueMetreUvs(mesh);
     return { ...face, mesh };
-  }), [solid, hostMaterial]);
+  }), [solid, hostMaterial, sample, laminateMasterId]);
+  useEffect(() => {
+    if (!laminateMasterId || sample) return;
+    return trackPanelPhotoCrop(surfaces.filter(face => face.material === hostMaterial).map(face => face.mesh),
+      solid, catalogueSwatch(laminateMasterId));
+  }, [surfaces, solid, hostMaterial, laminateMasterId, sample]);
   useEffect(() => () => surfaces.forEach(face => face.mesh.dispose()), [surfaces]);
-  return <>{surfaces.map(face => (
-    <mesh key={face.id} geometry={face.mesh} receiveShadow material={mat(colorForMaterial(face.material),
-      { roughness: 0.55, metalness: 0.04, ...stockSurface(face.material), pbr: pbrFor(face.material) })} />
-  ))}</>;
+  return <>{surfaces.map(face => {
+    const same = face.material === hostMaterial;
+    const id = same ? laminateMasterId : undefined;
+    const pbr = pbrFor(face.material);
+    const oak = oakFrontMapping(solid.role, face.material, id, pbr, same && !!sample);
+    const appearance = stockSurface(face.material, same ? sheen : undefined, id);
+    const maps = id ? undefined : cabinetMapsFor?.(face.material);
+    return <mesh key={face.id} geometry={face.mesh} receiveShadow material={mat(colorForMaterial(face.material, id), {
+      roughness: oak ? .45 : .55, metalness: oak ? 0 : .04,
+      ...appearance, ...maps,
+      cabinetRoughnessRange: same && sheen && appearance && maps?.cabinetRoughness
+        ? cabinetRoughnessMapRange(appearance.roughness) : undefined,
+      catalogueMetres: !!id && !sample, catalogueMirror: same && sample?.wrap === 'mirror', laminateMasterId: id, pbr, oakFront: oak,
+    })} />;
+  })}</>;
 }
+function CabinetGlassPreview({ solid, parts, moduleId, roomId }: {
+  solid: PanelSolid; parts: NonNullable<ReturnType<typeof cabinetGlassParts>>; moduleId: string; roomId: string;
+}) {
+  const selected = useDesignStore(s => s.selectedModuleId) === moduleId;
+  const selection = useWorkspaceStore(s => s.selection);
+  const leafPicked = selected && selection.parentId === roomId &&
+    ((selection.kind === 'module-door-leaf' && selection.id === solid.frontKey) ||
+      (selection.kind === 'module-panel' && selection.id === solid.id));
+  const scale = ([x, y, z]: [number, number, number]): [number, number, number] => [x * M, y * M, z * M];
+  const userData = { lamnaModuleId: moduleId, lamnaRoomId: roomId };
+  return <>
+    <mesh name="Cabinet glazing" userData={userData}
+      material={mat('#e5edf1', { transparent: true, opacity: .26, roughness: .12, metalness: .05 })}>
+      <boxGeometry args={scale(parts.glass.size)} />
+      {leafPicked && <Edges color="#0284c7" />}
+    </mesh>
+    {parts.frame.map((part, index) => <RoundedBox key={index} name="Cabinet glazing frame"
+      args={scale(part.size)} position={scale(part.offset)} radius={GLASS_FRAME_FINISH.radiusMm * M}
+      smoothness={2} userData={userData} castShadow receiveShadow
+      material={mat(GLASS_FRAME_FINISH.color, GLASS_FRAME_FINISH)} />)}
+  </>;
+}
+
 function StackExtras({ mod, pbrFor,
   stack,
   w,
@@ -3376,7 +4404,7 @@ function StackExtras({ mod, pbrFor,
   const skirt = mod.skirtingSpec?.material;
   const skirtMat = useMemo(() => mat(skirt ? colorForMaterial(skirt) : '#1f2937', { roughness: 0.85, ...stockSurface(skirt ?? ''), pbr: pbrFor(skirt) }), [skirt, pbrFor]);
   const top = mod.countertopSpec?.material;
-  const topMat = useMemo(() => mat(top ? colorForMaterial(top) : '#d6d3d1', { roughness: 0.35, ...stockSurface(top ?? ''), pbr: pbrFor(top) }), [top, pbrFor]);
+  const topMat = useMemo(() => mat(top ? colorForMaterial(top) : '#d6d3d1', { roughness: worktopRenderRoughness(top ?? ''), ...stockSurface(top ?? ''), pbr: pbrFor(top) }), [top, pbrFor]);
   if (stack.rule === 'as-entered' || stack.rule === 'on-tile') return null;
   const carcassH = stack.carcassMm * M;
   const skirtH = stack.skirtingMm * M;
@@ -3492,17 +4520,20 @@ function ModuleMesh({
   room,
   mod,
   style,
+  suppressCounter,
   wardrobeInternals = [],
 }: {
   roomId: string;
   room: Space;
   mod: Module;
   style?: ModuleStyle;
+  suppressCounter?: boolean;
   wardrobeInternals?: WardrobeInternal[];
 }) {
   const catalog = useCatalog();
   const exploded = useWorkspaceStore((s) => s.explodedFactor);
   const hiddenPanels = useWorkspaceStore(s => s.hiddenModulePanels);
+  const edgeBandSettings = useDesignStore(s => s.projectSettings?.bands);
   const interiorPreview = useWorkspaceStore(s => s.interiorPreview?.moduleId === mod.id && s.interiorPreview?.roomId === roomId);
   const slidingPreview = useWorkspaceStore(s => s.slidingPreview?.moduleId === mod.id &&
     s.slidingPreview.roomId === roomId ? s.slidingPreview : null);
@@ -3534,12 +4565,8 @@ function ModuleMesh({
   const rolling = /kroll/.test(mod.catalogItemId ?? '') || catalogMatch?.subCategory === 'Rolling shutter';
   const lExt = lCornerExtents(mod);
   const center = modulePlanCenter(mod);
-  const showCounter =
-    stack.countertopMm > 0 &&
-    !(room.worktops ?? []).some(
-      (wt) =>
-        !wt.hidden && (wt.sourceModuleIds?.includes(mod.id) || pointInPolygon(center, wt.polygon))
-    );
+  const showCounter = !suppressCounter && stack.countertopMm > 0 &&
+    !(room.worktops ?? []).some(top => worktopReplacesAutomaticTop(top, mod));
 
   const w = (lExt?.spanX ?? mod.width) * M;
   const h = mod.height * M;
@@ -3557,6 +4584,10 @@ function ModuleMesh({
 
   const color = colorForMaterial(mod.material || 'mdf-18');
   const orgMats = useMaterials();
+  const cabinetMapsFor = useCallback((name: string): CabinetSurfaceMaps | undefined => {
+    const material = orgMats.data?.find(m => m.name === name);
+    return material && { cabinetRoughness: material.cabinetRoughness, cabinetNormal: material.cabinetNormal };
+  }, [orgMats.data]);
   const pbrFor = useCallback(
     (name: string | undefined) =>
       name ? orgMats.data?.find((m) => m.name === name)?.pbr : undefined,
@@ -3623,19 +4654,26 @@ function ModuleMesh({
 
   const onCarcassBoxClick = useCallback(
     (e: ThreeEvent<MouseEvent>) => {
+      const ws = useWorkspaceStore.getState();
+      if (isMassing || mod.importMeshGeometry) {
+        if (ws.activeTool === 'tile' && ws.paintMaterialName) {
+          applyMaterialToModule(roomId, mod.id, ws.paintMaterialName, undefined, ws.paintLaminateMasterId);
+        }
+        selectThisModuleIn3d(e);
+        return;
+      }
       e.stopPropagation();
       const n = e.face?.normal;
       if (!n) return;
       const face = cabinetFaceFromBoxNormal(n);
-      const ws = useWorkspaceStore.getState();
       if (ws.activeTool === 'tile' && ws.paintMaterialName) {
-        applyMaterialToModuleFace(roomId, mod.id, face, ws.paintMaterialName);
+        applyMaterialToModuleFace(roomId, mod.id, face, ws.paintMaterialName, ws.paintLaminateMasterId);
       }
       useDesignStore.getState().selectRoom(roomId);
       useDesignStore.getState().selectModule(mod.id);
       useWorkspaceStore.getState().select({ kind: 'module-face', id: face, parentId: roomId });
     },
-    [roomId, mod.id]
+    [roomId, mod.id, isMassing, mod.importMeshGeometry, selectThisModuleIn3d]
   );
 
   const pickExplodedFace =
@@ -3657,19 +4695,24 @@ function ModuleMesh({
     [roomId, mod.id]
   );
 
+  const customFinish = isMassing || mod.importMeshGeometry ? mod.outerLaminate : undefined;
   const bodyMaterial = useMemo(() => {
-    const base = mat(color, { roughness: 0.65, metalness: 0.05, pbr: bodyPbr });
+    const appearance = customFinish && stockSurface(customFinish.name, undefined, customFinish.id);
+    const base = customFinish ? mat(colorForMaterial(customFinish.name, customFinish.id), {
+      laminateMasterId: customFinish.id, catalogueMetres: true, metalness: appearance?.metalness,
+      roughness: appearance?.roughness, clearcoat: appearance?.clearcoat,
+    }) : mat(color, { roughness: 0.65, metalness: 0.05, pbr: bodyPbr });
     if (!(facePickId || faceHover)) return base;
     const match = Boolean(facePickId && faceHover && facePickId === faceHover);
     return withEmissive(base, match ? 0.22 : facePickId ? 0.16 : 0.1);
-  }, [color, bodyPbr, facePickId, faceHover]);
+  }, [color, bodyPbr, customFinish, facePickId, faceHover]);
 
   const carcassFaceMaterials = useMemo(
     () => buildCabinetFaceMaterials(mod, color, facePickId, faceHover, pbrFor),
     [mod, color, facePickId, faceHover, pbrFor]
   );
 
-  const usePerFaceMaterials = !mod.importMeshGeometry;
+  const usePerFaceMaterials = !mod.importMeshGeometry && !customFinish;
 
   const toeMaterial = useMemo(() => {
     const base = mat('#1f2937', { roughness: 0.85 });
@@ -3699,17 +4742,28 @@ function ModuleMesh({
     (selection.kind === 'module' || selection.kind === 'module-face') &&
     selection.parentId === roomId;
 
-  const bodyMesh = useMemo(() => mod.importMeshGeometry ?? (isMassing ? customBodyMesh(mod) : undefined), [mod, isMassing]);
+  const bodyMesh = useMemo(() => customBodyMesh(mod), [mod]);
   const carcassGeometry = useMemo(() => {
     if (bodyMesh) {
       let g = importMeshToBufferGeometry(bodyMesh);
       if (mod.importMeshSmoothAngleDeg != null) {
-        g = recomputeSmoothNormals(g, mod.importMeshSmoothAngleDeg);
+        const smooth = recomputeSmoothNormals(g, mod.importMeshSmoothAngleDeg);
+        g.dispose();
+        g = smooth;
+      }
+      if (customFinish) {
+        if (g.index) {
+          const unrolled = g.toNonIndexed();
+          g.dispose();
+          g = unrolled;
+        }
+        g.setAttribute('uv1', new THREE.Float32BufferAttribute(
+          (bodyMesh.cornerUvMetres ?? customBodyCornerUvMetres(bodyMesh)).map(value => .5 + value), 2));
       }
       return g;
     }
     return new THREE.BoxGeometry(w, bodyH, d);
-  }, [bodyMesh, mod.importMeshSmoothAngleDeg, w, bodyH, d]);
+  }, [bodyMesh, customFinish, mod.importMeshSmoothAngleDeg, w, bodyH, d]);
 
   const getCarcassBaseGeometry = useCallback(() => {
     if (bodyMesh) {
@@ -3743,6 +4797,9 @@ function ModuleMesh({
       return { ...solid, origin: [x, solid.origin[1], solid.origin[2]] as [number, number, number] };
     });
   }, [mod, exploded, viewportMode, style, catalogMatch?.category, slidingPreview]);
+  const compiledPulls = useMemo(() => compiledSolids && cabinetPullParts(compiledSolids, style), [compiledSolids, style]);
+  const presetRecesses = useMemo(() => new Map(compiledSolids?.map(panel =>
+    [panel.id, cabinetPresetRecess(panel, style?.doorStyle)] as const)), [compiledSolids, style?.doorStyle]);
 
   const catalogPushPull = catalogFacePushPullEnabled({
     viewportMode,
@@ -3756,8 +4813,9 @@ function ModuleMesh({
       return importMeshToBufferGeometry(mod.importMeshGeometry);
     }
     const specs = panelSolidsToMergedBoxSpecs(compiledSolids, M);
-    const geos = specs.map((s) => {
-      const g = new THREE.BoxGeometry(s.sizeM[0], s.sizeM[1], s.sizeM[2]);
+    const geos = specs.map((s, i) => {
+      const panel = compiledSolids[i]!;
+      const g = (panel.shutterFace && routedShutterGeometry(panel)) ?? new THREE.BoxGeometry(...s.sizeM);
       g.translate(s.originM[0], s.originM[1], s.originM[2]);
       return g;
     });
@@ -3788,7 +4846,8 @@ function ModuleMesh({
           />
           {compiledSolids.map((s) => (
             <group key={s.id} position={[s.origin[0] * M, s.origin[1] * M, s.origin[2] * M]}>
-              <ShutterFaceOverlays solid={s} hostMaterial={s.material} pbrFor={pbrFor} />
+              <ShutterFaceOverlays solid={s} hostMaterial={s.material} pbrFor={pbrFor} sheen={mod.panelSheen?.[panelFinishKey(s)]?.outer} />
+              <CabinetPullMeshes parts={compiledPulls?.get(s.id)} />
             </group>
           ))}
           <StackExtras mod={mod} pbrFor={pbrFor} stack={stack} w={w} d={d} showCounter={showCounter} plinth={false} lLegMm={lExt?.leg} />
@@ -3810,7 +4869,10 @@ function ModuleMesh({
           {sensysPlatePreviews(mod.catalogAccessoryRefs, compiledSolids, hinges).map((plate, i) =>
             <SensysPlateModel key={`plate-${i}`} plate={plate} />)}
         </Suspense>
-        {compiledSolids.filter(s => !hiddenPanels[mod.id + ':' + s.id] && (!interiorPreview || !s.frontKey)).map((s) => (
+        {compiledSolids.filter(s => !hiddenPanels[mod.id + ':' + s.id] && (!interiorPreview || !s.frontKey)).map((s) => {
+          const glass = cabinetGlassParts(s, style);
+          const preset = presetRecesses.get(s.id);
+          return (
           <group
             key={s.id}
             position={[s.origin[0] * M, s.origin[1] * M, s.origin[2] * M]}
@@ -3818,7 +4880,7 @@ function ModuleMesh({
               e.stopPropagation();
               const ws = useWorkspaceStore.getState();
               if (ws.activeTool === 'tile' && ws.paintMaterialName) {
-                applyMaterialToPanel(roomId, mod.id, s.id, ws.paintMaterialName);
+                applyMaterialToPanel(roomId, mod.id, s.id, ws.paintMaterialName, undefined, ws.paintLaminateMasterId);
               }
               useDesignStore.getState().selectRoom(roomId);
               useDesignStore.getState().selectModule(mod.id);
@@ -3826,20 +4888,26 @@ function ModuleMesh({
                 { kind: 'module-panel', parentId: roomId, id: s.id });
             }}
           >
-            <mesh
-              material={mat(colorForMaterial(s.material), { roughness: 0.65, metalness: 0.05, ...stockSurface(s.material), pbr: pbrFor(s.material) })}
+            {glass ? <CabinetGlassPreview parts={glass} solid={s} moduleId={mod.id} roomId={roomId} /> : <mesh
+              material={panelSurfaceMaterials(s, pbrFor, mod.panelSheen?.[panelFinishKey(s)], edgeBandSettings,
+                mod.panelSamples?.[panelFinishKey(s)], cabinetMapsFor(s.material), !!preset)}
               castShadow
               receiveShadow
               userData={{ lamnaModuleId: mod.id, lamnaRoomId: roomId }}
             >
-              <boxGeometry args={[s.boxSize[0] * M, s.boxSize[1] * M, s.boxSize[2] * M]} />
+              {(preset || s.shutterFace || mod.panelSamples?.[panelFinishKey(s)] || s.panelMaterials?.outer?.id || s.panelMaterials?.inner?.id || s.panelMaterials?.edgeBandCode) ?
+                <MappedPanelBox solid={s} sample={mod.panelSamples?.[panelFinishKey(s)]} bands={edgeBandSettings} preset={preset} /> :
+                <boxGeometry args={[s.boxSize[0] * M, s.boxSize[1] * M, s.boxSize[2] * M]} />}
               {selectedModuleId === mod.id && selection.parentId === roomId &&
                 ((selection.kind === 'module-door-leaf' && selection.id === s.frontKey) ||
                   (selection.kind === 'module-panel' && selection.id === s.id)) && <Edges color="#0284c7" />}
-            </mesh>
-            {s.shutterFace ? <ShutterFaceOverlays solid={s} hostMaterial={s.material} pbrFor={pbrFor} /> : null}
+            </mesh>}
+            {s.shutterFace ? <ShutterFaceOverlays solid={s} hostMaterial={s.material} pbrFor={pbrFor} sheen={mod.panelSheen?.[panelFinishKey(s)]?.outer}
+              sample={mod.panelSamples?.[panelFinishKey(s)]?.outer} laminateMasterId={(s.panelMaterials?.outer ?? s.panelMaterials?.inner)?.id}
+              cabinetMapsFor={cabinetMapsFor} /> : null}
+            <CabinetPullMeshes parts={compiledPulls?.get(s.id)} />
           </group>
-        ))}
+        ); })}
         <StackExtras mod={mod} pbrFor={pbrFor} stack={stack} w={w} d={d} showCounter={showCounter} plinth={false} lLegMm={lExt?.leg} />
         {rolling && !interiorPreview ? <TambourFront w={w} h={bodyH} d={d} /> : null}
         {wardrobeKit}
@@ -3849,8 +4917,10 @@ function ModuleMesh({
 
   if (isMassing) {
     return (
-      <group position={pos} rotation={rot} onClick={selectThisModuleIn3d}>
-        <mesh castShadow receiveShadow material={mat(color, { roughness: 0.55, metalness: 0.05 })}>
+      <group position={pos} rotation={rot} onClick={onCarcassBoxClick}>
+        <mesh castShadow receiveShadow
+          material={customFinish ? bodyMaterial : mat(color, { roughness: 0.55, metalness: 0.05 })}
+          userData={{ lamnaModuleId: mod.id, lamnaRoomId: roomId }}>
           <primitive object={carcassGeometry} attach="geometry" />
         </mesh>
       </group>
@@ -4215,12 +5285,15 @@ function DoorStyleOverlay({
   );
 }
 
-/**
- * Renders the cabinet hardware (bar pull, knob, edge pull, integrated
- * tab) on the front of a leaf. Position is derived from `pull.placement`
- * combined with the leaf's hinge side / drawer flag so a drawer always
- * gets a centred horizontal bar while a door gets one on the swing edge.
- */
+function CabinetPullMeshes({ parts }: { parts?: CabinetPullPart[] }) {
+  return parts?.map(({ size, offset, radius, color, roughness, metalness }, index) => (
+    <RoundedBox key={index} args={[size[0] * M, size[1] * M, size[2] * M]}
+      position={[offset[0] * M, offset[1] * M, offset[2] * M]}
+      radius={radius * M} smoothness={2} material={mat(color, { roughness, metalness })} castShadow receiveShadow />
+  ));
+}
+
+/** Handles for cabinet previews that use the legacy leaf overlay. */
 function PullMesh({
   leafW,
   leafH,
@@ -4323,12 +5396,15 @@ function PullMesh({
 
 interface WallSegment {
   wallId: string;
+  jointWithWallId?: string;
   position: [number, number, number];
   rotation: [number, number, number];
   size: [number, number, number];
 }
 interface OpeningFrame {
   kind: 'door' | 'window';
+  glazing?: WindowOpening['glazing'];
+  doorParts?: ReturnType<typeof doorPresentationParts>;
   /** Source door/window id â€” used for layer-visibility filtering. */
   id: string;
   /** Host wall id â€” opening is hidden when its wall is. */
@@ -4339,45 +5415,20 @@ interface OpeningFrame {
 }
 
 function buildWallSegments(room: Space): WallSegment[] {
-  return room.walls.flatMap(wall => wallSolids(wall, room.doors ?? [], room.windows ?? []).map(s => {
+  const doors = room.doors ?? [], windows = room.windows ?? [];
+  const joints = closedRoomBoundary(room) ? wallJointChords(room.walls, doors, windows) : [];
+  const solids = room.walls.flatMap(wall => wallSolids(wall, doors, windows));
+  return [...solids, ...joints].map(s => {
     const yaw = s.angleDeg * Math.PI / 180;
     return {
       wallId: s.wallId,
+      ...('jointWithWallId' in s && { jointWithWallId: s.jointWithWallId as string }),
       position: [(s.x + Math.cos(yaw) * s.length / 2) * M, (s.bottom + s.height / 2) * M,
         (s.z + Math.sin(yaw) * s.length / 2) * M] as [number, number, number],
       rotation: [0, -yaw, 0] as [number, number, number],
       size: [s.length * M, s.height * M, s.thickness * M] as [number, number, number],
     };
-  }));
-}
-
-/**
- * One wall slice between distances `startMm` and `startMm+widthMm` along the
- * wall (chord for straight walls, arc length for arc walls). The box length
- * follows the chord between the two endpoints so curved walls read as a
- * faceted strip in 3D.
- */
-function buildWallSliceAlong(
-  wall: Wall,
-  startMm: number,
-  widthMm: number,
-  baseYMm: number,
-  heightMm: number,
-  thickMm: number
-): WallSegment {
-  const midDist = startMm + widthMm / 2;
-  const pMid = wallPointAtDistance(wall, midDist);
-  const p0 = wallPointAtDistance(wall, startMm);
-  const p1 = wallPointAtDistance(wall, startMm + widthMm);
-  const chord = Math.hypot(p1.x - p0.x, p1.y - p0.y);
-  const boxWidth = Math.max(chord, 1);
-  const angle = -pMid.tangent;
-  return {
-    wallId: wall.id,
-    position: [pMid.x * M, (baseYMm + heightMm / 2) * M, pMid.y * M],
-    rotation: [0, angle, 0],
-    size: [boxWidth * M, heightMm * M, thickMm * M],
-  };
+  });
 }
 
 function buildOpeningFrames(room: Space): OpeningFrame[] {
@@ -4386,13 +5437,14 @@ function buildOpeningFrames(room: Space): OpeningFrame[] {
     if (door.hidden) continue;
     const wall = room.walls.find((w) => w.id === door.wallId);
     if (!wall || wall.hidden) continue;
-    frames.push({ ...buildOpeningFrame('door', wall, door, door.position, door.width, 0, door.height), id: door.id, wallId: wall.id });
+    frames.push({ ...buildOpeningFrame('door', wall, door), id: door.id, wallId: wall.id,
+      doorParts: doorPresentationParts(wall, door) });
   }
   for (const win of room.windows ?? []) {
     if (win.hidden) continue;
     const wall = room.walls.find((w) => w.id === win.wallId);
     if (!wall || wall.hidden) continue;
-    frames.push({ ...buildOpeningFrame('window', wall, win, win.position, win.width, win.sillHeight ?? 900, win.height), id: win.id, wallId: wall.id });
+    frames.push({ ...buildOpeningFrame('window', wall, win), id: win.id, wallId: wall.id, glazing: win.glazing });
   }
   return frames;
 }
@@ -4400,21 +5452,14 @@ function buildOpeningFrames(room: Space): OpeningFrame[] {
 function buildOpeningFrame(
   kind: 'door' | 'window',
   wall: Wall,
-  _opening: Door | WindowOpening,
-  startMm: number,
-  widthMm: number,
-  baseYMm: number,
-  heightMm: number
+  opening: Door | WindowOpening,
 ): Omit<OpeningFrame, 'id' | 'wallId'> {
-  const midDist = startMm + widthMm / 2;
-  const pt = wallPointAtDistance(wall, midDist);
-  const angle = -pt.tangent;
-  const thick = kind === 'door' ? Math.max(40, wall.thickness * 0.4) : Math.max(20, wall.thickness * 0.2);
+  const panel = openingInfill(wall, opening, kind);
   return {
     kind,
-    position: [pt.x * M, (baseYMm + heightMm / 2) * M, pt.y * M],
-    rotation: [0, angle, 0],
-    size: [widthMm * M, heightMm * M, thick * M],
+    position: [(panel.x + panel.width / 2) * M, panel.y * M, (panel.z + panel.depth / 2) * M],
+    rotation: [0, -panel.rotation * Math.PI / 180, 0],
+    size: [panel.width * M, panel.height * M, panel.depth * M],
   };
 }
 

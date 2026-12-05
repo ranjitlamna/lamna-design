@@ -7,6 +7,15 @@ import { workingViewScale } from './workingViewScale.js';
 import { buildApplianceSchedule, buildSchedule, drawingUnitLabel, schedulePageCapacity, type ScheduleRequest } from './schedules.js';
 import { drawingUnitNumbers, numberDrawingSheets, recordDrawingReferences } from './drawingRegister.js';
 import { resolveActiveWorkscope, roomsInWorkscope } from './workscope.js';
+import { panelsOf } from './panelsOf.js';
+import { unresolvedHardwareMessages } from './parityPilot.js';
+
+function localIssueDate() {
+  const date = new Date();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return [date.getFullYear(), month, day].join('-');
+}
 
 const PAPER_MM: Record<NonNullable<Sheet['paper']>, [number, number]> = {
   A4: [297, 210],
@@ -89,7 +98,7 @@ export function buildWorkingDrawingSheets(
   const { vpX, vpY, vpW, vpH } = pageViewportFrame(paper, orientation);
   const revStamp =
     opts.revisionStamp ?? (currentRevision !== undefined && currentRevision > 0 ? `r${currentRevision}` : undefined);
-  const today = fixedDate ?? new Date().toISOString().slice(0, 10);
+  const today = fixedDate ?? localIssueDate();
 
   const baseTitle = (partial: Partial<NonNullable<Sheet['titleBlock']>>): NonNullable<Sheet['titleBlock']> => ({
     projectName: designName,
@@ -234,6 +243,25 @@ export function buildWorkingDrawingSheets(
     rooms: state.rooms,
   };
   const omitted: string[] = [];
+  const unitsAwaitingFixing = uniqRooms.flatMap(room => room.modules)
+    .filter(mod => mod.type !== 'massing' && !mod.installationDetail?.trim() && !mod.installationImage);
+  if (unitsAwaitingFixing.length) {
+    omitted.push(`Fixing detail unspecified for ${unitsAwaitingFixing.length} units. See assembly sheets.`);
+  }
+  const hardwareHolds = uniqRooms.flatMap(room => room.modules.filter(mod =>
+    mod.type !== 'massing' && unresolvedHardwareMessages(mod).length));
+  if (hardwareHolds.length) {
+    omitted.push('Hardware drilling unresolved for ' + hardwareHolds.length + ' units. See the machining holds on their assembly sheets.');
+  }
+  const unitsAwaitingFinishes = uniqRooms.reduce((total, room) => total + room.modules.filter(mod => {
+    if (mod.type === 'massing') return false;
+    const style = room.moduleStyles?.find(s => s.moduleId === mod.id);
+    return panelsOf(mod, undefined, { style }).some(({ panelMaterials: spec }) =>
+      (!spec?.inner?.name || !spec.outer?.name || !spec.edgeBandCode));
+  }).length, 0);
+  if (unitsAwaitingFinishes) {
+    omitted.push(`Review panel finishes for ${unitsAwaitingFinishes} units. An inner laminate, outer laminate or edge-band code is unspecified. Confirm any intentionally bare faces.`);
+  }
   for (const sk of schedKinds) {
     const scheduleRows = buildSchedule({ kind: sk, rooms: uniqRooms, stockSelections: state.stockSelections, methodSettings: state });
     if (scheduleRows.length === 0) {
@@ -400,7 +428,7 @@ export function buildLayoutBenchmarkSheets(
     opts.currentRevision !== undefined && opts.currentRevision > 0
       ? `r${opts.currentRevision}`
       : undefined;
-  const today = opts.fixedDate ?? new Date().toISOString().slice(0, 10);
+  const today = opts.fixedDate ?? localIssueDate();
   const baseTitle = (partial: Partial<NonNullable<Sheet['titleBlock']>>): NonNullable<Sheet['titleBlock']> => ({
     projectName: opts.designName,
     projectCode: opts.projectCode,

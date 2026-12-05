@@ -72,7 +72,10 @@ describe('section sheet pdf', () => {
     const detail: Sheet = { ...sheet, viewports: [{ ...sheet.viewports[0]!, kind: 'assembly', moduleId: cabinet.id }] };
     const text = Buffer.from(sheetsToPdfArrayBuffer([detail], [{ ...room, modules: [cabinet] }])!).toString('latin1');
     expect(text).toContain('Clear gap between fronts: 4.5 mm');
-    expect(text).toContain('Drawer Front 1: 798 x 195.5');
+    // Full-height drawer stack with a 1 mm reveal at top and bottom.
+    const frontHeight = (cabinet.height - 2 - cabinet.drawerFrontGapMm) / cabinet.drawers;
+    expect(text).toContain(`Drawer Front 1: 798 x ${frontHeight}`);
+    expect(text).toContain(`Drawer Front 2: 798 x ${frontHeight}`);
   });
   it('links the exterior elevation to the two finished cut parts and their measured gap', () => {
     const cabinet = { ...room.modules[0]!, width: 1000, material: 'BWR plywood 18',
@@ -121,6 +124,8 @@ describe('section sheet pdf', () => {
     expect(text).toContain('GA-01-C2');
     expect(text.match(/\(Revision B\)/g)!.length).toBeGreaterThan(1);
     expect(text.match(/QA-PICK-\d{2}/g)).toEqual(mod.catalogAccessoryRefs.map(ref => ref.catalogItemId));
+    expect(text).toContain('Installation set-out');
+    expect(text).toContain('Fixing specification');
     expect(text).toContain(mod.installationDetail);
   });
 

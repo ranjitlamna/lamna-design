@@ -48,11 +48,26 @@ describe('design.store hierarchy (D7)', () => {
     expect(f?.baseShape).toHaveLength(4);
   });
 
-  it('setRoomFloorFinish writes Space.floorFinishId', () => {
-    useDesignStore.getState().setRoomFloorFinish('r1', 'mat-oak');
-    expect(useDesignStore.getState().state.rooms[0]?.floorFinishId).toBe('mat-oak');
-    useDesignStore.getState().setRoomFloorFinish('r1', undefined);
-    expect(useDesignStore.getState().state.rooms[0]?.floorFinishId).toBeUndefined();
+  it('keeps the floor sample size with its selected finish', () => {
+    const { setRoomFloorFinish, setRoomFloorFinishRepeat, setRoomFloorFinishMirror } = useDesignStore.getState();
+    const room = () => useDesignStore.getState().state.rooms[0];
+    const dimensions = { widthMm: 1800, heightMm: 900 };
+    setRoomFloorFinish('r1', 'mat-oak');
+    setRoomFloorFinishRepeat('r1', dimensions);
+    setRoomFloorFinishMirror('r1', true);
+    setRoomFloorFinish('r1', 'mat-oak', 'Oak');
+    expect(room()).toMatchObject({ floorFinishId: 'mat-oak', floorFinishRepeat: dimensions, floorFinishMirror: true });
+    setRoomFloorFinishRepeat('r1', undefined);
+    expect(room()?.floorFinishId).toBe('mat-oak');
+    expect(room()?.floorFinishRepeat).toBeUndefined();
+    expect(room()?.floorFinishMirror).toBe(true);
+    setRoomFloorFinishRepeat('r1', dimensions);
+    setRoomFloorFinish('r1', 'mat-stone');
+    expect(room()?.floorFinishId).toBe('mat-stone');
+    expect(room()?.floorFinishRepeat).toBeUndefined();
+    expect(room()?.floorFinishMirror).toBeUndefined();
+    setRoomFloorFinish('r1', undefined);
+    expect(room()?.floorFinishId).toBeUndefined();
   });
 
   it('cloneBuilding duplicates floors/rooms with new ids and offset origin', () => {

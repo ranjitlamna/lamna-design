@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
   ArrowDownTrayIcon,
@@ -59,7 +60,7 @@ import { sanitizeToolForView } from '../../../lib/toolContext';
 import { runCsgBooleanFromSelection, runCsgBatchSubtractFromSelection } from '../../../lib/csgSelection';
 import { openHardwareCatalog } from '../../../lib/catalogFocus';
 import { runClientRenderFlow } from '../../../lib/clientRenderFlow';
-import { enqueueClientRender } from '../../../lib/clientRenderOneClick';
+import { ClientPresentationWorktopError, enqueueClientRender } from '../../../lib/clientRenderOneClick';
 import { formatUserFacingError } from '../../../lib/apiErrors';
 import { useSavedDesignSnapshot } from '../../../hooks/useSavedDesignSnapshot';
 import { useRenderCredits, useRenderWorkerHealth } from '../../../hooks/useRender';
@@ -73,6 +74,9 @@ import { swapRunModuleWidth } from '../../../lib/kitchenRunKit';
 import { dispatchKitchenRunPlaced, modulesForKitchenRunCommit, placeKitchenRunInRoom } from '../../../lib/placeKitchenRun';
 import { SalesModeToggle } from '../SalesModeToggle';
 import { downloadShortcutGuide } from '../../../lib/shortcutGuide';
+import { closedRoomBoundary } from '@lamna/parametric';
+import { insetRoomRing } from '../../../lib/geometry';
+import { tileFloorPolygon } from '../../floor-plan/tools/TileTool';
 
 /** "Getting Started"-style top toolbar tools (the left palette repeats them). */
 const SKETCHUP_TOOLS: { id: Tool; label: string; hint: string; Icon: React.ComponentType<{ className?: string }> }[] = [
@@ -116,6 +120,7 @@ const DRAFT_TOOLS: { id: Tool; label: string; hint: string; Icon: React.Componen
 type ToolbarMenu = 'draft' | 'edit' | 'build' | 'window' | 'outputs' | 'collaboration' | null;
 
 export function SketchUpToolbar() {
+  const queryClient = useQueryClient();
   const captureSnapshot = useSavedDesignSnapshot();
   const navigate = useNavigate();
   const designId = useOptionalDesignId();
@@ -139,8 +144,14 @@ export function SketchUpToolbar() {
   const [arrayDialogOpen, setArrayDialogOpen] = useState(false);
   const [jaaliOpen, setJaaliOpen] = useState(false);
   const [cornerOpen, setCornerOpen] = useState(false);
-  const photorealReady = useRenderWorkerHealth().data?.photorealReady === true;
-  const enhanceReady = useRenderCredits().data?.aiEnhanceReady === true;
+  const renderHealth = useRenderWorkerHealth();
+  const photorealReady = renderHealth.data?.photorealReady === true;
+  const renderCredits = useRenderCredits().data;
+  const enhanceReady = renderCredits?.aiEnhanceReady === true;
+  const hdPrice = (engine: 'eevee' | 'cycles-gpu') => {
+    const price = renderCredits?.pricing.stillHdByEngine?.[engine] ?? renderCredits?.pricing.stillHd;
+    return price == null ? '' : price === 0 ? ' · free' : ` · ${price} cr`;
+  };
   const [clientRenderBusy, setClientRenderBusy] = useState(false);
   const [aiRenderBusy, setAiRenderBusy] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -217,8 +228,9 @@ export function SketchUpToolbar() {
       .finally(() => setAiRenderBusy(false));
   };
 
-  const runEeveeStill = () => {
+  const runHdStill = (presentation: boolean) => {
     closeMenu();
+    if (clientRenderBusy) return;
     if (!designId) {
       toast.error('Save the design before rendering.');
       return;
@@ -228,12 +240,16 @@ export function SketchUpToolbar() {
       designId,
       captureSnapshot,
       setViewMode,
+      ...(presentation && { photograph: true, keepVerticals: true, clientPresentation: true }),
     })
       .then((job) => {
         toast.success(`HD still queued — job ${job.id.slice(-8)}`);
+        void queryClient.invalidateQueries({ queryKey: ['render-credits'] });
+        void queryClient.invalidateQueries({ queryKey: ['render-jobs', designId] });
         openDockPanel('render', { toggle: false });
       })
       .catch((err) => {
+        if (err instanceof ClientPresentationWorktopError) openDockPanel('render', { toggle: false });
         toast.error(formatUserFacingError(err, 'Render enqueue failed'));
       })
       .finally(() => setClientRenderBusy(false));
@@ -395,7 +411,7 @@ export function SketchUpToolbar() {
         <ToolbarMenuButton label="Draft" active={openMenu === 'draft'}
           onClick={() => setOpenMenu(openMenu === 'draft' ? null : 'draft')} />
         {openMenu === 'draft' && <ToolbarMenu>
-          {DRAFT_TOOLS.map(t => <ToolbarMenuAction key={t.id} label={t.label} icon={<t.Icon className="size-4" />}
+          {DRAFT_TOOLS.map(t => <ToolbarMenuAction key={t.id} label={t.label} testId={`sketchup-draft-${t.id}`} icon={<t.Icon className="size-4" />}
             onClick={() => { closeMenu(); pickTool(t.id); }} />)}
         </ToolbarMenu>}
         <ToolbarMenuButton
@@ -448,6 +464,19 @@ export function SketchUpToolbar() {
           <ToolbarMenu>
             <ToolbarMenuAction
               icon={<BuildingOffice2Icon className="size-3.5" />}
+              label="Rooms"
+              hint="add · rename"
+              testId="sketchup-rooms-panel"
+              onClick={() => openDockPanel('rooms', { toggle: false })}
+            />
+            <ToolbarMenuAction
+              label="Lighting"
+              hint="fixtures · daylight"
+              testId="sketchup-lighting-panel"
+              onClick={() => openDockPanel('lighting', { toggle: false })}
+            />
+            <ToolbarMenuAction
+              icon={<BuildingOffice2Icon className="size-3.5" />}
               label="Floors"
               hint="slab · height"
               testId="sketchup-floors-panel"
@@ -491,6 +520,35 @@ export function SketchUpToolbar() {
               onClick={placeFullKitchenRun}
             />
             <ToolbarMenuAction
+              label="Worktop"
+              hint="click a base cabinet run"
+              testId="sketchup-worktop"
+              onClick={() => { closeMenu(); pickTool('worktop'); }}
+            />
+            <ToolbarMenuAction
+              label="Tile room floor"
+              hint="use inside wall faces"
+              testId="sketchup-tile-room"
+              onClick={() => {
+                closeMenu();
+                const room = designState.rooms.find(r => r.id === selectedRoomId);
+                if (!room) return;
+                if (room.floorTilings?.length) return toast.info('This room already has a tiled zone. Select it to edit the layout.');
+                const ring = closedRoomBoundary(room);
+                if (!ring || ring.length > 64 || room.walls.some(w => w.shape === 'arc')) {
+                  return toast.info('Use Floor tiling to draw the boundary for this room.');
+                }
+                tileFloorPolygon(room.id, insetRoomRing(ring.map(([x, y]) => ({ x, y })), room.walls));
+                toast.success('Room floor tiled');
+              }}
+            />
+            <ToolbarMenuAction
+              label="Floor tiling"
+              hint="draw tile boundary"
+              testId="sketchup-floor-tiling"
+              onClick={() => { closeMenu(); pickTool('tile'); }}
+            />
+            <ToolbarMenuAction
               label="Corner cabinet wizard"
               hint="L-shape blind / magic / lazy"
               testId="sketchup-corner-cabinet-wizard"
@@ -521,56 +579,78 @@ export function SketchUpToolbar() {
         />
         {openMenu === 'outputs' ? (
           <ToolbarMenu align="right">
-            {photorealReady ? (
-              <ToolbarMenuAction
-                icon={<PaintBrushIcon className="size-3.5" />}
-                label="HD still"
-                hint="EEVEE · default quality"
-                testId="sketchup-client-render"
-                onClick={runEeveeStill}
-              />
+            {renderHealth.isPending ? (
+              <div role="status" className="px-2 py-1.5 text-xs text-[color:var(--muted-foreground)]">Checking render worker…</div>
             ) : (
-              <ToolbarMenuAction
-                icon={<PaintBrushIcon className="size-3.5" />}
-                label="Preview"
-                hint="viewport grab · not AI"
-                testId="sketchup-client-render"
-                onClick={runAiRender}
-              />
+              <>
+                {photorealReady ? (
+                  <>
+                    <ToolbarMenuAction
+                      icon={<PaintBrushIcon className="size-3.5" />}
+                      label="Client presentation"
+                      hint={`HD Cycles${hdPrice('cycles-gpu')}`}
+                      testId="sketchup-client-render"
+                      onClick={() => runHdStill(true)}
+                    />
+                    <ToolbarMenuAction
+                      icon={<PhotoIcon className="size-3.5" />}
+                      label="Draft still"
+                      hint={`HD EEVEE${hdPrice('eevee')}`}
+                      testId="sketchup-draft-render"
+                      onClick={() => runHdStill(false)}
+                    />
+                  </>
+                ) : (
+                  <ToolbarMenuAction
+                    icon={<PaintBrushIcon className="size-3.5" />}
+                    label="Preview"
+                    hint="viewport grab · not AI"
+                    testId="sketchup-client-render"
+                    onClick={runAiRender}
+                  />
+                )}
+                <ToolbarMenuAction
+                  icon={<PaintBrushIcon className="size-3.5" />}
+                  label={enhanceReady ? 'AI enhance' : photorealReady ? 'Preview' : 'Render panel'}
+                  hint={
+                    enhanceReady
+                      ? 'real provider · credits'
+                      : photorealReady
+                        ? 'viewport grab · not AI'
+                        : 'open the render panel'
+                  }
+                  testId="sketchup-ai-render"
+                  onClick={() => {
+                    if (enhanceReady) runAiRender('enhance');
+                    else if (photorealReady) runAiRender('preview');
+                    else {
+                      closeMenu();
+                      openDockPanel('render', { toggle: false });
+                    }
+                  }}
+                />
+                {photorealReady ? null : (
+                  <ToolbarMenuAction
+                    icon={<PaintBrushIcon className="size-3.5" />}
+                    label="Queue HD still"
+                    hint="Blender, or CPU preview"
+                    testId="sketchup-eevee-render"
+                    onClick={() => runHdStill(false)}
+                  />
+                )}
+              </>
             )}
             <ToolbarMenuAction
-              icon={<PaintBrushIcon className="size-3.5" />}
-              label={enhanceReady ? 'AI enhance' : photorealReady ? 'Preview' : 'Render panel'}
-              hint={
-                enhanceReady
-                  ? 'real provider · credits'
-                  : photorealReady
-                    ? 'viewport grab · not AI'
-                    : 'open the render panel'
-              }
-              testId="sketchup-ai-render"
-              onClick={() => {
-                if (enhanceReady) runAiRender('enhance');
-                else if (photorealReady) runAiRender('preview');
-                else {
-                  closeMenu();
-                  openDockPanel('render', { toggle: false });
-                }
-              }}
+              icon={<PhotoIcon className="size-3.5" />}
+              label="Render settings"
+              hint="camera, lighting and engine"
+              testId="sketchup-render-settings"
+              onClick={() => openDockPanel('render', { toggle: false })}
             />
-            {photorealReady ? null : (
-              <ToolbarMenuAction
-                icon={<PaintBrushIcon className="size-3.5" />}
-                label="Queue HD still"
-                hint="Blender, or CPU preview"
-                testId="sketchup-eevee-render"
-                onClick={runEeveeStill}
-              />
-            )}
             <ToolbarMenuAction
               icon={<RectangleStackIcon className="size-3.5" />}
               label="Outputs hub"
-              onClick={() => openDockPanel('outputs-hub')}
+              onClick={() => openDockPanel('outputs-hub', { toggle: false })}
             />
             <ToolbarMenuAction
               icon={<PresentationChartLineIcon className="size-3.5" />}

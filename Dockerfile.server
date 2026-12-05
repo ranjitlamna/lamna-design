@@ -25,7 +25,11 @@ RUN apk add --no-cache openssl blender mesa-gl mesa-egl mesa-dri-gallium mesa-vu
 COPY --from=build /repo/packages ./packages
 COPY --from=build /repo/server/scripts/blender-render.py /repo/server/scripts/blender-convert.py ./scripts/
 COPY --from=build /repo/server/scripts/ies ./scripts/ies
+COPY --from=build /repo/server/scripts/surfaces ./scripts/surfaces
+COPY --from=build /repo/server/scripts/lighting-hq ./scripts/lighting-hq
 COPY --from=build /repo/web/public/hardware ./scripts/hardware
+COPY --from=build /repo/web/public/furniture ./scripts/furniture
+COPY --from=build /repo/web/public/lighting ./scripts/lighting
 COPY --from=build /repo/server/dist ./dist
 COPY --from=build /repo/server/package.json ./package.json
 COPY --from=build /repo/server/prisma ./prisma

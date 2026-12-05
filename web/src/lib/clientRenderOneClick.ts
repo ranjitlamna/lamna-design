@@ -1,47 +1,140 @@
 import { designApi } from './api';
-import { productionRoom } from '@lamna/parametric';
+import { canRestOnBedding, closedRoomBoundary, pointInPolygon, productionRoom, surfaceAccessoryElevation, worktopCabinetClearance, type BlenderCamera } from '@lamna/parametric';
+import type { Space } from '@lamna/types';
 import type { useSavedDesignSnapshot } from '../hooks/useSavedDesignSnapshot';
-import type { RenderJob, RenderJobPayload } from '../hooks/useRender';
+import type { RenderCameraBookmark, RenderJob, RenderJobPayload } from '../hooks/useRender';
 import { getPreviewCameraPoseOrNull } from './previewCameraBookmark';
-import { viewportPoseToBlenderCamera } from './viewportBlenderCamera';
+import { stillAspect, viewportPoseToBlenderCamera } from './viewportBlenderCamera';
 import { waitForPresentationFit } from './previewViewportSnapshot';
-import { furnishedRoomView } from './sceneBounds3d';
+import { cabinetDetailView, furnishedLightingView, furnishedRoomView } from './sceneBounds3d';
 import { useWorkspaceStore } from '../stores/workspace.store';
 
-export const CLIENT_RENDER_PRESET = {
+const QUICK_HD_STILL = {
   kind: 'still_hd' as const,
   engine: 'eevee' as const,
   useProjectMaterials: true,
   note: 'client-hd-preset',
 };
 
+export const CLIENT_PRESENTATION_RENDER = {
+  engine: 'cycles-gpu',
+  lighting: {
+    timeOfDay: 'noon', exposure: .45, tone: 'balanced', eeveeIndirect: true, cyclesDetail: true,
+    interiorProfile: 'photographic-v1',
+    fixtureOutputPercent: 100, presentationFill: false, backdropHdri: 'park.hdr', backdropExposure: 0,
+  },
+} as const;
+
+function firstPresentationLighting(room: Space | undefined, camera: BlenderCamera | undefined) {
+  const base = CLIENT_PRESENTATION_RENDER.lighting;
+  if (!room || !camera) return base;
+  const visibleRoom = productionRoom(room);
+  const windows = visibleRoom.windows?.some(window => !window.hidden && window.glazing !== 'frosted' &&
+    visibleRoom.walls.some(wall => wall.id === window.wallId && !wall.hidden));
+  if (!windows) return base;
+  const boundary = closedRoomBoundary(visibleRoom)?.map(([x, y]) => ({ x, y }));
+  const [x, y, z] = camera.pos;
+  const height = Math.max(...visibleRoom.walls.filter(wall => !wall.hidden).map(wall => wall.height));
+  if (!boundary || z <= 0 || z * 1000 >= height ||
+    !pointInPolygon({ x: x * 1000, y: y * 1000 }, boundary)) return base;
+  return {
+    ...base, hdri: base.backdropHdri, physicalWindowLight: true, balanceDaylight: true,
+    meterWhiteBalance: true, autoExposure: true, independentBackdropExposure: true,
+  };
+}
+
+export function renderWorktopClearances(room?: Space) {
+  return room?.worktops?.flatMap((top, index) => {
+    const clearance = worktopCabinetClearance(top, room);
+    return clearance && Math.max(clearance.overlapMm, clearance.gapMm) > 0.5 ? [{ top, index, ...clearance }] : [];
+  }) ?? [];
+}
+
+export function renderSurfaceClearances(room?: Space) {
+  return room?.decor?.flatMap(item => {
+    if (canRestOnBedding(item)) return [];
+    const elevation = surfaceAccessoryElevation(room, item);
+    return elevation !== undefined && Math.abs(item.z - elevation) > 0.5
+      ? [{ item, clearanceMm: item.z - elevation }]
+      : [];
+  }) ?? [];
+}
+
+export class ClientPresentationWorktopError extends Error {
+  constructor(count: number) {
+    super(count === 1 ? 'Review the worktop fit before rendering.' : `Review the fit of ${count} worktops before rendering.`);
+  }
+}
+
 /** Capture the designer's framing at click time. Fit the room when starting outside a 3D view. */
 export async function enqueueClientRender(input: {
   designId: string;
-  settings?: Pick<RenderJobPayload, 'lighting' | 'engine' | 'useProjectMaterials' | 'stylePrompt' | 'referenceImageDataUrl'>;
+  fitFurniture?: boolean;
+  clientPresentation?: boolean;
+  photograph?: boolean;
+  fitLighting?: boolean;
+  keepVerticals?: boolean;
+  cameraBookmark?: RenderCameraBookmark;
+  settings?: Pick<RenderJobPayload, 'lighting' | 'engine' | 'stillFormat' | 'stillFocus' | 'useProjectMaterials' | 'stylePrompt' | 'referenceImageDataUrl'>;
   captureSnapshot: ReturnType<typeof useSavedDesignSnapshot>;
   setViewMode: (mode: 'plan' | '3d' | 'split' | 'elevation' | 'walkthrough') => void;
 }): Promise<RenderJob> {
   const mode = useWorkspaceStore.getState().viewMode;
-  const pose = ['3d', 'split', 'triple', 'quad', 'walkthrough'].includes(mode) ? getPreviewCameraPoseOrNull() : null;
+  const pose = !input.cameraBookmark && ['3d', 'split', 'triple', 'quad', 'walkthrough'].includes(mode)
+    ? getPreviewCameraPoseOrNull() : null;
   let camera = pose ? viewportPoseToBlenderCamera(pose) : undefined;
   const { state, selectedRoomId, designRevision } = await input.captureSnapshot(input.designId);
   const room = state.rooms.find(r => r.id === selectedRoomId) ?? state.rooms[0];
-  if (!camera) {
+  if (input.clientPresentation) {
+    // Keep small join corrections in the Render panel without interrupting the shortcut.
+    const worktops = renderWorktopClearances(room).filter(({ overlapMm, gapMm }) => Math.max(overlapMm, gapMm) > 2);
+    if (worktops.length) throw new ClientPresentationWorktopError(worktops.length);
+  }
+  const framing = input.clientPresentation && !input.cameraBookmark ? room?.renderSetup?.stillFraming : undefined;
+  const savedId = framing?.camera.startsWith('saved:') ? framing.camera.slice(6) : undefined;
+  const savedView = savedId && state.cameraBookmarks?.find(view => view.id === savedId && (!view.roomId || view.roomId === room?.id));
+  const keepVerticals = framing?.keepVerticals ?? input.keepVerticals;
+  const cameraBookmark = input.cameraBookmark ?? (savedView ? { id: savedView.id, keepVerticals } : undefined);
+  const stillFormat = input.settings?.stillFormat ?? framing?.format;
+  const aspect = stillAspect(stillFormat);
+  const cameraMode = framing?.camera;
+  const fitRoom = cameraMode === 'photo' || cameraMode === 'furniture' || cameraMode === 'lighting';
+  if (room && !cameraBookmark && cameraMode?.startsWith('detail:')) {
+    camera = cabinetDetailView(productionRoom(room), cameraMode.slice(7), aspect) ?? camera;
+  }
+  if (room && (fitRoom || input.fitFurniture || !camera) && !cameraBookmark) {
+    const visibleRoom = productionRoom(room);
+    camera = (cameraMode === 'lighting' || input.fitLighting ? furnishedLightingView(visibleRoom, aspect)
+      : furnishedRoomView(visibleRoom, aspect, framing ? cameraMode === 'photo' : input.photograph)) ?? camera;
+  }
+  if (!camera && !cameraBookmark) {
     input.setViewMode('3d');
     const fit = waitForPresentationFit(2500);
     useWorkspaceStore.getState().requestPresentationFit();
     await fit;
     const fitted = getPreviewCameraPoseOrNull();
-    camera = (room && furnishedRoomView(productionRoom(room), 16 / 9)) ?? (fitted ? viewportPoseToBlenderCamera(fitted) : undefined);
+    camera = fitted ? viewportPoseToBlenderCamera(fitted) : undefined;
   }
+  const bookmarkedCamera = cameraBookmark && state.cameraBookmarks?.find(view =>
+    view.id === cameraBookmark.id && (!view.roomId || view.roomId === room?.id));
+  const selectedLighting: NonNullable<RenderJobPayload['lighting']> =
+    input.settings?.lighting ?? room?.renderSetup?.lighting ?? (input.clientPresentation ?
+      firstPresentationLighting(room, cameraBookmark ?
+        bookmarkedCamera && viewportPoseToBlenderCamera(bookmarkedCamera) : camera) : CLIENT_PRESENTATION_RENDER.lighting);
+  const { cyclesProof: _proof, ...presentationLighting } = selectedLighting;
   const res = await designApi.post<RenderJob>('/render', {
     designId: input.designId,
     designRevision,
-    ...CLIENT_RENDER_PRESET,
+    ...QUICK_HD_STILL,
+    ...(input.clientPresentation && {
+      engine: CLIENT_PRESENTATION_RENDER.engine,
+      ...(room?.renderSetup?.stillFocus && { stillFocus: room.renderSetup.stillFocus }),
+    }),
     ...input.settings,
+    ...(input.clientPresentation && { lighting: { ...presentationLighting, cyclesDetail: true } }),
+    ...(stillFormat && { stillFormat }),
     roomId: room?.id,
-    ...(camera ? { camera } : {}),
+    ...(cameraBookmark ? { cameraBookmark } : camera ? { camera: { ...camera, ...(keepVerticals && { keepVerticals: true }) } } : {}),
   });
   return res.data;
 }

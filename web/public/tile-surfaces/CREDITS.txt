@@ -1,0 +1,8 @@
+Grey marble: ambientCG Marble 012, CC0. https://ambientcg.com/a/Marble012
+Black marble: ambientCG Marble 017, CC0. https://ambientcg.com/a/Marble017
+White marble: ambientCG Marble 021, CC0. https://ambientcg.com/a/Marble021
+Browser-resolution derivatives of the same colour, roughness and height maps used by the native renderer.
+Oak Veneer 01 by Jenelle van Heerden, Poly Haven, CC0. Colour, OpenGL normal and roughness scans. https://polyhaven.com/a/oak_veneer_01
+
+Suede HPL uses Lamna's synthetic press-plate approximation (32 mm repeat).
+The red channel stores height and the green channel modulates roughness. Catalogue photos supply the printed colour separately.

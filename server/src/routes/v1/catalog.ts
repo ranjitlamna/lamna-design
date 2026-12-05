@@ -27,8 +27,26 @@ import {
 } from '../../services/catalog-channel.service.js';
 import { convertSketchupOrBlendToGlb } from '../../services/asset-convert.service.js';
 import { catalogItemVisibleToUser, deriveCatalogScope } from '../../lib/catalogScope.js';
+import { designContainsPersonalModel, personalModelFile, personalModelPrefix } from '../../lib/personal-model.js';
 
 const router = Router();
+router.get('/personal-models/:filename', asyncHandler(async (req, res) => {
+  const user = req.user;
+  if (!user) throw Unauthorized();
+  const filename = req.params.filename!;
+  if (!/^[a-f\d-]{36}\.glb$/i.test(filename)) throw NotFound();
+  const modelUrl = personalModelPrefix + filename;
+  const asset = await prisma.catalogItem.findFirst({where:{orgId:user.orgId, modelUrl}, select:{id:true, ownerUserId:true, promotedToOrgCatalog:true}});
+  if (!asset) throw NotFound();
+  if (user.id !== asset.ownerUserId && !asset.promotedToOrgCatalog) {
+    if (typeof req.query.designId !== 'string') throw NotFound();
+    const design = await prisma.design.findFirst({where:{id:req.query.designId, orgId:user.orgId},
+      select:{currentVersion:{select:{state:true}}}});
+    if (!design?.currentVersion || !designContainsPersonalModel(JSON.parse(design.currentVersion.state), asset.id, modelUrl)) throw NotFound();
+  }
+  res.set('Cache-Control','private, no-store').type('model/gltf-binary');
+  res.sendFile(personalModelFile(filename), {dotfiles:'allow', cacheControl:false});
+}));
 const IdParam = z.object({ id: z.string().min(1).max(128) });
 
 const CatalogDomainQuery = z.enum(['module', 'hardware', 'finish', 'core', 'shutter']);
@@ -939,7 +957,7 @@ router.post(
 );
 
 router.post(
-  '/',
+  ['/', '/personal-model'],
   requireRole('designer'),
   upload.single('model'),
   validateBody(CreateCatalogItemSchema),
@@ -947,6 +965,10 @@ router.post(
     const user = req.user;
     if (!user) throw Unauthorized();
     const body = CreateCatalogItemSchema.parse(req.body);
+    const personalModel = req.path.startsWith('/personal-model');
+    if (personalModel && (!req.file || path.extname(req.file.originalname).toLowerCase() !== '.glb')) {
+      throw BadRequest('Choose a self-contained GLB for your personal model.');
+    }
     if (body.domain === 'hardware') requireHardwareCatalogPublisher(user.id);
     if (body.brandId) {
       const b = await prisma.catalogBrand.findUnique({ where: { id: body.brandId } });
@@ -963,7 +985,7 @@ router.post(
       const ext = path.extname(req.file.originalname).toLowerCase();
       const furniture = placementDefaults && JSON.parse(placementDefaults).decorKind;
       if (furniture && ext === '.gltf') throw BadRequest('Export furniture as a self-contained GLB.');
-      if (furniture && ext === '.glb') {
+      if ((furniture || personalModel) && ext === '.glb') {
         const supplierVariants = validateFurnitureGlb(req.file.buffer);
         if (supplierVariants?.length) placementDefaults = JSON.stringify({ ...JSON.parse(placementDefaults!), supplierVariants });
       }
@@ -978,10 +1000,10 @@ router.post(
       } else if (ext === '.glb' || ext === '.gltf') {
         const id = randomUUID();
         const safeName = `${id}${ext || '.glb'}`;
-        const dir = path.resolve(env.UPLOAD_DIR);
+        const dir = personalModel ? path.dirname(personalModelFile(safeName)) : path.resolve(env.UPLOAD_DIR);
         await fs.mkdir(dir, { recursive: true });
         await fs.writeFile(path.join(dir, safeName), req.file.buffer);
-        modelUrl = `/uploads/${safeName}`;
+        modelUrl = personalModel ? personalModelPrefix + safeName : `/uploads/${safeName}`;
       } else {
         throw BadRequest('Only .glb, .gltf, .obj, .fbx, .skp, or .blend models are allowed');
       }
@@ -989,7 +1011,7 @@ router.post(
 
     const created = await prisma.catalogItem.create({
       data: {
-        orgId: null,
+        orgId: personalModel ? user.orgId : null,
         ownerUserId: user.id,
         name: body.name,
         type: body.type,
@@ -1047,6 +1069,9 @@ router.patch(
     });
     if (!existing) throw NotFound('Catalog item not found');
     if (existing.orgId && existing.orgId !== user.orgId) throw NotFound('Catalog item not found');
+    if (existing.modelUrl?.startsWith(personalModelPrefix) && existing.ownerUserId !== user.id && maxRoleRank(user.roles) < 3) {
+      throw Forbidden('Only the owner or an organization admin can edit a personal model.');
+    }
     if (existing.orgId === null && (existing.domain === 'hardware' || body.domain === 'hardware')) {
       requireHardwareCatalogPublisher(user.id);
     }
@@ -1138,6 +1163,9 @@ router.delete(
     if (!existing) throw NotFound('Catalog item not found');
     if (existing.orgId && existing.orgId !== user.orgId) throw NotFound('Catalog item not found');
     if (existing.orgId === null && existing.domain === 'hardware') requireHardwareCatalogPublisher(user.id);
+    if (existing.modelUrl?.startsWith(personalModelPrefix) && existing.ownerUserId !== user.id && maxRoleRank(user.roles) < 3) {
+      throw Forbidden('Only the owner or an organization admin can delete a personal model.');
+    }
     if (existing.id.startsWith('metal-profile-')) throw Forbidden('Shared drawer profiles are immutable.');
     await prisma.catalogItem.delete({ where: { id: existing.id } });
     res.status(204).end();

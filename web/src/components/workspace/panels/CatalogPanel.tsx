@@ -21,8 +21,10 @@ import { newId } from '../../../lib/ids';
 import { dispatchKitchenRunPlaced, modulesForKitchenRunCommit, placeKitchenRunInRoom } from '../../../lib/placeKitchenRun';
 import { dispatchOpenKwWizard } from '../../../lib/kwWizardPrompt';
 import { CATALOG_FOCUS_EVENT } from '../../../lib/catalogFocus';
+import { decorSearchTerms } from '../../../lib/decorSearch';
 import { buildDoorStyleMap, placeModule, placementWarningsField } from '../../../lib/modulePlacement';
 import { roomPolygon } from '../../../lib/geometry';
+import { initialFixturePosition } from '@lamna/parametric';
 import { useFurnishQueue } from '../../floor-plan/tools/FurnishTool';
 import {
   BUILTIN_CATALOG,
@@ -30,6 +32,7 @@ import {
   BUILTIN_CATEGORY_LABELS,
   BUILTIN_SUPPLY_CATALOG,
   DECOR_SEED,
+  catalogThumbWebPath,
   applyCatalogModuleDefaults,
   applyKwPrefs,
   catalogDropModuleStyle,
@@ -41,7 +44,8 @@ import {
   placementDepthMm,
   placeCatalogDecor,
 } from '@lamna/parametric';
-import type { CatalogItem, CatalogScope, LightFixture, Module } from '@lamna/types';
+import type { CatalogItem, CatalogScope, Module } from '@lamna/types';
+import { catalogueLightAt } from '../../../lib/placeCatalogLight';
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -55,7 +59,9 @@ import {
   TrashIcon,
 } from '@heroicons/react/24/outline';
 import { CatalogThumb } from './CatalogThumb';
+import { LaminateRenderMaps } from './LaminateRenderMaps';
 import { CatalogModelUploadRow } from './CatalogModelUploadRow';
+import { SketchUpModelImport } from './SketchUpModelImport';
 import { CatalogBrandsBar } from './CatalogBrandsBar';
 import { CatalogBulkImport } from './CatalogBulkImport';
 import { CatalogTaxonomyManage } from './CatalogTaxonomyManage';
@@ -128,6 +134,7 @@ export function CatalogPanel() {
   const [scopeKeys, setScopeKeys] = useState<CatalogScope[]>(() => [...CATALOG_SCOPE_KEYS]);
   const user = useAuthStore((s) => s.user);
   const canAdminCatalog = Boolean(user && useAuthStore.getState().hasRole('admin'));
+  const canEditLaminateMaps = Boolean(user && useAuthStore.getState().hasRole('designer'));
   const promoteToOrg = usePromoteCatalogToOrg();
 
   const taxonomy = taxQ.data?.taxonomy ?? BUILTIN_CATALOG_TAXONOMY;
@@ -286,18 +293,19 @@ export function CatalogPanel() {
 
   /** Items matching area + type + search — used for 5th-level group chips (BI-C1: hide empty groups). */
   const baseFilteredForGroups = useMemo(() => {
-    let catGate: Set<string> | null = null;
-    if (activeSection) {
-      catGate = new Set(activeSection.categories.map((c) => c.slug));
-    } else {
-      catGate = new Set(activeGroup.sections.flatMap((s) => s.categories.map((c) => c.slug)));
-    }
-    const query = filter.trim().toLowerCase();
+    const categories = new Map((activeSection ? [activeSection] : activeGroup.sections)
+      .flatMap(section => section.categories.map(leaf => [leaf.slug, section.label + ' ' + leaf.label] as const)));
+    const words = filter.toLowerCase().split(/[\s·-]+/).filter(Boolean);
     return items.filter((i) => {
-      const itemCategory = i.category === catalogDomain ? i.subCategory ?? i.category : i.category;
-      if (catGate && !catGate.has(itemCategory ?? '')) return false;
+      const itemCategory = (i.category === catalogDomain ? i.subCategory ?? i.category : i.category) ?? '';
+      if (!categories.has(itemCategory)) return false;
       if (category !== 'all' && itemCategory !== category) return false;
-      if (query && !i.name.toLowerCase().includes(query) && !i.skuCode?.toLowerCase().includes(query)) return false;
+      if (words.length) {
+        const description = [i.name, i.skuCode, itemCategory, i.subCategory, categories.get(itemCategory),
+          decorSearchTerms(i.decorKind, itemCategory)]
+          .filter(Boolean).join(' ').toLowerCase().replace(/[-·]/g, ' ');
+        if (!words.every(word => description.includes(word))) return false;
+      }
       return true;
     });
   }, [items, filter, category, activeGroup, activeSection, catalogDomain]);
@@ -330,6 +338,31 @@ export function CatalogPanel() {
     }
     return list;
   }, [baseFilteredForGroups, activeCategoryLeaf, groupFilterSlug]);
+
+  const [chosenVariants, setChosenVariants] = useState<Record<string, string>>({});
+  const cards = useMemo(() => {
+    const families = new Map<string, CatalogItem[]>();
+    const rows: { family?: string; variants: CatalogItem[] }[] = [];
+    for (const item of filtered) {
+      const family = item.id?.match(/^(built-in:decor:collection-[a-z]+)-\d+-\d+-\d+$/)?.[1];
+      if (!family) {
+        rows.push({ variants: [item] });
+        continue;
+      }
+      let variants = families.get(family);
+      if (!variants) {
+        variants = [];
+        families.set(family, variants);
+        rows.push({ family, variants });
+      }
+      variants.push(item);
+    }
+    return rows.map(row => ({
+      ...row,
+      item: row.variants.find(v => v.id && row.family && v.id === chosenVariants[row.family]) ??
+        row.variants.find(v => row.family && v.id === row.family + '-2-0-0') ?? row.variants[0]!,
+    }));
+  }, [filtered, chosenVariants]);
 
   const addLight = usePlaceLight();
   const addDecor = usePlaceDecor();
@@ -373,28 +406,7 @@ export function CatalogPanel() {
     if (item.photometrics) {
       const room = useDesignStore.getState().state.rooms.find((r) => r.id === selectedRoomId);
       if (!room) return;
-      const poly = roomPolygon(room);
-      let cx = 0, cy = 0;
-      if (poly.length > 0) {
-        for (const p of poly) { cx += p.x; cy += p.y; }
-        cx /= poly.length;
-        cy /= poly.length;
-      }
-      const ph = item.photometrics;
-      const fixture: LightFixture = {
-        id: newId('light'),
-        kind: ph.kind,
-        x: cx,
-        y: cy,
-        z: ph.mountZ ?? 2400,
-        lumens: ph.lumens,
-        kelvin: ph.kelvin,
-        ...(ph.beamDeg ? { beamDeg: ph.beamDeg } : {}),
-        ...(ph.iesPreset ? { iesPreset: ph.iesPreset } : {}),
-        ...(ph.iesUrl ? { iesUrl: ph.iesUrl } : {}),
-        on: true,
-      };
-      addLight(selectedRoomId, fixture);
+      addLight(selectedRoomId, catalogueLightAt(item.photometrics, initialFixturePosition(room), room));
       return;
     }
     const room = useDesignStore.getState().state.rooms.find((r) => r.id === selectedRoomId);
@@ -826,6 +838,7 @@ export function CatalogPanel() {
           Upload
         </button>
       </div>
+      <SketchUpModelImport />
       <CatalogTaxonomyManage />
       {showUpload && (
         <div className="shrink-0 space-y-0 border-b border-[color:var(--border)]">
@@ -856,6 +869,7 @@ export function CatalogPanel() {
                 <div>{finish.name}</div>
                 <div>{[finish.brand, finish.code, finish.subcode].filter(value => value && value !== '-').join(' ')}</div>
                 {finish.inStock === 0 && <div>Out of stock</div>}
+                {canEditLaminateMaps && finish.imageUrl && <LaminateRenderMaps finishId={finish.id} finishName={finish.name} />}
               </li>;
             })}
           </ul>
@@ -876,13 +890,13 @@ export function CatalogPanel() {
           </div>
         ) : (
           <ul className="grid grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-2 p-2">
-            {filtered.map((item, idx) => (
-              <li key={`${item.type}-${item.name}-${idx}`} className="min-w-0">
+            {cards.map(({item, family, variants}, idx) => (
+              <li key={family ?? `${item.type}-${item.name}-${idx}`} className="min-w-0">
                 <div
                   draggable={
                     !!selectedRoomId &&
                     !(item.id && hiddenSet.has(item.id)) &&
-                    ((item as { domain?: string }).domain ?? 'module') === 'module'
+                    (!!item.decorKind || !!item.photometrics || (item.domain ?? 'module') === 'module')
                   }
                   onDragStart={(e) => onDragStart(e, item)}
                   className={`group relative flex flex-col w-full rounded-md border bg-[color:var(--card)] hover:shadow-[var(--ws-shadow-soft)] transition overflow-hidden ${
@@ -965,6 +979,18 @@ export function CatalogPanel() {
                       )}
                     </div>
                   </button>
+                  {family && variants.length > 1 && (
+                    <select className="ws-input w-full min-w-0 text-[10px]" value={item.id}
+                      aria-label={`Configuration for ${item.name.split(' / ')[0]}`}
+                      onChange={event => {
+                        const id = event.currentTarget.value;
+                        setChosenVariants(previous => ({ ...previous, [family]: id }));
+                      }}>
+                      {variants.map(variant => <option key={variant.id} value={variant.id}>
+                        {variant.name.split(' / ').slice(1).join(' / ')}
+                      </option>)}
+                    </select>
+                  )}
                   {item.domain === 'hardware' && item.id && (
                     <div className="px-1.5"><ManufacturerFitting catalogItemId={item.id} /></div>
                   )}
@@ -1207,37 +1233,18 @@ function CardMenu({
  * cabinet drawing is the picture on the card.
  */
 function CatalogCardImage({ item }: { item: CatalogItem }) {
-  const url = item.thumbnailUrl;
-  const [photoOk, setPhotoOk] = useState(false);
-
-  useEffect(() => {
-    if (!url) {
-      setPhotoOk(false);
-      return;
-    }
-    let cancelled = false;
-    const img = new Image();
-    img.onload = () => {
-      if (cancelled) return;
-      setPhotoOk(img.naturalWidth >= 8 && img.naturalHeight >= 8);
-    };
-    img.onerror = () => {
-      if (!cancelled) setPhotoOk(false);
-    };
-    setPhotoOk(false);
-    img.src = url;
-    return () => {
-      cancelled = true;
-    };
-  }, [url]);
+  const url = item.id?.startsWith('built-in:decor:') && item.thumbnailUrl?.startsWith('/catalog-thumbs/')
+    ? catalogThumbWebPath(item.id) : item.thumbnailUrl;
+  const [loadedUrl, setLoadedUrl] = useState<string>();
+  const photoOk = !!url && url === loadedUrl;
 
   return (
     <>
-      {photoOk && url ? (
-        <img src={url} alt="" className="h-full w-full object-cover" />
-      ) : (
-        <CatalogThumb item={item} size={56} compact />
-      )}
+      {!photoOk && <CatalogThumb item={item} size={56} compact />}
+      {url && <img key={url} src={url} alt="" loading="lazy" decoding="async"
+        className={'absolute inset-0 h-full w-full object-cover' + (photoOk ? '' : ' opacity-0')}
+        onLoad={event => setLoadedUrl(event.currentTarget.naturalWidth >= 8 && event.currentTarget.naturalHeight >= 8 ? url : undefined)}
+        onError={() => setLoadedUrl(undefined)} />}
       {photoOk && item.defaultDoorStyle ? (
         <div className="absolute bottom-0.5 right-0.5 size-6 rounded bg-white/85 p-0.5 shadow-sm dark:bg-black/55">
           <DoorStyleGlyph style={item.defaultDoorStyle} compact />

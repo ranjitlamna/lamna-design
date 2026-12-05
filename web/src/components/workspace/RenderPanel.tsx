@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Link } from 'react-router-dom';
 import QRCode from 'qrcode';
+import { LockClosedIcon } from '@heroicons/react/24/outline';
+import { Vector2, Vector3 } from 'three';
 import { toast } from 'sonner';
 import {
   useEnqueueRender,
@@ -12,25 +14,53 @@ import {
   useAcceptRenderRefine,
   type RenderEngineId,
   type RenderJob,
+  type RenderLightingInput,
+  type StillFormat,
 } from '../../hooks/useRender';
 import { useEnqueueBakeAll } from '../../hooks/useBakeView';
 import { useDesignStore } from '../../stores/design.store';
 import { buildTourShareUrl, useCreateShareToken, type ShareToken } from '../../hooks/useShare';
-import type { DesignTour } from '@lamna/types';
+import type { CameraBookmark, DesignTour, RoomRenderSetup } from '@lamna/types';
+import { BACKDROP_EXPOSURE_LIMIT_EV } from '@lamna/types';
 import { SaveViewButton } from './SaveViewButton';
 import { runClientRenderFlow } from '../../lib/clientRenderFlow';
-import { enqueueClientRender } from '../../lib/clientRenderOneClick';
+import { CLIENT_PRESENTATION_RENDER, enqueueClientRender, renderSurfaceClearances, renderWorktopClearances } from '../../lib/clientRenderOneClick';
 import { formatUserFacingError } from '../../lib/apiErrors';
 import { useSavedDesignSnapshot } from '../../hooks/useSavedDesignSnapshot';
 import { useWorkspaceStore } from '../../stores/workspace.store';
 import { useMobileLayout } from '../../hooks/useMobileLayout';
 import { RenderModelCompare } from './RenderModelCompare';
-import { captureViewportSnapshotDataUrl } from '../../lib/previewViewportSnapshot';
+import { RenderRevisionCompare } from './RenderRevisionCompare';
+import { renderFixtureName, stillComparisonKey } from '../../lib/renderStillComparison';
+import { captureStillFraming, captureViewportSnapshotDataUrl, waitForAnimationFrames, waitForSupplierInstances, waitForViewportCaptureReady, waitForViewportMaterialTextures } from '../../lib/previewViewportSnapshot';
 import { getPreviewCameraPoseOrNull } from '../../lib/previewCameraBookmark';
-import { viewportPoseToBlenderCamera } from '../../lib/viewportBlenderCamera';
+import { stillAspect, stillFramingCamera, viewportPoseToBlenderCamera } from '../../lib/viewportBlenderCamera';
+import type { BlenderCamera } from '@lamna/parametric';
+import { currentSurfaceTarget, sunReachesSurfaceFront } from '../../lib/previewSurfaceTarget';
+import { shortenSoftboxDistance } from '../../lib/softboxDistance';
+import { diningFill } from '../../lib/diningFill';
+import { furnitureFill, supportsFurnitureFill } from '../../lib/furnitureFill';
+import { powerForSoftboxLock, type SoftboxPowerSource } from '../../lib/softboxPower';
+import { clippedDaylightWindows } from '../../lib/renderWindowFit';
+import { cabinetDetailView, furnishedLightingView, furnishedRoomView } from '../../lib/sceneBounds3d';
+import { moduleDisplayName } from '../../lib/moduleDisplayName';
+import { architecturalHeadOutput, closedRoomBoundary, drawingUnitNumbers, furnitureLampSettings, placedFurnitureModel, productionRoom, refrigeratorWorktopConflicts, resolveCeilingDownlights, sunThroughWindow, surfaceAccessoryElevation } from '@lamna/parametric';
+import { NumberField } from './inspector/Field';
+import { RenderAppearanceControls } from './RenderAppearanceControls';
+import { RenderLaminateCoverage } from './RenderLaminateCoverage';
+import { RenderLegacyFinishes } from './RenderLegacyFinishes';
 
 interface Props {
   designId: string;
+}
+
+type StudioPoint = NonNullable<NonNullable<RenderLightingInput['softbox']>['roomPosition']>;
+
+function RoomPointFields({ label, point, onChange }: { label: string; point: StudioPoint; onChange: (point: StudioPoint) => void }) {
+  return (['x', 'y', 'z'] as const).map(axis => <NumberField key={axis}
+    label={label + (axis === 'z' ? ' height' : ' plan ' + axis.toUpperCase())} unit="mm" value={point[axis]}
+    min={axis === 'z' ? 0 : undefined} max={axis === 'z' ? 100000 : undefined} precision={0}
+    onChange={value => onChange({ ...point, [axis]: value })} />);
 }
 
 type TimeOfDay = 'dawn' | 'noon' | 'dusk' | 'night';
@@ -40,22 +70,63 @@ const TIME_OF_DAY_OPTIONS: { id: TimeOfDay; label: string; emoji: string }[] = [
   { id: 'dusk', label: 'Dusk', emoji: '🌇' },
   { id: 'night', label: 'Night', emoji: '🌙' },
 ];
+const ENVIRONMENTS = [
+  ['', 'Project lighting'], ['park.hdr', 'Park daylight'], ['city.hdr', 'City daylight'],
+  ['courtyard.hdr', 'Residential courtyard'],
+  ['dawn.hdr', 'Dawn sky'], ['sunset.hdr', 'Sunset sky'], ['night.hdr', 'Night sky'],
+] as const;
+const NATIVE_EXPOSURE_DEFAULT: Record<TimeOfDay, number> = { dawn: -.5, noon: 0, dusk: -.3, night: -1 };
+const NATIVE_SKY_STRENGTH: Record<TimeOfDay, number> = { dawn: .4, noon: 1, dusk: .5, night: .035 };
+const NIGHT_BACKDROP_EXPOSURE = -4.83; // Approximately the native night sky's 0.035 strength, in EV.
+const BACKDROPS = [
+  ['', 'Use lighting environment'], ['park.hdr', 'Park'], ['city.hdr', 'City'], ['courtyard.hdr', 'Residential courtyard'], ['night.hdr', 'Night sky'],
+] as const;
+type Backdrop = (typeof BACKDROPS)[number][0];
 
 type RenderPreset = {
   id: string;
   label: string;
   timeOfDay: TimeOfDay;
   exposure: number;
-  engine: RenderEngineId;
+  engine?: RenderEngineId;
+  autoExposure?: boolean;
+  tone?: NonNullable<RenderLightingInput['tone']>;
+  backdropHdri?: RenderLightingInput['backdropHdri'];
+  backdropExposure?: number;
+  highlightGlow?: number;
+  daylightPhotograph?: boolean;
+  physicalWindowLight?: boolean;
+  cyclesDetail?: boolean;
+  interiorProfile?: RenderLightingInput['interiorProfile'];
+  environment?: string;
+  hdriStrength?: number;
+  sunSource?: 'project' | 'diffuse';
+  sunDiameterDeg?: number;
+  whiteBalanceKelvin?: number;
+  whiteBalanceTint?: number;
 };
 
 const RENDER_PRESETS: RenderPreset[] = [
-  { id: 'client-presentation', label: 'Client Presentation', timeOfDay: 'noon', exposure: 0.2, engine: 'eevee' },
-  { id: 'interior-day', label: 'Interior Day', timeOfDay: 'noon', exposure: 0, engine: 'eevee' },
-  { id: 'kitchen-showcase', label: 'Kitchen Showcase', timeOfDay: 'dawn', exposure: 0.4, engine: 'cycles-gpu' },
-  { id: 'evening-mood', label: 'Evening Mood', timeOfDay: 'dusk', exposure: -0.2, engine: 'eevee' },
-  { id: 'night-interior', label: 'Night Interior', timeOfDay: 'night', exposure: 0.6, engine: 'cycles-gpu' },
+  { id: 'daylight-photograph', label: 'Daylight photograph', timeOfDay: 'noon', exposure: 0.6, engine: 'cycles-gpu', daylightPhotograph: true },
+  { id: 'window-daylight', label: 'Window daylight', timeOfDay: 'noon', exposure: .45, engine: 'cycles-gpu',
+    daylightPhotograph: true, physicalWindowLight: true, tone: 'balanced', whiteBalanceKelvin: 6500,
+    environment: 'park.hdr', backdropHdri: 'park.hdr', backdropExposure: -3.5 },
+  { id: 'client-presentation', label: 'Client Presentation', engine: CLIENT_PRESENTATION_RENDER.engine, ...CLIENT_PRESENTATION_RENDER.lighting },
+  { id: 'interior-day', label: 'Interior Day', timeOfDay: 'noon', exposure: 0 },
+  { id: 'kitchen-showcase', label: 'Kitchen Showcase', timeOfDay: 'noon', exposure: 1.5, engine: 'cycles-gpu',
+    environment: 'courtyard.hdr', hdriStrength: 1.2, backdropHdri: 'courtyard.hdr', backdropExposure: 1.5,
+    physicalWindowLight: true, cyclesDetail: true, tone: 'balanced',
+    sunSource: 'project', sunDiameterDeg: 3, whiteBalanceKelvin: 5000, whiteBalanceTint: 0 },
+  { id: 'evening-mood', label: 'Evening Mood', timeOfDay: 'dusk', exposure: -0.2 },
+  { id: 'night-interior', label: 'Night Interior', timeOfDay: 'night', exposure: 0, autoExposure: true, engine: 'cycles-gpu', highlightGlow: 25 },
 ];
+
+const METERED_DAYLIGHT: RenderLightingInput = {
+  timeOfDay: 'noon', exposure: 0, tone: 'balanced', fixtureOutputPercent: 100,
+  hdri: 'courtyard.hdr', backdropHdri: 'courtyard.hdr', backdropExposure: 3,
+  physicalWindowLight: true, balanceDaylight: true, meterWhiteBalance: true,
+  autoExposure: true, independentBackdropExposure: true, backdropReflections: true,
+};
 
 const STATUS_TONE: Record<string, string> = {
   queued: 'text-amber-600 bg-amber-50',
@@ -65,6 +136,7 @@ const STATUS_TONE: Record<string, string> = {
 };
 
 const EMPTY_TOURS: DesignTour[] = [];
+const EMPTY_CAMERA_BOOKMARKS: CameraBookmark[] = [];
 
 export function RenderPanel({ designId }: Props) {
   const isMobile = useMobileLayout();
@@ -77,6 +149,14 @@ export function RenderPanel({ designId }: Props) {
   const refineJob = useRefineRenderJob();
   const acceptRefine = useAcceptRenderRefine();
   const bakeAll = useEnqueueBakeAll(designId);
+  const activeRoom = useDesignStore(s => s.state.rooms.find(room => room.id === s.selectedRoomId) ?? s.state.rooms[0]);
+  const refrigeratorClashes = activeRoom?.decor?.filter(item => refrigeratorWorktopConflicts(activeRoom, item).length) ?? [];
+  const misalignedWorktops = useMemo(() => renderWorktopClearances(activeRoom), [activeRoom]);
+  const misalignedAccessories = useMemo(() => renderSurfaceClearances(activeRoom), [activeRoom]);
+  const updateWorktop = useDesignStore(s => s.updateWorktop);
+  const workflowLocked = useDesignStore(s => s.workflowLocked);
+  const [savingRoomLighting, setSavingRoomLighting] = useState(false);
+  const bookmarks = useDesignStore(s => s.state.cameraBookmarks) ?? EMPTY_CAMERA_BOOKMARKS;
   const tours = useDesignStore((s) => s.state.tours) ?? EMPTY_TOURS;
   const createTourShare = useCreateShareToken();
   const requestZoomExtents = useWorkspaceStore((s) => s.requestZoomExtents);
@@ -87,59 +167,356 @@ export function RenderPanel({ designId }: Props) {
   );
   const [clientRenderBusy, setClientRenderBusy] = useState(false);
   const [aiRenderBusy, setAiRenderBusy] = useState(false);
+  const [compareStill, setCompareStill] = useState<{ shot: RenderJob; alternatives?: RenderJob[] }>();
+  const [recoveryTargets, setRecoveryTargets] = useState<Record<string, number | undefined>>({});
   const [tourQr, setTourQr] = useState<{ tourId: string; token: ShareToken; svg: string } | null>(null);
 
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>('noon');
   const [exposure, setExposure] = useState(0);
-  const [engine, setEngine] = useState<RenderEngineId>('eevee');
+  const [whiteBalanceKelvin, setWhiteBalanceKelvin] = useState<number>();
+  const [whiteBalanceTint, setWhiteBalanceTint] = useState(10);
+  const [fixtureWarmthPercent, setFixtureWarmthPercent] = useState(15);
+  const [meterWhiteBalance, setMeterWhiteBalance] = useState(false);
+  const [tone, setTone] = useState<'soft' | 'balanced' | 'crisp'>('crisp');
+  const [dayFixtureOutput, setDayFixtureOutput] = useState(100);
+  const [fixtureBalances, setFixtureBalances] = useState<Record<string, Record<string, number>>>({});
+  const [nightFixtureOutput, setNightFixtureOutput] = useState(100);
+  const fixtureOutputPercent = timeOfDay === 'night' ? nightFixtureOutput : dayFixtureOutput;
+  const setFixtureOutputPercent = timeOfDay === 'night' ? setNightFixtureOutput : setDayFixtureOutput;
+  const [environment, setEnvironment] = useState('');
+  const [environmentRotation, setEnvironmentRotation] = useState(0);
+  const [skyColorPercent, setSkyColorPercent] = useState(100);
+  const [hdriStrength, setHdriStrength] = useState<number>();
+  const [backdrop, setBackdrop] = useState<Backdrop>('');
+  const [backdropExposure, setBackdropExposure] = useState(0);
+  const [independentBackdropExposure, setIndependentBackdropExposure] = useState(false);
+  const [backdropReflections, setBackdropReflections] = useState(false);
+  const [backdropRotation, setBackdropRotation] = useState(0);
+  const [backdropElevation, setBackdropElevation] = useState(0);
+  const [highlightGlow, setHighlightGlow] = useState(0);
+  const environmentControl = useRef<HTMLSelectElement>(null);
+  const [presentationFill, setPresentationFill] = useState(false);
+  const [presentationFillPercent, setPresentationFillPercent] = useState(100);
+  const [softbox, setSoftbox] = useState<RenderLightingInput['softbox']>();
+  const [physicalWindowLight, setPhysicalWindowLight] = useState(false);
+  const [balanceDaylight, setBalanceDaylight] = useState(false);
+  const [autoExposure, setAutoExposure] = useState(false);
+  const [nightHighlightRolloff, setNightHighlightRolloff] = useState<boolean>();
+  const previousExposure = useRef<{ manual?: number; compensation?: number }>({});
+  const softboxPowerSource = useRef<SoftboxPowerSource>({});
+  const [sunSource, setSunSource] = useState<'project' | 'custom' | 'diffuse'>('project');
+  const [sunDiameterDeg, setSunDiameterDeg] = useState(.53);
+  const [customSun, setCustomSun] = useState<NonNullable<RenderLightingInput['sun']>>({ azimuthDeg: 180, elevationDeg: 25, strength: 4.6 });
+  const [stillCamera, setStillCamera] = useState('viewport');
+  const [keepVerticals, setKeepVerticals] = useState(true);
+  const [stillFormat, setStillFormat] = useState<StillFormat>('landscape');
+  const [aperture, setAperture] = useState(0);
+  const [focusDistance, setFocusDistance] = useState('');
+  const [framingPreview, setFramingPreview] = useState<{
+    url: string; camera: BlenderCamera; room: typeof activeRoom; mode: string; verticals: boolean; format: StillFormat; view?: CameraBookmark;
+    backdrop: Backdrop; backdropExposure: number; backdropRotation: number; backdropElevation: number;
+  }>();
+  const [framingBusy, setFramingBusy] = useState(false);
+  const aimPickerRef = useRef<HTMLButtonElement>(null);
+  const [pickSunWindow, setPickSunWindow] = useState<string>();
+  const [pickHighlight, setPickHighlight] = useState(false);
+  const [highlightDistanceMm, setHighlightDistanceMm] = useState(1000);
+  const focusAimPicker = useRef(false);
+  useEffect(() => {
+    if (framingPreview && focusAimPicker.current && aimPickerRef.current) {
+      aimPickerRef.current.focus();
+      focusAimPicker.current = false;
+    }
+  }, [framingPreview]);
+  const [engineChoice, setEngine] = useState<RenderEngineId>();
+  const health = workerHealth.data;
+  const preferredCyclesEngine = health?.cyclesDevice === 'gpu' || health?.cyclesDevice === 'mixed'
+    ? 'cycles-gpu' : 'cycles-cpu';
+  const engine = engineChoice ?? (health?.photorealReady ? preferredCyclesEngine : 'eevee');
+  const [cyclesQuality, setCyclesQuality] = useState<'standard' | 'detailed' | 'proof'>('standard');
+  const [photographicProfile, setPhotographicProfile] = useState(false);
+  const cyclesDetail = cyclesQuality === 'detailed';
+  const [eeveeIndirect, setEeveeIndirect] = useState(true);
   const [panoRes, setPanoRes] = useState<'4k' | '6k' | '8k'>('4k');
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const [useProjectMaterials, setUseProjectMaterials] = useState(true);
   const [stylePrompt, setStylePrompt] = useState('');
   const [referenceImageDataUrl, setReferenceImageDataUrl] = useState<string | null>(null);
+  const savedViews = bookmarks.filter(view => !view.roomId || view.roomId === activeRoom?.id);
+  const hasUploadedIes = activeRoom?.lights?.some(fixture => !fixture.hidden && fixture.on !== false
+    && fixture.iesUrl?.startsWith('data:')) || activeRoom?.decor?.some(item =>
+      item.lamp?.on && item.lamp.iesUrl?.startsWith('data:'));
+  const savedView = savedViews.find(view => `saved:${view.id}` === stillCamera);
+  const detailCabinets = (activeRoom?.modules ?? []).filter(module => !module.hidden && !module.excludedFromProduction && module.type !== 'massing');
+  const detailCabinet = detailCabinets.find(module => `detail:${module.id}` === stillCamera);
+  const unitNumbers = activeRoom && detailCabinets.length ? drawingUnitNumbers(activeRoom) : undefined;
+  const cameraMode = (stillCamera.startsWith('saved:') && !savedView) || (stillCamera.startsWith('detail:') && !detailCabinet)
+    ? 'viewport' : stillCamera;
+  const fixtureBalanceKey = (time: TimeOfDay) => `${activeRoom?.id ?? ''}:${time === 'night' ? 'night' : 'day'}`;
+  const balanceKey = fixtureBalanceKey(timeOfDay);
+  const automaticDownlights = useMemo(() =>
+    activeRoom ? resolveCeilingDownlights(activeRoom).generated : [], [activeRoom]);
+  const roomFixtures = [...(activeRoom?.lights ?? []), ...automaticDownlights]
+    .filter(fixture => !fixture.hidden && fixture.on !== false);
+  const furnitureLamps = (activeRoom?.decor ?? []).filter(item => furnitureLampSettings(item)?.on);
+  const diningTables = timeOfDay === 'night' ? (activeRoom?.decor ?? []).filter(item =>
+    placedFurnitureModel(item)?.decorKind === 'dining') : [];
+  const fillFurniture = (activeRoom?.decor ?? []).filter(supportsFurnitureFill);
+  const adjustableFixtures = [
+    ...roomFixtures.map((fixture, index) => ({ id: fixture.id, label: renderFixtureName(fixture, index) })),
+    ...furnitureLamps.map((item, index) => ({ id: item.id, label: (placedFurnitureModel(item)?.name ?? 'Lamp') + ' · ' + (index + 1) })),
+  ];
+  const fixtureOutputOverrides = Object.fromEntries(adjustableFixtures.flatMap(fixture => {
+    const output = fixtureBalances[balanceKey]?.[fixture.id];
+    return output !== undefined && output !== 100 ? [[fixture.id, output]] : [];
+  }));
+  const hasFixtureBalance = Object.keys(fixtureOutputOverrides).length > 0;
+  const hasRoomLighting = roomFixtures.some(fixture => fixtureOutputOverrides[fixture.id] !== 0 &&
+    [0, 1, 2].some(head => architecturalHeadOutput(fixture, head) > 0)) ||
+    furnitureLamps.some(item => fixtureOutputOverrides[item.id] !== 0) ||
+    (activeRoom?.falseCeiling?.enabled && (activeRoom.falseCeiling.coveHeightMm ?? 0) > 0);
 
-  const stillCost = credits.data?.pricing?.still[engine] ?? 0;
-  const stillHdCost = credits.data?.pricing?.stillHd ?? 0;
-  const stillFhdCost = credits.data?.pricing?.stillFhd ?? 0;
-  const panoCost = credits.data?.pricing?.pano[panoRes][engine] ?? 0;
-  const aiViewportCost = credits.data?.pricing?.aiViewport ?? 0;
-  const balance = credits.data?.balance ?? 0;
-  const fmtCr = (n: number) => (n <= 0 ? 'free' : `${n} cr`);
-  const canAffordStill = balance >= stillCost;
-  const canAffordHd = balance >= stillHdCost;
-  const canAffordFhd = balance >= stillFhdCost;
-  const canAffordPano = balance >= panoCost;
-  const canAffordAiViewport = balance >= aiViewportCost;
+  const stillPrice = (kind: 'still_hd' | 'still_fhd' | 'still_4k', renderEngine: RenderEngineId) => {
+    const price = credits.data?.pricing;
+    if (kind === 'still_hd') return price?.stillHdByEngine?.[renderEngine] ?? price?.stillHd;
+    if (kind === 'still_fhd') return price?.stillFhdByEngine?.[renderEngine] ?? price?.stillFhd;
+    return price?.still[renderEngine];
+  };
+  const stillCost = stillPrice('still_4k', engine);
+  const stillHdCost = stillPrice('still_hd', engine);
+  const stillFhdCost = stillPrice('still_fhd', engine);
+  const panoCost = credits.data?.pricing?.pano[panoRes][engine];
+  const aiViewportCost = credits.data?.pricing?.aiViewport;
+  const balance = credits.data?.balance;
+  const fmtCr = (n?: number) => n === undefined ? 'price unavailable' : n === 0 ? 'free' : `${n} cr`;
+  const canAfford = (cost?: number) => balance !== undefined && cost !== undefined && balance >= cost;
+  const canAffordStill = canAfford(stillCost);
+  const canAffordHd = canAfford(stillHdCost);
+  const canAffordFhd = canAfford(stillFhdCost);
+  const canAffordPano = canAfford(panoCost);
+  const canAffordAiViewport = canAfford(aiViewportCost);
 
+  const sunForRender = (time: TimeOfDay): RenderLightingInput['sun'] => {
+    if (time === 'night' || sunSource === 'project') return undefined;
+    return sunSource === 'custom' ? customSun : { ...customSun, strength: 0 };
+  };
+  const sunWindows = timeOfDay !== 'night' && sunSource === 'custom' && activeRoom
+    ? (activeRoom.windows ?? []).flatMap((window, index) => {
+      const aim = sunThroughWindow(activeRoom, window.id);
+      return aim ? [{ id: window.id, label: 'Window ' + (index + 1), aim }] : [];
+    }) : [];
+  const previewBackdropExposure = backdropExposure + (!independentBackdropExposure && !autoExposure ? exposure : 0);
   const renderSettings = {
     engine,
-    lighting: { timeOfDay, exposure },
+    lighting: { timeOfDay, exposure, whiteBalanceKelvin, tone, eeveeIndirect,
+      whiteBalanceTint: whiteBalanceKelvin === undefined ? undefined : whiteBalanceTint,
+      ...(timeOfDay === 'night' && whiteBalanceKelvin === undefined && !meterWhiteBalance &&
+        fixtureWarmthPercent !== 15 && { fixtureWarmthPercent }),
+      ...(meterWhiteBalance && engine !== 'eevee' && whiteBalanceKelvin === undefined && { meterWhiteBalance: true }),
+      fixtureOutputPercent, presentationFill, hdriStrength,
+      ...(environmentRotation !== 0 && { environmentRotationDeg: environmentRotation }),
+      ...(environment && backdrop && engine !== 'eevee' && skyColorPercent < 100 && { skyColorPercent }),
+      ...(presentationFill && presentationFillPercent !== 100 && { presentationFillPercent }),
+      ...(presentationFill && softbox && { softbox }),
+      ...(timeOfDay !== 'night' && physicalWindowLight && { physicalWindowLight }),
+      ...(balanceDaylight && timeOfDay !== 'night' && physicalWindowLight && environment && backdrop && engine !== 'eevee' && { balanceDaylight: true }),
+      ...(autoExposure && { autoExposure }),
+      ...(timeOfDay === 'night' && nightHighlightRolloff !== undefined && { nightHighlightRolloff }),
+      ...(hasFixtureBalance && { fixtureOutputOverrides }),
+      ...(backdrop && { backdropHdri: backdrop, backdropExposure, ...(backdropRotation && { backdropRotationDeg: backdropRotation }),
+        ...(backdropElevation && { backdropElevationDeg: backdropElevation }),
+        ...(independentBackdropExposure && { independentBackdropExposure }),
+        ...(backdropReflections && { backdropReflections: true }) }),
+      ...(highlightGlow > 0 && { highlightGlow }),
+      ...(timeOfDay !== 'night' && sunSource !== 'diffuse' && sunDiameterDeg !== .53 && { sunDiameterDeg }),
+      ...(engine !== 'eevee' && cyclesDetail && { cyclesDetail }),
+      ...(engine !== 'eevee' && cyclesQuality === 'proof' && { cyclesProof: true }),
+      ...(engine !== 'eevee' && photographicProfile && { interiorProfile: 'photographic-v1' as const }),
+      // An explicitly neutral night sky differs from the legacy night HDRI default.
+      sun: sunForRender(timeOfDay), ...((environment || timeOfDay === 'night') && { hdri: environment }) },
     useProjectMaterials,
     ...(stylePrompt.trim() ? { stylePrompt: stylePrompt.trim() } : {}),
     ...(referenceImageDataUrl ? { referenceImageDataUrl } : {}),
   };
+  const stillFocus = aperture > 0 ? {
+    apertureFStop: aperture,
+    ...(focusDistance && { distanceM: Number(focusDistance) }),
+  } : undefined;
+  const distanceM = stillFocus?.distanceM;
+  const invalidFocus = distanceM != null && (!Number.isFinite(distanceM) || distanceM < .25 || distanceM > 50);
   const buildPayload = (kind: 'still_hd' | 'still_fhd' | 'still_4k' | 'panorama_360') => ({
     designId,
     roomId: useDesignStore.getState().selectedRoomId ?? undefined,
     kind,
     ...renderSettings,
-    ...(kind === 'panorama_360' ? { panoResolution: panoRes } : {}),
+    ...(kind === 'panorama_360' ? { panoResolution: panoRes } : { stillFormat, stillFocus }),
     ...(kind !== 'panorama_360'
       ? (() => {
+          if (savedView) return { cameraBookmark: { id: savedView.id, keepVerticals } };
+          const { state, selectedRoomId } = useDesignStore.getState();
+          const selected = state.rooms.find(r => r.id === selectedRoomId) ?? state.rooms[0];
+          const room = selected && productionRoom(selected);
+          const aspect = stillAspect(stillFormat);
+          if (detailCabinet) {
+            const camera = room && cabinetDetailView(room, detailCabinet.id, aspect);
+            if (!camera) throw new Error('There is no clear camera position in front of this cabinet. Try a different still format or use the current designer view.');
+            return { camera: { ...camera, keepVerticals } };
+          }
+          const camera = cameraMode !== 'viewport' && room && (
+            cameraMode === 'lighting' ? furnishedLightingView(room, aspect)
+              : furnishedRoomView(room, aspect, cameraMode === 'photo'));
+          if (camera) return { camera: { ...camera, ...(keepVerticals && { keepVerticals: true }) } };
           const pose = getPreviewCameraPoseOrNull();
-          return pose ? { camera: viewportPoseToBlenderCamera(pose) } : {};
+          return pose ? { camera: { ...viewportPoseToBlenderCamera(pose), ...(keepVerticals && { keepVerticals: true }) } } : {};
         })()
       : {}),
   });
 
   const onEnqueue = async (kind: 'still_hd' | 'still_fhd' | 'still_4k' | 'panorama_360') => {
-    const payload = buildPayload(kind);
+    if (kind !== 'panorama_360' && invalidFocus) {
+      toast.error('Enter a focus distance between 0.25 and 50 m, or leave it blank for automatic focus.');
+      return;
+    }
     try {
-      await enqueue.mutateAsync(payload);
+      const source = softboxPowerSource.current;
+      const result = await enqueue.mutateAsync(buildPayload(kind));
+      if (kind !== 'panorama_360' && presentationFill && softbox && source === softboxPowerSource.current)
+        softboxPowerSource.current = { jobId: result.id, watts: softbox.fixedPowerW };
       toast.success('Render queued');
     } catch (error) {
       toast.error(formatUserFacingError(error, 'Failed to enqueue render'));
     }
+  };
+
+  const renderSavedShot = async (job: RenderJob, options: { engine?: RenderEngineId; recoverMissingSwatches?: boolean; finalizeLightingProof?: boolean } = {}) => {
+    const source = job.payload;
+    if (!source?.roomId || !source.camera || job.kind === 'ai_viewport' || job.kind === 'panorama_360') return;
+    try {
+      await enqueue.mutateAsync({
+        designId,
+        kind: job.kind,
+        sourceStillId: job.id,
+        ...(options.engine && { engine: options.engine, useSourceRevision: true }),
+        ...(options.finalizeLightingProof && { finalizeLightingProof: true, useSourceRevision: true }),
+        ...(options.recoverMissingSwatches && { recoverMissingSwatches: true, recoverSwatchId: recoveryTargets[job.id], useSourceRevision: true }),
+      });
+      toast.success(options.finalizeLightingProof ? 'High Detail queued from the original proof' :
+        options.recoverMissingSwatches ? 'Selected photos recovered. Original shot queued.' :
+        options.engine ? 'Original shot queued in Cycles' : 'Same shot queued for the latest design revision');
+    } catch (error) {
+      toast.error(formatUserFacingError(error, 'Could not queue the saved shot'));
+    }
+  };
+
+  const applyLighting = useCallback((lighting: RenderLightingInput, selectedEngine: RenderEngineId | undefined, roomId: string, source?: 'project' | 'custom' | 'diffuse') => {
+    const time = lighting.timeOfDay ?? 'noon';
+    setActivePresetId(null);
+    setTimeOfDay(time);
+    setEngine(selectedEngine);
+    setCyclesQuality(lighting.cyclesDetail ? 'detailed' : lighting.cyclesProof ? 'proof' : 'standard');
+    setPhotographicProfile(lighting.interiorProfile === 'photographic-v1');
+    setEnvironment(lighting.hdri ?? (time === 'night' ? 'night.hdr' : ''));
+    setHdriStrength(lighting.hdriStrength);
+    setEnvironmentRotation(lighting.environmentRotationDeg ?? 0);
+    setSkyColorPercent(lighting.skyColorPercent ?? 100);
+    setBackdrop(lighting.backdropHdri ?? '');
+    setBackdropExposure(lighting.backdropExposure ?? 0);
+    setIndependentBackdropExposure(lighting.independentBackdropExposure ?? false);
+    setBackdropReflections(lighting.backdropReflections ?? false);
+    setBackdropRotation(lighting.backdropRotationDeg ?? 0);
+    setBackdropElevation(lighting.backdropElevationDeg ?? 0);
+    setHighlightGlow(lighting.highlightGlow ?? 0);
+    setPresentationFill(lighting.presentationFill ?? false);
+    setPresentationFillPercent(lighting.presentationFillPercent ?? 100);
+    setSoftbox(lighting.softbox);
+    softboxPowerSource.current = { watts: lighting.softbox?.fixedPowerW };
+    setPickSunWindow(undefined);
+    setPickHighlight(false);
+    setPhysicalWindowLight(lighting.physicalWindowLight ?? false);
+    setBalanceDaylight(lighting.balanceDaylight ?? false);
+    previousExposure.current = {};
+    setAutoExposure(lighting.autoExposure ?? false);
+    setNightHighlightRolloff(lighting.nightHighlightRolloff);
+    setExposure(lighting.exposure ?? NATIVE_EXPOSURE_DEFAULT[time]);
+    setWhiteBalanceKelvin(lighting.whiteBalanceKelvin);
+    setWhiteBalanceTint(lighting.whiteBalanceTint ?? 10);
+    setFixtureWarmthPercent(lighting.fixtureWarmthPercent ?? 15);
+    setMeterWhiteBalance(lighting.meterWhiteBalance ?? false);
+    setTone(lighting.tone ?? 'crisp');
+    setEeveeIndirect(lighting.eeveeIndirect ?? true);
+    (time === 'night' ? setNightFixtureOutput : setDayFixtureOutput)(lighting.fixtureOutputPercent ?? 100);
+    setFixtureBalances(prev => ({ ...prev, [roomId + ':' + (time === 'night' ? 'night' : 'day')]: lighting.fixtureOutputOverrides ?? {} }));
+    const sun = lighting.sun;
+    setSunDiameterDeg(lighting.sunDiameterDeg ?? .53);
+    setSunSource(source ?? (sun ? (sun.strength === 0 ? 'diffuse' : 'custom') : 'project'));
+    if (sun) setCustomSun(sun);
+  }, []);
+
+  const applyRoomSetup = useCallback((setup: RoomRenderSetup, roomId: string) => {
+    applyLighting(setup.lighting, setup.engine, roomId, setup.sunSource);
+    setAperture(setup.stillFocus?.apertureFStop ?? 0);
+    setFocusDistance(setup.stillFocus?.distanceM?.toString() ?? '');
+    setStillCamera(setup.stillFraming?.camera ?? 'viewport');
+    setStillFormat(setup.stillFraming?.format ?? 'landscape');
+    setKeepVerticals(setup.stillFraming?.keepVerticals ?? true);
+  }, [applyLighting]);
+
+  const loadedRoom = useRef<{ key: string; saved: boolean } | undefined>(undefined);
+  const roomId = activeRoom?.id;
+  const savedSetup = activeRoom?.renderSetup;
+  const hasClearExteriorWindow = useMemo(() => {
+    if (!activeRoom) return false;
+    const room = productionRoom(activeRoom);
+    return Boolean(closedRoomBoundary(room)) && (room.windows ?? []).some(window =>
+      !window.hidden && window.glazing !== 'frosted' && room.walls.some(wall => wall.id === window.wallId && !wall.hidden));
+  }, [activeRoom]);
+  useEffect(() => {
+    if (!roomId) return;
+    const key = designId + '/' + roomId;
+    const previous = loadedRoom.current;
+    loadedRoom.current = { key, saved: Boolean(savedSetup) };
+    if (previous?.key === key && (previous.saved || !savedSetup)) return;
+    previousExposure.current = {};
+    softboxPowerSource.current = {};
+    if (savedSetup) applyRoomSetup(savedSetup, roomId);
+    else {
+      if (previous?.saved) applyLighting({}, undefined, roomId, 'project');
+      setPhotographicProfile(false);
+      setAperture(0);
+      setFocusDistance('');
+      setStillCamera('viewport');
+      setStillFormat('landscape');
+      setKeepVerticals(true);
+    }
+  }, [applyLighting, applyRoomSetup, designId, roomId, savedSetup]);
+
+  const saveRoomSetup = async () => {
+    if (!roomId || workflowLocked || savingRoomLighting) return;
+    if (invalidFocus) {
+      toast.error('Enter a focus distance between 0.25 and 50 m, or leave it blank for automatic focus.');
+      return;
+    }
+    setSavingRoomLighting(true);
+    try {
+      useDesignStore.getState().setRoomRenderSetup(roomId, {
+        engine, sunSource, lighting: renderSettings.lighting, ...(stillFocus && { stillFocus }),
+        stillFraming: { camera: cameraMode, format: stillFormat, keepVerticals },
+      });
+      await captureSnapshot(designId);
+      toast.success('Room render settings saved');
+    } catch (error) {
+      toast.error(formatUserFacingError(error, 'Could not save room render settings'));
+    } finally {
+      setSavingRoomLighting(false);
+    }
+  };
+
+  const applyJobLighting = (job: RenderJob) => {
+    if (!job.payload?.lighting || !roomId) return;
+    applyLighting(job.payload.lighting, job.payload.engine ?? 'eevee', roomId);
+    softboxPowerSource.current = { jobId: job.id, watts: job.payload.softboxMeter?.watts ?? job.payload.lighting.softbox?.fixedPowerW };
+    environmentControl.current?.focus();
+    toast.success('Lighting and engine applied to the current shot');
   };
 
   const onViewport = (intent: 'preview' | 'enhance') => {
@@ -162,11 +539,87 @@ export function RenderPanel({ designId }: Props) {
       .finally(() => setAiRenderBusy(false));
   };
 
+  const onFramingPreview = async () => {
+    setFramingBusy(true);
+    setFramingPreview(undefined);
+    try {
+      const viewMode = useWorkspaceStore.getState().viewMode;
+      if (!['3d', 'split', 'triple', 'quad', 'walkthrough'].includes(viewMode)) setViewMode('3d');
+      await waitForViewportCaptureReady();
+      await waitForSupplierInstances(activeRoom ? productionRoom(activeRoom).decor ?? [] : []);
+      await waitForViewportMaterialTextures();
+      await waitForAnimationFrames(3);
+      const { state, selectedRoomId } = useDesignStore.getState();
+      const room = state.rooms.find(candidate => candidate.id === selectedRoomId) ?? state.rooms[0];
+      if (room !== activeRoom) return;
+      const camera = savedView ? { ...viewportPoseToBlenderCamera(savedView), keepVerticals } : buildPayload('still_hd').camera;
+      const url = camera && await captureStillFraming(camera, stillFormat, backdrop ? {
+        hdri: backdrop, exposure: previewBackdropExposure, rotationDeg: backdropRotation, elevationDeg: backdropElevation,
+      } : undefined);
+      if (!url) throw new Error('The 3D view could not capture this camera. Try again once the room has loaded.');
+      setFramingPreview({ url, camera, room: activeRoom, mode: cameraMode, verticals: keepVerticals, format: stillFormat, view: savedView,
+        backdrop, backdropExposure: previewBackdropExposure, backdropRotation, backdropElevation });
+    } catch (error) {
+      focusAimPicker.current = false;
+      toast.error(formatUserFacingError(error, 'Could not preview the still camera'));
+    } finally {
+      setFramingBusy(false);
+    }
+  };
+
+  const sunPick = sunWindows.find(window => window.id === pickSunWindow);
+  const aimFromFrame = (event: MouseEvent<HTMLButtonElement>) => {
+    if (!framingPreview || !roomId) return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const ndc = event.detail === 0 ? new Vector2() : new Vector2(
+      2 * (event.clientX - bounds.left) / bounds.width - 1, 1 - 2 * (event.clientY - bounds.top) / bounds.height,
+    );
+    const placingHighlight = pickHighlight && presentationFill && softbox && !sunPick;
+    const hit = currentSurfaceTarget(roomId, { camera: stillFramingCamera(framingPreview.camera, stillFormat), ndc, clearGlass: !!backdrop,
+      highlightDistanceMm: placingHighlight ? highlightDistanceMm : undefined, includeNormal: !!sunPick,
+      highlightRadiusMm: placingHighlight ? Math.hypot(softbox.widthMm, softbox.heightMm) / 2 : undefined });
+    if (!hit) { toast('Choose a visible room surface in the preview.'); return; }
+    const { reflectionSource, surfaceNormal, ...roomTarget } = hit;
+    if (sunPick && activeRoom) {
+      const direction = sunThroughWindow(activeRoom, sunPick.id, { x: roomTarget.x, y: roomTarget.y, height: roomTarget.z });
+      if (!direction) { toast.error('Pick a surface inside the window wall and below the window centre.'); return; }
+      if (surfaceNormal && !sunReachesSurfaceFront(surfaceNormal, direction, sunDiameterDeg)) {
+        toast.error('This face points away from the window. Pick a facing wall or floor to bounce the light.');
+        return;
+      }
+      setCustomSun(sun => ({ ...sun, ...direction }));
+      setPickSunWindow(undefined);
+      toast.success('Sun direction set through ' + sunPick.label.toLowerCase() + '.' +
+        (customSun.strength === 0 ? ' Increase sun intensity to light the room.' : ''));
+    } else if (placingHighlight) {
+      if (!reflectionSource) { toast.error('Too little clearance for a light at this surface. Pick a different point.'); return; }
+      setSoftbox({ ...softbox, roomTarget, roomPosition: reflectionSource, reflections: true });
+      setPickHighlight(false);
+      toast.success('Softbox positioned for this camera and surface.');
+    } else if (softbox) setSoftbox({ ...softbox, roomTarget });
+    setActivePresetId(null);
+  };
+  const roomAim = softbox?.roomTarget;
+  const roomSource = softbox?.roomPosition;
+  const aimMarker = roomAim && framingPreview && new Vector3(roomAim.x / 1000, roomAim.z / 1000, roomAim.y / 1000)
+    .project(stillFramingCamera(framingPreview.camera, framingPreview.format));
+  const aimVisible = aimMarker && Math.abs(aimMarker.x) <= 1 && Math.abs(aimMarker.y) <= 1 && Math.abs(aimMarker.z) <= 1;
+
   const onHdStill = () => {
+    if (invalidFocus) {
+      toast.error('Enter a focus distance between 0.25 and 50 m, or leave it blank for automatic focus.');
+      return;
+    }
+    if (detailCabinet) {
+      void onEnqueue('still_hd');
+      return;
+    }
     setClientRenderBusy(true);
     void enqueueClientRender({
-      designId, captureSnapshot, setViewMode,
-      settings: renderSettings,
+      designId, captureSnapshot, setViewMode, fitFurniture: !savedView && cameraMode !== 'viewport', photograph: cameraMode === 'photo',
+      fitLighting: cameraMode === 'lighting', keepVerticals,
+      ...(savedView && { cameraBookmark: { id: savedView.id, keepVerticals } }),
+      settings: { ...renderSettings, stillFormat, stillFocus },
     })
       .then(async (job) => {
         await jobs.refetch();
@@ -178,25 +631,55 @@ export function RenderPanel({ designId }: Props) {
   };
 
   const applyPreset = (preset: RenderPreset) => {
+    previousExposure.current = {};
+    softboxPowerSource.current = {};
     setActivePresetId(preset.id);
     setTimeOfDay(preset.timeOfDay);
+    setPickSunWindow(undefined);
+    setPickHighlight(false);
     setExposure(preset.exposure);
-    setEngine(preset.engine);
-  };
-
-  const queuePresetStill = (preset: RenderPreset) => {
-    applyPreset(preset);
-    enqueue.mutate(
-      {
-        ...buildPayload('still_4k'),
-        engine: preset.engine,
-        lighting: { timeOfDay: preset.timeOfDay, exposure: preset.exposure },
-      },
-      {
-        onSuccess: () => toast.success(`${preset.label} render queued`),
-        onError: (err) => toast.error(formatUserFacingError(err, 'Failed to enqueue render')),
+    if (preset.engine) {
+      setEngine(preset.engine);
+      setCyclesQuality(preset.cyclesDetail ? 'detailed' : 'standard');
+    }
+    if (preset.interiorProfile) setPhotographicProfile(true);
+    setTone(preset.tone ?? 'crisp');
+    setEeveeIndirect(true);
+    setSunSource(preset.sunSource ?? (preset.physicalWindowLight ? 'diffuse' : 'project'));
+    setSunDiameterDeg(preset.sunDiameterDeg ?? .53);
+    setWhiteBalanceKelvin(preset.whiteBalanceKelvin ?? (preset.physicalWindowLight ? 7000 : undefined));
+    setWhiteBalanceTint(preset.whiteBalanceTint ?? 10);
+    setFixtureWarmthPercent(15);
+    setMeterWhiteBalance(false);
+    if (preset.daylightPhotograph) {
+      if (!savedView && !detailCabinet) {
+        setStillCamera('photo');
+        setKeepVerticals(true);
       }
-    );
+    }
+    if (preset.timeOfDay === 'night') setNightFixtureOutput(100);
+    else setDayFixtureOutput(preset.daylightPhotograph ? 0 : 100);
+    setPresentationFill(!!preset.daylightPhotograph && !preset.physicalWindowLight);
+    setPresentationFillPercent(100);
+    setSoftbox(undefined);
+    setPhysicalWindowLight(!!preset.physicalWindowLight);
+    setBalanceDaylight(false);
+    setAutoExposure(preset.autoExposure ?? !!preset.physicalWindowLight);
+    setNightHighlightRolloff(undefined);
+    setHdriStrength(preset.hdriStrength);
+    setSkyColorPercent(100);
+    setEnvironmentRotation(0);
+    const fixedNight = preset.id === 'night-interior' && hasClearExteriorWindow;
+    const presetBackdrop = preset.backdropHdri ?? (fixedNight ? 'night.hdr' : '');
+    setBackdrop(presetBackdrop);
+    setBackdropExposure(preset.backdropExposure ?? (fixedNight ? NIGHT_BACKDROP_EXPOSURE : 0));
+    setIndependentBackdropExposure(presetBackdrop === 'night.hdr');
+    setBackdropReflections(false);
+    setBackdropRotation(0);
+    setBackdropElevation(0);
+    setHighlightGlow(preset.highlightGlow ?? 0);
+    setEnvironment(preset.environment ?? (preset.daylightPhotograph && !preset.physicalWindowLight
+      ? 'park.hdr' : preset.timeOfDay === 'night' ? 'night.hdr' : ''));
   };
 
   const onRetryFailed = (jobId: string) =>
@@ -262,8 +745,17 @@ export function RenderPanel({ designId }: Props) {
   }, [tours, tourQr]);
 
   const recentJobs = jobs.data ?? [];
+  const comparableStills = new Map<string, RenderJob[]>();
+  const stillKeys = new Map<string, string>();
+  for (const job of recentJobs) {
+    const key = stillComparisonKey(job);
+    if (!key) continue;
+    stillKeys.set(job.id, key);
+    const group = comparableStills.get(key) ?? [];
+    group.push(job);
+    comparableStills.set(key, group);
+  }
   const recentFailures = recentJobs.slice(0, 5).filter((j) => j.status === 'failed').length;
-  const health = workerHealth.data;
   const photorealDefault = Boolean(health?.photorealReady);
   const enhanceReady = Boolean(credits.data?.aiEnhanceReady);
   const showWorkerBanner =
@@ -286,6 +778,40 @@ export function RenderPanel({ designId }: Props) {
       className={`bg-white rounded-lg border border-slate-200 ${isMobile ? 'p-3 pb-20' : 'p-4'}`}
       data-testid={isMobile ? 'render-panel-mobile' : 'render-panel'}
     >
+      {refrigeratorClashes.map(item => <p key={item.id} role="status" className="mb-3 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
+        {placedFurnitureModel(item)?.name ?? 'Refrigerator'} overlaps a worktop. Check its position in the Outliner.
+      </p>)}
+      {activeRoom && misalignedWorktops.map(({ top, index, overlapMm, gapMm, fitTopZ }) =>
+        <div key={top.id} className="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
+          <span role="status">Worktop {index + 1} ({top.material}) sits {gapMm > 0
+            ? `${Math.round(gapMm)} mm above its supporting cabinets.`
+            : `${Math.round(overlapMm)} mm inside its supporting cabinets.`}</span>
+          <button type="button" className="ws-btn" disabled={workflowLocked}
+            aria-label={`Fit worktop ${index + 1} to cabinets`}
+            onClick={() => updateWorktop(activeRoom.id, top.id, { topZ: fitTopZ })}>
+            Fit to cabinets
+          </button>
+        </div>)}
+      {activeRoom && misalignedAccessories.map(({ item, clearanceMm }) => {
+        const name = placedFurnitureModel(item)?.name ?? 'Accessory';
+        return <div key={item.id} data-surface-contact={item.id} className="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
+          <span role="status">{name} sits {Math.round(Math.abs(clearanceMm) * 10) / 10} mm {clearanceMm > 0 ? 'above' : 'below'} its support.</span>
+          <button type="button" className="ws-btn" disabled={workflowLocked}
+            aria-label={`Rest ${name} on surface`}
+            onClick={() => {
+              const store = useDesignStore.getState();
+              const room = store.state.rooms.find(candidate => candidate.id === activeRoom.id);
+              const current = room?.decor?.find(candidate => candidate.id === item.id);
+              if (!room || !current || store.workflowLocked) return;
+              const z = surfaceAccessoryElevation(room, current);
+              if (z !== undefined) store.updateDecor(room.id, current.id, { z });
+            }}>
+            Rest on surface
+          </button>
+        </div>;
+      })}
+      {activeRoom && <RenderLaminateCoverage room={activeRoom} />}
+      {activeRoom && <RenderLegacyFinishes room={activeRoom} locked={workflowLocked} />}
       <div
         className={`mb-3 rounded-md border p-3 text-[11px] ${
           photorealDefault
@@ -296,14 +822,46 @@ export function RenderPanel({ designId }: Props) {
       >
         {photorealDefault ? (
           <>
-            <p className="font-semibold text-emerald-900">Photoreal still — HD / FHD / 4K</p>
+            <p className="font-semibold text-emerald-900">Interior still</p>
             <span className="sr-only" data-testid="render-eevee-still-cta">
               HD still
             </span>
-            <p className="mt-0.5">
-              Blender is available, so HD is the default quality path. FHD and 4K use the credit ladder. 360° stays a
-              separate job.
-            </p>
+            <label className="mt-1 flex flex-wrap items-center gap-2">
+              Still quality
+              <select className="min-w-0 rounded border border-emerald-300 bg-white px-2 py-1"
+                value={engine === 'eevee' ? 'fast' : cyclesQuality}
+                onChange={event => {
+                  const quality = event.target.value;
+                  if (quality === 'fast') setEngine('eevee');
+                  else {
+                    if (engine === 'eevee') setEngine(preferredCyclesEngine);
+                    setCyclesQuality(quality === 'detailed' || quality === 'proof' ? quality : 'standard');
+                  }
+                  setActivePresetId(null);
+                }}>
+                <option value="fast">Fast · EEVEE</option>
+                <option value="proof">Lighting proof · Cycles, 12 samples</option>
+                <option value="standard">Path traced · Cycles</option>
+                <option value="detailed">High detail · Cycles, 256 samples</option>
+              </select>
+            </label>
+            {hasClearExteriorWindow && roomId && (
+              <button type="button" className="ws-btn mt-2"
+                aria-pressed={activePresetId === 'metered-daylight'}
+                onClick={() => {
+                  applyLighting(METERED_DAYLIGHT, preferredCyclesEngine, roomId, 'project');
+                  setActivePresetId('metered-daylight');
+                }}>
+                Use metered daylight
+              </button>
+            )}
+            {engine !== 'eevee' && (
+              <label className="mt-2 flex items-center gap-2">
+                <input type="checkbox" checked={photographicProfile}
+                  onChange={event => setPhotographicProfile(event.target.checked)} />
+                Photographic interior v1 · Preview
+              </label>
+            )}
             <div className={`mt-2 flex flex-wrap gap-2 ${isMobile ? 'flex-col' : ''}`}>
               <button
                 type="button"
@@ -533,6 +1091,10 @@ export function RenderPanel({ designId }: Props) {
         data-testid="render-managed-tier"
       >
         <p className="font-medium text-slate-900">Render credits (this month, UTC)</p>
+        {!credits.data ? <p role="status">{credits.isLoading ? 'Loading render prices…' : 'Render prices unavailable.'}
+          {credits.isError && <button type="button" className="ml-2 underline" disabled={credits.isFetching}
+            onClick={() => void credits.refetch()}>Retry prices</button>}
+        </p> : <>
         <p>
           <span className="text-emerald-800">
             {freeAtt} free
@@ -558,7 +1120,7 @@ export function RenderPanel({ designId }: Props) {
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-2">
           <span className="text-slate-500">
-            AI viewport {fmtCr(pricing?.aiViewport ?? 0)} · EEVEE still {fmtCr(pricing?.still?.eevee ?? 0)}.
+            AI viewport {fmtCr(pricing?.aiViewport)} · EEVEE 4K still {fmtCr(pricing?.still?.eevee)}.
           </span>
           <Link
             to="/admin/billing"
@@ -567,6 +1129,7 @@ export function RenderPanel({ designId }: Props) {
             Upgrade
           </Link>
         </div>
+        </>}
       </div>
       {pricing && (
         <div className="mb-3 overflow-x-auto border border-slate-100 rounded text-[10px]">
@@ -604,7 +1167,7 @@ export function RenderPanel({ designId }: Props) {
         </summary>
 
       <p className="text-[11px] text-slate-500 mb-2">
-        Cost preview — still: <span className="font-medium text-slate-700">{fmtCr(stillCost)}</span>
+        Cost preview — 4K still: <span className="font-medium text-slate-700">{fmtCr(stillCost)}</span>
         {' · '}
         {panoRes.toUpperCase()} pano: <span className="font-medium text-slate-700">{fmtCr(panoCost)}</span>
       </p>
@@ -652,28 +1215,24 @@ export function RenderPanel({ designId }: Props) {
       </div>
 
       <div className="mb-3">
-        <p className="text-[11px] text-slate-500 mb-1">Presets — one click queues a 4K still</p>
+        <p className="text-[11px] text-slate-500 mb-1">Interior Day and Evening Mood keep your selected engine and quality.</p>
         <div className="flex flex-wrap gap-1">
-          {RENDER_PRESETS.map((preset) => {
-            const cost = credits.data?.pricing?.still[preset.engine];
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                data-testid={`render-preset-${preset.id}`}
-                onClick={() => queuePresetStill(preset)}
-                disabled={enqueue.isPending || cost == null || balance < cost}
-                className={`rounded border px-2 py-1 text-[11px] ${
-                  activePresetId === preset.id
-                    ? 'border-blue-600 bg-blue-600 text-white'
-                    : 'border-slate-200 text-slate-700 hover:bg-slate-50'
-                } disabled:opacity-50`}
-                title={`${preset.label} · ${preset.engine} · ${preset.timeOfDay}`}
-              >
-                {preset.label}{cost != null && ` (${fmtCr(cost)})`}
-              </button>
-            );
-          })}
+          {RENDER_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              data-testid={`render-preset-${preset.id}`}
+              onClick={() => applyPreset(preset)}
+              aria-pressed={activePresetId === preset.id}
+              className="rounded border border-slate-200 px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-50 aria-pressed:border-blue-600 aria-pressed:bg-blue-600 aria-pressed:text-white"
+              title={preset.id === 'client-presentation'
+                ? 'Path-traced daylight with balanced contrast and room lights on'
+                : preset.engine ? `${preset.label} · ${preset.engine} · ${preset.timeOfDay}`
+                  : `${preset.label} · uses the selected render engine`}
+            >
+              {preset.label}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -694,8 +1253,34 @@ export function RenderPanel({ designId }: Props) {
               key={t.id}
               type="button"
               onClick={() => {
+                if (t.id === timeOfDay) return;
                 setActivePresetId(null);
+                previousExposure.current = {};
                 setTimeOfDay(t.id);
+                setPickSunWindow(undefined);
+                if (t.id === 'night') {
+                  const fixedNight = autoExposure && hasClearExteriorWindow;
+                  setEnvironment('night.hdr');
+                  setHdriStrength(undefined);
+                  setEnvironmentRotation(0);
+                  setBackdrop(fixedNight ? 'night.hdr' : '');
+                  if (fixedNight) {
+                    setBackdropExposure(NIGHT_BACKDROP_EXPOSURE);
+                    setIndependentBackdropExposure(true);
+                    setBackdropRotation(0);
+                    setBackdropElevation(0);
+                    setBackdropReflections(false);
+                  }
+                  setPresentationFill(false);
+                  setExposure(autoExposure ? 0 : 1);
+                  if (engine === 'eevee') setEngine('cycles-gpu');
+                } else if (timeOfDay === 'night' || environment === 'night.hdr') {
+                  setEnvironment('');
+                  setHdriStrength(undefined);
+                  setEnvironmentRotation(0);
+                  if (backdrop === 'night.hdr') setBackdrop('');
+                  if (timeOfDay === 'night') setExposure(0);
+                }
               }}
               className={`flex-1 text-xs py-1 rounded border ${
                 timeOfDay === t.id
@@ -709,18 +1294,510 @@ export function RenderPanel({ designId }: Props) {
             </button>
           ))}
         </div>
+        {timeOfDay === 'night' && fixtureOutputPercent === 0 && (
+          <p className="text-[11px] text-slate-500">Room lights are off for this night render.</p>
+        )}
+        {activeRoom && timeOfDay !== 'night' && clippedDaylightWindows(activeRoom).map(w =>
+          <div key={w.id} className="text-xs text-amber-800" data-testid="render-window-fit">
+            {w.tag}: {Math.round(w.width)} of {Math.round(w.specified)} mm fits on the wall.
+            {' '}<button type="button" className="underline" aria-label={'Inspect ' + w.tag} onClick={() => {
+              const workspace = useWorkspaceStore.getState();
+              workspace.select({ kind: 'window', id: w.id, parentId: activeRoom.id });
+              workspace.closeWidePanel();
+              workspace.openPanel('inspector', { toggle: false });
+            }}>Inspect opening</button>
+          </div>)}
+        {timeOfDay === 'night' && fixtureOutputPercent > 0 && activeRoom && !hasRoomLighting && (
+          <p className="text-[11px] text-slate-500">No architectural fixtures are on in {activeRoom.name}. Use Window → Lighting to add or switch them on.</p>
+        )}
         <label className="block text-[11px] text-slate-500">
-          Exposure: <span className="font-mono">{exposure.toFixed(1)} EV</span>
+          Still camera
+          <select aria-label="Still camera" className="ws-input" value={cameraMode} onChange={e => {
+            setStillCamera(e.target.value);
+            if (e.target.value === 'photo') setKeepVerticals(true);
+          }}>
+            <option value="viewport">Current designer view</option>
+            <option value="photo">Interior photograph</option>
+            <option value="furniture">Frame all furnishings</option>
+            <option value="lighting">Frame ceiling fixtures and furnishings</option>
+            {detailCabinets.length > 0 && <optgroup label="Cabinet close-ups">
+              {detailCabinets.map(module => <option key={module.id} value={`detail:${module.id}`}>
+                Unit {unitNumbers?.get(module.id)} · {moduleDisplayName(module)}
+              </option>)}
+            </optgroup>}
+            {savedViews.length > 0 && <optgroup label="Saved views">
+              {savedViews.map(view => <option key={view.id} value={`saved:${view.id}`}>{view.name}</option>)}
+            </optgroup>}
+          </select>
+        </label>
+        <label className="block text-[11px] text-slate-500">
+          Still format
+          <select aria-label="Still format" className="ws-input" value={stillFormat} onChange={event => setStillFormat(event.target.value as StillFormat)}>
+            <option value="landscape">Landscape (16:9)</option>
+            <option value="portrait" disabled={showCpuPreviewDefault}>Portrait (9:16)</option>
+            <option value="square" disabled={showCpuPreviewDefault}>Square (1:1)</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-1.5 text-[11px] text-slate-500">
+          <input type="checkbox" checked={keepVerticals} onChange={e => setKeepVerticals(e.target.checked)} />
+          Keep verticals straight in stills
+        </label>
+        {!showCpuPreviewDefault && (
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block text-[11px] text-slate-500">
+              Camera aperture
+              <select aria-label="Camera aperture" className="ws-input" value={aperture} onChange={e => setAperture(Number(e.target.value))}>
+                <option value={0}>Keep everything sharp</option>
+                {[1.4, 2, 2.8, 4, 5.6, 8, 11, 16].map(value =>
+                  <option key={value} value={value}>f/{value}</option>)}
+              </select>
+            </label>
+            {aperture > 0 && (
+              <label className="block text-[11px] text-slate-500">
+                Focus distance (m)
+                <input type="number" min={.25} max={50} step={.05} className="ws-input"
+                  value={focusDistance} onChange={e => setFocusDistance(e.target.value)}
+                  placeholder="Auto · camera target" aria-invalid={invalidFocus} />
+              </label>
+            )}
+          </div>
+        )}
+        <button type="button" className="ws-btn" onClick={onFramingPreview} disabled={framingBusy}>
+          {framingBusy ? 'Preparing framing…' : 'Preview still framing'}
+        </button>
+        {framingPreview?.room === activeRoom && framingPreview?.mode === cameraMode &&
+          framingPreview?.verticals === keepVerticals && framingPreview?.format === stillFormat && framingPreview?.view === savedView &&
+          framingPreview.backdrop === backdrop && framingPreview.backdropExposure === previewBackdropExposure &&
+          framingPreview.backdropRotation === backdropRotation && framingPreview.backdropElevation === backdropElevation && (
+          <figure>
+            <div className="relative mx-auto w-fit max-w-full">
+              <img src={framingPreview.url} alt="Still camera framing preview" className="block max-h-80 max-w-full rounded" />
+              {(sunPick || (presentationFill && softbox)) && <button type="button" ref={aimPickerRef} className="absolute inset-0 cursor-crosshair rounded focus-visible:ring-2"
+                aria-label={sunPick ? 'Aim sunlight at preview surface' : pickHighlight ? 'Place reflected highlight on preview surface' : 'Aim softbox at preview surface'} onClick={aimFromFrame}>
+                {!sunPick && aimMarker && aimVisible && <span aria-hidden="true" className="pointer-events-none absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_black]"
+                  style={{ left: `${(aimMarker.x + 1) * 50}%`, top: `${(1 - aimMarker.y) * 50}%` }} />}
+              </button>}
+            </div>
+            <figcaption className="text-[11px] text-slate-500">
+              {sunPick ? <>Pick where sunlight through {sunPick.label.toLowerCase()} should land. Enter picks the centre. <button type="button" className="underline" onClick={() => setPickSunWindow(undefined)}>Cancel</button></> : pickHighlight && presentationFill && softbox ? <>Pick a reflective surface to place the softbox. Enter picks the centre. <button type="button" className="underline" onClick={() => setPickHighlight(false)}>Cancel</button></> : presentationFill && softbox ? 'Click a surface to aim the softbox. Enter picks the centre.' :
+                `Final lighting, reflections, finish detail${aperture > 0 ? ', and depth of field' : ''} are resolved during rendering.`}
+              {!sunPick && presentationFill && roomAim && !aimVisible && ' The saved target is outside this view.'}
+            </figcaption>
+          </figure>
+        )}
+        <label className="block text-[11px] text-slate-500">
+          Render environment
+          <select ref={environmentControl} className="ws-input" value={environment} onChange={e => setEnvironment(e.target.value)}>
+            {ENVIRONMENTS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            {environment && !ENVIRONMENTS.some(([value]) => value === environment) && <option value={environment}>{environment}</option>}
+          </select>
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="ws-btn" disabled={!roomId || workflowLocked || savingRoomLighting}
+            onClick={() => void saveRoomSetup()}>{savingRoomLighting ? 'Saving…' : 'Save room render settings'}</button>
+          {savedSetup && roomId && <button type="button" className="ws-btn"
+            onClick={() => applyRoomSetup(savedSetup, roomId)}>Restore room render settings</button>}
+        </div>
+        <label className="flex items-center gap-2 text-[11px] text-slate-500">
+          <input type="checkbox" checked={hdriStrength !== undefined}
+            onChange={event => setHdriStrength(event.target.checked ? NATIVE_SKY_STRENGTH[timeOfDay] : undefined)} />
+          Custom sky light strength
+        </label>
+        {hdriStrength !== undefined && <NumberField label="Sky light strength" unit="×" value={hdriStrength}
+          min={0} max={20} precision={3} step={.05} onChange={setHdriStrength} />}
+        <NumberField label="Sky light rotation" unit="°" value={environmentRotation} min={0} max={360}
+          onChange={v => { setEnvironmentRotation(v); setActivePresetId(null); }} />
+        <label className="block text-[11px] text-slate-500">
+          Exterior backdrop
+          <select className="ws-input" value={backdrop} onChange={event => {
+            const selected = event.target.value as Backdrop;
+            setBackdrop(selected);
+            setBackdropExposure(0);
+            setIndependentBackdropExposure(selected === 'night.hdr');
+            setBackdropRotation(0);
+            setBackdropElevation(0);
+            setActivePresetId(null);
+          }}>
+            {BACKDROPS.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+          </select>
+        </label>
+        {backdrop && <>
+          {environment && engine !== 'eevee' && (
+            <NumberField label="Sky light colour" unit="%" value={skyColorPercent} min={0} max={100} precision={0}
+              onChange={value => { setSkyColorPercent(value); setActivePresetId(null); }} />
+          )}
+          <NumberField label="Backdrop exposure" unit="EV" value={backdropExposure} min={-BACKDROP_EXPOSURE_LIMIT_EV} max={BACKDROP_EXPOSURE_LIMIT_EV} step={.25}
+            precision={2} onChange={value => { setBackdropExposure(value); setActivePresetId(null); }} />
+          <label className="flex items-start gap-2 text-[11px] text-slate-600">
+            <input type="checkbox" checked={independentBackdropExposure && (!autoExposure || engine !== 'eevee')}
+              disabled={autoExposure && engine === 'eevee'} onChange={event => {
+              setIndependentBackdropExposure(event.target.checked);
+              setActivePresetId(null);
+            }} />
+            {autoExposure && engine === 'eevee' ? 'Fixed backdrop brightness with auto exposure requires Cycles' : 'Keep backdrop brightness fixed'}
+          </label>
+          <NumberField label="Backdrop rotation" unit="°" value={backdropRotation} min={0} max={360} step={1}
+            onChange={value => { setBackdropRotation(value); setActivePresetId(null); }} />
+          <NumberField label="Backdrop view elevation" unit="°" value={backdropElevation} min={-20} max={20} step={1}
+            onChange={value => { setBackdropElevation(value); setActivePresetId(null); }} />
+          <label className="flex items-start gap-2 text-[11px] text-slate-600">
+            <input type="checkbox" disabled={engine === 'eevee'} checked={backdropReflections} onChange={event => {
+              setBackdropReflections(event.target.checked);
+              setActivePresetId(null);
+            }} />
+            Reflect exterior backdrop in Cycles stills
+          </label>
+        </>}
+        {timeOfDay !== 'night' && <div className="space-y-1">
+          <label className="block text-[11px] text-slate-500">
+            Direct sunlight
+            <select className="ws-input" value={sunSource}
+              onChange={event => { setPickSunWindow(undefined); setSunSource(event.target.value as typeof sunSource); }}>
+              <option value="project">Use project sun</option>
+              <option value="custom">Set direction for this render</option>
+              <option value="diffuse">Diffuse daylight only</option>
+            </select>
+          </label>
+          {sunSource === 'custom' && <>
+            {sunWindows.length > 0 && <label className="block text-[11px] text-slate-500">
+              Aim sunlight through a window
+              <select className="ws-input" value="" onChange={event => {
+                const option = event.target.selectedOptions[0];
+                const windowId = option?.dataset.windowId ?? event.target.value;
+                if (option?.dataset.pick) {
+                  setPickHighlight(false);
+                  setPickSunWindow(windowId);
+                  focusAimPicker.current = true;
+                  void onFramingPreview();
+                  return;
+                }
+                setPickSunWindow(undefined);
+                let aim = sunWindows.find(window => window.id === windowId)?.aim;
+                if (option?.dataset.windowId && activeRoom) {
+                  const pose = getPreviewCameraPoseOrNull();
+                  if (!pose) { toast.error('Open the 3D view and frame the point to light.'); return; }
+                  const [x, depth, height] = viewportPoseToBlenderCamera(pose).target;
+                  aim = sunThroughWindow(activeRoom, windowId, { x: x * 1000, y: depth * 1000, height: height * 1000 });
+                  if (!aim) { toast.error('Choose a point inside the room, below the window centre, with a clear path through the opening.'); return; }
+                }
+                if (aim) { setCustomSun(sun => ({ ...sun, ...aim })); setActivePresetId(null); }
+              }}>
+                <option value="">Choose a window</option>
+                <optgroup label="Into the room">{sunWindows.map(window => (
+                  <option key={window.id} value={window.id}>{window.label}</option>
+                ))}</optgroup>
+                <optgroup label="Toward the 3D orbit target">{sunWindows.map(window => (
+                  <option key={window.id} value={'target:' + window.id} data-window-id={window.id}>{window.label} to orbit target</option>
+                ))}</optgroup>
+                <optgroup label="Pick a surface in the still preview">{sunWindows.map(window => (
+                  <option key={window.id} value={'pick:' + window.id} data-window-id={window.id} data-pick="true">{window.label} to picked surface</option>
+                ))}</optgroup>
+              </select>
+            </label>}
+            <NumberField label="Sun direction" unit="°" value={customSun.azimuthDeg} min={0} max={360}
+              onChange={azimuthDeg => setCustomSun(sun => ({ ...sun, azimuthDeg }))} />
+            <NumberField label="Sun height" unit="°" value={customSun.elevationDeg} min={0} max={89}
+              onChange={elevationDeg => setCustomSun(sun => ({ ...sun, elevationDeg }))} />
+            <NumberField label="Sun intensity" unit="" value={customSun.strength} min={0} max={50} step={0.1}
+              onChange={strength => setCustomSun(sun => ({ ...sun, strength }))} />
+          </>}
+          {sunSource !== 'diffuse' && (
+            <NumberField label="Sun size" unit="°" value={sunDiameterDeg} min={.53} max={10} step={.1}
+              precision={2} onChange={value => { setSunDiameterDeg(value); setActivePresetId(null); }} />
+          )}
+        </div>}
+        {timeOfDay !== 'night' && (
+          <label className="block text-[11px] text-slate-500">
+            <input type="checkbox" checked={physicalWindowLight} onChange={event => {
+              setPhysicalWindowLight(event.target.checked); setActivePresetId(null);
+            }} />{' '}
+            Use sky light through glazing
+          </label>
+        )}
+        {timeOfDay !== 'night' && physicalWindowLight && environment && backdrop && engine !== 'eevee' && (
+          <>
+            <label className="block text-[11px] text-slate-500">
+              <input type="checkbox" checked={balanceDaylight} onChange={event => {
+                setBalanceDaylight(event.target.checked); setActivePresetId(null);
+              }} />{' '}Balance daylight and room fixtures
+            </label>
+            {!(balanceDaylight && meterWhiteBalance) && (
+              <button type="button" className="ws-btn" onClick={() => {
+                setBalanceDaylight(true);
+                setMeterWhiteBalance(true);
+                setWhiteBalanceKelvin(undefined);
+                setActivePresetId(null);
+              }}>Meter daylight and white balance</button>
+            )}
+          </>
+        )}
+        <label className="block text-[11px] text-slate-500">
+          <input type="checkbox" checked={presentationFill}
+            onChange={e => { setPresentationFill(e.target.checked); setPickHighlight(false); setActivePresetId(null); }} />{' '}
+          Add soft fill for presentation renders
+        </label>
+        {presentationFill && (
+          <>
+          {fillFurniture.length > 0 && <label className="block text-[11px] text-slate-500">
+            Place metered fill by furniture
+            <select className="ws-input" value="" onChange={event => {
+              const item = fillFurniture.find(candidate => candidate.id === event.target.value);
+              if (!activeRoom || !item) return;
+              try {
+                const camera = savedView ? viewportPoseToBlenderCamera(savedView) : buildPayload('still_hd').camera;
+                if (!camera) { toast.info('Choose a still camera before placing the fill.'); return; }
+                const fill = furnitureFill(activeRoom, item, camera, timeOfDay === 'night');
+                if (!fill) { toast.info('The softbox cannot fit on the visible side of this furniture.'); return; }
+                softboxPowerSource.current = {};
+                setSoftbox(fill);
+                setPresentationFillPercent(15);
+                setPickHighlight(false);
+                setActivePresetId(null);
+              } catch (error) {
+                toast.error(formatUserFacingError(error, 'Could not place furniture fill'));
+              }
+            }}>
+              <option value="">Choose a bed, sofa or chair</option>
+              {fillFurniture.map((item, index) => <option value={item.id} key={item.id}>
+                {placedFurnitureModel(item)?.name} · {index + 1}
+              </option>)}
+            </select>
+          </label>}
+          {diningTables.length > 0 && <label className="block text-[11px] text-slate-500">
+            Place fill by dining table
+            <select className="ws-input" value="" onChange={event => {
+              const table = diningTables.find(item => item.id === event.target.value);
+              if (!activeRoom || !table) return;
+              try {
+                const camera = savedView ? viewportPoseToBlenderCamera(savedView) : buildPayload('still_hd').camera;
+                if (!camera) { toast.info('Choose a still camera or open the 3D view to place dining fill.'); return; }
+                const fill = diningFill(activeRoom, table, camera);
+                if (!fill) { toast.info('There is too little room on this side of the table to place the fill.'); return; }
+                setSoftbox(fill);
+                setPickHighlight(false);
+                setActivePresetId(null);
+              } catch (error) {
+                toast.error(formatUserFacingError(error, 'Could not place dining fill'));
+              }
+            }}>
+              <option value="">Choose a table</option>
+              {diningTables.map((item, index) => <option value={item.id} key={item.id}>
+                {placedFurnitureModel(item)?.name ?? 'Dining table'} · {index + 1}
+              </option>)}
+            </select>
+          </label>}
+          {softbox?.fixedPowerW == null && <NumberField label="Presentation fill strength" unit="%" value={presentationFillPercent} min={.01} max={200}
+            step={.1} precision={2} onChange={value => { setPresentationFillPercent(value); setActivePresetId(null); }} />}
+          <label className="block text-[11px] text-slate-500">
+            <input type="checkbox" checked={!!softbox} onChange={event => {
+              setSoftbox(event.target.checked ? { widthMm: 900, heightMm: 1600, sideMm: 0, forwardMm: 0, riseMm: 0, reflections: false, kelvin: timeOfDay === 'night' ? 3000 : 5600 } : undefined);
+              setPickHighlight(false);
+              setActivePresetId(null);
+            }} /> Custom rectangular softbox
+          </label>
+          {softbox && <fieldset className="space-y-1 rounded border border-slate-200 p-2">
+            <legend className="px-1 text-xs">Softbox placement</legend>
+            <p className="text-[11px] text-slate-500">Position the softbox in the room or relative to the camera. Pick a surface in the still preview to aim it.</p>
+            <button type="button" className="ws-btn" disabled={framingBusy} onClick={() => {
+              focusAimPicker.current = true;
+              setPickSunWindow(undefined);
+              setPickHighlight(false);
+              void onFramingPreview();
+            }}>Pick target in still preview</button>
+            <NumberField label="Highlight distance" unit="mm" value={highlightDistanceMm} min={100} max={10000} onChange={setHighlightDistanceMm} />
+            <button type="button" className="ws-btn" disabled={framingBusy}
+              title="Place the light along the camera’s reflected ray. Nearby surfaces can shorten the distance."
+              onClick={() => {
+              focusAimPicker.current = true;
+              setPickSunWindow(undefined);
+              setPickHighlight(true);
+              void onFramingPreview();
+            }}>Place reflected highlight</button>
+            {roomSource && roomAim && softbox.reflections && engine !== 'eevee' && softbox.ambientPercent == null &&
+              <button type="button" className="ws-btn" onClick={() => {
+                if (softbox.fixedPowerW != null) softboxPowerSource.current = { watts: softbox.fixedPowerW };
+                setSoftbox({ ...softbox, fixedPowerW: undefined, shadowFloorPercent: undefined,
+                  meterAtAim: true, ambientPercent: 75, spreadDeg: softbox.spreadDeg ?? 45 });
+                setActivePresetId(null);
+              }} title="Meter the selected surface. Starts at 45° when no spread was set.">Meter highlight at target</button>}
+            {roomSource && roomAim && softbox.fixedPowerW != null && <button type="button" className="ws-btn"
+              title="Move to the entered highlight distance. Source size and power scale together to preserve the highlight at the target."
+              onClick={() => {
+                const closer = shortenSoftboxDistance(softbox, highlightDistanceMm);
+                if (!closer) { toast('Choose a shorter distance that keeps both source dimensions at least 50 mm.'); return; }
+                setSoftbox(closer); setActivePresetId(null);
+              }}>Move closer and preserve highlight</button>}
+            {([
+              ['widthMm', 'Source width', 50, 10000], ['heightMm', 'Source height', 50, 10000],
+              ['sideMm', 'Right offset', -30000, 30000], ['forwardMm', 'Forward offset', -30000, 30000],
+              ['riseMm', 'Up offset', -30000, 30000],
+              ['aimSideMm', 'Aim right', -30000, 30000], ['aimForwardMm', 'Aim forward', -30000, 30000],
+              ['aimRiseMm', 'Aim up', -30000, 30000],
+            ] as const).filter(([key]) => key.startsWith('aim') ? !roomAim :
+              !roomSource || key === 'widthMm' || key === 'heightMm').map(([key, label, min, max]) => <NumberField key={key} label={label} unit="mm"
+              value={softbox[key] ?? 0} min={min} max={max} precision={0}
+              onChange={value => { setSoftbox({ ...softbox, [key]: value }); setActivePresetId(null); }} />)}
+            <NumberField label="Softbox temperature" unit="K" min={1800} max={12000} value={softbox.kelvin ?? 6500}
+              precision={0} onChange={kelvin => { setSoftbox({ ...softbox, kelvin }); setActivePresetId(null); }} />
+            <NumberField label="Rotate softbox about beam" unit="°" min={-180} max={180}
+              value={softbox.rollDeg ?? 0} onChange={rollDeg => { setSoftbox({ ...softbox, rollDeg }); setActivePresetId(null); }} />
+            <button type="button" className="ws-btn" onClick={() => {
+              const pose = getPreviewCameraPoseOrNull();
+              if (!pose) { toast('Open the 3D view to place the softbox at your viewpoint.'); return; }
+              const [x, y, z] = viewportPoseToBlenderCamera(pose).pos.map(v => Math.round(v * 1000));
+              if (z < 0 || z > 100000) { toast('Choose a viewpoint between floor level and 100 m high.'); return; }
+              setSoftbox({ ...softbox, roomPosition: { x, y, z } }); setActivePresetId(null);
+            }}>Place softbox at 3D viewpoint</button>
+            {roomSource && <>
+              <RoomPointFields label="Light" point={roomSource} onChange={roomPosition => {
+                setSoftbox({ ...softbox, roomPosition }); setActivePresetId(null);
+              }} />
+              <button type="button" className="ws-btn" onClick={() => { setSoftbox({ ...softbox, roomPosition: undefined }); setActivePresetId(null); }}>Move softbox with camera</button>
+            </>}
+            {roomAim && <>
+              <RoomPointFields label="Target" point={roomAim} onChange={roomTarget => {
+                setSoftbox({ ...softbox, roomTarget }); setActivePresetId(null);
+              }} />
+              <button type="button" className="ws-btn" onClick={() => { setSoftbox({ ...softbox, roomTarget: undefined }); setActivePresetId(null); }}>Use camera-relative aim</button>
+            </>}
+            {engine !== 'eevee' && <>
+              <NumberField label="Beam spread" unit="°" min={1} max={180} value={softbox.spreadDeg ?? 180}
+                precision={0} onChange={spreadDeg => { setSoftbox({ ...softbox, spreadDeg }); setActivePresetId(null); }} />
+              <p className="text-[11px] text-slate-500">Narrow the beam to concentrate fill on the subject. At 180° the softbox lights the full hemisphere.</p>
+            </>}
+            <label className="block text-xs"><input type="checkbox" checked={softbox.ambientPercent != null}
+              onChange={event => {
+                if (softbox.fixedPowerW != null) softboxPowerSource.current = { watts: softbox.fixedPowerW };
+                setSoftbox({ ...softbox, fixedPowerW: undefined, shadowFloorPercent: undefined, ambientPercent: event.target.checked ? 12 : undefined }); setActivePresetId(null);
+              }} /> Meter fill against existing room light</label>
+            <label className="block text-xs"><input type="checkbox" checked={softbox.fixedPowerW != null}
+              onChange={event => {
+                const watts = powerForSoftboxLock(softboxPowerSource.current, recentJobs);
+                if (!event.target.checked) softboxPowerSource.current = { watts: softbox.fixedPowerW };
+                else if (watts == null) toast('No softbox reading selected. Manual power starts at 10 W.');
+                setSoftbox({ ...softbox, ambientPercent: undefined, shadowFloorPercent: undefined, fixedPowerW: event.target.checked ? watts ?? 10 : undefined });
+                setActivePresetId(null);
+              }} /> Lock softbox power between renders</label>
+            {softbox.fixedPowerW != null && <NumberField label="Softbox radiant power" unit="W" min={.000001} max={100000}
+              step={.01} value={softbox.fixedPowerW} onChange={fixedPowerW => { setSoftbox({ ...softbox, fixedPowerW }); setActivePresetId(null); }} />}
+            {softbox.ambientPercent != null && <>
+              <label className="block text-xs"><input type="checkbox" checked={!!softbox.meterAtAim}
+                onChange={event => { setSoftbox({ ...softbox, meterAtAim: event.target.checked, shadowFloorPercent: undefined }); setActivePresetId(null); }} /> Meter at the beam target</label>
+              <NumberField label="Fill relative to room light" unit="%" value={softbox.ambientPercent} min={.1} max={100} precision={1}
+                onChange={ambientPercent => { setSoftbox({ ...softbox, ambientPercent }); setActivePresetId(null); }} />
+              <p className="text-[11px] text-slate-500">{softbox.meterAtAim ? 'Measures the visible surface around the aim point. Keep the target in the frame.' : 'Measures midtones across the central area of the frame.'} Manual strength applies if the fill cannot be measured.</p>
+              {softbox.meterAtAim && <label className="block text-xs"><input type="checkbox" checked={softbox.shadowFloorPercent != null}
+                onChange={event => { setSoftbox({ ...softbox, shadowFloorPercent: event.target.checked ? 35 : undefined }); setActivePresetId(null); }} /> Lift dark surfaces toward room midtones</label>}
+              {softbox.meterAtAim && softbox.shadowFloorPercent != null && <NumberField label="Target brightness relative to room midtones" unit="%"
+                value={softbox.shadowFloorPercent} min={10} max={75} precision={0}
+                onChange={shadowFloorPercent => { setSoftbox({ ...softbox, shadowFloorPercent }); setActivePresetId(null); }} />}
+            </>}
+            <label className="block text-xs"><input type="checkbox" checked={softbox.reflections}
+              onChange={event => { setSoftbox({ ...softbox, reflections: event.target.checked }); setActivePresetId(null); }} /> Visible in reflections</label>
+          </fieldset>}
+          </>
+        )}
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Room fixture shortcuts">
+          <button type="button" className="ws-btn aria-pressed:border-blue-600 aria-pressed:bg-blue-50" aria-pressed={fixtureOutputPercent === 0}
+            onClick={() => { setFixtureOutputPercent(0); setActivePresetId(null); }}>
+            {timeOfDay === 'night' ? 'Fixtures off' : 'Daylight only'}
+          </button>
+          <button type="button" className="ws-btn aria-pressed:border-blue-600 aria-pressed:bg-blue-50" aria-pressed={fixtureOutputPercent === 100}
+            onClick={() => { setFixtureOutputPercent(100); setActivePresetId(null); }}>
+            {timeOfDay === 'night' ? 'Use room lights' : 'Daylight + room lights'}
+          </button>
+        </div>
+        {activeRoom && <RenderAppearanceControls key={activeRoom.id} room={activeRoom} designId={designId} locked={workflowLocked} />}
+        <NumberField label="Room light output" unit="%" value={fixtureOutputPercent} min={0} max={100}
+          precision={0} onChange={value => { setFixtureOutputPercent(value); setActivePresetId(null); }} />
+        <p className="text-[11px] text-slate-500">Scales fixtures that are switched on in the room for this render.</p>
+        {adjustableFixtures.length > 0 && <details className="my-2 rounded border border-slate-200 p-2">
+          <summary className="cursor-pointer text-xs font-medium">Individual fixture output</summary>
+          <div className="mt-2 space-y-2">
+            <p className="text-[11px] text-slate-500">Applies to this render and scales with the room light output.</p>
+            {adjustableFixtures.map(fixture => {
+              return <NumberField key={fixture.id} label={fixture.label}
+                unit="%" value={fixtureOutputOverrides[fixture.id] ?? 100} min={0} max={100} precision={0} onChange={output => {
+                setFixtureBalances(prev => ({ ...prev, [balanceKey]: { ...prev[balanceKey], [fixture.id]: output } }));
+                setActivePresetId(null);
+              }} />;
+            })}
+            {hasFixtureBalance && <button type="button" className="ws-btn" onClick={() =>
+              setFixtureBalances(prev => ({ ...prev, [balanceKey]: {} }))}>Reset fixture outputs</button>}
+          </div>
+        </details>}
+        <label className="block text-[11px] text-slate-500">
+          <input type="checkbox" checked={autoExposure} onChange={event => {
+            const auto = event.target.checked;
+            previousExposure.current[auto ? 'manual' : 'compensation'] = exposure;
+            setExposure(auto ? previousExposure.current.compensation ?? 0 :
+              previousExposure.current.manual ?? NATIVE_EXPOSURE_DEFAULT[timeOfDay]);
+            setAutoExposure(auto); setActivePresetId(null);
+          }} />{' '}
+          Auto exposure for stills
+        </label>
+        {timeOfDay === 'night' && <label className="block text-[11px] text-slate-500">
+          <input type="checkbox" checked={nightHighlightRolloff ?? autoExposure} onChange={event => {
+            setNightHighlightRolloff(event.target.checked); setActivePresetId(null);
+          }} /> Night highlight roll-off for stills
+        </label>}
+        <label className="block text-[11px] text-slate-500">
+          {autoExposure ? 'Exposure compensation' : 'Exposure'} <span className="font-mono">{exposure.toFixed(2)} EV</span>
           <input
             type="range"
-            min={-3}
-            max={3}
-            step={0.1}
+            min={-10}
+            max={10}
+            step={0.01}
             value={exposure}
             onChange={(e) => setExposure(Number(e.target.value))}
             className="block w-full mt-0.5"
           />
         </label>
+        <label className="block text-[11px] text-slate-500">
+          Render contrast
+          <select className="ws-input" value={tone} onChange={event => setTone(event.target.value as typeof tone)}>
+            <option value="soft">Soft</option>
+            <option value="balanced">Balanced</option>
+            <option value="crisp">Crisp</option>
+          </select>
+        </label>
+        <NumberField label="Highlight glow" unit="%" value={highlightGlow} min={0} max={100} precision={0}
+          onChange={value => { setHighlightGlow(value); setActivePresetId(null); }} />
+        <p className="text-[11px] text-slate-500">Softens bright highlights in still images. 0 turns the effect off.</p>
+        <label className="flex items-center gap-2 text-[11px] text-slate-500">
+          <input
+            type="checkbox"
+            checked={whiteBalanceKelvin !== undefined}
+            onChange={e => {
+              setWhiteBalanceKelvin(e.target.checked ? (timeOfDay === 'night' ? 4100 : 6500) : undefined);
+              if (e.target.checked) setMeterWhiteBalance(false);
+            }}
+          />
+          Custom render white balance
+        </label>
+        {engine !== 'eevee' && <label className="flex items-center gap-2 text-[11px] text-slate-500">
+          <input type="checkbox" checked={meterWhiteBalance} onChange={e => {
+            setMeterWhiteBalance(e.target.checked);
+            if (e.target.checked) setWhiteBalanceKelvin(undefined);
+          }} />
+          Meter white balance from the room
+        </label>}
+        {timeOfDay === 'night' && whiteBalanceKelvin === undefined && !meterWhiteBalance && (
+          <>
+            <NumberField label="Keep fixture warmth" unit="%" value={fixtureWarmthPercent}
+              min={0} max={100} precision={0} onChange={setFixtureWarmthPercent} />
+            <p className="text-[11px] text-slate-500">Lower values correct more of the warm cast from active fixtures. The default keeps 15%.</p>
+          </>
+        )}
+        {whiteBalanceKelvin !== undefined && (
+          <>
+            <NumberField label="White balance" unit="K" value={whiteBalanceKelvin}
+              min={2500} max={10000} precision={0} onChange={setWhiteBalanceKelvin} />
+            <NumberField label="White balance tint" unit="" value={whiteBalanceTint}
+              min={-50} max={50} precision={0} onChange={setWhiteBalanceTint} />
+            <p className="text-[11px] text-slate-500">Temperature adjusts warm and cool tones. Tint corrects green or magenta casts.</p>
+          </>
+        )}
       </div>
 
       <div className="mb-3">
@@ -744,21 +1821,45 @@ export function RenderPanel({ designId }: Props) {
                 }`}
                 title={
                   e.id === 'cycles-gpu'
-                    ? 'Path-traced, OPTIX/CUDA/HIP/METAL when available'
+                    ? 'Path traced on a compatible GPU, or on CPU when the worker has no compatible GPU'
                     : c !== undefined
-                      ? `Still render: ${fmtCr(c)}`
+                      ? `4K still: ${fmtCr(c)}`
                       : undefined
                 }
               >
                 {e.label}{' '}
                 <span className="opacity-70">
                   {e.mult}
-                  {c !== undefined ? ` · ${fmtCr(c)}` : ''}
+                  {c !== undefined ? ` · 4K: ${fmtCr(c)}` : ''}
                 </span>
               </button>
             );
           })}
         </div>
+        {engine === 'cycles-gpu' && health?.cyclesDevice === 'cpu' && (
+          <p className="mt-2 text-[11px] text-slate-600" role="status">
+            GPU acceleration is unavailable for this render. Cycles will use the CPU, so stills may take longer.
+          </p>
+        )}
+        {engine === 'cycles-gpu' && health?.cyclesDevice === 'mixed' && (
+          <p className="mt-2 text-[11px] text-slate-600" role="status">
+            The render queue has GPU and CPU workers. This still may run on either device.
+          </p>
+        )}
+        {engine === 'eevee' && <label className="mt-2 flex items-start gap-2 text-[11px] text-slate-600">
+          <input type="checkbox" checked={eeveeIndirect} onChange={event => setEeveeIndirect(event.target.checked)} />
+          <span>Bounced light and reflections <span className="text-slate-500">(slower)</span></span>
+        </label>}
+        {engine === 'eevee' && hasUploadedIes && <p className="mt-2 text-[11px] text-slate-600">
+          Choose Cycles to render the uploaded IES distribution. EEVEE uses the fixture’s default light shape.
+        </p>}
+        {engine !== 'eevee' && <label className="mt-2 flex items-start gap-2 text-[11px] text-slate-600">
+          <input type="checkbox" checked={cyclesDetail} onChange={event => {
+            setCyclesQuality(event.target.checked ? 'detailed' : 'standard');
+            setActivePresetId(null);
+          }} />
+          <span>High detail for stills <span className="text-slate-500">(slower, more light samples and bounces)</span></span>
+        </label>}
       </div>
 
       <div className="mb-3">
@@ -805,7 +1906,7 @@ export function RenderPanel({ designId }: Props) {
           onClick={() => onEnqueue('still_4k')}
           disabled={enqueue.isPending || !canAffordStill}
           className="flex-1 text-sm px-3 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:bg-slate-300"
-          title={!canAffordStill ? `Need ${stillCost} credits (${balance} available)` : undefined}
+          title={!canAffordStill && stillCost !== undefined && balance !== undefined ? `Need ${stillCost} credits (${balance} available)` : undefined}
         >
           4K still <span className="text-xs opacity-80">({fmtCr(stillCost)})</span>
         </button>
@@ -813,7 +1914,7 @@ export function RenderPanel({ designId }: Props) {
           onClick={() => onEnqueue('panorama_360')}
           disabled={enqueue.isPending || !canAffordPano}
           className="flex-1 text-sm px-3 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:bg-slate-300"
-          title={!canAffordPano ? `Need ${panoCost} credits (${balance} available)` : undefined}
+          title={!canAffordPano && panoCost !== undefined && balance !== undefined ? `Need ${panoCost} credits (${balance} available)` : undefined}
         >
           360° panorama <span className="text-xs opacity-80">({fmtCr(panoCost)})</span>
         </button>
@@ -832,7 +1933,7 @@ export function RenderPanel({ designId }: Props) {
               key={j.id}
               className="flex flex-col gap-1 text-xs border border-slate-100 rounded px-2 py-1.5"
             >
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-mono text-slate-500 truncate" title={j.id}>
                   {j.kind === 'ai_viewport'
                     ? j.payload?.intent === 'enhance'
@@ -840,14 +1941,154 @@ export function RenderPanel({ designId }: Props) {
                       : 'Preview'
                     : j.kind}{' '}
                   · {new Date(j.createdAt).toLocaleString()}
+                  {j.payload?.lighting?.whiteBalanceKelvin && ` · WB ${j.payload.lighting.whiteBalanceKelvin} K`}
+                  {j.payload?.lighting?.whiteBalanceKelvin && j.payload.lighting.whiteBalanceTint != null &&
+                    ` · Tint ${j.payload.lighting.whiteBalanceTint}`}
+                  {j.payload?.resolvedWhiteBalance &&
+                    <span data-testid="render-resolved-white-balance">
+                      {' · Auto WB '}{j.payload.resolvedWhiteBalance.kelvin} K · Tint {j.payload.resolvedWhiteBalance.tint}
+                    </span>}
+                  {j.payload?.lighting?.tone && ` · ${j.payload.lighting.tone} contrast`}
+                  {j.payload?.meteredExposure !== undefined &&
+                    <span data-testid="render-metered-exposure"> · Auto exposure {j.payload.meteredExposure.toFixed(2)} EV</span>}
+                  {j.payload?.resolvedDaylightBalance &&
+                    <span data-testid="render-resolved-daylight-balance">
+                      {' · Sky '}{j.payload.resolvedDaylightBalance.hdriStrength.toFixed(2)}×
+                      {' · Room lights '}{j.payload.resolvedDaylightBalance.fixtureOutputPercent}%
+                    </span>}
+                  {j.status === 'done' && j.payload?.lighting?.balanceDaylight &&
+                    !j.payload.resolvedDaylightBalance && ' · Daylight balance unavailable'}
+                  {j.payload?.softboxMeter &&
+                    <span data-testid="render-metered-softbox"> · Softbox {j.payload.softboxMeter.watts.toLocaleString(undefined, { maximumSignificantDigits: 3 })} W ({j.payload.softboxMeter.mode === 'manual' ? 'manual fallback' : j.payload.softboxMeter.mode})</span>}
+                  {j.status === 'done' && j.kind.startsWith('still_') && j.payload?.lighting?.autoExposure &&
+                    !j.payload.previewFallback && j.payload.meteredExposure === undefined && ' · Auto exposure unavailable'}
+                  {j.payload?.lighting?.sunDiameterDeg && ` · ${j.payload.lighting.sunDiameterDeg}° sun`}
+                  {j.payload?.lighting?.cyclesDetail && j.kind !== 'panorama_360' && ` · High detail`}
+                  {j.payload?.lighting?.cyclesProof && !j.payload.lighting.cyclesDetail && j.kind.startsWith('still_') && ' · Lighting proof'}
+                  {j.status === 'done' && j.payload?.renderCompute && (
+                    <span data-testid="render-compute">
+                      {' · '}{j.payload.renderCompute === 'eevee' ? 'EEVEE' : j.payload.renderCompute === 'cycles-gpu'
+                        ? 'Cycles GPU' : j.payload.engine === 'cycles-gpu' ? 'Cycles CPU fallback' : 'Cycles CPU'}
+                    </span>
+                  )}
+                  {j.payload?.engine === 'eevee' && j.payload?.lighting?.eeveeIndirect !== undefined &&
+                    (j.payload.lighting.eeveeIndirect ? ' · Bounced light' : ' · Direct light')}
+                  {j.payload?.cameraBookmarkName && ` · ${j.payload.cameraBookmarkName}`}
+                  {j.payload?.stillFocus && ` · f/${j.payload.stillFocus.apertureFStop} · ${j.payload.stillFocus.distanceM == null ? 'Auto focus' : `${j.payload.stillFocus.distanceM} m focus`}`}
+                  {j.payload?.designRevision != null && ` · Revision ${j.payload.designRevision}`}
+                  {!j.payload?.resolvedDaylightBalance && j.payload?.lighting?.fixtureOutputPercent != null && j.payload.lighting.fixtureOutputPercent < 100 &&
+                    ` · Room lights ${j.payload.lighting.fixtureOutputPercent}%`}
                 </span>
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex flex-wrap items-center gap-1">
+                  {j.status === 'done' && roomId && j.payload?.roomId === roomId && timeOfDay !== 'night' &&
+                    j.payload.lighting?.timeOfDay === timeOfDay && j.payload.lighting.hdri === environment &&
+                    j.payload.lighting.backdropHdri === backdrop && j.payload.resolvedDaylightBalance &&
+                    j.payload.resolvedWhiteBalance && (
+                    <button type="button" className="ws-btn" onClick={() => {
+                      const { resolvedDaylightBalance: levels, resolvedWhiteBalance: white } = j.payload ?? {};
+                      if (!levels || !white) return;
+                      setHdriStrength(levels.hdriStrength);
+                      setDayFixtureOutput(levels.fixtureOutputPercent);
+                      setWhiteBalanceKelvin(white.kelvin);
+                      setWhiteBalanceTint(white.tint);
+                      setBalanceDaylight(false);
+                      setMeterWhiteBalance(false);
+                      const ev = j.payload?.meteredExposure;
+                      if (ev !== undefined && Number.isFinite(ev)) {
+                        if (autoExposure) previousExposure.current.compensation = exposure;
+                        previousExposure.current.manual = ev;
+                        setAutoExposure(false);
+                        setExposure(ev);
+                      }
+                      setActivePresetId(null);
+                    }}>Use measured daylight setup</button>
+                  )}
+                  {j.status === 'done' && roomId && j.payload?.roomId === roomId && timeOfDay !== 'night' &&
+                    j.payload.lighting?.hdri === environment && j.payload.resolvedDaylightBalance && (
+                    <button type="button" className="ws-btn" onClick={() => {
+                      const levels = j.payload?.resolvedDaylightBalance;
+                      if (!levels) return;
+                      setHdriStrength(levels.hdriStrength);
+                      setDayFixtureOutput(levels.fixtureOutputPercent);
+                      setBalanceDaylight(false);
+                      setActivePresetId(null);
+                    }}>Use balanced light levels</button>
+                  )}
+                  {j.status === 'done' && roomId && j.payload?.roomId === roomId &&
+                    (j.payload.lighting?.meterWhiteBalance ? j.payload.lighting.timeOfDay === timeOfDay : timeOfDay === 'night') &&
+                    j.payload.resolvedWhiteBalance && (
+                    <button type="button" className="ws-btn" onClick={() => {
+                      const balance = j.payload?.resolvedWhiteBalance;
+                      if (!balance) return;
+                      setWhiteBalanceKelvin(balance.kelvin);
+                      setWhiteBalanceTint(balance.tint);
+                      setMeterWhiteBalance(false);
+                      setActivePresetId(null);
+                    }}>Use white balance</button>
+                  )}
+                  {j.status === 'done' && j.kind.startsWith('still_') && j.payload?.lighting?.autoExposure &&
+                    !j.payload.previewFallback && j.payload.roomId === roomId && roomId &&
+                    j.payload.meteredExposure != null && Number.isFinite(j.payload.meteredExposure) && (
+                    <button type="button" className="ws-btn" data-testid="render-lock-metered-exposure"
+                      aria-label={'Use measured exposure ' + j.payload.meteredExposure.toFixed(2) + ' EV'}
+                      title="Use this measured EV and keep the still's night highlight roll-off"
+                      onClick={() => {
+                        const ev = j.payload!.meteredExposure!;
+                        if (autoExposure) previousExposure.current.compensation = exposure;
+                        previousExposure.current.manual = ev;
+                        if (timeOfDay === 'night' && j.payload?.lighting?.timeOfDay === 'night') {
+                          setNightHighlightRolloff(j.payload.lighting.nightHighlightRolloff ?? true);
+                        }
+                        setAutoExposure(false); setExposure(ev); setActivePresetId(null);
+                        toast.success('Manual exposure set to ' + ev.toFixed(2) + ' EV');
+                      }}><LockClosedIcon className="size-4" /></button>
+                  )}
                   <span
                     className={`px-2 py-0.5 rounded ${STATUS_TONE[j.status] ?? ''}`}
                     title={j.status === 'failed' && j.error ? j.error : undefined}
                   >
                     {j.status}
                   </span>
+                  {j.status === 'running' && j.payload?.nativeProgress && (
+                    <span className="text-slate-600" role="status" data-testid="native-render-progress">
+                      {j.payload.nativeProgress.phase === 'sampling'
+                        ? `Samples ${j.payload.nativeProgress.completed} of up to ${j.payload.nativeProgress.limit}`
+                        : { preparing: 'Preparing scene', rendering: 'Rendering image', saving: 'Finishing image' }[j.payload.nativeProgress.phase]}
+                    </span>
+                  )}
+                  {j.payload?.cabinetMapsRefreshed && (
+                    <div className="basis-full break-words text-amber-800" data-testid="render-refreshed-cabinet-maps">
+                      Cabinet textures were refreshed from the current library. The source still predates saved texture snapshots.
+                    </div>
+                  )}
+                  {!!j.payload?.unavailableSwatches?.length && (
+                    <div className="basis-full break-words text-amber-800" data-testid="render-unavailable-swatches">
+                      Catalogue photo unavailable for this render: {j.payload.unavailableSwatches.map(
+                        ({ id, name }) => name ? `${name} (#${id})` : `#${id}`,
+                      ).join(', ')}. Finish appearance is approximate.
+                      {j.status === 'done' && !j.payload.previewFallback && j.payload.designVersionId && j.payload.roomId &&
+                        j.payload.camera && (j.kind === 'still_hd' || j.kind === 'still_fhd' || j.kind === 'still_4k') && (
+                        <span className="flex flex-wrap items-center gap-1">
+                          {j.payload.unavailableSwatches.length > 1 &&
+                            <select className="ws-input max-w-full" aria-label="Missing finish to recover"
+                              value={recoveryTargets[j.id] ?? ''} onChange={e => {
+                                const id = e.target.value ? Number(e.target.value) : undefined;
+                                setRecoveryTargets(prev => ({ ...prev, [j.id]: id }));
+                              }}>
+                              <option value="">All missing finishes</option>
+                              {j.payload.unavailableSwatches.map(({ id, name }) =>
+                                <option key={id} value={id}>{name ? `${name} (#${id})` : `#${id}`}</option>)}
+                            </select>}
+                          <button type="button" className="ws-input" data-testid="render-recover-finishes"
+                            disabled={enqueue.isPending || !credits.data || !canAfford(stillPrice(j.kind, j.payload.engine ?? 'eevee'))}
+                            title="Render this saved revision with the selected photos. No charge if a selected photo is still missing."
+                            onClick={() => void renderSavedShot(j, { recoverMissingSwatches: true })}>
+                            Recover finishes{credits.data && ` · ${fmtCr(stillPrice(j.kind, j.payload.engine ?? 'eevee'))}`}
+                          </button>
+                        </span>
+                      )}
+                    </div>
+                  )}
                   {j.payload?.previewFallback ? (
                     <span className="text-[10px] text-amber-700" title={j.payload.note}>
                       Preview
@@ -883,6 +2124,50 @@ export function RenderPanel({ designId }: Props) {
                       Raw
                     </a>
                   )}
+                  {j.status === 'done' && !j.payload?.previewFallback && j.payload?.roomId && j.payload.camera &&
+                    (j.kind === 'still_hd' || j.kind === 'still_fhd' || j.kind === 'still_4k') && (
+                      <button
+                        type="button"
+                        className="px-2 py-0.5 rounded border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                        data-testid="render-latest-revision"
+                        disabled={enqueue.isPending || !canAfford(stillPrice(j.kind, j.payload.engine ?? 'eevee'))}
+                        title="Use this camera, room and lighting with the latest design revision. Standard render credits apply."
+                        onClick={() => void renderSavedShot(j)}
+                      >
+                        Render latest{credits.data && ` · ${fmtCr(stillPrice(j.kind, j.payload.engine ?? 'eevee'))}`}
+                      </button>
+                    )}
+                  {photorealDefault && j.status === 'done' && !j.payload?.previewFallback && j.payload?.designVersionId &&
+                    (j.payload.engine ?? 'eevee') === 'eevee' && j.payload.roomId && j.payload.camera &&
+                    (j.kind === 'still_hd' || j.kind === 'still_fhd' || j.kind === 'still_4k') && (
+                      <button type="button" className="px-2 py-0.5 rounded border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                        data-testid="render-original-cycles"
+                        disabled={enqueue.isPending || !canAfford(stillPrice(j.kind, preferredCyclesEngine))}
+                        title="Path trace this saved revision with the original camera and lighting"
+                        onClick={() => void renderSavedShot(j, { engine: preferredCyclesEngine })}>
+                        Render in Cycles{credits.data && ` · ${fmtCr(stillPrice(j.kind, preferredCyclesEngine))}`}
+                      </button>
+                    )}
+                  {photorealDefault && j.status === 'done' && !j.payload?.previewFallback && j.payload?.designVersionId &&
+                    j.payload.roomId && j.payload.camera && j.payload.engine && j.payload.engine !== 'eevee' &&
+                    j.payload.lighting?.cyclesProof && !j.payload.lighting.cyclesDetail &&
+                    (j.kind === 'still_hd' || j.kind === 'still_fhd' || j.kind === 'still_4k') && (
+                      <button type="button" className="px-2 py-0.5 rounded border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                        data-testid="render-proof-final"
+                        disabled={enqueue.isPending || !canAfford(stillPrice(j.kind, j.payload.engine))}
+                        title="Render the same revision and camera in High Detail with the proof's recorded lighting and white balance"
+                        onClick={() => void renderSavedShot(j, { finalizeLightingProof: true })}>
+                        Render High Detail{credits.data && ` · ${fmtCr(stillPrice(j.kind, j.payload.engine))}`}
+                      </button>
+                    )}
+                  {j.status === 'done' && !j.payload?.previewFallback && j.payload?.lighting &&
+                    (j.kind === 'still_hd' || j.kind === 'still_fhd' || j.kind === 'still_4k') && (
+                    <button type="button" className="px-2 py-0.5 rounded border border-slate-300 hover:bg-slate-50"
+                      data-testid="render-use-lighting" onClick={() => applyJobLighting(j)}
+                      title="Apply this lighting and engine to the current shot">
+                      Use lighting
+                    </button>
+                  )}
                   {j.status === 'failed' && j.kind !== 'ai_viewport' && (
                     <button
                       type="button"
@@ -896,6 +2181,20 @@ export function RenderPanel({ designId }: Props) {
                       }
                     >
                       Retry
+                    </button>
+                  )}
+                  {j.status === 'done' && !j.payload?.previewFallback && j.payload?.sourceStillId && j.outputUrl && (
+                    <button type="button" className="px-2 py-0.5 rounded border border-slate-300 hover:bg-slate-50"
+                      data-testid="render-compare-revisions" onClick={() => setCompareStill({ shot: j })}>
+                      Compare revisions
+                    </button>
+                  )}
+                  {(comparableStills.get(stillKeys.get(j.id) ?? '')?.length ?? 0) > 1 && (
+                    <button type="button" className="px-2 py-0.5 rounded border border-slate-300 hover:bg-slate-50"
+                      data-testid="render-compare-lighting" onClick={() => setCompareStill({ shot: j,
+                        alternatives: comparableStills.get(stillKeys.get(j.id) ?? '')?.filter(other => other.id !== j.id),
+                      })}>
+                      Compare lighting
                     </button>
                   )}
                 </div>
@@ -954,6 +2253,8 @@ export function RenderPanel({ designId }: Props) {
           ))}
         </ul>
       )}
+      {compareStill && <RenderRevisionCompare key={compareStill.shot.id} revised={compareStill.shot}
+        alternatives={compareStill.alternatives} onClose={() => setCompareStill(undefined)} />}
       {isMobile ? (
         <div
           className="fixed bottom-0 left-0 right-0 z-40 border-t border-violet-200 bg-white/95 p-3 backdrop-blur sm:hidden"

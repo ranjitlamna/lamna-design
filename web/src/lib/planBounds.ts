@@ -1,4 +1,5 @@
 import type { Point2D, Space } from '@lamna/types';
+import { catalogFurnitureOutline } from '@lamna/parametric';
 import type { CameraState } from '../components/floor-plan/hooks';
 
 export interface WorldBounds {
@@ -41,6 +42,9 @@ export function boundsForRoom(room: Space): WorldBounds | null {
   for (const col of room.columns ?? []) {
     if (col.hidden) continue;
     grow(col.x, col.y);
+  }
+  for (const item of room.decor ?? []) {
+    for (const vertex of catalogFurnitureOutline(item)) grow(vertex.x, vertex.y);
   }
 
   if (n === 0) return null;

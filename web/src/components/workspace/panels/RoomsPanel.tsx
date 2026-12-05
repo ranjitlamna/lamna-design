@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Space } from '@lamna/types';
 import { useDesignStore } from '../../../stores/design.store';
-import { getEmptySpace } from '../../../services/mock-data';
+import { getDefaultSpace, getEmptySpace, BLANK_ROOM_WIDTH_MM, BLANK_ROOM_DEPTH_MM } from '../../../services/mock-data';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
 import {
   PlusIcon,
@@ -22,24 +22,53 @@ export function RoomsPanel() {
   const select = useWorkspaceStore((s) => s.select);
 
   const [category, setCategory] = useState<Space['category']>('kitchen');
-  const onAdd = () => addRoom({ ...getEmptySpace(`Room ${rooms.length + 1}`), category });
+  const [rectangular, setRectangular] = useState(false);
 
   return (
     <div className="p-2 space-y-1">
+      <form className="space-y-2" onSubmit={event => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const values = new FormData(form);
+        const name = String(values.get('name') ?? '').trim() || `Room ${rooms.length + 1}`;
+        const next = rectangular
+          ? getDefaultSpace(name, Number(values.get('width')), Number(values.get('depth')), Number(values.get('x')), Number(values.get('y')))
+          : getEmptySpace(name);
+        addRoom({ ...next, category });
+        selectRoom(next.id);
+        select({ kind: 'room', id: next.id });
+        const nameField = form.elements.namedItem('name');
+        if (nameField instanceof HTMLInputElement) nameField.value = '';
+      }}>
+      <label className="block text-xs">Room name
+        <input name="name" maxLength={120} className="ws-input w-full" placeholder={`Room ${rooms.length + 1}`} />
+      </label>
       <label className="block text-xs">New room type
         <select className="ws-input w-full" value={category} onChange={event => setCategory(event.target.value as Space['category'])}>
-          {['kitchen', 'bedroom', 'living', 'bath', 'dining', 'office', 'utility', 'outdoor', 'balcony', 'other'].map(value =>
+          {['kitchen', 'bedroom', 'living', 'bath', 'dining', 'office', 'utility', 'outdoor', 'balcony', 'circulation', 'other'].map(value =>
             <option key={value}>{value}</option>)}
         </select>
       </label>
+      <label className="flex items-center gap-2 text-xs">
+        <input type="checkbox" checked={rectangular} onChange={e => setRectangular(e.target.checked)} /> Rectangular wall outline
+      </label>
+      {rectangular && <div className="grid grid-cols-2 gap-2">
+        {([
+          ['width', 'Centreline width (mm)', BLANK_ROOM_WIDTH_MM], ['depth', 'Centreline depth (mm)', BLANK_ROOM_DEPTH_MM],
+          ['x', 'Start X (mm)', 0], ['y', 'Start Y (mm)', 0],
+        ] as const).map(([key, label, initial]) => <label key={key} className="min-w-0 text-xs">{label}
+          <input className="ws-input w-full" type="number" name={key} required step="any"
+            min={key === 'width' || key === 'depth' ? 1 : undefined} defaultValue={initial} />
+        </label>)}
+      </div>}
       <button
-        type="button"
-        onClick={onAdd}
+        type="submit"
         className="flex items-center justify-center gap-1.5 w-full text-xs px-2 py-1.5 rounded-md bg-[color:var(--primary)] text-[color:var(--primary-foreground)] hover:bg-[color:var(--primary-dim)] font-medium"
       >
         <PlusIcon className="size-3.5" />
         New room
       </button>
+      </form>
       {rooms.length === 0 && (
         <p className="text-xs text-[color:var(--muted-foreground)] text-center py-3">
           No rooms yet.

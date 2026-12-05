@@ -16,6 +16,7 @@ import {
   sniffImageExt,
   type AlbedoExt,
 } from '../../lib/materialAlbedo.js';
+import { CABINET_MAPS, deleteCabinetSurfaceMap, findCabinetSurfaceMap, saveCabinetSurfaceMap, validCabinetSurfaceMap } from '../../lib/cabinetSurfaceMap.js';
 
 const router = Router();
 const IdParam = z.object({ id: z.string().min(1).max(128) });
@@ -63,7 +64,8 @@ function parseBoardSizes(raw: string | null | undefined) {
 }
 
 async function serializeMaterial(orgId: string, m: MaterialRow) {
-  const albedo = await findMaterialAlbedoUrl(orgId, m.id);
+  const [albedo, roughness, normal] = await Promise.all([findMaterialAlbedoUrl(orgId, m.id),
+    findCabinetSurfaceMap(orgId, m.id, 'roughness'), findCabinetSurfaceMap(orgId, m.id, 'normal')]);
   const boardSizes = parseBoardSizes(m.boardSizes);
   return {
     id: m.id,
@@ -73,6 +75,8 @@ async function serializeMaterial(orgId: string, m: MaterialRow) {
     grainDirection: (m.grainDirection ?? undefined) as 'length' | 'width' | 'none' | undefined,
     ...(boardSizes ? { boardSizes } : {}),
     ...(albedo ? { pbr: { albedo } } : {}),
+    ...(roughness ? { cabinetRoughness: roughness.url } : {}),
+    ...(normal ? { cabinetNormal: normal.url } : {}),
   };
 }
 
@@ -161,6 +165,34 @@ router.post(
   })
 );
 
+for (const kind of CABINET_MAPS) {
+  const endpoint = `/:id/cabinet-${kind}`;
+  router.post(endpoint, validateParams(IdParam), upload.single('file'), asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const material = await prisma.material.findFirst({ where: { id: req.params.id, orgId: user.orgId } });
+    if (!material) throw NotFound('Material not found');
+    const bytes = req.file?.buffer;
+    if (!bytes?.length) throw BadRequest(`Missing ${kind} image (field: file)`);
+    if (!validCabinetSurfaceMap(bytes, kind)) {
+      throw BadRequest(`Cabinet ${kind} requires a valid ${kind === 'normal' ? 'RGB or RGBA ' : ''}PNG up to 4096 × 4096 pixels`);
+    }
+    await saveCabinetSurfaceMap(user.orgId, material.id, kind, bytes);
+    await audit.record({ orgId: user.orgId, actorId: user.id, action: `material.cabinet-${kind}.upload`, subjectType: 'Material', subjectId: material.id });
+    res.json(await serializeMaterial(user.orgId, material));
+  }));
+
+  router.delete(endpoint, validateParams(IdParam), asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const material = await prisma.material.findFirst({ where: { id: req.params.id, orgId: user.orgId } });
+    if (!material) throw NotFound('Material not found');
+    await deleteCabinetSurfaceMap(user.orgId, material.id, kind);
+    await audit.record({ orgId: user.orgId, actorId: user.id, action: `material.cabinet-${kind}.delete`, subjectType: 'Material', subjectId: material.id });
+    res.json(await serializeMaterial(user.orgId, material));
+  }));
+}
+
 router.patch(
   '/:id',
   requireRole('admin'),
@@ -209,6 +241,7 @@ router.delete(
     });
     if (!existing) throw NotFound('Material not found');
     await unlinkAlbedoFiles(user.orgId, existing.id);
+    await Promise.all(CABINET_MAPS.map(kind => deleteCabinetSurfaceMap(user.orgId, existing.id, kind)));
     await prisma.material.delete({ where: { id: existing.id } });
     await audit.record({
       orgId: user.orgId,

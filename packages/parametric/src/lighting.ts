@@ -1,9 +1,87 @@
 import type { LightFixture } from '@lamna/types';
 
+// Native fallback cone angles for saved fixtures without an authored beam.
+const nativeBeamAngles = { 'recessed-narrow': 24, 'recessed-wide': 60, 'wall-wash': 90, 'spot-track': 18, 'cove-strip': 140, pendant: 70 };
+
+/** The native worker uses an IES distribution as a spot, including on an otherwise omnidirectional fixture. */
+export function fixtureBeamDegrees(fixture: Pick<LightFixture, 'kind' | 'iesPreset' | 'iesUrl' | 'beamDeg'>): number | undefined {
+  if (fixture.iesPreset) return fixture.beamDeg ?? nativeBeamAngles[fixture.iesPreset];
+  if (fixture.iesUrl || ['spot', 'track', 'wall-wash'].includes(fixture.kind)) return fixture.beamDeg ?? 35;
+  if (fixture.kind === 'recessed') return fixture.beamDeg;
+  return undefined;
+}
+
+/** Without a measured profile, an explicitly sized recessed beam uses the generic spot cone. */
+export function recessedConeOptics(fixture: LightFixture) {
+  if (fixture.kind !== 'recessed' || fixture.style || fixture.iesUrl || fixture.iesPreset || fixture.beamDeg === undefined) return undefined;
+  return spotBeamOptics(fixture.beamDeg, 25);
+}
+
+/** Generic rotationally symmetric optic. Beam width is measured at half peak intensity. */
+export function symmetricFixtureBeam(fixture: LightFixture) {
+  if (fixture.style || fixture.iesUrl || !fixture.iesPreset ||
+      !['recessed-narrow', 'recessed-wide', 'spot-track'].includes(fixture.iesPreset)) return undefined;
+  const halfCos = Math.cos((fixture.beamDeg ?? nativeBeamAngles[fixture.iesPreset]) * Math.PI / 360);
+  const exponent = Math.log(.5) / Math.log(halfCos);
+  return { exponent, solidAngle: 2 * Math.PI / (exponent + 1),
+    previewAngle: Math.acos(Math.max(0, 2 * halfCos - 1)) };
+}
+
+const ARCHITECTURAL_HOUSINGS = {
+  'led-panel': { width: 300, depth: 300, height: 16, area: true, heads: 1 },
+  'cob-downlight': { width: 78, depth: 78, height: 20, area: false, heads: 1 },
+  'led-profile': { width: 1200, depth: 23, height: 17, area: true, heads: 1 },
+  'under-cabinet-strip': { width: 600, depth: 18, height: 9, area: true, heads: 1 },
+  'shelf-strip': { width: 600, depth: 14, height: 8, area: true, heads: 1 },
+  'vanity-bar': { width: 600, depth: 34, height: 42, area: true, heads: 1 },
+  'mini-spot': { width: 42, depth: 42, height: 56, area: false, heads: 1 },
+  'magnetic-track': { width: 1200, depth: 32, height: 28, area: false, heads: 3 },
+} as const;
+
+export function isDirectionalLinearProfile(style: LightFixture['style']) {
+  return style === 'led-profile' || style === 'under-cabinet-strip' || style === 'shelf-strip';
+}
+
+const SPOT_OPTICS = {
+  'cob-downlight': { lensRadiusMm: 25.74, rimRadiusMm: 35, recessMm: 3.5 },
+  'mini-spot': { lensRadiusMm: 13.86, rimRadiusMm: 19, recessMm: 3.5 },
+  'magnetic-track': { lensRadiusMm: 17, rimRadiusMm: 22, recessMm: 3.5 },
+} as const;
+
+/** Housing dimensions in mm. Light points share the plan rotation and divide the fixture output. */
+export function architecturalLightGeometry(fixture: Pick<LightFixture, 'style' | 'length' | 'rotationDeg' | 'profileDirection'>) {
+  if (!fixture.style) return undefined;
+  const housing = ARCHITECTURAL_HOUSINGS[fixture.style];
+  const adjustableProfile = isDirectionalLinearProfile(fixture.style);
+  const width = adjustableProfile || fixture.style === 'magnetic-track' || fixture.style === 'vanity-bar'
+    ? fixture.length ?? housing.width : housing.width;
+  const angle = (fixture.rotationDeg ?? 0) * Math.PI / 180;
+  const points = housing.heads === 1 ? [{ x: 0, y: 0 }] : [-0.32, 0, 0.32].map(fraction => ({
+    x: width * fraction * Math.cos(angle), y: width * fraction * Math.sin(angle),
+  }));
+  const side = { x: -Math.sin(angle), y: Math.cos(angle), z: 0 };
+  const profileDirection = fixture.style === 'vanity-bar' ? 'side' : adjustableProfile ? fixture.profileDirection : undefined;
+  const profileFace = profileDirection === 'up'
+      ? { center: { x: 0, y: 0, z: 0 }, normal: { x: 0, y: 0, z: 1 }, breadth: housing.depth, tilt: Math.PI }
+      : profileDirection === 'side'
+        ? { center: { x: side.x * housing.depth / 2, y: side.y * housing.depth / 2, z: -housing.height / 2 },
+          normal: side, breadth: housing.height, tilt: -Math.PI / 2 }
+        : undefined;
+  const optic = fixture.style === 'cob-downlight' || fixture.style === 'mini-spot' || fixture.style === 'magnetic-track'
+    ? SPOT_OPTICS[fixture.style] : undefined;
+  return { ...housing, width, angle, points, ...(profileFace && { profileFace }), ...(optic && { optic }) };
+}
+
+export function architecturalLightTarget(fixture: Pick<LightFixture, 'style' | 'target' | 'headTargets'>, head: number) {
+  return (fixture.style === 'magnetic-track' ? fixture.headTargets?.[head] : undefined) ?? fixture.target;
+}
+
+export function architecturalHeadOutput(fixture: Pick<LightFixture, 'style' | 'headOutputPercent'>, head: number) {
+  return fixture.style === 'magnetic-track' ? (fixture.headOutputPercent?.[head] ?? 100) / 100 : 1;
+}
+
 /**
- * IES preset → default beam angle (deg, half-angle) and lumen output.
- * Mirrors the server-side `IES_PRESETS` map so editor-side previews match
- * what the Blender worker will render.
+ * Initial full cone angle, lumen output and colour temperature for newly placed fixtures.
  */
 export const LIGHT_DEFAULTS: Record<
   NonNullable<LightFixture['iesPreset']>,
@@ -70,12 +148,34 @@ export interface BlenderLight {
 }
 
 const M = 0.001;
+
+export function spotBeamOptics(beamDeg: number, softnessPercent: number) {
+  const halfAngle = Math.PI * Math.min(180, Math.max(1, beamDeg)) / 360;
+  const outerCos = Math.cos(halfAngle);
+  const fade = Math.min(100, Math.max(0, softnessPercent)) / 100;
+  const innerCos = outerCos + fade * (1 - outerCos);
+  const solidAngle = 2 * Math.PI * (1 - outerCos) * (1 - fade / 2);
+  return { halfAngle, outerCos, innerCos, solidAngle };
+}
+
+/** Keep the half-power beam and integrated flux of the Cycles cone while changing its feather. */
+export function spotConeAtConstantBeam(beamDeg: number, previousSoftness: number, nextSoftness: number) {
+  const blend = (percent: number) => Math.max(.001, Math.min(1, percent / 100));
+  const current = spotBeamOptics(beamDeg, 100 * blend(previousSoftness));
+  const outerCos = 1 - current.solidAngle / (2 * Math.PI * (1 - blend(nextSoftness) / 2));
+  if (outerCos < 0) return undefined;
+  const cone = Math.acos(outerCos) * 360 / Math.PI;
+  return cone < 1 - 1e-9 ? undefined : Math.max(1, cone);
+}
+
 /**
  * Angular falloff multiplier for {@link computeLuxGrid} `candelaAt` (angle from nadir, degrees).
  * When `iesUrl` is set we bias toward a tighter lobe; presets map through {@link LIGHT_DEFAULTS} beam.
  */
 export function catalogCandelaRatio(fixture: LightFixture, angleFromNadirDeg: number): number {
   const iso = Math.max(0, Math.cos((angleFromNadirDeg * Math.PI) / 180));
+  const symmetric = symmetricFixtureBeam(fixture);
+  if (symmetric) return iso ** symmetric.exponent;
   const def = (fixture.iesPreset ? LIGHT_DEFAULTS[fixture.iesPreset] : undefined) ?? {
     beamDeg: fixture.beamDeg ?? 55,
     lumens: 800,

@@ -23,6 +23,7 @@ export interface LpSpace {
 export interface LpMaterial {
   id: number;
   laminateMasterId?: number;
+  outerFinishName?: string;
   innerLaminateMasterId?: number | null;
   woodType?: string | null;
   finishName?: string | null;

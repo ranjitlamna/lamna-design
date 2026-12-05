@@ -3,6 +3,7 @@ import type { Door, HardwareSheetRef, LightFixture, Module, ProjectSheet, Space,
 import { doorTypeKey, recordOpeningTypeNumbers, windowTypeKey } from './openingTypes.js';
 import { drawingUnitNumbers } from './drawingRegister.js';
 import { drawingSetoutDatum, lightSetout } from './lightingSetout.js';
+import { LIGHTING_CATALOG } from './lightingCatalog.js';
 import { placedFurnitureModel, furnitureInstallationNote } from './furniture.js';
 import { drawingWallIndices, wallOpeningLevels, setoutMm, wallSetout, wallLetter } from './openingSetout.js';
 import { polygonArea } from './draftOps.js';
@@ -545,11 +546,12 @@ export function lightSchedule(rooms: Space[], allRooms = rooms): ScheduleRow[] {
         tag,
         cells: [
           { key: 'Room', value: r.name },
-          { key: 'Kind', value: l.kind },
+          { key: 'Fixture', value: LIGHTING_CATALOG.find(row => row.style && row.style === l.style)?.label ?? l.kind },
           { key: 'Datum', value: datumName },
           { key: 'X mm', value: setoutMm(dx) }, { key: 'Y mm', value: setoutMm(dy) },
           { key: 'Z mm', value: setoutMm(l.z) },
           { key: 'Length mm', value: l.length ?? '' },
+          { key: 'Rotation °', value: l.rotationDeg ?? '' },
           { key: 'Lumens', value: l.lumens ?? '' },
           { key: 'Kelvin', value: l.kelvin ?? '' },
           { key: 'Beam°', value: l.beamDeg ?? '' },

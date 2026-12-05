@@ -1,12 +1,132 @@
-import type { Module, Point2D, Space, Worktop } from '@lamna/types';
+import type { KwCountertopPrefs, Module, Point2D, Space, Wall, Worktop } from '@lamna/types';
+import { isArcWall, wallLength } from './arcs.js';
 import polygonClipping, { type Pair, type Polygon } from 'polygon-clipping';
 import { modulePlanCorners, modulePlanOutline, modulePlanPoint } from './planDrawScale.js';
-import { wallSolids, wallChordPlanCorners } from './wallSolids.js';
-import { cabinetHeightRule, worktopTopZForModules, type CabinetStackStyle } from './cabinetStack.js';
+import { wallSolids, wallChordPlanCorners, wallInsideSide } from './wallSolids.js';
+import { cabinetHeightRule, displayWorktopTopZ, moduleCarcassCenterYMm, resolveCabinetStack, wallMounted, worktopTopZForModules, type CabinetStackStyle } from './cabinetStack.js';
+import { pointInPolygon } from './placementWarnings.js';
 
 export function supportsWorktop(m: Module): boolean {
   return !m.hidden && (m.type === 'base' || m.type === 'corner') &&
     cabinetHeightRule({ moduleType: m.type, catalogItemId: m.catalogItemId, heightMm: m.height, depthMm: m.depth }) === 'base-excludes-skirt-and-top';
+}
+
+function worktopStock(top: Worktop): Polygon {
+  return [top.polygon, ...(top.cutouts ?? []).filter(hole => hole.length >= 3)]
+    .map(ring => ring.map(({ x, y }): Pair => [x, y]));
+}
+
+/** A linked or centred slab can replace the default top only where it has material. */
+export function worktopReplacesAutomaticTop(top: Worktop, module: Module): boolean {
+  if (top.hidden || top.polygon.length < 3) return false;
+  if (!top.sourceModuleIds?.includes(module.id) && !pointInPolygon(modulePlanCenter(module), top.polygon)) return false;
+  return polygonClipping.intersection(worktopStock(top), slabPolygon(module, 0)).length > 0;
+}
+
+/** Display the module's explicit template until a separate worktop covers it. */
+export function automaticWorktopWithCutout(module: Module, style?: CabinetStackStyle): Worktop | undefined {
+  return module.worktopCutout ? automaticWorktopForDisplay(module, style) : undefined;
+}
+
+/** Use the worktop mesh for a saved profile or a saved opening. */
+export function automaticWorktopForDisplay(module: Module, style?: CabinetStackStyle): Worktop | undefined {
+  const profile = module.countertopSpec?.edgeProfile;
+  if (!profile && !module.worktopCutout) return;
+  const stack = resolveCabinetStack(module, style);
+  if (stack.countertopMm <= 0) return;
+  const slab = buildWorktopFromModules([module], {
+    overhang: 0, thickness: stack.countertopMm, topZ: stack.carcassTopMm + stack.countertopMm,
+    material: module.countertopSpec?.material ?? 'countertop', edgeProfile: profile ?? 'square',
+  });
+  if (!slab || (module.worktopCutout && !slab.cutouts?.length)) return;
+  return {
+    ...slab,
+    id: module.worktopCutout ? `automatic-cutout-${module.id}` : `automatic-profile-${module.id}`,
+    cutouts: module.worktopCutout ? slab.cutouts : undefined,
+  };
+}
+
+/** A repair suggestion only: opening or rendering a design never moves its slab. */
+export function worktopCabinetClearance(
+  top: Worktop,
+  room: Pick<Space, 'modules' | 'moduleStyles'>,
+): { fitTopZ: number; overlapMm: number; gapMm: number } | undefined {
+  if (top.hidden || top.polygon.length < 3 || (!top.sourceModuleIds?.length && top.thickness > 120)) return;
+  const slab = worktopStock(top);
+  const supportHeights = room.modules.flatMap(module => {
+    if (module.hidden || (top.sourceModuleIds?.length && !top.sourceModuleIds.includes(module.id))) return [];
+    // A shallow storage base has no automatic top, but can support an authored slab.
+    const storageBase = (module.type === 'base' || module.type === 'corner') &&
+      module.height >= 400 && module.height <= 1100 && !wallMounted(module) &&
+      (top.sourceModuleIds?.includes(module.id) || pointInPolygon(modulePlanCenter(module), top.polygon));
+    if ((!supportsWorktop(module) && !storageBase) ||
+      !polygonClipping.intersection(slab, slabPolygon(module, 0)).length) return [];
+    const style = room.moduleStyles?.find(candidate => candidate.moduleId === module.id);
+    return [moduleCarcassCenterYMm(module, style) + module.height / 2];
+  });
+  if (!supportHeights.length) return;
+  const fitTopZ = Math.max(...supportHeights) + top.thickness;
+  const overlapMm = fitTopZ - displayWorktopTopZ(top, room.modules, room.moduleStyles);
+  return { fitTopZ, overlapMm: Math.max(0, overlapMm), gapMm: Math.max(0, -overlapMm) };
+}
+
+/** Move only slabs still at their generated height. Explicit offsets and outlines stay authored. */
+export function refitLinkedWorktopElevations(room: Space, moduleId: string, nextModule: Module): Worktop[] | undefined {
+  if (!room.worktops?.length) return room.worktops;
+  const nextRoom = { ...room, modules: room.modules.map(module => module.id === moduleId ? nextModule : module) };
+  let changed = false;
+  const fitted = room.worktops.map(top => {
+    if (top.outlineLocked || !top.sourceModuleIds?.includes(moduleId)) return top;
+    const prior = worktopCabinetClearance(top, room);
+    const next = worktopCabinetClearance(top, nextRoom);
+    if (!prior || !next || Math.abs(top.topZ - prior.fitTopZ) > 0.5 || top.topZ === next.fitTopZ) return top;
+    changed = true;
+    return { ...top, topZ: next.fitTopZ };
+  });
+  return changed ? fitted : room.worktops;
+}
+
+/** Editable backsplash rectangles for straight slab edges meeting this wall face. */
+export function worktopBacksplashRegions(wall: Wall, tops: Worktop[], boundary?: Point2D[], modules: Module[] = []) {
+  const length = wallLength(wall);
+  if (isArcWall(wall) || !length || wall.hidden) return [];
+  const dx = (wall.end.x - wall.start.x) / length, dy = (wall.end.y - wall.start.y) / length;
+  const face = wall.thickness / 2;
+  const inside = wallInsideSide(wall, boundary);
+  const along = (p: Point2D) => (p.x - wall.start.x) * dx + (p.y - wall.start.y) * dy;
+  const across = (p: Point2D) => (p.y - wall.start.y) * dx - (p.x - wall.start.x) * dy;
+  const overheads = modules.flatMap(mod => {
+    if (mod.hidden || !wallMounted(mod)) return [];
+    const ring = modulePlanCorners(mod);
+    const bottom = moduleCarcassCenterYMm(mod) - mod.height / 2;
+    return ring.flatMap((a, i) => {
+      const b = ring[(i + 1) % ring.length]!;
+      const at = across(a);
+      if (Math.abs(across(b) - at) > 1 || Math.abs(at - inside * face) > 20.01) return [];
+      return [{ start: Math.min(along(a), along(b)), end: Math.max(along(a), along(b)), bottom }];
+    });
+  }).sort((a, b) => a.start - b.start);
+  return tops.flatMap(top => top.hidden || top.topZ >= wall.height ? [] : top.polygon.flatMap((a, i, ring) => {
+    const b = ring[(i + 1) % ring.length]!;
+    const distance = across(a);
+    // Allow a fitting gap of up to 20 mm. Reject diagonal edges and free-standing islands.
+    if (Math.abs(across(b) - distance) > 1 || Math.abs(distance - inside * face) > 20) return [];
+    const start = Math.max(0, Math.min(along(a), along(b)));
+    const end = Math.min(length, Math.max(along(a), along(b)));
+    if (end - start < 1) return [];
+    const above = overheads.filter(c => c.bottom > top.topZ && c.end > start + 1 && c.start < end - 1);
+    const underside = Math.min(...above.map(c => c.bottom));
+    let coveredTo = start;
+    for (const cabinet of above) {
+      if (Math.abs(cabinet.bottom - underside) < 1 && cabinet.start <= coveredTo + 1)
+        coveredTo = Math.max(coveredTo, cabinet.end);
+    }
+    const cabinetBottom = coveredTo >= end - 1 && Number.isFinite(underside) ? underside : undefined;
+    const head = Math.min(wall.height, cabinetBottom ?? Math.min(top.topZ + 600, underside));
+    return [{ worktopId: top.id, start, end, cabinetBottom, shapeMask: {
+      u0: start / length, u1: end / length, v0: top.topZ / wall.height, v1: head / wall.height,
+    } }];
+  }));
 }
 
 /**
@@ -154,6 +274,55 @@ export function connectedBaseModules(bases: Module[], seeds: Module[], gapMm = 4
     }
   }
   return [...chosen.values()];
+}
+
+/** Build the run from the clicked cabinet's slab specification and support level. */
+export function buildWorktopRun(
+  room: Pick<Space, 'modules' | 'moduleStyles' | 'worktops' | 'walls' | 'doors' | 'windows'>,
+  anchor: Module,
+  defaults: Partial<KwCountertopPrefs> = {},
+): Omit<Worktop, 'id'> | null {
+  const styleFor = (mod: Module) => room.moduleStyles?.find(style => style.moduleId === mod.id);
+  const covered = (mod: Module) => room.worktops?.some(top => worktopReplacesAutomaticTop(top, mod));
+  if (!supportsWorktop(anchor) || covered(anchor)) return null;
+  const specFor = (mod: Module) => ({
+    material: mod.countertopSpec?.material ?? defaults.material ?? 'quartz-white',
+    thickness: mod.countertopSpec?.thicknessMm ?? defaults.thicknessMm ?? 40,
+    edgeProfile: mod.countertopSpec?.edgeProfile ?? defaults.edgeProfile ?? 'eased' as const,
+    bottom: resolveCabinetStack(mod, styleFor(mod)).carcassTopMm,
+  });
+  const spec = specFor(anchor);
+  const compatible = room.modules.filter(mod => {
+    if (!supportsWorktop(mod) || covered(mod)) return false;
+    const other = specFor(mod);
+    return other.material === spec.material && other.thickness === spec.thickness &&
+      other.edgeProfile === spec.edgeProfile && Math.abs(other.bottom - spec.bottom) <= .01;
+  });
+  const run = connectedBaseModules(compatible, [anchor]);
+  const slab = buildWorktopFromModules(run, {
+    room, overhang: 20, thickness: spec.thickness, edgeProfile: spec.edgeProfile,
+    material: spec.material, topZ: spec.bottom + spec.thickness,
+  });
+  if (!slab) return null;
+  const sourceModuleIds = run.map(mod => mod.id);
+  const overlapsLevel = (bottom: number, top: number) => Math.min(top, slab.topZ) > Math.max(bottom, spec.bottom) + .01;
+  const adjacent = room.modules.filter(mod => !sourceModuleIds.includes(mod.id) && supportsWorktop(mod)).flatMap(mod => {
+    const other = specFor(mod);
+    return overlapsLevel(other.bottom, other.bottom + other.thickness) ? [slabPolygon(mod, 0)] : [];
+  });
+  const occupied = (room.worktops ?? []).filter(top => !top.hidden).flatMap(top => {
+    const level = displayWorktopTopZ(top, room.modules, room.moduleStyles);
+    return overlapsLevel(level - top.thickness, level) ? [worktopStock(top).slice(0, 1)] : [];
+  });
+  const planRing = (polygon: Point2D[]): Pair[] => polygon.map(({ x, y }) => [x, y]);
+  const outline = [planRing(slab.polygon)];
+  const blockers = [...adjacent, ...occupied].filter(other => polygonClipping.intersection(outline, other).length);
+  if (!blockers.length) return { ...slab, sourceModuleIds };
+  const trimmed = polygonClipping.difference(outline, ...blockers);
+  if (trimmed.length !== 1 || slab.cutouts?.some(hole => polygonClipping.difference([planRing(hole)], trimmed).length)) return null;
+  const [outer, ...holes] = trimmed[0]!.map(ring => ring.slice(0, -1).map(([x, y]) => ({ x, y })));
+  // A boundary trimmed against another slab is an authored outline.
+  return { ...slab, polygon: outer!, cutouts: [...holes, ...(slab.cutouts ?? [])], sourceModuleIds, outlineLocked: true };
 }
 
 /**

@@ -1,8 +1,9 @@
-import { useDesignMaterials } from '../../../hooks/useMaterials';
+import { useEffect, useRef } from 'react';
+import { useDesignMaterials, type DesignMaterial } from '../../../hooks/useMaterials';
 import { useOptionalDesignId } from '../dock/DesignContext';
 import { toast } from 'sonner';
-import { drawingSetoutDatum } from '@lamna/parametric';
-import { RoomLightingPresetSchema, type Module } from '@lamna/types';
+import { closedRoomBoundary, drawingSetoutDatum, floorFinishFallbackColor } from '@lamna/parametric';
+import { RoomLightingPresetSchema, TileFinishSchema, type Module } from '@lamna/types';
 import { autoDimensionRoom, DEFAULT_STYLEPACKS, getStylepack, rectangleLockTargets, roomSheetDims, stylepackModulePatch } from '@lamna/parametric';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
@@ -12,9 +13,11 @@ import { newId } from '../../../lib/ids';
 import { buildDecorRowAlongLongestWall } from '../../../lib/decorAutoplace';
 import { mergeFalseCeiling } from '../../../lib/falseCeilingOps';
 import { ROOM_CATEGORIES } from '../../../lib/hierarchyOps';
+import { catalogueSampleSize } from '../../../lib/catalogueSample';
 
 export function RoomInspector() {
-  const materials = useDesignMaterials(useOptionalDesignId());
+  const designId = useOptionalDesignId();
+  const materials = useDesignMaterials(designId);
   const roomId = useDesignStore((s) => s.selectedRoomId);
   const room = useDesignStore((s) => s.state.rooms.find((r) => r.id === s.selectedRoomId));
   const renameRoom = useDesignStore((s) => s.renameRoom);
@@ -22,6 +25,11 @@ export function RoomInspector() {
   const removeRoom = useDesignStore((s) => s.removeRoom);
   const setRoomCategory = useDesignStore((s) => s.setRoomCategory);
   const setRoomFloorFinish = useDesignStore((s) => s.setRoomFloorFinish);
+  const setRoomFloorFinishRepeat = useDesignStore((s) => s.setRoomFloorFinishRepeat);
+  const setRoomFloorFinishSheen = useDesignStore((s) => s.setRoomFloorFinishSheen);
+  const setRoomFloorFinishMirror = useDesignStore((s) => s.setRoomFloorFinishMirror);
+  const addFloorTiling = useDesignStore((s) => s.addFloorTiling);
+  const setRoomWallSkirting = useDesignStore((s) => s.setRoomWallSkirting);
   const setRoomServicePoints = useDesignStore((s) => s.setRoomServicePoints);
   const setRoomIbl = useDesignStore((s) => s.setRoomIbl);
   const setWallPaint = useDesignStore((s) => s.setWallPaint);
@@ -32,6 +40,29 @@ export function RoomInspector() {
   const select = useWorkspaceStore((s) => s.select);
   const floors = useDesignStore((s) => s.state.floors);
   const activeFloorId = useDesignStore((s) => s.state.activeFloorId);
+  const floorSampleRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => floorSampleRequest.current?.abort(), [designId, roomId]);
+
+  const readFloorSample = async (id: string, material: DesignMaterial, restore = false) => {
+    if (!material.laminateMasterId) return;
+    floorSampleRequest.current?.abort();
+    const request = new AbortController();
+    floorSampleRequest.current = request;
+    try {
+      const { sampleWidthMm: widthMm, sampleHeightMm: heightMm } =
+        await catalogueSampleSize(material.laminateMasterId, request.signal);
+      const current = useDesignStore.getState().state.rooms.find(candidate => candidate.id === id);
+      if (!request.signal.aborted && current?.floorFinishId === material.id && (restore || !current.floorFinishRepeat)) {
+        setRoomFloorFinishRepeat(id, { widthMm, heightMm });
+      }
+    } catch {
+      if (restore && !request.signal.aborted) toast.error('Could not read catalogue sample dimensions.');
+    }
+  };
+  const editFloorSample: typeof setRoomFloorFinishRepeat = (id, repeat) => {
+    floorSampleRequest.current?.abort();
+    setRoomFloorFinishRepeat(id, repeat);
+  };
 
   const handleAutoDimension = () => {
     if (!room || !roomId) return;
@@ -58,7 +89,12 @@ export function RoomInspector() {
   const windowCount = room.windows?.length ?? 0;
   const floor = floors?.find((f) => f.id === activeFloorId) ?? floors?.[0];
   const sheet = roomSheetDims(room, floor);
+  const oakOutline = !room.floorTilings?.length && !room.floorFinishId?.startsWith('lp-') &&
+    (!room.floorFinishId || room.floorFinishName?.trim().toLowerCase() === 'natural oak')
+    ? closedRoomBoundary(room)
+    : null;
   const { datum, datumName } = drawingSetoutDatum(room);
+  const floorMaterial = materials.data?.find(material => material.id === room.floorFinishId);
 
   return (
     <div className="p-3">
@@ -156,10 +192,23 @@ export function RoomInspector() {
         );
       })()}
       <label className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-0.5">
+        Wall skirting
+        <select aria-label="Wall skirting" className="ws-input" value={room.wallSkirting?.heightMm ?? 0}
+          onChange={e => setRoomWallSkirting(roomId, Number(e.target.value) ? { heightMm: Number(e.target.value), color: room.wallSkirting?.color ?? '#d9d2c6' } : undefined)}>
+          <option value={0}>None</option>
+          {[...new Set([60,75,100,125,150,room.wallSkirting?.heightMm ?? 0])].filter(Boolean).sort((a,b)=>a-b).map(h =>
+            <option key={h} value={h}>{h} mm</option>)}
+        </select>
+      </label>
+      {!!room.wallSkirting?.heightMm && <ColorField label="Skirting colour" value={room.wallSkirting.color}
+        onChange={color => setRoomWallSkirting(roomId, { heightMm: room.wallSkirting!.heightMm, color })} />}
+      <label className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-0.5">
         Floor material
         <select className="ws-input" aria-label="Floor material" value={room.floorFinishId ?? ''} onChange={event => {
           const material = materials.data?.find(m => m.id === event.target.value);
+          floorSampleRequest.current?.abort();
           setRoomFloorFinish(roomId, material?.id, material?.name);
+          if (material) void readFloorSample(roomId, material);
         }}>
           <option value="">Room default</option>
           {room.floorFinishId && !materials.data?.some(m => m.id === room.floorFinishId) &&
@@ -171,9 +220,56 @@ export function RoomInspector() {
         label="Floor finish id"
         testId="room-floor-finish"
         value={room.floorFinishId ?? ''}
-        onChange={(id) => setRoomFloorFinish(roomId, id.trim() || undefined)}
+        onChange={(id) => {
+          floorSampleRequest.current?.abort();
+          setRoomFloorFinish(roomId, id.trim() || undefined);
+        }}
         placeholder="mat-…"
       />
+      {oakOutline && oakOutline.length >= 3 && oakOutline.length <= 64 &&
+        <button className="ws-btn" type="button" onClick={() => {
+          const polygon = oakOutline.map(([x, y]) => ({ x, y }));
+          const id = newId('tile');
+          addFloorTiling(roomId, {
+            id,
+            polygon,
+            origin: polygon[0],
+            pattern: 'running-bond',
+            surfaceMaterial: 'natural-oak',
+            tileWidth: 1200,
+            tileHeight: 180,
+            grout: 0.8,
+            groutColor: '#493525',
+            color: floorFinishFallbackColor('Natural Oak'),
+            finish: 'matte',
+          });
+          select({ kind: 'tiling', id, parentId: roomId });
+        }}>Add oak plank layout</button>}
+      {room.floorFinishId && <>
+        <label className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-0.5">
+          Continuous floor sheen
+          <select className="ws-input" aria-label="Continuous floor sheen" value={room.floorFinishSheen ?? ''} onChange={event =>
+            setRoomFloorFinishSheen(roomId, TileFinishSchema.safeParse(event.currentTarget.value).data)}>
+            <option value="">Material default</option>
+            <option value="matte">Matte</option>
+            <option value="satin">Satin</option>
+            <option value="polished">Polished</option>
+          </select>
+        </label>
+        <NumberField label="Floor sample width" min={50} max={10000}
+          value={room.floorFinishRepeat?.widthMm ?? 1000}
+          onChange={widthMm => editFloorSample(roomId, { widthMm, heightMm: room.floorFinishRepeat?.heightMm ?? 1000 })} />
+        <NumberField label="Floor sample height" min={50} max={10000}
+          value={room.floorFinishRepeat?.heightMm ?? 1000}
+          onChange={heightMm => editFloorSample(roomId, { widthMm: room.floorFinishRepeat?.widthMm ?? 1000, heightMm })} />
+        {floorMaterial?.laminateMasterId ? <button className="ws-btn" type="button"
+          onClick={() => void readFloorSample(roomId, floorMaterial, true)}>Use catalogue sample size</button>
+          : room.floorFinishRepeat && <button className="ws-btn" type="button"
+            onClick={() => editFloorSample(roomId, undefined)}>Reset floor sample size</button>}
+        {(room.floorFinishMirror || materials.data?.some(m => m.id === room.floorFinishId && (m.pbr?.albedo || m.laminateMasterId))) &&
+          <ToggleField label="Mirror floor texture repeats" testId="room-floor-mirror" value={!!room.floorFinishMirror}
+            onChange={mirror => setRoomFloorFinishMirror(roomId, mirror)} />}
+      </>}
       <label className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-0.5">
         <span className="text-[11px] text-[color:var(--muted-foreground)]">Category</span>
         <select

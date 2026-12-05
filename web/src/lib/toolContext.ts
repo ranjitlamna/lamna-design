@@ -8,7 +8,6 @@ const TOOLS_PLAN_ONLY: ReadonlySet<Tool> = new Set([
   'door',
   'window',
   'tile',
-  'measure',
   'sketcher',
   'furnish',
   'column',

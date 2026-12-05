@@ -1,10 +1,11 @@
 import { Queue } from 'bullmq';
 import { env } from '../config/env.js';
-import { blenderEnabled } from './blender-renderer.js';
+import { blenderEnabled, probeCyclesDevice, type CyclesDevice } from './blender-renderer.js';
 import { detectBlenderPath } from '../lib/blender-path.js';
 import { openRedis } from '../lib/redisConnection.js';
 
 export type RenderQueueMode = 'bullmq' | 'inline-blender' | 'cpu-preview';
+export const CYCLES_WORKER_NAME = 'lamna-cycles-';
 
 export interface RenderWorkerHealth {
   mode: RenderQueueMode;
@@ -16,6 +17,8 @@ export interface RenderWorkerHealth {
   workerListening: boolean;
   /** EEVEE/Cycles photoreal path is available (inline or queued worker). */
   photorealReady: boolean;
+  /** Device discovery for the processing fleet, not the browser or API host. */
+  cyclesDevice: CyclesDevice | 'mixed';
   /** Human-readable status for UI banner. */
   message: string;
   /** Actionable setup steps (empty when photorealReady). */
@@ -34,8 +37,8 @@ export function getRenderQueueMode(flags?: {
   return 'cpu-preview';
 }
 
-export async function countBullMqWorkers(): Promise<number> {
-  if (!env.REDIS_URL) return 0;
+async function listBullMqWorkers(): Promise<Array<{ rawname?: string }>> {
+  if (!env.REDIS_URL) return [];
   let connection: { quit: () => Promise<unknown> } | undefined;
   try {
     // Fail fast. The worker process uses its own long-lived connection.
@@ -47,18 +50,30 @@ export async function countBullMqWorkers(): Promise<number> {
       retryStrategy: () => null,
     });
     const queue = new Queue('renders', { connection: connection as never });
-    const workers = await Promise.race([
-      queue.getWorkers() as Promise<{ length: number }>,
+    return await Promise.race([
+      queue.getWorkers(),
       new Promise<never>((_, reject) => {
         setTimeout(() => reject(new Error('redis timeout')), 2000);
       }),
     ]);
-    return workers.length;
   } catch {
-    return 0;
+    return [];
   } finally {
     await connection?.quit().catch(() => undefined);
   }
+}
+
+export async function countBullMqWorkers(): Promise<number> {
+  return (await listBullMqWorkers()).length;
+}
+
+export function workerCyclesDevice(workers: Array<{ rawname?: string }>): RenderWorkerHealth['cyclesDevice'] {
+  const names = workers.map(worker => worker.rawname ?? '');
+  const identified = (device: CyclesDevice) => names.filter(name => name.endsWith(`:w:${CYCLES_WORKER_NAME}${device}`)).length;
+  const cpu = identified('cpu'), gpu = identified('gpu');
+  if (cpu + gpu !== names.length || names.length === 0) return 'unknown';
+  if (cpu && gpu) return 'mixed';
+  return gpu ? 'gpu' : 'cpu';
 }
 
 export async function getRenderWorkerHealth(): Promise<RenderWorkerHealth> {
@@ -66,7 +81,8 @@ export async function getRenderWorkerHealth(): Promise<RenderWorkerHealth> {
   const blenderPath = blenderEnabled() ? env.BLENDER_PATH! : detectBlenderPath();
   const blenderConfigured = Boolean(blenderPath);
   const redisConfigured = Boolean(env.REDIS_URL);
-  const workerCount = mode === 'bullmq' ? await countBullMqWorkers() : 0;
+  const workers = mode === 'bullmq' ? await listBullMqWorkers() : [];
+  const workerCount = workers.length;
   const workerListening = workerCount > 0;
 
   let photorealReady = false;
@@ -102,6 +118,7 @@ export async function getRenderWorkerHealth(): Promise<RenderWorkerHealth> {
     redisConfigured,
     workerListening,
     photorealReady,
+    cyclesDevice: workerListening ? workerCyclesDevice(workers) : photorealReady ? await probeCyclesDevice() : 'unknown',
     message,
     setupSteps,
     docsPath: 'docs/render-worker.md',

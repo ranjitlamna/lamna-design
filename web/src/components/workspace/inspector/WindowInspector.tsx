@@ -1,7 +1,8 @@
 import { OpeningGeometryFields } from './OpeningGeometryFields';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
-import { SectionHeader } from './Field';
+import { Field, SectionHeader } from './Field';
+import { WindowGlazingSchema } from '@lamna/types';
 import { TrashIcon } from '@heroicons/react/24/outline';
 
 export function WindowInspector({ windowId }: { windowId: string }) {
@@ -38,6 +39,15 @@ export function WindowInspector({ windowId }: { windowId: string }) {
 
       <SectionHeader title="Geometry" />
       <OpeningGeometryFields key={win.id} room={room} opening={win} kind="window" update={patch => updateWindow(roomId, windowId, patch)} />
+      <SectionHeader title="Glazing" />
+      <Field label="Glass finish">
+        <select className="ws-input" value={win.glazing ?? 'clear'} onChange={event =>
+          updateWindow(roomId, windowId, { glazing: WindowGlazingSchema.parse(event.target.value) })}>
+          <option value="clear">Clear</option>
+          <option value="anti-reflective">Anti-reflective clear</option>
+          <option value="frosted">Frosted</option>
+        </select>
+      </Field>
     </div>
   );
 }

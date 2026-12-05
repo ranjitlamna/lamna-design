@@ -64,7 +64,7 @@ export function resolveEntityGeometry(
   }
   const sw = room.sweepSolids?.find((s) => s.id === ref.entityId);
   if (!sw) return null;
-  return sweepSolidGeometry(resolveBoundSweep(sw, { modules: room.modules, walls: room.walls }));
+  return sweepSolidGeometry(resolveBoundSweep(sw, room));
 }
 
 /** Replay csgOps on a module; returns new import mesh payload or null. */

@@ -122,7 +122,7 @@ function RunnerDetails({runner}: {runner: NonNullable<ReturnType<typeof runnerAr
   const alternateDepth = hafeleBrazilRunnerDepth(runner.sku);
   const sideMounted = 'telescopic' in runner;
   const widthLabel = sideMounted ? 'Outside drawer box width' : 'Inside drawer width';
-  const load = 'loadKg' in runner ? runner.loadKg : runner.sku === '433.03.005' ? 25 : 30;
+  const load = 'loadKg' in runner && typeof runner.loadKg === 'number' ? runner.loadKg : runner.sku === '433.03.005' ? 25 : 30;
   return <details><summary>Manufacturer fitting details</summary>
     <p>{runner.brand} {runner.sku} · {runner.nominalLength} mm · {load} kg per pair</p>
     <p>Drawer side length {runner.drawerLength} mm. {'depthIsPlanningMinimum' in runner

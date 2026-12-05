@@ -1,4 +1,4 @@
-import { ceilingDownlights } from '@lamna/parametric';
+import { CEILING_DOWNLIGHT_DEFAULTS, resolveCeilingDownlights } from '@lamna/parametric';
 import type { FalseCeiling, Point2D } from '@lamna/types';
 import { useDesignStore } from '../../../stores/design.store';
 import { NumberField, ColorField, ToggleField, SectionHeader } from './Field';
@@ -30,7 +30,9 @@ export function FalseCeilingInspector() {
   const outline = traceFalseCeilingPolygon(room);
   const poly = fc?.polygon && fc.polygon.length >= 3 ? fc.polygon : outline;
   const customPoly = !!(fc?.polygon && fc.polygon.length >= 3);
-  const fittedLights = enabled ? ceilingDownlights(poly, lights).length : 0;
+  const recessedGrid = resolveCeilingDownlights(room);
+  const fittedLights = recessedGrid.positions.length;
+  const downlights = fc?.downlights ?? CEILING_DOWNLIGHT_DEFAULTS;
   const coveOn = (fc?.coveHeightMm ?? 0) > 0;
 
   const commit = (next: FalseCeiling) => setFalseCeiling(roomId, next);
@@ -78,6 +80,17 @@ export function FalseCeilingInspector() {
           />
 
           {fittedLights < lights && <p role="status">This outline fits {fittedLights} of {lights} recessed lights with the required clearance.</p>}
+          {recessedGrid.generated.length > 0 && <>
+            <SectionHeader title="Automatic downlights" />
+            <NumberField label="Output per downlight" value={downlights.lumens} unit="lm" min={0} max={3000} step={25}
+              onChange={lumens => patch({ downlights: { ...downlights, lumens } })} />
+            <NumberField label="Colour temperature" value={downlights.kelvin} unit="K" min={2200} max={6500} step={100}
+              onChange={kelvin => patch({ downlights: { ...downlights, kelvin } })} />
+            <NumberField label="Beam angle" value={downlights.beamDeg} unit="°" min={15} max={120}
+              onChange={beamDeg => patch({ downlights: { ...downlights, beamDeg } })} />
+            {fc?.downlights && <button type="button" onClick={() => patch({ downlights: undefined })}
+              className="ws-btn">Reset downlight settings</button>}
+          </>}
           <SectionHeader title="Polygon" />
           <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug -mt-1 mb-1">
             Custom ring overrides the wall outline (bulkhead over part of the room).

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { meshCornerNormals } from '@lamna/parametric';
 import { collectCoplanarRegion, countTriangles } from './meshPushPull';
 
 /** Delete triangles whose seed faces belong to `faceIndices`. */
@@ -67,51 +68,14 @@ export function flipNormals(geometry: THREE.BufferGeometry): THREE.BufferGeometr
   return g;
 }
 
-/** Recompute vertex normals with crease angle threshold (degrees). */
+/** Preserve sharp corners using the same face-corner normals as native renders. */
 export function recomputeSmoothNormals(
   geometry: THREE.BufferGeometry,
   angleDeg = 40
 ): THREE.BufferGeometry {
-  const g = geometry.clone();
-  const threshold = Math.cos((angleDeg * Math.PI) / 180);
-  g.computeVertexNormals();
-  const pos = g.getAttribute('position');
-  const idx = g.index;
-  const triCount = idx ? idx.count / 3 : pos.count / 3;
-  const faceNormals: THREE.Vector3[] = [];
-  const tri = { a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3() };
-  for (let t = 0; t < triCount; t++) {
-    const at = (i: number) => (idx ? idx.getX(t * 3 + i) : t * 3 + i);
-    tri.a.fromBufferAttribute(pos, at(0));
-    tri.b.fromBufferAttribute(pos, at(1));
-    tri.c.fromBufferAttribute(pos, at(2));
-    const n = new THREE.Vector3().subVectors(tri.b, tri.a).cross(tri.c.sub(tri.a)).normalize();
-    faceNormals.push(n);
-  }
-  const vertFaces = new Map<number, number[]>();
-  for (let t = 0; t < triCount; t++) {
-    for (let v = 0; v < 3; v++) {
-      const vi = idx ? idx.getX(t * 3 + v) : t * 3 + v;
-      const list = vertFaces.get(vi) ?? [];
-      list.push(t);
-      vertFaces.set(vi, list);
-    }
-  }
-  const normals = new Float32Array(pos.count * 3);
-  for (const [vi, faces] of vertFaces) {
-    const acc = new THREE.Vector3();
-    const seed = faceNormals[faces[0]!]!;
-    for (const f of faces) {
-      const fn = faceNormals[f]!;
-      if (fn.dot(seed) >= threshold) acc.add(fn);
-    }
-    if (acc.lengthSq() < 1e-12) acc.copy(seed);
-    else acc.normalize();
-    normals[vi * 3] = acc.x;
-    normals[vi * 3 + 1] = acc.y;
-    normals[vi * 3 + 2] = acc.z;
-  }
-  g.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  const g = geometry.index ? geometry.toNonIndexed() : geometry.clone();
+  const normals = meshCornerNormals({ positions: Array.from(g.getAttribute('position').array) }, angleDeg);
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   return g;
 }
 

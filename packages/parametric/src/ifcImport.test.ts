@@ -35,6 +35,7 @@ describe('importIfc', () => {
     expect(r.doors).toHaveLength(1);
     expect(r.doors[0]!.wallId).toBe(w.id);
     expect(r.doors[0]!.width).toBeCloseTo(900, 0);
+    expect(r.doors[0]).toMatchObject({ height: 2100, leverFinish: 'brushed-steel' });
     expect(r.unmapped).toHaveLength(0);
   });
 });

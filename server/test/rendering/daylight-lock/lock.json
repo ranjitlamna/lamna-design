@@ -1,0 +1,98 @@
+{
+  "assets": {
+    "server/scripts/ies/README.md": "966c611b916b677d07d18729c70c8ca8308a4e7695eaa468766db45e0a1ec5d6",
+    "server/scripts/lighting-hq/CREDITS.txt": "ac08316ec3c8a96e38dcdd3ee6a6ff4813c7d4a8308129aa6d7a8f1a37027b16",
+    "server/scripts/lighting-hq/courtyard.exr": "9201abbf01bf17d8279ffa0f34ab49d0a1c26d8380a5a0d1fcc3afb1cfc50db9",
+    "server/scripts/lighting-hq/park.exr": "36802826e6c547686f0cfdcf34d1ee17fe36013acc65fa1b15128c3ca838b53d",
+    "server/scripts/surfaces/CREDITS.txt": "98c61d317852bbf1aca862987b0a5ac817beef7ee5965afb4776ab9da92b0fd8",
+    "server/scripts/surfaces/ceramic-roughness.png": "cbf59b6d56063a0ebd96a0d343ca871ad272651f82580959e48a3a35a2076c27",
+    "server/scripts/surfaces/ceramic-tone.png": "f24579f3cba5574686741a38b71206f967b05d7583c06a123404411ecfd2ddae",
+    "server/scripts/surfaces/hpl-suede.png": "c891025d71daaff3964e659095d353b00303e2c98c2912b3bb41d4c8ce0ccd37",
+    "server/scripts/surfaces/marble-black-color.jpg": "d1b7bfb14d0c5e54c32dbe815cb84a5d777115debe5117c198a412f9456de4cf",
+    "server/scripts/surfaces/marble-black-height.jpg": "f756b17aae87ed8ad11216496677b5fd79c73cebeff3af0cf40f2095453f12b7",
+    "server/scripts/surfaces/marble-black-roughness.jpg": "bf80264d0ea49ce302b0e0101576a5050ea8bab023c3be5a0f722c3afd7f1b03",
+    "server/scripts/surfaces/marble-grey-color.jpg": "a34b55c889c6b3819d2c351b6409bfd0baf0a0a55b073441850627dfebcdcd1e",
+    "server/scripts/surfaces/marble-grey-height.jpg": "c074259c93ed0f9964a2eedb38f3c78321a7c46f5650832bbb7a8e4120dec0fa",
+    "server/scripts/surfaces/marble-grey-roughness.jpg": "f7afd636d6cca0b470549959c514976186df58ac1013016b6c3919910a6d3a04",
+    "server/scripts/surfaces/marble-white-color.jpg": "8eae10b9fa829a88458a076cff1235da48aa2aaf3ab043535cce59ec5bce1fbf",
+    "server/scripts/surfaces/marble-white-height.jpg": "630116292917654edd5eab5909ee34bd0393e15dc453b5bc65fe598c7f1c1f90",
+    "server/scripts/surfaces/marble-white-roughness.jpg": "26287d257dd85cbab6b3828b609ea9df955ce84691d2898514f208cab3492489",
+    "server/scripts/surfaces/oak-color.jpg": "0718c2e1a209afe6138ccb41d70e1a18cd825d1e73db33ad7cf80806fa9ce5a4",
+    "server/scripts/surfaces/oak-front-color.jpg": "4989abfa70db76fdfcfa8532e7af83b774e501ebead9a22d9f0737c2db6951f1",
+    "server/scripts/surfaces/oak-front-normal.jpg": "2ddcc2419ed7891a2ea3f9f4e125da85dcaec5001c7b1c51bb7e6e3938fcaca2",
+    "server/scripts/surfaces/oak-front-roughness.jpg": "13197b443fb98967a522bf227a335c309a852bac85acf8045bd1302560278c18",
+    "server/scripts/surfaces/oak-height.jpg": "7870aa682808e40a18bd6fb18e820182a70f8f24a375db4ae9be6196cdea928a",
+    "server/scripts/surfaces/oak-normal.jpg": "e74a9d3ddcd86473a21815a28464f4dac4ceb8f86e7f170226dede8ed70d8eb9",
+    "server/scripts/surfaces/oak-roughness.jpg": "ca2af5649b628ef05f196793d68cdca874c12ceb6e9ae566976546d9dd5a2604",
+    "server/scripts/surfaces/paint-displacement.png": "b1b023659927a178066d8e02dcd0e8fcee094c17ed293efa025e844807be32c6",
+    "server/scripts/surfaces/paint-rough.png": "a37832269f93fb6e6269a2190df54b76fe666fb1bedfb23e04583939ac37b7bb",
+    "server/scripts/surfaces/teak-veneer-diff.jpg": "9041a872e0125064e94433117491b97f69488d94e375bb0265084fb93b11ef59",
+    "server/scripts/surfaces/teak-veneer-disp.jpg": "90e5dde6db087b9572c21aef71cdc6f572204b463d160ba90c2c56525f1f1613",
+    "server/scripts/surfaces/teak-veneer-rough.jpg": "fde99c4f1db3bcd138d7bac857b63d512bff9e08a4926045e99c081692d3a53f",
+    "server/scripts/surfaces/weave-roughness.png": "5a57bd7a8e74f874477735e921a5cc7421c17d11f2ef79581d64d80afa28f6cf",
+    "server/scripts/surfaces/weave-tone.png": "cf6f13fd15af62a292aadda305dd410e28ec51fdff980ecae779894bfc2d647d",
+    "server/uploads/vray-benchmark/reference.jpg": "0afda80970b33abdd1515250f9a47ae3a27fe49a8835b7463cb96f3e41261df9",
+    "server/uploads/vray-kitchen-benchmark/piccini-reference.jpg": "9b58d71f8823833485cb7e2731a589e90901815c2c20a194c78802374c109b7e",
+    "server/uploads/vray-kitchen-neutral/reference.jpg": "53e488f6d85d993080913364abcf600c6586a96c4c216f2c168f39b824e44458",
+    "web/public/furniture/dining-chair.glb": "912aeb8cdd84adf3533e1b19e6d995354a8b10db61b683b15fe8a82075db306f",
+    "web/public/furniture/foliage-planter.glb": "796a9e374206f354c94e69e50d24731b609fecd1e8abce8af6af882fec32db10",
+    "web/public/furniture/studio-arched-mixer.glb": "a0eefe31bc772d0e0278237e0a35ea56992b4ddfde3f9c6d396279070ba7c9ee",
+    "web/public/furniture/studio-bentwood-dining-chair.glb": "f1c30c22d56f89d2b96c964aeb89e6de74c7a4f180a9435ef2b5631912c35034",
+    "web/public/furniture/studio-binder-notebook.glb": "d427bfa5b0c580a1dc0e3c8a635c89e6783e1e84da8eb66ac4556d767ff4d10f",
+    "web/public/furniture/studio-book-encyclopedia-set-01.glb": "772ff173f291e248c072648346955a61c2b917f9fc304e67a4ee8aad9a1cbc8b",
+    "web/public/furniture/studio-carved-wooden-plate.glb": "8bb548aa21861dd466686f969e4c9e2aee4e2813daec3239ff0311eec111c41d",
+    "web/public/furniture/studio-ceramic-vase-02.glb": "42651a0726d5105a9ff88e86eac38548eaee955eec68e82b89d7f1fedee2f1ad",
+    "web/public/furniture/studio-ceramic-vase-03.glb": "37a70e7d6b907e307a7d9693de4c9d0f9ab57d48e560db9202f23adf922b093f",
+    "web/public/furniture/studio-flowers-ivory-rose.glb": "1b971c9bdeb0fc69e07b2afb98959c4f7c2e75bba32a532f3c34860ef1e57c99",
+    "web/public/furniture/studio-framed-magnolias.glb": "544e045ec69695aa074345f48887fbac1a9d6acd1dacd19e85701218b7c54477",
+    "web/public/furniture/studio-gothic-coffee-table.glb": "bf7172b971c47ded19620ab16a3ce025fbc9e5d3fed5696558c0366c2c6ee2c3",
+    "web/public/furniture/studio-lemon.glb": "839165ef2ffb30ee47274e5489a4fddf85d9da8877b6963f9b2249a76ac71206",
+    "web/public/furniture/studio-mid-century-lounge-chair.glb": "0758be30dd704bd61d2e3d1d3005048aee8247df05b135b2942a0d0fefaef8e1",
+    "web/public/furniture/studio-wire-shell-chair.glb": "d0678272a97e448534ac020a62e641bdf15ab057a3027b789b53c9cbd2f18cbf",
+    "web/public/furniture/studio-wooden-bowl-01.glb": "bed92e3f2c4d9ba5cf31b0c314f5c05be98304b66f4aeb0d50aea33089141434",
+    "web/public/furniture/studio-wooden-stool-01.glb": "640aaeec90fdcf9087efe3bb6ab3c898a325739dde4ccc3fd2c6d82e9f2f1b12",
+    "web/public/lighting/CREDITS.txt": "1c1bc8f0a1c976e1cf9edb107482af5ccfc04b05ecf13f846622f321ac201781",
+    "web/public/lighting/apartment.hdr": "a02c9615adeba91a753c3e4737c3ce7a719273df822eeaa85d24982bd43c9ecb",
+    "web/public/lighting/city.hdr": "7afe4c2f9700ee78c7477c53fa355463d7dda1fdede401432d6b5f9ff0a95696",
+    "web/public/lighting/courtyard.hdr": "91fe8d936ee73d626120630adaac0a7fac2ad7f93afdf0aa5550788b9e622a0d",
+    "web/public/lighting/dawn.hdr": "ee70fb8c8fb3e34566802191d83b299e179ecc392b97639e6c750f66e161c8e2",
+    "web/public/lighting/forest.hdr": "926a6bb81897919b2924f42407162b8d54be91eab2da3fe7fe19daf308cfa09a",
+    "web/public/lighting/lobby.hdr": "8b73849c956e2d97e7a6cfacbe9396d90a84fcbd9b24327a37a6629150055cca",
+    "web/public/lighting/night.hdr": "6861489f983cdc0c22435b781a3487171bd25f25f9cc52c46ac402d48e08249e",
+    "web/public/lighting/park.hdr": "af15cb5ca49de469e2ee74fcb6622cb32b36e3f9ee95504fc762d9c3d62c5163",
+    "web/public/lighting/studio.hdr": "29267a4aa8c10de26cae758e4e3c4daadde88673798666ad657724bab7224a35",
+    "web/public/lighting/sunset.hdr": "0e72ed46b5316cb5fb67fc81ff85b024a09146fd89ef3811a8d2299647ada118",
+    "web/public/lighting/warehouse.hdr": "9b3d611cadc32c3a0c7e084ce5611c0650293881c4a041e7fa13748fe0dc6451"
+  },
+  "cases": {
+    "holdout-dark-gloss-night": {
+      "reference": null,
+      "scene": "786342153319fba8363762d64814899502f735eb8ee2459e4dd34dc6f97f92d9"
+    },
+    "holdout-small-day": {
+      "reference": null,
+      "scene": "7dd54a9502cdb764af4eaa6e258003af87551c1173ac9351587526386498267e"
+    },
+    "vray-benchmark": {
+      "reference": "server/uploads/vray-benchmark/reference.jpg",
+      "scene": "f189bbb7033355b9e32b078a768929af4a98f4d66583281940d61c14a6948421"
+    },
+    "vray-kitchen-benchmark": {
+      "reference": "server/uploads/vray-kitchen-benchmark/piccini-reference.jpg",
+      "scene": "da361b6360990b1d0eb6d1711d2dd43cc6971cb22a89f8123c2c08e380e6f87e"
+    },
+    "vray-kitchen-neutral": {
+      "reference": "server/uploads/vray-kitchen-neutral/reference.jpg",
+      "scene": "7d29af535b484bd2c4750b5f4364ee407ca037de81eb77b46a04d68f7f08c997"
+    },
+    "vray-kitchen-neutral-refined": {
+      "reference": "server/uploads/vray-kitchen-neutral/reference.jpg",
+      "scene": "9282087bdb461b9ec99fce56a921addf94f94e167252ca6614483d7fbb9bbdc7"
+    }
+  },
+  "profile": {
+    "resolutionPercent": 65,
+    "samples": 48,
+    "seed": 17
+  }
+}

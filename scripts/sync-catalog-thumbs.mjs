@@ -29,6 +29,7 @@ function needsParametricBuild() {
     fs.statSync(SRC_IDX).mtimeMs,
     fs.statSync(path.join(PARAM, 'src', 'defaultCabinetLibrary.ts')).mtimeMs,
     fs.statSync(path.join(PARAM, 'src', 'decorCatalog.ts')).mtimeMs,
+    fs.statSync(path.join(PARAM, 'src', 'kitchenCollections.ts')).mtimeMs,
     fs.statSync(path.join(PARAM, 'src', 'catalogVolumeExpansion.ts')).mtimeMs
   );
   return fs.statSync(DIST).mtimeMs < srcM;
@@ -52,6 +53,7 @@ const { BUILTIN_CATALOG } = mod;
 fs.mkdirSync(THUMB_DIR, { recursive: true });
 let written = 0;
 for (const item of BUILTIN_CATALOG) {
+  if (item.thumbnailUrl?.startsWith('/catalog-thumbs/collections/')) continue;
   const id = item.id ?? item.name;
   const name = `${slug(id)}.webp`;
   const dest = path.join(THUMB_DIR, name);

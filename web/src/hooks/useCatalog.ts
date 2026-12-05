@@ -311,6 +311,7 @@ export function useUploadCatalogItem() {
       defaultDrawers?: number;
       file?: File;
       companionFiles?: File[];
+      visibility?: 'personal';
       /** JSON string `{ defaultFaceFinish?, defaultEdgeBands? }` for A6.1 drop merge. */
       placementDefaults?: string;
       /** Leaf category slug (must exist in merged org taxonomy for filtering). */
@@ -343,7 +344,7 @@ export function useUploadCatalogItem() {
       if (input.catalogGroupSlug?.trim()) fd.append('catalogGroupSlug', input.catalogGroupSlug.trim());
       if (input.sortOrder !== undefined) fd.append('sortOrder', String(input.sortOrder));
       if (modelFile) fd.append('model', modelFile);
-      const res = await designApi.post('/catalog', fd, {
+      const res = await designApi.post(input.visibility === 'personal' ? '/catalog/personal-model' : '/catalog', fd, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       return res.data;

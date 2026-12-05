@@ -12,5 +12,10 @@ export function catalogThumbFileSlug(catalogId: string): string {
 
 /** Root-relative URL the web app serves for a catalog id. */
 export function catalogThumbWebPath(catalogId: string): string {
+  const collection = /^built-in:decor:collection-([a-z]+)-\d+-\d+-\d+$/.exec(catalogId);
+  if (collection) return '/catalog-thumbs/collections/'+collection[1]+'.svg';
+  if (/^built-in:decor:(studio-|acc-|app-fridge-2d(?:-l)?$|art-vanity-mirror$|bath-(?:pedestal-basin|close-coupled-wc|shower-column)$|lt-(?:chandelier|pendant|floor|table|task)|plant-(?:medium|foliage-pot|tabletop-haworthia)$|table-coffee-rect$|dining-draped$)/.test(catalogId)) {
+    return `/furniture/previews/${catalogThumbFileSlug(catalogId)}.webp`;
+  }
   return `/catalog-thumbs/${catalogThumbFileSlug(catalogId)}.webp`;
 }

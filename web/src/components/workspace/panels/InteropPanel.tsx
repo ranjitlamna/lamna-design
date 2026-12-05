@@ -18,6 +18,8 @@ import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
 import { useOptionalDesignId } from '../dock/DesignContext';
 import { newId } from '../../../lib/ids';
+import { SketchUpModelImport } from './SketchUpModelImport';
+import { useSavedDesignSnapshot } from '../../../hooks/useSavedDesignSnapshot';
 
 async function exportErrorMessage(error: unknown) {
   if (isAxiosError(error) && error.response?.data instanceof Blob) {
@@ -43,6 +45,7 @@ async function exportErrorMessage(error: unknown) {
  */
 export function InteropPanel() {
   const designId = useOptionalDesignId();
+  const saveSnapshot = useSavedDesignSnapshot();
   const displayLengthUnit = useWorkspaceStore((s) => s.displayLengthUnit);
   const state = useDesignStore((s) => s.state);
   const addRoom = useDesignStore((s) => s.addRoom);
@@ -438,7 +441,7 @@ export function InteropPanel() {
               const dry = await designApi.post(`/designs/${designId}/ifc-import?dryRun=1`, fd);
               const summary = (dry.data as { summary?: { walls: number; modules: number } }).summary;
               const ok = window.confirm(
-                `Import preview: ${summary?.walls ?? 0} walls, ${summary?.modules ?? 0} modules. Merge into active room?`
+                `Import preview: ${summary?.walls ?? 0} walls, ${summary?.modules ?? 0} modules. Merge into the first room?`
               );
               if (!ok) {
                 setStatus({ kind: 'ok', msg: 'IFC import cancelled after preview.' });
@@ -446,21 +449,21 @@ export function InteropPanel() {
               }
               const fd2 = new FormData();
               fd2.append('file', file);
-              const revision = useDesignStore.getState().revision;
+              const { designRevision } = await saveSnapshot(designId);
               const res = await designApi.post<{
                 design: { state: typeof state; currentRevision: number };
                 summary: { walls: number; modules: number };
               }>(`/designs/${designId}/ifc-import`, fd2, {
                 headers: {
                   'Content-Type': 'multipart/form-data',
-                  'If-Match': `W/"${revision}"`,
+                  'If-Match': `W/"${designRevision}"`,
                 },
               });
               const s = res.data.summary;
               useDesignStore.getState().hydrateFromServer(res.data.design.state, res.data.design.currentRevision);
               setStatus({
                 kind: 'ok',
-                msg: `IFC4 imported ${s.walls} walls, ${s.modules} modules into active room.`,
+                msg: `IFC4 imported ${s.walls} walls, ${s.modules} modules into the first room.`,
               });
             } catch (err) {
               setStatus({ kind: 'err', msg: err instanceof Error ? err.message : 'IFC import failed' });
@@ -511,9 +514,10 @@ export function InteropPanel() {
         </button>
       </section>
 
+      <SketchUpModelImport />
       <section className="space-y-1.5">
         <div className="text-[10px] uppercase tracking-wide text-[color:var(--muted-foreground)]">
-          SketchUp / Blender import
+          Convert 3D files
         </div>
         <input
           type="file"
@@ -543,8 +547,8 @@ export function InteropPanel() {
           className="block w-full text-[10px] file:mr-2 file:rounded-md file:border file:border-[color:var(--border)] file:bg-[color:var(--background)] file:px-2 file:py-1 file:text-[10px]"
         />
         <p className="text-[10px] text-[color:var(--muted-foreground)]">
-          .skp / .blend are converted to .glb by the Blender worker.
-          .glb / .gltf are accepted directly.
+          This creates a converted file. Direct .skp conversion requires a SketchUp-capable worker.
+          Use Import SketchUp model above to place a GLB in the room.
         </p>
       </section>
 

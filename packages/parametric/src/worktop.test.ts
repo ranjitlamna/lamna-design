@@ -1,6 +1,33 @@
 import { describe, expect, it } from 'vitest';
 import { WorktopSchema, type Module } from '@lamna/types';
-import { buildWorktopFromModules, connectedBaseModules, matchesCutoutTemplate, refreshLinkedWorktops, translateCabinetsWithWorktops } from './worktop.js';
+import { buildWorktopFromModules, buildWorktopRun, connectedBaseModules, matchesCutoutTemplate, refreshLinkedWorktops, translateCabinetsWithWorktops, worktopBacksplashRegions } from './worktop.js';
+import { wallFinishSlices, wallSolidChords } from './wallSolids.js';
+
+it('fits the backsplash to a reversed wall and the slab top, respecting window openings and layer order', () => {
+  const wall = { id: 'north', start: { x: 4000, y: 0 }, end: { x: 0, y: 0 }, height: 2700, thickness: 150 };
+  const polygon = [{ x: 500, y: 75 }, { x: 2200, y: 75 }, { x: 2200, y: 675 }, { x: 500, y: 675 }];
+  const top = WorktopSchema.parse({ id: 'stone', polygon, topZ: 900 });
+  const boundary = [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 3000 }, { x: 0, y: 3000 }];
+  const island = { ...top, polygon: polygon.map(p => ({ ...p, y: p.y + 500 })) };
+  const outside = { ...top, polygon: polygon.map(p => ({ ...p, y: -p.y })) };
+  const regions = worktopBacksplashRegions(wall, [top, island, outside, { ...top, hidden: true }], boundary);
+  expect(regions).toEqual([{ worktopId: 'stone', start: 1800, end: 3500,
+    shapeMask: { u0: .45, u1: .875, v0: 900 / 2700, v1: 1500 / 2700 } }]);
+  const upper = { ...base('upper', 500, 75, 800, 350), type: 'wall' as const, mountBottomMm: 1670 };
+  const other = { ...upper, id: 'upper-b', x: 1300, width: 900 };
+  const fit = (units: Module[]) => worktopBacksplashRegions(wall, [top], boundary, units)[0]!;
+  expect(fit([upper, other]).cabinetBottom).toBe(1670);
+  expect(fit([upper, other]).shapeMask.v1 * wall.height).toBeCloseTo(1670);
+  expect(fit([upper, { ...other, y: 900 }]).cabinetBottom).toBeUndefined();
+  expect(fit([upper, { ...other, mountBottomMm: 1400 }]).shapeMask.v1 * wall.height).toBeCloseTo(1400);
+  const tilePattern = { tileWidth: 600, tileHeight: 300, grout: 2, color: '#ffffff' };
+  const slices = wallSolidChords(wall, [], [{ id: 'window', wallId: wall.id, position: 2000, width: 1200, sillHeight: 1000, height: 1000 }])
+    .flatMap(part => wallFinishSlices(part, wall, [{ wallId: wall.id, shapeMask: regions[0]!.shapeMask, tilePattern },
+      { wallId: wall.id, tilePattern }], boundary));
+  const splash = slices.filter(s => s.layer === 1);
+  expect(splash.every(s => s.side === -1)).toBe(true);
+  expect(splash.reduce((area, s) => area + s.width * (s.top - s.bottom), 0)).toBeCloseTo(1700 * 600 - 1200 * 500);
+});
 
 function base(id: string, x: number, y: number, width = 600, depth = 580): Module {
   return {
@@ -29,6 +56,30 @@ function inside(poly: { x: number; y: number }[], x: number, y: number): boolean
   }
   return hit;
 }
+
+it('follows the clicked cabinet stock and joins only compatible support levels', () => {
+  const spec = { material: 'Grey Quartz', thicknessMm: 30, edgeProfile: 'square' as const };
+  const anchor: Module = { ...base('source', 0, 0), countertopSpec: spec,
+    worktopCutout: { reference: 'S1', width: 420, depth: 400 } };
+  const same = { ...base('same', 615, 0), countertopSpec: spec };
+  const step = { ...base('step', 1215, 0), height: 760, countertopSpec: spec };
+  const different = { ...base('different', 0, 580), countertopSpec: { ...spec, material: 'Granite' } };
+  const room = { walls: [], modules: [anchor, same, step, different] };
+  const result = buildWorktopRun(room, anchor, { material: 'White Quartz', thicknessMm: 40, edgeProfile: 'eased' })!;
+  expect(result).toMatchObject({ material: 'Grey Quartz', thickness: 30, edgeProfile: 'square', sourceModuleIds: ['source', 'same'] });
+  expect(result.cutouts).toHaveLength(1);
+  expect(inside(result.polygon, 607, 300)).toBe(true);
+  expect(inside(result.polygon, 400, 590)).toBe(false);
+  expect(inside(result.polygon, 900, 590)).toBe(true);
+  expect(result.outlineLocked).toBe(true);
+  expect(result.topZ).toBe(buildWorktopFromModules([anchor], { thickness: 30 })!.topZ);
+  const placed = { ...room, worktops: [{ ...result, id: 'placed' }] };
+  expect(buildWorktopRun(placed, anchor)).toBeNull();
+  const second = buildWorktopRun(placed, different)!;
+  expect(second.sourceModuleIds).toEqual(['different']);
+  expect(inside(second.polygon, 400, 570)).toBe(false);
+  expect(inside(second.polygon, 400, 590)).toBe(true);
+});
 
 describe('buildWorktopFromModules', () => {
   it('rebuilds a continuous slab on a partial cabinet move and rejects a disconnected run', () => {

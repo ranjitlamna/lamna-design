@@ -2,6 +2,7 @@ import type { jsPDF } from 'jspdf';
 import { runnerDepthRequirement, drawerCavityDepth, accessoryHardwareSku, drawingUnitLabel, drawingUnitNumbers, issuedStockName, modulePlanOutline, panelsOf, rightHandHinge, slidingKitSku, slidingWardrobeLayout, wardrobeBoard } from '@lamna/parametric';
 import type { Module, SheetViewport, Space } from '@lamna/types';
 import type { PanelSolid } from '@lamna/parametric';
+import { drawingWallIndices, installDetailLines, moduleCarcassCenterYMm, unresolvedHardwareMessages, wallLetter } from '@lamna/parametric';
 
 export interface AssemblyNotes {
   title?: string;
@@ -83,6 +84,31 @@ export function drawAssemblyDetail(doc: jsPDF, room: Space, mod: Module, view: S
       line(toX, targetY - 4, rail - 6, targetY - 4);
       doc.setFontSize(8);
       doc.text(shelf.thick + ' mm shelf', toX, targetY - 5);
+    }
+  }
+  const shelfLevels = solids.filter(part => part.role === 'shelf')
+    .map(part => ({ name: part.name, top: part.origin[1] + part.boxSize[1] / 2 + mod.height / 2 }))
+    .sort((a, b) => a.top - b.top);
+  if (shelfLevels.length) {
+    const edgeX = frontX + mod.width / scale;
+    const ticksX = edgeX + 4;
+    const levels = [...new Set(shelfLevels.map(s => Number(s.top.toFixed(2))))].filter(v => v > 0 && v <= mod.height);
+    if (levels.length) {
+      doc.setFontSize(7);
+      doc.setDrawColor(105);
+      line(ticksX, baseline, ticksX, baseline - levels[levels.length - 1]! / scale);
+      let lastLabelY = Infinity;
+      for (const level of [0, ...levels]) {
+        const at = baseline - level / scale;
+        line(edgeX, at, ticksX + 1, at);
+        line(ticksX - 0.7, at + 0.7, ticksX + 0.7, at - 0.7);
+        const label = level ? '+' + level : '0';
+        if (lastLabelY - at >= 3.8 && ticksX + 2 + doc.getTextWidth(label) < sideX - 1) {
+          doc.text(label, ticksX + 2, at + 0.8);
+          lastLabelY = at;
+        }
+      }
+      doc.setFontSize(8);
     }
   }
   const dimensionX = frontX - 6;
@@ -167,6 +193,25 @@ export function drawAssemblyDetail(doc: jsPDF, room: Space, mod: Module, view: S
       const py = top + (maxY - cy) / detailScale;
       doc.setFillColor(255, 255, 255);
       doc.rect(px - pw / (2 * detailScale), py - ph / (2 * detailScale), pw / detailScale, ph / detailScale, sliding ? 'FD' : 'S');
+      const leafIndex = fronts.indexOf(part);
+      const leaf = style?.leaves?.[leafIndex];
+      if (!sliding && part.role === 'shutter' && !leaf?.isDrawer && leaf?.shutterSystemSku !== 'SYS-SLIDING') {
+        const side = leaf?.hingeSide;
+        const hw = pw / (2 * detailScale), hh = ph / (2 * detailScale);
+        doc.setLineDashPattern([1, 0.8], 0);
+        doc.setDrawColor(125);
+        if (side === 'top' || side === 'bottom') {
+          const dy = side === 'top' ? -hh : hh;
+          line(px - hw, py - dy, px, py + dy);
+          line(px, py + dy, px + hw, py - dy);
+        } else {
+          const dx = rightHandHinge(side, leafIndex) ? hw : -hw;
+          line(px - dx, py - hh, px + dx, py);
+          line(px + dx, py, px - dx, py + hh);
+        }
+        doc.setLineDashPattern([], 0);
+        doc.setDrawColor(35);
+      }
       if (pw / detailScale >= doc.getTextWidth(ref) + 2 && ph / detailScale >= 5) {
         doc.text(ref, px, py + 1, { align: 'center' });
       }
@@ -192,6 +237,8 @@ export function drawAssemblyDetail(doc: jsPDF, room: Space, mod: Module, view: S
         first.ref + ' to ' + next.ref + ', ' + (axis === 0 ? 'horizontal' : 'vertical') + ')');
     }
   }
+  if (shelfLevels.length) textBlock('Shelf set-out', shelfLevels.map(shelf =>
+    shelf.name + ' top face: ' + Number(shelf.top.toFixed(2)) + ' mm above carcass bottom.'));
   if (clearances.length) textBlock('Front clearances', clearances);
   const specified = (mod.finishReferences ?? []).filter(ref =>
     (ref.manufacturer?.trim() || ref.catalogueCode?.trim()) && panels.some(p => p.material === ref.material));
@@ -237,6 +284,17 @@ export function drawAssemblyDetail(doc: jsPDF, room: Space, mod: Module, view: S
   }
   if (boards.length) textBlock('Fixed inserts (mm)', boards.map(b => `${b.name}: ${b.cutWidth} x ${b.cutLength} x ${b.thick}, ${b.material}`));
   textBlock('Components and finishes', [...finishes].map(([part, count]) => count + ' x ' + part));
+  const buildUps = new Map<string, Set<string>>();
+  for (const part of panels) {
+    const spec = part.panelMaterials;
+    if (!spec) continue;
+    const buildUp = [`Outer: ${spec.outer?.name ?? 'unspecified'}`, `Inner: ${spec.inner?.name ?? 'unspecified'}`,
+      `Core: ${spec.core || 'unspecified'}`, `Edge code: ${spec.edgeBandCode || 'unspecified'}`].join(' / ');
+    const names = buildUps.get(buildUp) ?? new Set<string>();
+    names.add(part.name);
+    buildUps.set(buildUp, names);
+  }
+  if (buildUps.size) textBlock('Panel build-ups', [...buildUps].map(([spec, parts]) => [...parts].join(', ') + ' - ' + spec));
   if (fronts.length) {
     textBlock('Finished fronts (W x H, mm)', fronts.map((part, index) => {
       const leaf = style?.leaves?.[index];
@@ -257,7 +315,32 @@ export function drawAssemblyDetail(doc: jsPDF, room: Space, mod: Module, view: S
       ...(variant?.sheets.map(sheet => 'Supplier reference: ' + sheet.fileName) ?? [])];
   });
   if (hardware.length) textBlock('Specified hardware per unit', hardware);
-  textBlock('Installation reference', [mod.installationDetail?.trim() || 'Fixing detail awaiting designer specification.']);
+  const machiningHolds = unresolvedHardwareMessages(mod).map(message => message.replace(mod.id + ': ', ''));
+  if (machiningHolds.length) textBlock('Machining hold', [...new Set(machiningHolds)]);
+  const installationNotes = installDetailLines(mod);
+  if (installationNotes.length) textBlock('Mechanism and installation notes', installationNotes);
+  const centerHeight = moduleCarcassCenterYMm(mod, style);
+  const fmt = (v: number) => String(Math.round(v * 10) / 10);
+  const setout = [
+    `Carcass underside / top above model floor datum: ${fmt(centerHeight - mod.height / 2)} / ${fmt(centerHeight + mod.height / 2)} mm.`,
+    `Unit origin in plan: X ${fmt(mod.x)}, Y ${fmt(mod.y)} mm. Plan rotation ${fmt(mod.orientation ?? 0)} degrees.`,
+  ];
+  const wallRefs = drawingWallIndices(room.walls);
+  const rearWall = room.walls.filter(w => !w.hidden && w.shape !== 'arc').flatMap(w => {
+    const dx = w.end.x - w.start.x, dy = w.end.y - w.start.y;
+    const length = Math.hypot(dx, dy);
+    if (!length) return [];
+    const yaw = (mod.orientation ?? 0) * Math.PI / 180;
+    if (Math.abs(dx * Math.sin(yaw) - dy * Math.cos(yaw)) > length * 0.02) return [];
+    const vx = mod.x - w.start.x, vy = mod.y - w.start.y;
+    const offset = (vx * dx + vy * dy) / length;
+    const distance = Math.abs(vx * dy - vy * dx) / length;
+    return offset >= 0 && offset <= length && distance <= w.thickness / 2 + 30
+      ? [{ w, offset, distance }] : [];
+  }).sort((a, b) => a.distance - b.distance)[0];
+  if (rearWall) setout.push(`Wall ${wallLetter(wallRefs.get(rearWall.w.id)!)}: ${fmt(rearWall.offset)} mm along wall from its start to unit origin, ${fmt(rearWall.distance)} mm perpendicular to wall centreline.`);
+  textBlock('Installation set-out', setout);
+  textBlock('Fixing specification', [mod.installationDetail?.trim() || 'Confirm substrate, fixing system and fixing positions before installation.']);
   if (remaining.blocks.length) {
     doc.setFontSize(8);
     doc.text('Specification sheets follow.', sx, y + height - 5);
@@ -281,6 +364,16 @@ export function drawAssemblyDetail(doc: jsPDF, room: Space, mod: Module, view: S
     const py = (value: number) => locatorY + (value - top) * factor;
     doc.setDrawColor(85);
     for (const wall of room.walls) line(px(wall.start.x), py(wall.start.y), px(wall.end.x), py(wall.end.y));
+    doc.setDrawColor(160);
+    for (const neighbour of room.modules) {
+      if (neighbour.id === mod.id || neighbour.hidden) continue;
+      const footprint = modulePlanOutline(neighbour);
+      if (footprint.some(pt => pt.x < left || pt.x > right || pt.y < top || pt.y > bottom)) continue;
+      footprint.forEach((pt, i) => {
+        const next = footprint[(i + 1) % footprint.length]!;
+        line(px(pt.x), py(pt.y), px(next.x), py(next.y));
+      });
+    }
     doc.setLineWidth(0.6);
     doc.setDrawColor(0, 97, 95);
     corners.forEach((point, i) => {

@@ -11,6 +11,7 @@ import { DimensionInspector } from './DimensionInspector';
 import { FillerInspector } from './FillerInspector';
 import { WorktopInspector } from './WorktopInspector';
 import { StairInspector } from './StairInspector';
+import { SweepFinishInspector } from './SweepFinishInspector';
 import { ConstraintWallChips } from './ConstraintWallChips';
 import {
   AdjustmentsHorizontalIcon,
@@ -68,6 +69,8 @@ export function Inspector() {
       return <FillerInspector fillerId={selection.id} roomId={selection.parentId ?? selectedRoomId ?? ''} />;
     case 'worktop':
       return <WorktopInspector worktopId={selection.id} roomId={selection.parentId ?? selectedRoomId ?? ''} />;
+    case 'sweep-solid':
+      return <SweepFinishInspector sweepId={selection.id} roomId={selection.parentId ?? selectedRoomId ?? ''} />;
     default:
       return <EmptyState />;
   }

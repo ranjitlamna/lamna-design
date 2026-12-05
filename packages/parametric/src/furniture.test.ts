@@ -1,6 +1,182 @@
 import { expect, it } from 'vitest';
-import { catalogFurnitureOutline, catalogFurnitureParts, furnitureSubject } from './furniture.js';
+import { builtInFurnitureModelUrl, catalogFurnitureOutline, catalogFurnitureParts, furnitureLampSettings, furnitureModelFit, furnitureModelUrl, furnitureFinishVariants, furnitureSubject, hasEditableUpholstery, supplierLampOptics, supplierUpholstery } from './furniture.js';
 import { pointInPolygon } from './placementWarnings.js';
+import { DECOR_SEED } from './decorCatalog.js';
+
+it('retains wood grain on a stained tabletop without changing its shape or legs', () => {
+  const table = { id: 'table', catalogItemId: 'built-in:decor:dining-6',
+    position: { x: 1500, y: 1200 }, z: 0, orientation: 90, scale: 1, tint: '#857568' };
+  const flat = catalogFurnitureParts(table);
+  const stained = catalogFurnitureParts({ ...table, keepWoodGrain: true });
+  expect(stained).toEqual(flat.map((part, index) => index === flat.length - 1
+    ? { ...part, finish: 'stained-teak-veneer' } : part));
+  const bare = catalogFurnitureParts({ ...table, tint: undefined, keepWoodGrain: true });
+  expect(bare.at(-1)?.finish).toBe('wood');
+  const round = { ...table, catalogItemId: 'built-in:decor:dining-6-round' };
+  expect(catalogFurnitureParts({ ...round, keepWoodGrain: true })).toEqual(catalogFurnitureParts(round));
+});
+
+it('keeps the six fitted chandelier bulbs at the scaled and rotated mesh positions', () => {
+  const lamp = { id: 'light', catalogItemId: 'built-in:decor:lt-chandelier-classic',
+    position: { x: 1900, y: 1200 }, z: 1700, orientation: 0, scale: 1.1,
+    sizeFactors: { width: 1.2, depth: .85, height: 1 },
+  };
+  expect(supplierLampOptics(lamp)?.lumens).toBe(0);
+  const on = { ...lamp, lamp: { on: true, lumens: 1260, kelvin: 2700 } };
+  const optics = supplierLampOptics(on)!;
+  expect(optics.centers).toHaveLength(6);
+  expect(optics.lumens * 6).toBe(1260);
+  const rotated = supplierLampOptics({ ...on, orientation: 90 })!;
+  expect(rotated.centers).toHaveLength(optics.centers.length);
+  for (const [i, [x, y, z]] of optics.centers.entries()) {
+    const [rotatedX, rotatedY, rotatedZ] = rotated.centers[i]!;
+    expect(rotatedX).toBeCloseTo(lamp.position.x + z - lamp.position.y);
+    expect(rotatedY).toBeCloseTo(y);
+    expect(rotatedZ).toBeCloseTo(lamp.position.y - x + lamp.position.x);
+  }
+});
+
+it('keeps the frosted pendant bulb aligned after scaling and honors its switch', () => {
+  const lamp = { id: 'dome', catalogItemId: 'built-in:decor:studio-frosted-dome-pendant',
+    position: { x: 1800, y: 2400 }, z: 1700, orientation: 90, scale: 1,
+    sizeFactors: { width: 1, depth: 1, height: .5 } };
+  expect(furnitureModelUrl(lamp)).toBe('/furniture/studio-frosted-dome-pendant.glb');
+  expect(furnitureLampSettings(lamp)).toEqual({ on: true, lumens: 650, kelvin: 3000 });
+  const optics = supplierLampOptics(lamp)!;
+  expect(optics.material).toBe('modern_ceiling_globe');
+  expect(optics.lumens).toBe(650);
+  expect(optics.centers[0]).toEqual([1800, 1700 + 476 * .20875, 2400]);
+  expect(supplierLampOptics({ ...lamp, lamp: { on: false, lumens: 650, kelvin: 3000 } })?.lumens).toBe(0);
+});
+
+it.each(['strip', 'linear'])('uses one downward diffuser for a resized catalogue %s', family => {
+  const row = DECOR_SEED.find(item => item.id?.startsWith(`built-in:decor:collection-${family}-`))!;
+  const item = { id: 'diffuser', catalogItemId: row.id!, position: { x: 900, y: 1350 },
+    z: 1510, orientation: 90, scale: 1, sizeFactors: { width: 1.25, depth: 1, height: 1 },
+    lamp: { on: true, lumens: 120, kelvin: 2700 } };
+  const parts = catalogFurnitureParts(item);
+  const emitters = parts.filter(part => part.lightBulb);
+  expect(emitters).toHaveLength(1);
+  const [face] = emitters;
+  expect(face!.lightBulb).toMatchObject({ lumens: 120, downwardArea: true });
+  expect(face!.size[0]).toBeCloseTo(row.defaultWidth * 1.25 * .998);
+  expect(face!.center[0]).toBe(item.position.x);
+  expect(face!.center[2]).toBe(item.position.y);
+  const off = catalogFurnitureParts({ ...item, lamp: { ...item.lamp, on: false } });
+  expect(off.every(part => !part.lightBulb && !part.emission)).toBe(true);
+  expect(off.map(part => [part.center, part.size])).toEqual(parts.map(part => [part.center, part.size]));
+});
+
+it.each(['app-fridge-2d', 'app-fridge-2d-l'])('applies enamel to %s doors and keeps the pulls in steel', name => {
+  const item = { id: 'fridge', catalogItemId: 'built-in:decor:' + name, position: { x: 500, y: 250 }, z: 0, orientation: 90, scale: 1 };
+  const original = catalogFurnitureParts(item);
+  expect(furnitureFinishVariants(item)).toContain('Warm white enamel');
+  const enamel = catalogFurnitureParts({ ...item, supplierVariant: 'Warm white enamel' });
+  expect(enamel.map(part => [part.size, part.center, part.yaw])).toEqual(original.map(part => [part.size, part.center, part.yaw]));
+  const doors = enamel.filter(part => part.mesh && part.finish === 'appliance-enamel');
+  expect(doors).toHaveLength(2);
+  expect(doors.every(part => !part.metalness && part.color === '#ece9df')).toBe(true);
+  expect(enamel.filter(part => part.mesh && part.finish === 'brushed-steel' && part.metalness === .92)).toHaveLength(2);
+  const black = catalogFurnitureParts({ ...item, supplierVariant: 'Black stainless steel' });
+  expect(black.filter(part => part.color === '#595959' && part.metalness === .82)).toHaveLength(2);
+});
+
+it.each([
+  ['fridge-sage-column', 615, 708, 1824],
+  ['fridge-white-enamel', 600, 717, 1850],
+] as const)('uses the measured appliance envelope for %s', (slug, width, depth, height) => {
+  const catalogItemId = 'built-in:decor:app-' + slug;
+  const instance = { id: 'fridge', catalogItemId, position: { x: 0, y: 0 }, z: 0, orientation: 0, scale: 1 };
+  expect(DECOR_SEED.find(item => item.id === catalogItemId)).toMatchObject({
+    defaultWidth: width, defaultDepth: depth, defaultHeight: height,
+  });
+  expect(furnitureModelUrl(instance)).toBe('/furniture/' + slug + '.glb');
+  expect(furnitureModelFit(instance)).toMatchObject({ width, depth, height, bottom: 0 });
+});
+
+it('preserves the air below the mounted shower when it is raised and resized', () => {
+  const shower = { id: 'shower', catalogItemId: 'built-in:decor:bath-shower-column',
+    position: { x: 400, y: 300 }, z: 50, orientation: 90, scale: 1, sizeFactors: { width: 1, depth: 1, height: 1.1 } };
+  const fit = furnitureModelFit(shower)!;
+  expect(fit.bottom).toBeCloseTo(50 + 390 * 1.1);
+  expect(fit.bottom + fit.height).toBeCloseTo(50 + 2150 * 1.1);
+  expect(furnitureModelUrl(shower)).toBe('/furniture/rain-shower.glb');
+});
+
+it.each(DECOR_SEED.flatMap(model => model.id?.startsWith('built-in:decor:app-tv-') ? [{ ...model, id: model.id }] : []))(
+  'seats $name on its support and keeps its off-screen glass separate from the housing',
+  model => {
+    const elevation = 640;
+    const scale = 1.15;
+    const item = { id: 'tv', catalogItemId: model.id, position: { x: 250, y: 800 },
+      z: elevation, orientation: 90, scale };
+    const [foot, neck, housing, screen] = catalogFurnitureParts(item);
+    const bottom = (part: NonNullable<typeof foot>) => part.center[1] - part.size[1] / 2;
+    const top = (part: NonNullable<typeof foot>) => part.center[1] + part.size[1] / 2;
+    expect(bottom(foot!)).toBeCloseTo(elevation);
+    expect(bottom(neck!)).toBeLessThan(top(foot!));
+    expect(top(neck!)).toBeGreaterThan(bottom(housing!));
+    expect(top(housing!)).toBeCloseTo(elevation + model.defaultHeight * scale);
+    expect(screen!.size[0] / screen!.size[1]).toBeCloseTo(16 / 9);
+    expect(screen!.center[0]).toBeGreaterThan(housing!.center[0]);
+    expect(screen!.metalness).toBeUndefined();
+  },
+);
+
+it('keeps the packaged sofa mesh for custom tint and upholstery', () => {
+  const sofa = { id: 's', catalogItemId: 'built-in:decor:sofa-3seat', position: { x: 0, y: 0 }, z: 0, orientation: 0, scale: 1 };
+  const original = '/furniture/velvet-sofa.glb';
+  expect(furnitureModelUrl(sofa)).toBe(original);
+  expect(supplierUpholstery(sofa)).toBeUndefined();
+  expect(furnitureFinishVariants(sofa)).toContain('Champagne');
+  const tinted = { ...sofa, tint: '#ffcc00', upholstery: 'leather' as const };
+  expect(furnitureModelUrl(tinted)).toBe(original);
+  expect(furnitureModelFit(tinted)).toEqual(furnitureModelFit(sofa));
+  expect(supplierUpholstery(tinted)).toEqual({
+    materialPrefix: 'GlamVelvetSofa_fabric_',
+    color: '#ffcc00',
+    profile: { roughness: .42, sheen: 0, sheenRoughness: .6, normalScale: .12 },
+  });
+  const other = { ...tinted, catalogItemId: 'built-in:decor:chair-dining' };
+  expect(furnitureModelUrl(other)).toBeUndefined();
+  expect(supplierUpholstery(other)).toBeUndefined();
+});
+
+it('recolours neutral studio weave without replacing the asset or its base colour texture', () => {
+  const tint = '#776339';
+  for (const slug of ['studio-sofa-crescent', 'studio-sofa-chester']) {
+    const item = { id: slug, catalogItemId: 'built-in:decor:' + slug, position: { x: 0, y: 0 }, z: 0, orientation: 0, scale: 1 };
+    expect(supplierUpholstery(item)).toBeUndefined();
+    expect(supplierUpholstery({ ...item, tint })).toMatchObject({
+      materialPrefix: 'Upholstery weave', color: tint, keepBaseColorTexture: true,
+    });
+    expect(furnitureModelUrl({ ...item, tint })).toBe('/furniture/' + slug + '.glb');
+    expect(supplierUpholstery({
+      ...item, tint,
+      catalogModel: { name: 'Imported sofa', decorKind: 'sofa', defaultWidth: 2200, defaultDepth: 950, defaultHeight: 800, modelUrl: '/other.glb' },
+    })).toBeUndefined();
+  }
+});
+
+it('offers linen finishes on the scanned pillow pair and preserves the original model for older placements', () => {
+  const item = { id: 'pair', catalogItemId: 'built-in:decor:acc-cushion-pair', position: { x: 0, y: 0 }, z: 0, orientation: 0, scale: 1 };
+  expect(furnitureModelUrl(item)).toBe('/furniture/woven-pillows.glb');
+  expect(furnitureFinishVariants(item)).toEqual(['Natural Linen', 'Oat and Sage Linen', 'Oat and Slate Linen']);
+  for (const supplierVariant of furnitureFinishVariants(item)) {
+    expect(furnitureModelUrl({ ...item, supplierVariant })).toBe('/furniture/woven-pillows-linen.glb');
+    expect(builtInFurnitureModelUrl(item.catalogItemId, supplierVariant)).toBe('/furniture/woven-pillows-linen.glb');
+  }
+  expect(builtInFurnitureModelUrl(item.catalogItemId, '/furniture/other.glb')).toBe('/furniture/woven-pillows.glb');
+});
+
+it.each(['bath-pedestal-basin', 'bath-close-coupled-wc'])('retains the ceramic recess for %s on export', sku => {
+  const parts = catalogFurnitureParts({ id: 'sanitary', catalogItemId: 'built-in:decor:' + sku,
+    position: { x: 14500, y: 5500 }, z: 0, scale: 1, orientation: 90 });
+  const bowl = parts.find(p => p.profile);
+  expect(bowl?.profile?.at(-1)?.[0]).toBe(0);
+  expect(bowl!.profile!.at(-1)![1]).toBeLessThan(.4);
+  expect(bowl!.profile!.some(([radius, height]) => radius > .4 && height >= .45)).toBe(true);
+});
 
 it.each([
   ['L', 'left', true, false],
@@ -28,6 +204,54 @@ it('scales upholstered corners with the sofa and leaves its four legs uncoloured
   expect(cushions).toHaveLength(8);
   expect(cushions.every(part => part.color === '#b8553d' && part.cornerRadiusMm! <= Math.min(...part.size) / 2)).toBe(true);
   expect(parts.filter(part => part.color === '#253038')).toHaveLength(4);
+});
+
+it.each(['2d', '2d-l'])('keeps both doors and pulls closed and within a resized %s fridge envelope', size => {
+  const fridge = { id: 'fridge', catalogItemId: 'built-in:decor:app-fridge-'+size,
+    position: { x: 2200, y: 1700 }, orientation: 90, z: 20, scale: 1.1,
+    sizeFactors: { width: .85, height: 1.2, depth: .9 }, tint: '#748278' };
+  const allParts = catalogFurnitureParts(fridge);
+  const envelope = furnitureSubject(allParts)!;
+  // At 90 degrees the door and its 32.5 mm pull projection lie along plan X.
+  expect(envelope.width).toBeCloseTo((650 + 32.5) * .9 * 1.1);
+  expect(envelope.depth).toBeCloseTo((size === '2d' ? 550 : 600) * .85 * 1.1);
+  expect(envelope.bottom).toBeCloseTo(20);
+  expect(envelope.top).toBeCloseTo(20 + (size === '2d' ? 1500 : 1700) * 1.2 * 1.1);
+  const parts = allParts.filter(part => part.mesh);
+  expect(parts).toHaveLength(4);
+  for (const { mesh, color } of parts) {
+    const { positions, indices, normals } = mesh!;
+    expect(color).toBe(fridge.tint);
+    expect(normals?.length).toBe(positions.length);
+    expect(positions.every(n => Number.isFinite(n) && Math.abs(n) <= .500001)).toBe(true);
+    const edges = new Map<string, number>();
+    for (let i = 0; i < indices.length; i+=3) {
+      for (let j=0; j<3; j++) {
+        const a=indices[i+j]!, b=indices[i+(j+1)%3]!;
+        expect(a).not.toBe(b);
+        const key = a<b ? a+'-'+b : b+'-'+a;
+        edges.set(key, (edges.get(key) ?? 0) + (a<b ? 1 : -1));
+      }
+    }
+    expect([...edges.values()].every(winding => winding===0)).toBe(true);
+  }
+});
+
+it('keeps mattress welting on the rounded edges when a bed is independently resized and tinted', () => {
+  const parts = catalogFurnitureParts({ id: 'bed', catalogItemId: 'built-in:decor:bed-king',
+    position: { x: 4200, y: 1800 }, z: 75, scale: 1, orientation: 38, tint: '#7d8c9b',
+    sizeFactors: { width: 1.1, depth: .9, height: 1.2 } });
+  const mattress = parts[1]!;
+  expect(mattress).toMatchObject({ finish: 'mattress-ticking', color: '#7d8c9b', yaw: 38 * Math.PI / 180 });
+  const [width, height, depth] = mattress.size;
+  const { radiusMm, paths } = mattress.welting!;
+  expect(paths).toHaveLength(2);
+  for (const [index, path] of paths.entries()) {
+    expect(path).toHaveLength(36);
+    expect(Math.max(...path.map(([x]) => x))).toBeCloseTo(width / 2 + radiusMm / 2);
+    expect(Math.max(...path.map(([, , z]) => z))).toBeCloseTo(depth / 2 + radiusMm / 2);
+    expect(path.every(([, y]) => y === (index === 0 ? -1 : 1) * (height / 2 - mattress.cornerRadiusMm! - radiusMm))).toBe(true);
+  }
 });
 
 it('carries a supplier chair through a rotated, independently resized footprint and a saved model', () => {
@@ -59,7 +283,9 @@ it.each([2, 3, 4, 5])('renders the %i-burner gas hob with its catalogue burner c
   const outlines = parts.filter(part => part.shape === 'cylinder' && part.metalness === .5);
   expect(outlines).toHaveLength(count);
   expect(new Set(outlines.map(part => JSON.stringify(part.center))).size).toBe(count);
-  expect(parts[0]).toMatchObject({ center: [800, 805, 400], size: [count === 2 ? 350 : count === 5 ? 900 : 600, 90, 510] });
+  expect(parts[0]).toMatchObject({ center: [800, 764, 400], size: [count === 2 ? 350 : count === 5 ? 900 : 600, 8, 510] });
+  expect(parts.filter(part => part.shape === 'cylinder' && part.metalness === .15)).toHaveLength(count);
+  expect(furnitureSubject(parts)).toMatchObject({ top: 795.5, bottom: 760 });
 });
 
 it('places a scaled, rotated table above the floor with all four legs inside its footprint', () => {
@@ -70,4 +296,36 @@ it('places a scaled, rotated table above the floor with all four legs inside its
   expect(parts).toHaveLength(5);
   expect(parts.at(-1)).toMatchObject({ center: [1000, 1255, 2000], color: '#883322' });
   expect(furnitureSubject(parts)).toMatchObject({ x: 1000, z: 2000, width: 1000, depth: 800, top: 1300, bottom: 100 });
+});
+
+it('renders the accent armchair with two rounded arms and cushions inside its catalogue envelope', () => {
+  const item = { id: 'armchair', catalogItemId: 'built-in:decor:chair-accent',
+    position: { x: 1000, y: 1500 }, z: 0, orientation: 90, scale: 1, tint: '#806d56' };
+  const parts = catalogFurnitureParts(item);
+  const softParts = parts.filter(part => part.upholstery === 'woven');
+  expect(softParts).toHaveLength(6);
+  expect(softParts.every(part => part.color === item.tint && part.cornerRadiusMm! > 0)).toBe(true);
+  const arms = softParts.filter(part => part.center[1] > 450 && part.size[0] < 150);
+  expect(arms).toHaveLength(2);
+  expect(arms[0]!.center[2]).toBeGreaterThan(item.position.y);
+  expect(arms[1]!.center[2]).toBeLessThan(item.position.y);
+  const subject = furnitureSubject(parts)!;
+  expect(subject.width).toBeCloseTo(800);
+  expect(subject.depth).toBeCloseTo(750);
+  expect(subject.top).toBeCloseTo(850);
+  expect(subject.bottom).toBe(0);
+});
+
+it('honours upholstery for the accent chair and ottomans without changing their geometry or timber', () => {
+  const base = { id: 'seat', position: { x: 1000, y: 1500 }, z: 0, orientation: 90, scale: 1 };
+  for (const id of ['chair-accent', 'chair-ottoman', 'chair-ottoman-storage']) {
+    const item = { ...base, catalogItemId: `built-in:decor:${id}` };
+    expect(hasEditableUpholstery(item)).toBe(true);
+    const woven = catalogFurnitureParts(item);
+    expect(catalogFurnitureParts({ ...item, upholstery: 'leather' })).toEqual(woven.map(part =>
+      part.upholstery ? { ...part, upholstery: 'leather', roughness: .42 } : part));
+    expect(catalogFurnitureParts({ ...item, upholstery: 'velvet' })).toEqual(woven.map(part =>
+      part.upholstery ? { ...part, upholstery: 'velvet', roughness: .92, sheen: .8 } : part));
+  }
+  expect(hasEditableUpholstery({ ...base, catalogItemId: 'built-in:decor:chair-dining' })).toBe(false);
 });

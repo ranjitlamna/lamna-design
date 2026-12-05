@@ -1,11 +1,17 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { setoutMm, wallSetout, wallLength, drawingUnitNumbers, drawingUnitLabel } from '@lamna/parametric';
+import { WallLaminateSchema, WallPaintSheenSchema } from '@lamna/types';
 import { formatLengthMm } from '../../../lib/lengthDisplay';
 import { newId } from '../../../lib/ids';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspace } from '../../../stores/workspace.store';
-import { NumberField, ColorField, SectionHeader, ToggleField } from './Field';
+import { NumberField, ColorField, Field, SectionHeader } from './Field';
 import { TrashIcon } from '@heroicons/react/24/outline';
+import { WallFinishRegions } from './WallFinishRegions';
+import { WallTilingFields } from './TilingInspector';
+import { LaminatePicker } from '../../projects/ProjectSettingsPage';
+import { catalogueSampleSize } from '../../../lib/catalogueSample';
+import { wallLaminateSampleSize } from '../../../lib/swatchPhoto';
 
 export function WallInspector({ wallId }: { wallId: string }) {
   const displayUnit = useWorkspace((s) => s.displayLengthUnit);
@@ -14,7 +20,7 @@ export function WallInspector({ wallId }: { wallId: string }) {
   const walls = room?.walls;
   const wall = walls?.find(w => w.id === wallId);
   const treatment = useDesignStore((s) =>
-    s.state.rooms.find((r) => r.id === s.selectedRoomId)?.wallTreatments?.find((t) => t.wallId === wallId)
+    s.state.rooms.find((r) => r.id === s.selectedRoomId)?.wallTreatments?.find((t) => t.wallId === wallId && !t.shapeMask)
   );
   const addConstraint = useDesignStore((s) => s.addConstraint);
   const removeWall = useDesignStore((s) => s.removeWall);
@@ -23,9 +29,16 @@ export function WallInspector({ wallId }: { wallId: string }) {
   const translateWall = useDesignStore(s => s.translateWall);
   const [splitAt, setSplitAt] = useState('');
   const setWallPaint = useDesignStore((s) => s.setWallPaint);
+  const setWallLaminate = useDesignStore(s => s.setWallLaminate);
+  const setWallPaintSheen = useDesignStore(s => s.setWallPaintSheen);
   const setWallSidePaint = useDesignStore((s) => s.setWallSidePaint);
-  const setWallShapeMask = useDesignStore((s) => s.setWallShapeMask);
   const [anchor, setAnchor] = useState<'start' | 'end'>('end');
+  const wallFinishRequest = useRef<AbortController | null>(null);
+  const [sizingFinish, setSizingFinish] = useState(false);
+  useEffect(() => {
+    setSizingFinish(false);
+    return () => wallFinishRequest.current?.abort();
+  }, [roomId, wallId]);
 
   if (!roomId || !wall) {
     return <p className="p-4 text-xs text-[color:var(--muted-foreground)]">Wall not found.</p>;
@@ -35,8 +48,31 @@ export function WallInspector({ wallId }: { wallId: string }) {
   const length = Math.hypot(dx, dy);
   const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
   const ph = wall.partialHeight;
+  const laminate = treatment?.insideLaminate;
   const units = drawingUnitNumbers(room!);
   const span = wallSetout(wall, walls!);
+
+  async function selectWallFinish(finish: { id: number; name: string } | null) {
+    if (!roomId) return;
+    wallFinishRequest.current?.abort();
+    if (!finish) {
+      setSizingFinish(false);
+      setWallLaminate(roomId, wallId, undefined);
+      return;
+    }
+    const request = new AbortController();
+    wallFinishRequest.current = request;
+    setSizingFinish(true);
+    let dimensions = wallLaminateSampleSize(0, 0);
+    try {
+      dimensions = await catalogueSampleSize(finish.id, request.signal);
+    } catch {
+      // Keep the nominal sheet dimensions when there is no usable photograph.
+    }
+    if (request.signal.aborted) return;
+    setSizingFinish(false);
+    setWallLaminate(roomId, wallId, { ...finish, ...dimensions, renderRepeat: 'automatic' });
+  }
 
   return (
     <div className="p-3">
@@ -184,11 +220,58 @@ export function WallInspector({ wallId }: { wallId: string }) {
       <NumberField label="End Y" value={Math.round(wall.end.y)} onChange={() => undefined} disabled />
 
       <SectionHeader title="Finish" />
+      <LaminatePicker purpose="external" label="Inside wall laminate" value={laminate}
+        onChange={finish => void selectWallFinish(finish)} />
+      {sizingFinish && <p role="status" className="text-xs">Reading catalogue sample dimensions…</p>}
+      {laminate && <div className="space-y-1">
+        <NumberField label="Laminate sample width" value={laminate.sampleWidthMm}
+          min={50} max={10000} step={10} disabled={sizingFinish}
+          onChange={sampleWidthMm => setWallLaminate(roomId, wallId, { ...laminate, sampleWidthMm })} />
+        <NumberField label="Laminate sample height" value={laminate.sampleHeightMm}
+          min={50} max={10000} step={10} disabled={sizingFinish}
+          onChange={sampleHeightMm => setWallLaminate(roomId, wallId, { ...laminate, sampleHeightMm })} />
+        <p className="text-xs text-[color:var(--muted-foreground)]">Dimensions describe the area in the catalogue photo. Enter the actual sample size when known.</p>
+          <Field label="Laminate sheen">
+            <select aria-label="Wall laminate sheen" className="ws-input" value={laminate.sheen ?? ''} disabled={sizingFinish}
+              onChange={event => {
+                const sheen = WallLaminateSchema.shape.sheen.safeParse(event.target.value || undefined);
+                if (sheen.success) setWallLaminate(roomId, wallId, { ...laminate, sheen: sheen.data });
+              }}>
+              <option value="">Catalogue default</option>
+              <option value="matte">Matte</option>
+              <option value="satin">Satin</option>
+              <option value="gloss">Gloss</option>
+            </select>
+          </Field>
+        <Field label="Native render repeat">
+          <select aria-label="Native render repeat" className="ws-input"
+            value={laminate.renderRepeat ?? 'standard'} disabled={sizingFinish}
+            onChange={event => {
+              const repeat = event.target.value;
+              setWallLaminate(roomId, wallId, {
+                ...laminate, renderRepeat: repeat === 'automatic' || repeat === 'continuous' ? repeat : undefined,
+              });
+            }}>
+            <option value="automatic">Automatic</option>
+            <option value="standard">Standard repeat</option>
+            <option value="continuous">Continuous surface</option>
+          </select>
+        </Field>
+        <p className="text-xs text-[color:var(--muted-foreground)]">Automatic removes visible swatch borders in native stills. Standard repeat keeps the pattern direction.</p>
+      </div>}
       <ColorField
         label="Paint"
         value={treatment?.paintColor ?? '#ffffff'}
         onChange={(v) => setWallPaint(roomId, wallId, v)}
       />
+      <Field label="Paint sheen">
+        <select className="ws-input" value={treatment?.paintSheen ?? 'matte'} onChange={event =>
+          setWallPaintSheen(roomId, wallId, WallPaintSheenSchema.parse(event.target.value))}>
+          <option value="matte">Matte</option>
+          <option value="eggshell">Eggshell</option>
+          <option value="satin">Satin</option>
+        </select>
+      </Field>
       {treatment?.paintColor && (
         <button
           type="button"
@@ -198,6 +281,8 @@ export function WallInspector({ wallId }: { wallId: string }) {
           Clear paint
         </button>
       )}
+
+      <WallTilingFields roomId={roomId} wallId={wallId} tile={treatment?.tilePattern} />
 
       <SectionHeader title="Per-side overrides" />
       <ColorField
@@ -229,69 +314,7 @@ export function WallInspector({ wallId }: { wallId: string }) {
         </button>
       )}
 
-      <SectionHeader title="Shape mask" />
-      <p className="text-[10px] text-[color:var(--muted-foreground)] mb-1 leading-snug">
-        0–1 window on the wall face. Along = length (u), up = slab to head (v). Empty = full wall.
-      </p>
-      <ToggleField
-        label="Custom region"
-        value={!!treatment?.shapeMask}
-        onChange={(v) =>
-          setWallShapeMask(
-            roomId,
-            wallId,
-            v ? { u0: 0.25, u1: 0.75, v0: 0, v1: 1 } : null
-          )
-        }
-      />
-      {treatment?.shapeMask && (
-        <>
-          <NumberField
-            label="Along start (u0)"
-            value={treatment.shapeMask.u0}
-            onChange={(u0) =>
-              setWallShapeMask(roomId, wallId, { ...treatment.shapeMask!, u0 })
-            }
-            min={0}
-            max={1}
-            step={0.05}
-            unit=""
-          />
-          <NumberField
-            label="Along end (u1)"
-            value={treatment.shapeMask.u1}
-            onChange={(u1) =>
-              setWallShapeMask(roomId, wallId, { ...treatment.shapeMask!, u1 })
-            }
-            min={0}
-            max={1}
-            step={0.05}
-            unit=""
-          />
-          <NumberField
-            label="Height start (v0)"
-            value={treatment.shapeMask.v0}
-            onChange={(v0) =>
-              setWallShapeMask(roomId, wallId, { ...treatment.shapeMask!, v0 })
-            }
-            min={0}
-            max={1}
-            step={0.05}
-            unit=""
-          />
-          <NumberField
-            label="Height end (v1)"
-            value={treatment.shapeMask.v1}
-            onChange={(v1) =>
-              setWallShapeMask(roomId, wallId, { ...treatment.shapeMask!, v1 })
-            }
-            min={0}
-            max={1}
-            step={0.05}
-            unit=""
-          />
-        </>
-      )}
+      <WallFinishRegions key={wall.id} room={room!} wall={wall} />
     </div>
   );
 }

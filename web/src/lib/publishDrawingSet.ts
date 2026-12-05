@@ -11,7 +11,7 @@ import {
 } from '@lamna/parametric';
 import type { Sheet } from '@lamna/types';
 import { useDesignStore } from '../stores/design.store';
-import { buildSheetsPdfDocument, buildUnifiedBoqSchedulePdf, buildHardwareSchedulePdf, buildModuleSchedulePdf, exportSheetsToPdf } from './pdfExport';
+import { buildSheetsPdfDocument, buildUnifiedBoqSchedulePdf, buildHardwareSchedulePdf, buildModuleSchedulePdf, buildPanelCutSchedulePdf, buildProductionHoldsPdf, exportSheetsToPdf } from './pdfExport';
 import { drawingRevisionStamp, stampSheetsLinkedRevision } from './sheetViewportCache';
 import { buildMaterialRequirementPdf } from '../services/materialRequirementSheet';
 import { formatUserFacingError } from './apiErrors';
@@ -47,6 +47,24 @@ export interface PublishDrawingSetOptions {
   drawnBy?: string;
   projectCode?: string;
   logoUrl?: string | null;
+}
+
+function addShopBookmarks(pdf: PDFDocument, sections: { name: string; page: number }[]) {
+  const { context } = pdf;
+  const pages = pdf.getPages();
+  const tree = context.obj({ Type: 'Outlines', Count: sections.length });
+  const treeRef = context.register(tree);
+  const bookmarks = sections.map(({ name, page }) => context.obj({
+    Title: PDFString.of(name), Parent: treeRef, Dest: [pages[page]!.ref, 'Fit'],
+  }));
+  const refs = bookmarks.map(bookmark => context.register(bookmark));
+  bookmarks.forEach((bookmark, index) => {
+    if (index > 0) bookmark.set(PDFName.of('Prev'), refs[index - 1]!);
+    if (index + 1 < refs.length) bookmark.set(PDFName.of('Next'), refs[index + 1]!);
+  });
+  tree.set(PDFName.of('First'), refs[0]!);
+  tree.set(PDFName.of('Last'), refs.at(-1)!);
+  pdf.catalog.set(PDFName.of('Outlines'), treeRef);
 }
 
 export function cloneSheetsForDesignStore(built: Sheet[]): Sheet[] {
@@ -162,10 +180,27 @@ export async function publishShopPackagePdf(opts: PublishDrawingSetOptions = {})
   if (!sheetsDoc) throw new Error('Drawing set PDF could not be built.');
 
   const merged = await PDFDocument.create();
+  const bookmarks = [{ name: 'Drawing register and working sheets', page: 0 }];
   const drawingPdf = await PDFDocument.load(sheetsDoc.output('arraybuffer'));
   const drawingPages = await merged.copyPages(drawingPdf, drawingPdf.getPageIndices());
   for (const p of drawingPages) merged.addPage(p);
 
+  const panelRows = ruledCutlistFromState(live, undefined, true);
+  if (panelRows.length) {
+    bookmarks.push({ name: 'Panel cutting schedule', page: merged.getPageCount() });
+    const panelSchedule = buildPanelCutSchedulePdf(panelRows, allRooms, 'Panel cutting schedule');
+    const panelPdf = await PDFDocument.load(await panelSchedule.arrayBuffer());
+    for (const page of await merged.copyPages(panelPdf, panelPdf.getPageIndices())) merged.addPage(page);
+  }
+
+  const holds = buildProductionHoldsPdf(allRooms);
+  if (holds) {
+    bookmarks.push({ name: 'Production holds', page: merged.getPageCount() });
+    const holdsPdf = await PDFDocument.load(await holds.arrayBuffer());
+    for (const page of await merged.copyPages(holdsPdf, holdsPdf.getPageIndices())) merged.addPage(page);
+  }
+
+  bookmarks.push({ name: 'Material requirements', page: merged.getPageCount() });
   const mrsBlob = await buildMaterialRequirementPdf(rows, {
     designName: opts.designName ?? st.designName ?? 'Project',
     revisionStamp: stamp,
@@ -174,16 +209,19 @@ export async function publishShopPackagePdf(opts: PublishDrawingSetOptions = {})
   const mrsPages = await merged.copyPages(mrsPdf, mrsPdf.getPageIndices());
   for (const p of mrsPages) merged.addPage(p);
 
+  bookmarks.push({ name: 'Module schedule', page: merged.getPageCount() });
   const scheduleBlob = buildModuleSchedulePdf(allRooms, `${opts.designName ?? st.designName ?? 'Project'} — module schedule`);
   const schedulePdf = await PDFDocument.load(await scheduleBlob.arrayBuffer());
   const schedulePages = await merged.copyPages(schedulePdf, schedulePdf.getPageIndices());
   for (const p of schedulePages) merged.addPage(p);
 
+  bookmarks.push({ name: 'Hardware schedule', page: merged.getPageCount() });
   const hwBlob = buildHardwareSchedulePdf(allRooms, `${opts.designName ?? st.designName ?? 'Project'} — hardware schedule`, st);
   const hwPdf = await PDFDocument.load(await hwBlob.arrayBuffer());
   const hwPages = await merged.copyPages(hwPdf, hwPdf.getPageIndices());
   for (const p of hwPages) merged.addPage(p);
 
+  bookmarks.push({ name: 'Bill of quantities', page: merged.getPageCount() });
   const boqBlob = buildUnifiedBoqSchedulePdf(allRooms, `${opts.designName ?? st.designName ?? 'Project'} — unified BOQ`, st);
   const boqPdf = await PDFDocument.load(await boqBlob.arrayBuffer());
   const boqPages = await merged.copyPages(boqPdf, boqPdf.getPageIndices());
@@ -196,10 +234,12 @@ export async function publishShopPackagePdf(opts: PublishDrawingSetOptions = {})
   pages.forEach((page, i) => {
     if (issueId && sheetKeys[i]) page.node.set(PDFName.of('LamnaSheet'), PDFString.of(sheetKeys[i]!));
     if (issueId || i >= drawingPages.length) {
-      const identity = 'Revision ' + stamp + (issueId ? '  |  Issue ' + issueId : '');
+      const identity = 'Revision ' + stamp + (issueId ? '  |  Issue ' + issueId
+        : stamp === 'DRAFT' ? '  |  Draft' : '  |  Review copy');
       page.drawText(identity, { x: 15, y: 7, size: 6 });
     }
   });
+  addShopBookmarks(merged, bookmarks);
   const bytes = await merged.save();
   if (issueId) {
     await designApi.put(`/designs/${opts.designId}/drawing-issues/${issueId}`, new Blob([Uint8Array.from(bytes)], { type: 'application/pdf' }), {

@@ -14,12 +14,15 @@ import { QueueEvents, Worker } from 'bullmq';
 import { env } from '../config/env.js';
 import { bullMqConnection } from '../lib/redisConnection.js';
 import { logger } from '../logger.js';
-import { renderWithBlender, blenderEnabled } from '../services/blender-renderer.js';
+import { renderWithBlender, blenderEnabled, probeCyclesDevice, type RenderEngine } from '../services/blender-renderer.js';
+import { CYCLES_WORKER_NAME } from '../services/render-worker-health.service.js';
+import { markRenderFailed } from '../services/render-queue.service.js';
 import { buildReleaseManifest, renderDonePayload } from '../services/release-manifest.js';
 import { convertWithBlender } from '../services/blender-convert.js';
 import { prisma } from '../db.js';
 import type { Prisma } from '@prisma/client';
 import path from 'node:path';
+import { availableParallelism } from 'node:os';
 import { recordMesUsage } from '../services/mes-usage.service.js';
 import { scheduleWebhookDeliveries } from '../services/webhook-delivery.service.js';
 import {
@@ -37,16 +40,31 @@ async function main() {
   }
 
   const connection = bullMqConnection(env.REDIS_URL);
+  const cyclesDevice = await probeCyclesDevice();
+  const concurrency = env.RENDER_WORKER_CONCURRENCY;
+  const threadsPerRender = Math.max(1, Math.floor(availableParallelism() / concurrency));
 
   const worker = new Worker(
     'renders',
     async (job) => {
+      const jobId = job.data.jobId;
+      const started = await prisma.renderJob.updateMany({
+        where: { id: jobId, status: { in: ['queued', 'running'] } },
+        data: { status: 'running' },
+      });
+      // BullMQ may replay a job after losing its lock, even after the image
+      // and its receipt were saved. Preserve the terminal result on replay.
+      if (!started.count) {
+        return prisma.renderJob.findUnique({ where: { id: jobId }, select: { outputUrl: true } });
+      }
       logger.info({ jobId: job.data.jobId, kind: job.data.kind }, 'render-worker: started');
-      await prisma.renderJob
-        .update({ where: { id: job.data.jobId }, data: { status: 'running' } })
-        .catch(() => undefined);
 
       let outputUrl: string;
+      let renderCompute: RenderEngine | undefined;
+      let meteredExposure: number | undefined;
+      let softboxMeter: Awaited<ReturnType<typeof renderWithBlender>>['softboxMeter'];
+      let resolvedWhiteBalance: Awaited<ReturnType<typeof renderWithBlender>>['resolvedWhiteBalance'];
+      let resolvedDaylightBalance: Awaited<ReturnType<typeof renderWithBlender>>['resolvedDaylightBalance'];
       let enhanceMeta: Record<string, unknown> | undefined;
       let priorPayload: unknown;
       if (
@@ -55,7 +73,7 @@ async function main() {
         job.data.kind === 'still_4k' ||
         job.data.kind === 'panorama_360'
       ) {
-        ({ outputUrl } = await renderWithBlender({
+        ({ outputUrl, renderCompute, meteredExposure, softboxMeter, resolvedWhiteBalance, resolvedDaylightBalance } = await renderWithBlender({
           jobId: job.data.jobId,
           designId: job.data.designId,
           designVersionId: job.data.designVersionId,
@@ -65,6 +83,7 @@ async function main() {
           panoResolution: job.data.panoResolution,
           roomId: job.data.roomId,
           camera: job.data.camera,
+          threads: threadsPerRender,
         }));
 
         if (env.RENDER_AI_ENHANCE) {
@@ -104,11 +123,18 @@ async function main() {
         : (await prisma.renderJob.findUnique({ where: { id: job.data.jobId }, select: { payload: true } }))?.payload;
       const finished = await prisma.renderJob
         .update({
-          where: { id: job.data.jobId },
+          where: { id: jobId, status: 'running' },
           data: {
             status: 'done',
             outputUrl,
-            payload: renderDonePayload(stored, enhanceMeta, workerBuildId, workerBuildId) as Prisma.InputJsonValue,
+            payload: renderDonePayload(stored, {
+              ...enhanceMeta,
+              ...(renderCompute ? { renderCompute } : {}),
+              ...(meteredExposure !== undefined && { meteredExposure }),
+              ...(softboxMeter && { softboxMeter }),
+              ...(resolvedWhiteBalance && { resolvedWhiteBalance }),
+              ...(resolvedDaylightBalance && { resolvedDaylightBalance }),
+            }, workerBuildId, workerBuildId) as Prisma.InputJsonValue,
           },
         })
         .catch(() => null);
@@ -130,31 +156,28 @@ async function main() {
       }
       return { outputUrl };
     },
-    { connection, concurrency: env.RENDER_WORKER_CONCURRENCY }
+    {
+      connection,
+      concurrency,
+      name: CYCLES_WORKER_NAME + cyclesDevice,
+      // Browser previews and native renders can saturate a workstation. Give
+      // the worker room to renew its lease during a temporary CPU stall.
+      lockDuration: 120_000,
+      lockRenewTime: 15_000,
+    }
   );
 
   worker.on('failed', async (job: { data?: { jobId?: string } } | undefined, err: Error) => {
     logger.error({ err, jobId: job?.data?.jobId }, 'render-worker: job failed');
     if (job?.data?.jobId) {
-      const failed = await prisma.renderJob
-        .update({
-          where: { id: job.data.jobId },
-          data: { status: 'failed', error: String(err).slice(0, 1000) },
-        })
-        .catch(() => null);
+      const failed = await markRenderFailed(job.data.jobId, err);
       if (failed) {
         void recordMesUsage({
           orgId: failed.orgId,
           kind: 'render.failed',
-          subjectId: failed.id,
+          subjectId: job.data.jobId,
           quantity: 0,
           meta: { designId: failed.designId, error: String(err).slice(0, 200) },
-        });
-        void scheduleWebhookDeliveries(failed.orgId, 'render.failed', {
-          jobId: failed.id,
-          designId: failed.designId,
-          kind: failed.kind,
-          error: String(err).slice(0, 200),
         });
       }
     }
@@ -165,7 +188,7 @@ async function main() {
     logger.info({ jobId }, 'render-worker: completed');
   });
 
-  logger.info('render-worker: ready, waiting for jobs');
+  logger.info({ cyclesDevice, concurrency, threadsPerRender }, 'render-worker: ready, waiting for jobs');
 }
 
 main().catch((err) => {

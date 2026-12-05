@@ -36,7 +36,7 @@ describe('kitchenRunKit', () => {
     expect(result!.applianceModules).toHaveLength(1);
     expect(result!.wallModules).toHaveLength(3);
     expect(result!.loftModules).toHaveLength(3);
-    expect(result!.gapMm).toBeGreaterThan(0);
+    expect(result!.gapMm).toBe(0);
     const xs = result!.baseModules.map((m) => m.x).sort((a, b) => a - b);
     const widths = result!.baseModules.map((m) => m.width);
     expect(gapsAreEqual(xs, widths)).toBe(true);
@@ -44,6 +44,7 @@ describe('kitchenRunKit', () => {
 
   it('places equal-gap base-only run when tall and appliance omitted', () => {
     const result = buildKitchenRunModules(room, undefined, {
+      spacing: 'equal',
       baseCount: 3,
       baseWidthMm: 600,
       includeTallPantry: false,

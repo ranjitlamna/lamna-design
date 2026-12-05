@@ -251,7 +251,7 @@ async function persistSnapshot(
       const nextState = DesignStateSchema.safeParse(state);
       const priorState = DesignStateSchema.safeParse(previous);
       if (nextState.success) {
-        await assertCatalogPlacementsAllowed(orgId, priorState.success ? priorState.data : null, nextState.data);
+        await assertCatalogPlacementsAllowed(orgId, priorState.success ? priorState.data : null, nextState.data, userId);
       }
       const newRev = (design.currentVersion?.revision ?? 0) + 1;
       const version = await tx.designVersion.create({

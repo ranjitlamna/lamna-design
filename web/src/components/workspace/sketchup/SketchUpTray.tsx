@@ -28,6 +28,10 @@ const SECTION_PANEL: Record<SketchUpTraySection, PanelId> = {
 };
 
 export function SceneTabs() {
+  const rooms = useDesignStore((s) => s.state.rooms);
+  const selectedRoomId = useDesignStore((s) => s.selectedRoomId);
+  const selectRoom = useDesignStore((s) => s.selectRoom);
+  const select = useWorkspaceStore((s) => s.select);
   const bookmarks = useDesignStore((s) => s.state.cameraBookmarks) ?? [];
   const removeBookmark = useDesignStore((s) => s.removeCameraBookmark);
   const updateBookmark = useDesignStore((s) => s.updateCameraBookmark);
@@ -57,6 +61,17 @@ export function SceneTabs() {
       ref={barRef}
       className="relative flex items-center gap-1 border-b border-[color:var(--border)] bg-[color:var(--background)] px-2 py-1 overflow-x-auto"
     >
+      {rooms.length > 1 && <select
+        aria-label="Active room"
+        value={selectedRoomId ?? rooms[0].id}
+        onChange={event => {
+          selectRoom(event.target.value);
+          select({ kind: 'room', id: event.target.value });
+        }}
+        className="ws-input max-w-48 shrink-0 text-xs"
+      >
+        {rooms.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
+      </select>}
       {bookmarks.map((b, i) =>
         renaming?.id === b.id ? (
           <input

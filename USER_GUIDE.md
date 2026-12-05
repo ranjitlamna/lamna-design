@@ -40,6 +40,14 @@ After login you’ll see:
 
 ## 3. Adding Cabinets
 
+### Bring a SketchUp model into a room
+
+1. In SketchUp Pro or Studio, open the component or scene you want to bring over. Choose **File → Export → 3D Model → GLTF Binary (.glb)**. To place pieces independently, export them separately. [SketchUp’s GLB export guide](https://help.sketchup.com/en/sketchup/working-gltf-files)
+2. In Lamna Design, select the destination room. Open **Components → Import SketchUp model** and choose the GLB. The importer reads width, depth and height in millimetres from the mesh, including nested component transforms.
+3. Check the dimensions and name, then click **Place in [room]**. Open **Outliner → [room] → Furniture and appliances** to adjust the model centre, elevation or rotation. Click **Save**.
+
+The model keeps its embedded materials and textures. Lamna uses its own scene cameras and lighting. Imported pieces appear as furniture in the room and in renders. Build a Lamna cabinet separately when you need editable panels, drilling or a factory cutlist. You can reuse your import in your personal catalogue under **Decor**.
+
 ### From the catalog
 
 1. Click the **Catalog** tab (left panel).

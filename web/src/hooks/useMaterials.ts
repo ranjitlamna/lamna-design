@@ -44,6 +44,8 @@ export interface DesignMaterial {
   name: string;
   /** Present only for LP-sourced materials. */
   lpMaterialId?: number;
+  laminateMasterId?: number;
+  outerFinishName?: string;
   finishName?: string;
   finishBrand?: string;
   finishCode?: string;
@@ -55,6 +57,8 @@ export interface DesignMaterial {
   pricePerSqm?: number;
   source: 'lamnaplus' | 'local';
   pbr?: PbrMaps;
+  cabinetRoughness?: string;
+  cabinetNormal?: string;
   boardSizes?: Material['boardSizes'];
 }
 
@@ -99,6 +103,8 @@ function toDesignMaterial(m: LpMaterial): DesignMaterial {
     id: `lp-${m.id}`,
     name: m.name,
     lpMaterialId: m.id,
+    laminateMasterId: m.laminateMasterId,
+    outerFinishName: m.outerFinishName?.trim() || undefined,
     finishName: m.finishName?.trim() || undefined,
     finishBrand: m.finishBrand?.trim() || undefined,
     finishCode: m.finishCode?.trim() || undefined,
@@ -119,6 +125,8 @@ function localToDesignMaterial(m: Material): DesignMaterial {
     pricePerSqm: m.pricePerSqm,
     source: 'local',
     pbr: m.pbr,
+    cabinetRoughness: m.cabinetRoughness,
+    cabinetNormal: m.cabinetNormal,
     boardSizes: m.boardSizes,
   };
 }
@@ -135,6 +143,20 @@ export function useUploadMaterialAlbedo() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['materials'] });
     },
+  });
+}
+
+export function useCabinetSurfaceMap() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ materialId, kind, file }: { materialId: string; kind: 'roughness' | 'normal'; file?: File }) => {
+      const url = `/materials/${materialId}/cabinet-${kind}`;
+      if (!file) return (await designApi.delete<Material>(url)).data;
+      const data = new FormData();
+      data.append('file', file);
+      return (await designApi.post<Material>(url, data, { headers: { 'Content-Type': 'multipart/form-data' } })).data;
+    },
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['materials'] }); },
   });
 }
 

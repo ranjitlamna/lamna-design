@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blenderSunFromDesignState } from './daylight.js';
+import { blenderSunFromDesignState, sunThroughWindow } from './daylight.js';
 
 describe('blenderSunFromDesignState', () => {
   it('returns null when design has no sun or world geo', () => {
@@ -24,6 +24,42 @@ describe('blenderSunFromDesignState', () => {
       blenderSunFromDesignState({
         sun: { enabled: false, lat: 12, lon: 77 },
       })
-    ).toBeNull();
+    ).toMatchObject({ strength: 0 });
+  });
+
+  it('retains a zero-strength sun below the horizon so the renderer will not use a midday fallback', () => {
+    expect(blenderSunFromDesignState({ sun: { hour: 0, enabled: true } })).toMatchObject({ strength: 0 });
+  });
+});
+
+describe('sunThroughWindow', () => {
+  const corners = [{ x: 0, y: 0 }, { x: 5000, y: 0 }, { x: 5000, y: 4000 }, { x: 0, y: 4000 }];
+  const walls = corners.map((start, i) => ({
+    id: 'wall-' + i, start, end: corners[(i + 1) % corners.length]!, height: 2700, thickness: 150,
+  }));
+  const windows = [{ id: 'win', wallId: 'wall-0', position: 1400, width: 1200, height: 1200, sillHeight: 900 }];
+
+  it('casts sunlight from outside the selected opening into the room even when its wall is reversed', () => {
+    expect(sunThroughWindow({ walls, windows }, 'win')).toEqual({ azimuthDeg: 180, elevationDeg: 28 });
+    const reversed = walls.map(w => ({ ...w, start: w.end, end: w.start }));
+    expect(sunThroughWindow({ walls: reversed, windows: [{ ...windows[0]!, position: 2400 }] }, 'win'))
+      .toEqual({ azimuthDeg: 180, elevationDeg: 28 });
+    expect(sunThroughWindow({ walls, windows: [{ ...windows[0]!, wallId: 'wall-1' }] }, 'win'))
+      .toEqual({ azimuthDeg: 90, elevationDeg: 23 });
+  });
+
+  it('skips suggestions when the window is hidden or the room has no closed boundary', () => {
+    expect(sunThroughWindow({ walls, windows: [{ ...windows[0]!, hidden: true }] }, 'win')).toBeUndefined();
+    expect(sunThroughWindow({ walls: walls.slice(0, -1), windows }, 'win')).toBeUndefined();
+  });
+
+  it('aims from the window centre to a specific interior point', () => {
+    const point = { x: 3000, y: 2000, height: 750 };
+    const aim = sunThroughWindow({ walls, windows }, 'win', point)!;
+    expect(aim.azimuthDeg).toBeCloseTo(180 + Math.atan2(1000, 2000) * 180 / Math.PI);
+    expect(aim.elevationDeg).toBeCloseTo(Math.atan2(750, Math.hypot(1000, 2000)) * 180 / Math.PI);
+    expect(sunThroughWindow({ walls, windows }, 'win', { ...point, y: -400 })).toBeUndefined();
+    expect(sunThroughWindow({ walls, windows }, 'win', { ...point, height: 2000 })).toBeUndefined();
+    expect(sunThroughWindow({ walls, windows }, 'win', { x: 4900, y: 160, height: 700 })).toBeUndefined();
   });
 });

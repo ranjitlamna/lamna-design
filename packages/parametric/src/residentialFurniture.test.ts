@@ -1,0 +1,46 @@
+import { expect, it } from 'vitest';
+import type { Space } from '@lamna/types';
+import { DECOR_SEED } from './decorCatalog.js';
+import { placeCatalogDecor } from './decorPlacement.js';
+import { catalogFurnitureOutline, furnitureModelFit, furnitureModelUrl } from './furniture.js';
+import { pointInPolygon } from './placementWarnings.js';
+import { residentialCollections } from './residentialFurniture.js';
+import { residentialSupportHeight } from './residentialSupport.js';
+
+const room = { walls: [], modules: [], decor: [] } as unknown as Space;
+const point = { x: 1800, y: 2100 };
+const model = (slug: string) => DECOR_SEED.find(m => m.id === 'built-in:decor:'+slug)!;
+
+it('places every residential style on the floor at its advertised dimensions, with a usable seat or mattress', () => {
+  for (const collection of residentialCollections) for (const [slug,,width,depth,height] of collection.models) {
+    const instance = placeCatalogDecor(model(slug),room,point,slug);
+    expect(furnitureModelUrl(instance)).toBe('/furniture/'+slug+'.glb');
+    expect(furnitureModelFit(instance)).toMatchObject({width,depth,height,bottom:0});
+    const support = residentialSupportHeight(instance,point.x,point.y);
+    expect(support,slug).toBeGreaterThan(200);
+    expect(support,slug).toBeLessThan(height);
+  }
+});
+
+it('preserves the free floor area between sectional returns in the editor plan', () => {
+  for (const style of ['chaise', 'corner', 'pit']) {
+    const instance = placeCatalogDecor(model('studio-sofa-'+style),room,point,style);
+    const plan = catalogFurnitureOutline(instance);
+    const atFrontCentre = {x: point.x, y: point.y + 575};
+    expect(pointInPolygon(atFrontCentre,plan)).toBe(false);
+    expect(pointInPolygon({x:point.x-990,y:atFrontCentre.y},plan)).toBe(true);
+  }
+});
+
+it('uses the actual fitted mattress and sofa surfaces when placing accessories on rotated, resized models', () => {
+  for(const slug of ['studio-bed-tatami','studio-sofa-crescent']) {
+    const item=placeCatalogDecor(model(slug),room,point,'base');
+    const adjusted={...item,orientation:90,z:115,sizeFactors:{width:1.2,depth:.8,height:1.3}};
+    const at={x:point.x+160,y:point.y};
+    const before=residentialSupportHeight(item,point.x,point.y+200)!;
+    const placed=placeCatalogDecor(model('acc-cushion'),{...room,decor:[adjusted]},at,'cushion');
+    expect(placed.z).toBeCloseTo(115+1.3*before);
+    const outside=placeCatalogDecor(model('acc-cushion'),{...room,decor:[adjusted]},{x:9000,y:9000},'loose');
+    expect(outside.z).toBe(0);
+  }
+});

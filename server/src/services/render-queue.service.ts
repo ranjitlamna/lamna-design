@@ -22,9 +22,9 @@ import { Queue } from 'bullmq';
 import { env } from '../config/env.js';
 import { bullMqConnection } from '../lib/redisConnection.js';
 import { logger } from '../logger.js';
-import { blenderEnabled, renderWithBlender } from './blender-renderer.js';
+import { blenderEnabled, renderWithBlender, type BlenderLighting } from './blender-renderer.js';
 import { blenderConvertEnabled, convertWithBlender } from './blender-convert.js';
-import type { BlenderStillKind } from './render-kinds.js';
+import { renderTimeoutMs, type BlenderStillKind } from './render-kinds.js';
 import { renderPreviewForJob } from './preview-renderer.js';
 import { refundablePurchasedDebit } from './render-pricing.service.js';
 import { TooManyRequests } from '../errors.js';
@@ -40,13 +40,7 @@ export interface EnqueueParams {
   designId: string;
   /** Phase 12 — Blender engine selector. */
   engine?: 'eevee' | 'cycles-cpu' | 'cycles-gpu';
-  lighting?: {
-    timeOfDay?: 'dawn' | 'noon' | 'dusk' | 'night';
-    hdri?: string;
-    hdriStrength?: number;
-    exposure?: number;
-    sun?: { azimuthDeg: number; elevationDeg: number; strength: number; color?: string };
-  };
+  lighting?: BlenderLighting;
   /** 360° pano horizontal resolution tier (passed to `blender-render.py`). */
   panoResolution?: '4k' | '6k' | '8k';
   roomId?: string;
@@ -79,7 +73,7 @@ async function markDone(jobId: string, outputUrl: string, payloadPatch?: Record<
   // one — the designer finds out at presentation time.
   if (!(await verifyRenderOutputOnDisk(outputUrl))) {
     logger.error({ jobId, outputUrl }, 'render output missing on disk — failing job');
-    await markFailed(jobId, new Error(`Render output missing on disk: ${outputUrl}`));
+    await markRenderFailed(jobId, new Error(`Render output missing on disk: ${outputUrl}`));
     return;
   }
   const prior = await prisma.renderJob.findUnique({
@@ -92,7 +86,7 @@ async function markDone(jobId: string, outputUrl: string, payloadPatch?: Record<
       : payloadPatch ?? undefined;
   const job = await prisma.renderJob
     .update({
-      where: { id: jobId },
+      where: { id: jobId, status: 'running' },
       data: {
         status: 'done',
         outputUrl,
@@ -103,40 +97,35 @@ async function markDone(jobId: string, outputUrl: string, payloadPatch?: Record<
   if (job) await fanoutRenderNotification(job, 'render.done', outputUrl);
 }
 
-async function markFailed(jobId: string, err: unknown) {
+export async function markRenderFailed(jobId: string, err: unknown, observed?: { status: string; updatedAt: Date }) {
   try {
     const prior = await prisma.renderJob.findUnique({
       where: { id: jobId },
       select: { orgId: true, status: true, designId: true, kind: true, payload: true },
     });
-    if (!prior) return;
-    const errMsg = String(err).slice(0, 1000);
-    if (prior.status === 'failed') {
-      await prisma.renderJob.update({ where: { id: jobId }, data: { error: errMsg } }).catch(() => undefined);
-      return;
-    }
+    if (!prior || (prior.status !== 'queued' && prior.status !== 'running')) return;
+    const errMsg = (err instanceof Error ? err.message : String(err)).slice(0, 1000);
     const refund = refundablePurchasedDebit(prior.payload);
-    try {
-      await prisma.$transaction(async (tx) => {
-        await tx.renderJob.update({
-          where: { id: jobId },
-          data: { status: 'failed', error: errMsg },
-        });
-        if (refund > 0) {
-          await tx.renderCredits.upsert({
-            where: { orgId: prior.orgId },
-            create: { orgId: prior.orgId, balance: refund },
-            update: { balance: { increment: refund } },
-          });
-        }
+    const changed = await prisma.$transaction(async (tx) => {
+      const updated = await tx.renderJob.updateMany({
+        where: { id: jobId, status: { in: ['queued', 'running'] }, ...observed },
+        data: { status: 'failed', error: errMsg },
       });
-    } catch (e) {
-      logger.warn({ e, jobId }, 'markFailed transaction failed');
-    }
+      if (updated.count && refund > 0) {
+        await tx.renderCredits.upsert({
+          where: { orgId: prior.orgId },
+          create: { orgId: prior.orgId, balance: refund },
+          update: { balance: { increment: refund } },
+        });
+      }
+      return updated.count;
+    });
+    if (!changed) return;
     await fanoutRenderNotification(
       { id: jobId, orgId: prior.orgId, designId: prior.designId, kind: prior.kind },
-      'render.failed'
+      'render.failed', undefined, errMsg
     );
+    return prior;
   } catch (e) {
     logger.warn({ e, jobId }, 'markFailed skipped');
   }
@@ -150,7 +139,8 @@ async function markFailed(jobId: string, err: unknown) {
 async function fanoutRenderNotification(
   job: { id: string; orgId: string; designId: string; kind: string },
   kind: 'render.done' | 'render.failed',
-  outputUrl?: string
+  outputUrl?: string,
+  error?: string,
 ): Promise<void> {
   try {
     await notifications.notifyOrg({
@@ -171,6 +161,7 @@ async function fanoutRenderNotification(
     designId: job.designId,
     kind: job.kind,
     outputUrl: outputUrl ?? null,
+    ...(error && { error }),
   });
 }
 
@@ -214,7 +205,7 @@ class CpuPreviewQueue implements QueueAdapter {
         await markDone(params.jobId, outputUrl);
       } catch (err) {
         logger.error({ err, jobId: params.jobId }, 'CPU preview render failed');
-        await markFailed(params.jobId, err);
+        await markRenderFailed(params.jobId, err);
       }
     });
   }
@@ -225,7 +216,14 @@ class InlineBlenderQueue implements QueueAdapter {
     setImmediate(async () => {
       try {
         await markRunning(params.jobId);
-        let { outputUrl } = await renderWithBlender(params);
+        const { outputUrl, renderCompute, meteredExposure, softboxMeter, resolvedWhiteBalance, resolvedDaylightBalance } = await renderWithBlender(params);
+        const computeMeta = {
+          ...(renderCompute && { renderCompute }),
+          ...(meteredExposure !== undefined && { meteredExposure }),
+          ...(softboxMeter && { softboxMeter }),
+          ...(resolvedWhiteBalance && { resolvedWhiteBalance }),
+          ...(resolvedDaylightBalance && { resolvedDaylightBalance }),
+        };
         const row = await prisma.renderJob.findUnique({
           where: { id: params.jobId },
           select: { orgId: true, payload: true, designId: true },
@@ -238,14 +236,13 @@ class InlineBlenderQueue implements QueueAdapter {
             payload: row.payload,
             orgId: row.orgId,
           });
-          outputUrl = applied.outputUrl;
-          await markDone(params.jobId, outputUrl, applied.enhanceMeta);
+          await markDone(params.jobId, applied.outputUrl, { ...applied.enhanceMeta, ...computeMeta });
           return;
         }
-        await markDone(params.jobId, outputUrl);
+        await markDone(params.jobId, outputUrl, computeMeta);
       } catch (err) {
         logger.error({ err, jobId: params.jobId }, 'inline blender render failed');
-        await markFailed(params.jobId, err);
+        await markRenderFailed(params.jobId, err);
       }
     });
   }
@@ -254,11 +251,7 @@ class InlineBlenderQueue implements QueueAdapter {
 class BullMQAdapter implements QueueAdapter {
   async enqueue(params: EnqueueParams): Promise<void> {
     try {
-      const url = env.REDIS_URL;
-      if (!url) throw new Error('REDIS_URL missing');
-      const connection = bullMqConnection(url);
-      const queue = new Queue('renders', { connection });
-      await queue.add(params.kind, params, { jobId: params.jobId });
+      await enqueueBullMq(params);
     } catch (err) {
       logger.warn({ err }, 'BullMQ enqueue failed - falling back');
       const fallback: QueueAdapter = blenderEnabled()
@@ -266,6 +259,16 @@ class BullMQAdapter implements QueueAdapter {
         : new CpuPreviewQueue();
       await fallback.enqueue(params);
     }
+  }
+}
+
+async function enqueueBullMq(params: EnqueueParams | EnqueueConvertParams) {
+  if (!env.REDIS_URL) throw new Error('REDIS_URL missing');
+  const queue = new Queue('renders', { connection: bullMqConnection(env.REDIS_URL) });
+  try {
+    await queue.add(params.kind, params, { jobId: params.jobId });
+  } finally {
+    await queue.close().catch(() => undefined);
   }
 }
 
@@ -290,22 +293,66 @@ async function resolveQueueAdapter(): Promise<QueueAdapter> {
 
 const queue: QueueAdapter = pickAdapter();
 
-/** Fail queued/running jobs whose heartbeat is older than the Blender timeout, and refund them. */
+/** Reap abandoned jobs. BullMQ owns the lifecycle while a job is still queued or running there. */
 export async function reapStaleRenderJobs(orgId: string): Promise<number> {
-  const cutoff = new Date(Date.now() - env.BLENDER_TIMEOUT_MS);
-  const stale = await prisma.renderJob.findMany({
+  const now = Date.now();
+  const hqTimeoutMs = renderTimeoutMs('still_4k', env.BLENDER_TIMEOUT_MS, env.BLENDER_HQ_TIMEOUT_MS);
+  const cutoff = new Date(now - Math.min(env.BLENDER_TIMEOUT_MS, hqTimeoutMs));
+  const candidates = (after?: string) => prisma.renderJob.findMany({
     where: {
       orgId,
       status: { in: ['queued', 'running'] },
       updatedAt: { lt: cutoff },
     },
-    select: { id: true },
+    select: { id: true, status: true, updatedAt: true, kind: true, payload: true },
+    orderBy: { id: 'asc' },
+    ...(after && { cursor: { id: after }, skip: 1 }),
     take: 50,
   });
-  for (const job of stale) {
-    await markFailed(job.id, new Error('watchdog: render worker timed out'));
+  const stale: { id: string; status: string; updatedAt: Date }[] = [];
+  let cursor: string | undefined;
+  while (stale.length < 50) {
+    const batch = await candidates(cursor);
+    for (const row of batch) {
+      const saved = row.payload as { engine?: string; lighting?: { cyclesDetail?: boolean } } | null;
+      // A missing override can inherit the pinned design's detailed lighting. Allow its worker to finish.
+      const ttl = renderTimeoutMs(row.kind, env.BLENDER_TIMEOUT_MS, env.BLENDER_HQ_TIMEOUT_MS,
+        saved?.engine, saved?.lighting?.cyclesDetail ?? true);
+      if (row.updatedAt.getTime() < now - ttl) {
+        const { id, status, updatedAt } = row;
+        stale.push({ id, status, updatedAt });
+      }
+      if (stale.length === 50) break;
+    }
+    if (batch.length < 50) break;
+    cursor = batch[batch.length - 1]!.id;
   }
-  return stale.length;
+  const live = new Set<string>();
+  if (env.REDIS_URL && stale.length) {
+    const redis = new Queue('renders', { connection: {
+      ...bullMqConnection(env.REDIS_URL), maxRetriesPerRequest: 1, connectTimeout: 1000,
+      enableOfflineQueue: false, retryStrategy: () => null,
+    } });
+    redis.on('error', err => logger.warn({ err }, 'Could not inspect waiting render jobs'));
+    try {
+      await Promise.all(stale.map(async job => {
+        const status = await redis.getJobState(job.id);
+        if (['waiting', 'prioritized', 'delayed', 'waiting-children', 'active'].includes(status)) live.add(job.id);
+      }));
+    } catch (err) {
+      logger.warn({ err }, 'Could not inspect waiting render jobs');
+      // The queue may still own these jobs during a brief Redis outage.
+      stale.forEach(job => live.add(job.id));
+    } finally {
+      await redis.close().catch(() => undefined);
+    }
+  }
+  let reaped = 0;
+  for (const { id, status, updatedAt } of stale) {
+    if (!live.has(id) && await markRenderFailed(id, new Error('Render worker stopped responding. Retry the saved shot.'),
+      { status, updatedAt })) reaped++;
+  }
+  return reaped;
 }
 
 export async function assertOrgRenderCapacity(orgId: string) {
@@ -354,11 +401,7 @@ export interface EnqueueConvertParams {
 export async function enqueueConvert(params: EnqueueConvertParams) {
   if (env.REDIS_URL) {
     try {
-      const url = env.REDIS_URL;
-      if (!url) throw new Error('REDIS_URL missing');
-      const connection = bullMqConnection(url);
-      const queue = new Queue('renders', { connection });
-      await queue.add(params.kind, params, { jobId: params.jobId });
+      await enqueueBullMq(params);
       return;
     } catch (err) {
       logger.warn({ err }, 'BullMQ convert enqueue failed - falling back');
@@ -376,14 +419,14 @@ export async function enqueueConvert(params: EnqueueConvertParams) {
         await markDone(params.jobId, outputUrl);
       } catch (err) {
         logger.error({ err, jobId: params.jobId }, 'inline blender convert failed');
-        await markFailed(params.jobId, err);
+        await markRenderFailed(params.jobId, err);
       }
     });
     return;
   }
   // No Blender on this host — converting .skp/.blend/.ifc genuinely requires
   // it, so fail honestly instead of pretending the conversion succeeded.
-  await markFailed(
+  await markRenderFailed(
     params.jobId,
     new Error(
       'Asset conversion requires Blender. Configure BLENDER_PATH (and optionally REDIS_URL for queued workers).'

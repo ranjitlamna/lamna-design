@@ -54,7 +54,7 @@ export function PanelMaterialsFields({ value, thickness, isShutter, onChange }: 
     <LaminatePicker purpose="external" label="Outer laminate" value={value.outer} onChange={outer => onChange({ outer, edgeBandCode: settings.data?.bands.find(band => band.laminate.id === (outer ?? value.inner)?.id)?.code ?? null })} />
     <LaminatePicker purpose="internal" label="Inner laminate" value={value.inner} onChange={inner => onChange({ inner, edgeBandCode: value.outer ? value.edgeBandCode : settings.data?.bands.find(band => band.laminate.id === inner?.id)?.code ?? null })} />
     <label className="block">Edge banding
-      <select className="ws-input w-full" value={value.edgeBandCode ?? ''} onChange={event => onChange({ edgeBandCode: event.target.value || null })}>
+      <select aria-label="Edge banding" className="ws-input w-full" value={value.edgeBandCode ?? ''} onChange={event => onChange({ edgeBandCode: event.target.value || null })}>
         <option value="">None</option>
         {value.edgeBandCode && !bands.some(band => band.code === value.edgeBandCode) && <option>{value.edgeBandCode}</option>}
         {bands.map(band => <option key={band.code} value={band.code}>{band.code} · {band.laminate.name}</option>)}

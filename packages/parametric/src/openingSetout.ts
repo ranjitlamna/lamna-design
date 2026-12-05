@@ -2,6 +2,11 @@ import type { Door, Point2D, Space, Wall, WindowOpening } from '@lamna/types';
 import { isArcWall, wallLength, wallPointAtDistance } from './arcs.js';
 import { doorTypeKey, openingTypeLabel, windowTypeKey } from './openingTypes.js';
 
+/** Give newly created doors a presentation lever while preserving an explicit choice. */
+export function withDefaultDoorLever(door: Door): Door {
+  return door.leverFinish === undefined ? { ...door, leverFinish: 'brushed-steel' } : door;
+}
+
 export type OpeningKind = 'door' | 'window';
 export type WallSetout = { start: number; end: number; datum: 'Inside faces' | 'Wall axis' | 'Arc length' };
 const EPS = 1e-6;

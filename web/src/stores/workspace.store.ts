@@ -434,6 +434,7 @@ export interface WorkspaceState {
   modulePartHover: ModulePartHover | null;
   /** Active paint-brush material when the tile/paint tool is armed. */
   paintMaterialName: string | null;
+  paintLaminateMasterId: number | null;
   /** Arrow-key axis lock for 3D inference (x/y/z or null). Session-only. */
   infer3dAxisLock: 'x' | 'y' | 'z' | null;
   /** SketchUp migration — keyboard/mouse binding profile. */
@@ -569,7 +570,7 @@ export interface WorkspaceState {
   setMfgRulesHighlightRuleId: (id: string | null) => void;
   setPanelRailTabForStage: (stage: WorkspaceStage, tab: 'edit' | 'output' | 'team') => void;
   setModulePartHover: (h: ModulePartHover | null) => void;
-  setPaintMaterialName: (name: string | null) => void;
+  setPaintMaterialName: (name: string | null, laminateMasterId?: number) => void;
   setInfer3dAxisLock: (axis: 'x' | 'y' | 'z' | null) => void;
 }
 
@@ -965,6 +966,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       panelRailTabByStage: {},
       modulePartHover: null,
       paintMaterialName: null,
+      paintLaminateMasterId: null,
       infer3dAxisLock: null,
       keymap: 'sketchup',
       editorLayout: 'sketchup',
@@ -1023,7 +1025,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
 
       setMfgRulesHighlightRuleId: (id) => set({ mfgRulesHighlightRuleId: id }),
       setModulePartHover: (h) => set({ modulePartHover: h }),
-      setPaintMaterialName: (name) => set({ paintMaterialName: name }),
+      setPaintMaterialName: (name, laminateMasterId) => set({ paintMaterialName: name, paintLaminateMasterId: name ? laminateMasterId ?? null : null }),
       setInfer3dAxisLock: (axis) => set({ infer3dAxisLock: axis }),
       setPanelRailTabForStage: (stage, tab) =>
         set((s) => ({

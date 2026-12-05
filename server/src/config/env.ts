@@ -41,6 +41,7 @@ const EnvSchema = z.object({
   // placeholder image so dev environments still work end-to-end.
   BLENDER_PATH: z.string().optional().or(z.literal('')),
   BLENDER_TIMEOUT_MS: z.coerce.number().int().min(10_000).max(1_800_000).default(300_000),
+  BLENDER_HQ_TIMEOUT_MS: z.coerce.number().int().min(10_000).max(1_800_000).optional(),
   // Optional: directory containing .hdr / .exr environment maps. The render
   // worker passes the file name through to Blender via HDRI_DIR so scenes can
   // reference them by short name (e.g. "studio_small_03_4k.exr").

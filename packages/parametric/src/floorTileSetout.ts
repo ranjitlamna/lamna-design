@@ -1,4 +1,5 @@
 import type { FloorTiling, Point2D } from '@lamna/types';
+import { patternedFloorTiles } from './patternedFloorTiles.js';
 
 /** Joint centrelines for rectangular tiles. A running bond shifts odd courses by half a pitch. */
 export function tileJointOrigin(tile: FloorTiling): Point2D {
@@ -15,8 +16,15 @@ export function floorTileSetout(tile: FloorTiling) {
   const origin = tileJointOrigin(tile);
   const pattern = tile.pattern ?? 'grid';
   const lines: Array<[Point2D, Point2D]> = [];
-  const spec = `${tile.tileWidth} x ${tile.tileHeight} mm / ${tile.grout} mm joint / ${pattern}`;
-  if (pattern !== 'grid' && pattern !== 'running-bond') return { origin, lines, spec, detail: 'Pattern set-out required' };
+  const spec = pattern === 'hexagon'
+    ? `Hexagon ${tile.tileWidth} mm tip-to-tip x ${tile.tileHeight} mm flat-to-flat / ${tile.grout} mm joint`
+    : `${tile.tileWidth} x ${tile.tileHeight} mm / ${tile.grout} mm joint / ${pattern}`;
+  const mm = (value: number) => Number(value.toFixed(2));
+  const detail = `Joint origin X ${mm(origin.x)}, Y ${mm(origin.y)} mm / ${tile.rotation ?? 0} deg`;
+  if (pattern !== 'grid' && pattern !== 'running-bond') {
+    const layout = patternedFloorTiles(tile, origin, false);
+    return { origin, lines: layout.lines, spec, detail: layout.issue ?? detail };
+  }
   const angle = (tile.rotation ?? 0) * Math.PI / 180;
   const c = Math.cos(angle), s = Math.sin(angle);
   const ring = tile.polygon.map(p => ({
@@ -58,6 +66,5 @@ export function floorTileSetout(tile: FloorTiling) {
       }
     }
   }
-  const mm = (value: number) => Number(value.toFixed(2));
-  return { origin, lines, spec, detail: `Joint origin X ${mm(origin.x)}, Y ${mm(origin.y)} mm / ${tile.rotation ?? 0} deg` };
+  return { origin, lines, spec, detail };
 }

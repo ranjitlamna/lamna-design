@@ -1,4 +1,5 @@
 import type { LightFixture, Point2D } from '@lamna/types';
+import { architecturalHeadOutput, architecturalLightGeometry, architecturalLightTarget, fixtureBeamDegrees, recessedConeOptics, symmetricFixtureBeam } from './lighting.js';
 
 /**
  * Cheap floor-plane lux estimator. For each fixture we add an inverse-square
@@ -6,8 +7,7 @@ import type { LightFixture, Point2D } from '@lamna/types';
  * angle and (optionally) the IES candela ratio at the same angle.
  *
  * This is not a rigorous photometric simulation, but it gives designers a
- * useful "where is it dark?" overlay in real-time. For a true ray-traced
- * lux map the user kicks off a Blender render.
+ * useful "where is it dark?" overlay in real-time.
  */
 
 export interface LuxGrid {
@@ -38,6 +38,13 @@ export interface LuxGridOptions {
   candelaAt?: (fixture: LightFixture, angleDeg: number) => number;
 }
 
+interface LuxEmitter {
+  fixture: LightFixture;
+  source: LightFixture;
+  area: boolean;
+  aim?: Point2D & { z: number };
+}
+
 export function computeLuxGrid(
   fixtures: LightFixture[],
   opts: LuxGridOptions = {}
@@ -49,14 +56,45 @@ export function computeLuxGrid(
   const rows = Math.max(1, Math.ceil((bounds.maxY - bounds.minY) / cell));
   const values = new Float32Array(cols * rows);
 
-  for (const f of fixtures) {
-    if (f.on === false) continue;
+  const emitters = fixtures.flatMap<LuxEmitter>(fixture => {
+    if (fixture.on === false || fixture.hidden) return [];
+    const geometry = architecturalLightGeometry(fixture);
+    if (!geometry) {
+      const target = fixture.target;
+      const aim = target && fixtureBeamDegrees(fixture) !== undefined ? {
+        x: target.x - fixture.x, y: target.y - fixture.y, z: (target.z ?? 0) - fixture.z,
+      } : undefined;
+      return [{ fixture, source: fixture, area: false, aim }];
+    }
+    const points = geometry.area ? [-1, 0, 1].map(side => ({
+      x: side * geometry.width / 3 * Math.cos(geometry.angle),
+      y: side * geometry.width / 3 * Math.sin(geometry.angle),
+    })) : geometry.points;
+    return points.map((point, head) => {
+      const target = architecturalLightTarget(fixture, head);
+      const face = geometry.profileFace;
+      const source = { ...fixture, x: fixture.x + point.x + (face?.center.x ?? 0), y: fixture.y + point.y + (face?.center.y ?? 0),
+        z: fixture.z + (face?.center.z ?? -geometry.height) - (geometry.heads > 1 ? 46 : 0),
+        lumens: (fixture.lumens ?? 800) / points.length * architecturalHeadOutput(fixture, head) };
+      const aim = face?.normal ?? (!geometry.area && target ? {
+        x: target.x - source.x, y: target.y - source.y, z: (target.z ?? 0) - source.z,
+      } : undefined);
+      return { fixture, source, area: geometry.area, aim };
+    });
+  });
+  for (const { fixture, source: f, area, aim } of emitters) {
     const lumens = f.lumens ?? 800;
     // Convert lumens → peak candela. For a unit-cone with no IES profile
     // assume an ideal isotropic source over the beam's solid angle.
     const beam = ((f.beamDeg ?? 60) * Math.PI) / 180;
-    const solid = 2 * Math.PI * (1 - Math.cos(beam / 2));
-    const peakCandela = lumens / Math.max(0.05, solid);
+    const beamEdge = Math.cos(beam / 2);
+    const manualCone = recessedConeOptics(fixture);
+    const fade = manualCone ? .25 : (fixture.beamEdgeSoftness ?? 36) / 100;
+    const distribution = !manualCone && (!fixture.style || fixture.iesUrl || fixture.iesPreset) ? opts.candelaAt : undefined;
+    const solid = 2 * Math.PI * (1 - beamEdge) * (fixture.style && !distribution ? 1 - fade / 2 : 1);
+    const symmetric = symmetricFixtureBeam(fixture);
+    const peakCandela = lumens / (area ? Math.PI : manualCone?.solidAngle ?? symmetric?.solidAngle ?? Math.max(0.05, solid));
+    const aimedLength = aim ? Math.hypot(aim.x, aim.y, aim.z) : 0;
     for (let r = 0; r < rows; r++) {
       const py = bounds.minY + (r + 0.5) * cell;
       for (let c = 0; c < cols; c++) {
@@ -69,8 +107,11 @@ export function computeLuxGrid(
         const dist = Math.sqrt(dist2);
         const cosTheta = -dz / dist; // light pointing down → negative dz
         if (cosTheta <= 0) continue;
-        const angle = Math.acos(Math.min(1, Math.max(-1, cosTheta))) * (180 / Math.PI);
-        const ratio = opts.candelaAt ? opts.candelaAt(f, angle) : Math.max(0, Math.cos(angle * (Math.PI / 180)));
+        const polar = aim && aimedLength ? (dx * aim.x + dy * aim.y + dz * aim.z) / (dist * aimedLength) : cosTheta;
+        const angle = Math.acos(Math.min(1, Math.max(-1, polar))) * (180 / Math.PI);
+        const cone = Math.max(0, Math.min(1, (polar - beamEdge) / Math.max(1e-8, (1 - beamEdge) * fade)));
+        const ratio = area ? Math.max(0, polar) : distribution ? distribution(fixture, angle) : symmetric ? Math.max(0, polar) ** symmetric.exponent
+          : fixture.style || manualCone ? cone * cone * (3 - 2 * cone) : Math.max(0, polar);
         const I = peakCandela * ratio;
         const lux = (I * cosTheta) / (dist2 / 1_000_000); // dist in m
         values[r * cols + c]! += lux;

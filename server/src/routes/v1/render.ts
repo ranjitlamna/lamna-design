@@ -1,10 +1,21 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { DaylightBalanceLevelsSchema, RenderLightingSchema, RenderStillFocusSchema, CameraBookmarkSchema, ProjectLaminateSchema, ProjectSettingsSchema,
+  type DaylightBalanceLevels } from '@lamna/types';
+import { savedViewToBlenderCamera } from '@lamna/parametric';
 import { asyncHandler } from '../../middleware/error-handler.js';
 import { validateBody, validateParams } from '../../middleware/validate.js';
 import { prisma } from '../../db.js';
 import { BadRequest, Conflict, NotFound, Unauthorized, UnprocessableEntity } from '../../errors.js';
 import { enqueueRender, assertOrgRenderCapacity, reapStaleRenderJobs } from '../../services/render-queue.service.js';
+import { snapshotRenderSwatches } from '../../services/render-catalogue-swatches.js';
+import { listMaterialsForProject } from '../../services/lamnaplus-cutlist.service.js';
+import { resolveEffectiveLpProjectId } from '../../lib/lp-project-id.js';
+import { CabinetMapSnapshotSchema, LaminateMapSnapshotSchema, WorktopMapSnapshotSchema,
+  LaminateMapCoverageSchema, snapshotCabinetMaps, snapshotLaminateMaps, snapshotWorktopMaps } from '../../services/render-cabinet-maps.js';
+import { lightingForProofFinal } from '../../services/render-lighting-proof.js';
+import { loadPinnedDesignState } from '../../services/pinned-design-version.js';
+import { projectStateToScene } from '../../services/blender-renderer.js';
 import { getRenderWorkerHealth } from '../../services/render-worker-health.service.js';
 import * as audit from '../../services/audit.service.js';
 import { logOpsEvent } from '../../services/observability.service.js';
@@ -30,32 +41,26 @@ import {
 
 const router = Router();
 const IdParam = z.object({ id: z.string().min(1).max(128) });
+const StillFormatSchema = z.enum(['landscape', 'portrait', 'square']).optional();
+const StillFocusSchema = RenderStillFocusSchema.optional();
 
-const LightingSchema = z
-  .object({
-    timeOfDay: z.enum(['dawn', 'noon', 'dusk', 'night']).optional(),
-    hdri: z.string().max(200).optional(),
-    hdriStrength: z.number().min(0).max(20).optional(),
-    exposure: z.number().min(-10).max(10).optional(),
-    sun: z
-      .object({
-        azimuthDeg: z.number().min(0).max(360),
-        elevationDeg: z.number().min(-90).max(90),
-        strength: z.number().min(0).max(50),
-        color: z.string().max(16).optional(),
-      })
-      .optional(),
-  })
-  .optional();
+const LightingSchema = RenderLightingSchema.optional();
 
 const CreateSchema = z.object({
   designId: z.string().min(1).max(128),
   designRevision: z.number().int().positive().optional(),
+  sourceStillId: z.string().min(1).max(128).optional(),
+  useSourceRevision: z.boolean().optional(),
+  finalizeLightingProof: z.boolean().optional(),
+  recoverMissingSwatches: z.boolean().optional(),
+  recoverSwatchId: z.number().int().positive().optional(),
   kind: z.enum(['still_hd', 'still_fhd', 'still_4k', 'panorama_360']),
   engine: z.enum(['eevee', 'cycles-cpu', 'cycles-gpu']).optional(),
   lighting: LightingSchema,
   /** 360° equirectangular width tier; larger panos cost more credits. */
   panoResolution: z.enum(['4k', '6k', '8k']).optional(),
+  stillFormat: StillFormatSchema,
+  stillFocus: StillFocusSchema,
   /** T11.3 — inject cutlist/material slugs into AI enhance prompt (default on). */
   useProjectMaterials: z.boolean().optional(),
   /** Optional style direction for AI enhance (SketchUp-style prompt). */
@@ -63,12 +68,17 @@ const CreateSchema = z.object({
   /** Reference mood-board image as data URL (JPEG/PNG, max ~400 KB). */
   referenceImageDataUrl: z.string().max(500_000).optional(),
   roomId: z.string().min(1).max(128).optional(),
+  cameraBookmark: z.object({
+    id: z.string().min(1).max(128),
+    keepVerticals: z.boolean().optional(),
+  }).optional(),
   /** Viewport pose from Preview3D (metres, Blender Z-up after client convert). */
   camera: z
     .object({
       pos: z.tuple([z.number(), z.number(), z.number()]),
       target: z.tuple([z.number(), z.number(), z.number()]),
       fovDeg: z.number().min(10).max(120),
+      keepVerticals: z.boolean().optional(),
     })
     .optional(),
 });
@@ -76,10 +86,13 @@ const CreateSchema = z.object({
 /** Persisted on `RenderJob.payload` for retry. */
 const RenderPayloadSchema = z.object({
   roomId: z.string().min(1).max(128).optional(),
+  cameraBookmarkName: z.string().min(1).max(200).optional(),
   kind: z.enum(['still_hd', 'still_fhd', 'still_4k', 'panorama_360']),
   engine: z.enum(['eevee', 'cycles-cpu', 'cycles-gpu']).default('eevee'),
   lighting: LightingSchema.optional(),
   panoResolution: z.enum(['4k', '6k', '8k']).optional(),
+  stillFormat: StillFormatSchema,
+  stillFocus: StillFocusSchema,
   useProjectMaterials: z.boolean().optional(),
   stylePrompt: z.string().max(500).optional(),
   referenceImageDataUrl: z.string().max(500_000).optional(),
@@ -88,10 +101,23 @@ const RenderPayloadSchema = z.object({
       pos: z.tuple([z.number(), z.number(), z.number()]),
       target: z.tuple([z.number(), z.number(), z.number()]),
       fovDeg: z.number().min(10).max(120),
+      keepVerticals: z.boolean().optional(),
     })
     .optional(),
   /** DesignVersion frozen at enqueue so a later save cannot change the render. */
+  catalogueSwatches: z.record(z.string()).optional(),
+  floorLaminateMasterId: z.number().int().positive().optional(),
+  cabinetMapSnapshot: CabinetMapSnapshotSchema.optional(),
+  laminateMapSnapshot: LaminateMapSnapshotSchema.optional(),
+  laminateMapCoverage: LaminateMapCoverageSchema.optional(),
+  worktopMapSnapshot: WorktopMapSnapshotSchema.optional(),
+  cabinetMapsRefreshed: z.literal(true).optional(),
+  unavailableSwatches: z.array(z.object({ id: z.number(), name: z.string().optional() })).optional(),
+  edgeBandFinishes: z.record(ProjectLaminateSchema).optional(),
   designVersionId: z.string().min(1).max(128).optional(),
+  designRevision: z.number().int().positive().optional(),
+  sourceStillId: z.string().min(1).max(128).optional(),
+  previewFallback: z.boolean().optional(),
   /** Purchased-pool portion of `creditCost`. Refunds return only this amount. */
   purchasedDebit: z.number().int().min(0).optional(),
   /** Failed job this replacement pays for. A second retry of the same job returns this row. */
@@ -303,17 +329,92 @@ router.post(
     const body = CreateSchema.parse(req.body);
     const design = await prisma.design.findFirst({
       where: { id: body.designId, orgId: user.orgId },
-      select: { id: true, currentVersionId: true },
+      select: { id: true, projectId: true, lamnaPlusProjectId: true, currentVersionId: true, currentVersion: { select: { revision: true } },
+        project: { select: { designSettings: true, lamnaPlusProjectId: true } } },
     });
     if (!design) throw NotFound('Design not found');
-    const versionId = body.designRevision === undefined ? design.currentVersionId :
-      (await prisma.designVersion.findUnique({
-        where: { designId_revision: { designId: design.id, revision: body.designRevision } },
-        select: { id: true },
-      }))?.id;
+    let sourceSettings: z.infer<typeof RenderPayloadSchema> | undefined;
+    let proofMeter: { exposure?: number; watts?: number; daylightBalance?: DaylightBalanceLevels;
+      whiteBalance?: { kelvin: number; tint: number } } | undefined;
+    if (body.sourceStillId) {
+      const source = await prisma.renderJob.findFirst({
+        where: { id: body.sourceStillId, orgId: user.orgId, designId: design.id, status: 'done' },
+        select: { kind: true, payload: true, outputUrl: true },
+      });
+      const parsed = RenderPayloadSchema.safeParse(source?.payload);
+      if (!source?.outputUrl || source.kind !== body.kind || body.kind === 'panorama_360'
+        || !parsed.success || parsed.data.kind !== body.kind || parsed.data.previewFallback
+        || !parsed.data.roomId || !parsed.data.camera) {
+        throw Conflict('The original still is unavailable or has no saved room and camera.');
+      }
+      sourceSettings = parsed.data;
+      if (body.finalizeLightingProof) {
+        const meter = z.object({ meteredExposure: z.number().min(-8).max(8).optional(),
+          softboxMeter: z.object({ watts: z.number().finite() }).optional(),
+          resolvedDaylightBalance: DaylightBalanceLevelsSchema.optional(),
+          resolvedWhiteBalance: z.object({ kelvin: z.number().int().min(2500).max(10000),
+            tint: z.number().int().min(-50).max(50) }).optional() }).safeParse(source.payload);
+        if (meter.success) proofMeter = { exposure: meter.data.meteredExposure, watts: meter.data.softboxMeter?.watts,
+          daylightBalance: meter.data.resolvedDaylightBalance, whiteBalance: meter.data.resolvedWhiteBalance };
+      }
+    }
+    if (body.useSourceRevision && (!sourceSettings?.designVersionId || body.designRevision !== undefined)) {
+      throw BadRequest('Choose a finished still with a saved revision to render the original shot.');
+    }
+    if (body.recoverSwatchId !== undefined && !body.recoverMissingSwatches) throw BadRequest('Select a finish on an original still.');
+    if (body.finalizeLightingProof && (!body.useSourceRevision || !sourceSettings?.lighting?.cyclesProof ||
+        sourceSettings.lighting.cyclesDetail || sourceSettings.engine === 'eevee' ||
+        body.recoverMissingSwatches || (body.engine && body.engine !== sourceSettings.engine))) {
+      throw BadRequest('Choose a finished Cycles Lighting Proof and use its original engine and revision.');
+    }
+    if (body.recoverMissingSwatches && (!body.useSourceRevision || !sourceSettings?.unavailableSwatches?.length ||
+        sourceSettings.useProjectMaterials === false || (body.engine && body.engine !== sourceSettings.engine))) {
+      throw BadRequest('Recover finishes from the original still with its original engine.');
+    }
+    if (body.useSourceRevision && !env.BLENDER_PATH) throw BadRequest('Rendering the original shot requires Blender.');
+    const versionId = body.useSourceRevision ? sourceSettings?.designVersionId :
+      body.designRevision === undefined ? design.currentVersionId :
+        (await prisma.designVersion.findUnique({
+          where: { designId_revision: { designId: design.id, revision: body.designRevision } },
+          select: { id: true },
+        }))?.id;
     if (!versionId) throw Conflict('The saved design revision for this render is unavailable');
+    const settings = sourceSettings ?? body;
+    if (body.kind === 'panorama_360' && settings.stillFocus) {
+      throw BadRequest('Camera focus is available for still renders');
+    }
+    const stillFormat = body.kind === 'panorama_360' ? undefined : settings.stillFormat;
+    if (stillFormat && stillFormat !== 'landscape' && !env.BLENDER_PATH) {
+      throw BadRequest('Portrait and square stills require the native render worker.');
+    }
+    const state = env.BLENDER_PATH || sourceSettings || body.cameraBookmark || (user.token && settings.useProjectMaterials !== false)
+      ? await loadPinnedDesignState(design.id, versionId) : null;
+    let roomId = settings.roomId;
+    let camera = settings.camera;
+    let cameraBookmarkName = sourceSettings?.cameraBookmarkName;
+    const designState = state && (sourceSettings || body.cameraBookmark) && JSON.parse(state) as {
+      cameraBookmarks?: Array<{ id: string }>;
+      rooms?: Array<{ id: string }>;
+    };
+    if (sourceSettings && (!designState || !designState.rooms?.some(room => room.id === roomId))) {
+      throw Conflict('The original room is unavailable in this design revision.');
+    }
+    if (!sourceSettings && body.cameraBookmark) {
+      if (body.kind === 'panorama_360') throw BadRequest('Saved views are available for still renders');
+      const bookmark = CameraBookmarkSchema.safeParse(
+        designState ? designState.cameraBookmarks?.find(view => view.id === body.cameraBookmark?.id) : undefined,
+      );
+      if (!bookmark.success) throw Conflict('The saved view is unavailable on this design revision');
+      roomId ??= bookmark.data.roomId ?? (designState ? designState.rooms?.[0]?.id : undefined);
+      if (!roomId || !designState || !designState.rooms?.some(room => room.id === roomId) ||
+          (bookmark.data.roomId && bookmark.data.roomId !== roomId)) {
+        throw Conflict('The saved view belongs to a different room');
+      }
+      camera = { ...savedViewToBlenderCamera(bookmark.data), keepVerticals: body.cameraBookmark.keepVerticals };
+      cameraBookmarkName = bookmark.data.name;
+    }
 
-    const engine: RenderEngine = body.engine ?? 'eevee';
+    const engine: RenderEngine = (body.useSourceRevision ? body.engine : undefined) ?? settings.engine ?? 'eevee';
     const panoResolution =
       body.kind === 'panorama_360' ? (body.panoResolution ?? '4k') : undefined;
     const cost = computeRenderCreditCost({
@@ -325,17 +426,109 @@ router.post(
     await reapStaleRenderJobs(user.orgId);
     await assertOrgRenderCapacity(user.orgId);
 
+    let catalogueSwatches = body.useSourceRevision ? sourceSettings?.catalogueSwatches : undefined;
+    let floorLaminateMasterId = body.useSourceRevision ? sourceSettings?.floorLaminateMasterId : undefined;
+    let cabinetMapSnapshot = body.useSourceRevision ? sourceSettings?.cabinetMapSnapshot : undefined;
+    let unavailableSwatches = body.useSourceRevision ? sourceSettings?.unavailableSwatches : undefined;
+    let edgeBandFinishes = body.useSourceRevision ? sourceSettings?.edgeBandFinishes : undefined;
+    if (body.recoverMissingSwatches && unavailableSwatches) {
+      const missing = unavailableSwatches.filter(({ id }) => !catalogueSwatches?.[id] &&
+        (body.recoverSwatchId === undefined || id === body.recoverSwatchId));
+      if (!missing.length) throw Conflict('The selected finish is not missing from this still.');
+      if (!user.token) throw Unauthorized();
+      const recovered = await snapshotRenderSwatches(user.token, missing.map(({ id }) => id));
+      const pending = missing.filter(({ id }) => !recovered[id]);
+      if (pending.length) {
+        const labels = pending.map(({ id, name }) => name ? `${name} (#${id})` : `#${id}`);
+        throw Conflict(`Catalogue photos still unavailable: ${labels.join(', ')}. No render queued or credits charged.`);
+      }
+      // Only fill gaps in this shot. Never refresh an already-approved photograph.
+      catalogueSwatches = { ...recovered, ...catalogueSwatches };
+      const remaining = unavailableSwatches.filter(({ id }) => !catalogueSwatches?.[id]);
+      unavailableSwatches = remaining.length ? remaining : undefined;
+    }
+    const captureCatalogue = !body.useSourceRevision && user.token && settings.useProjectMaterials !== false;
+    const captureCabinet = !!env.BLENDER_PATH && cabinetMapSnapshot === undefined;
+    const rooms = state && (captureCatalogue || captureCabinet) ? projectStateToScene(state).rooms : [];
+    const room = roomId ? rooms.find(r => r.id === roomId) : rooms[0];
+    if (captureCabinet) cabinetMapSnapshot = await snapshotCabinetMaps(user.orgId, room?.modules ?? []);
+    if (captureCatalogue && user.token) {
+      const finishes = new Map<number, string | undefined>();
+      const floorStockId = room?.floorFinish?.materialId.match(/^lp-([1-9]\d*)$/)?.[1];
+      if (floorStockId) {
+        const projectId = resolveEffectiveLpProjectId({
+          designLpProjectId: design.lamnaPlusProjectId, projectLpProjectId: design.project?.lamnaPlusProjectId,
+          designProjectId: design.projectId,
+        });
+        if (projectId != null) {
+          const materials = await listMaterialsForProject(user.token, projectId).catch(() => {
+            throw Conflict('LamnaPlus floor materials are unavailable. No render queued.');
+          });
+          const selected = materials.find(material => material.id === Number(floorStockId));
+          floorLaminateMasterId = selected?.laminateMasterId;
+          if (floorLaminateMasterId) finishes.set(floorLaminateMasterId, selected?.finishName || selected?.name);
+        }
+      }
+      for (const part of room?.modules ?? []) {
+        if (part.laminateMasterId !== undefined) finishes.set(part.laminateMasterId, part.materialName ?? finishes.get(part.laminateMasterId));
+        if (part.innerFace?.id !== undefined) finishes.set(part.innerFace.id, part.innerFace.name);
+      }
+      for (const wall of room?.walls ?? []) for (const finish of wall.finishes ?? []) {
+        if (finish.laminate) finishes.set(finish.laminate.id, finish.laminate.name);
+      }
+      const codes = new Set(room?.modules.flatMap(part => part.edgeBand?.code ? [part.edgeBand.code] : []));
+      const projectSettings = ProjectSettingsSchema.safeParse(design.project?.designSettings);
+      if (codes.size && projectSettings.success) {
+        const bands = projectSettings.data.bands.filter(band => codes.has(band.code));
+        if (bands.length) edgeBandFinishes = Object.fromEntries(bands.map(band => [band.code, band.laminate]));
+        for (const { laminate } of bands) finishes.set(laminate.id, laminate.name);
+      }
+      if (finishes.size) {
+        const files = await snapshotRenderSwatches(user.token, [...finishes.keys()]);
+        catalogueSwatches = files;
+        const missing = [...finishes].filter(([id]) => !files[id]).map(([id, name]) => ({ id, name }));
+        if (missing.length) unavailableSwatches = missing;
+      }
+    }
+    const additionalLaminateIds = room?.walls.flatMap(wall =>
+      wall.finishes?.flatMap(face => face.laminate ? [face.laminate.id] : []) ?? []) ?? [];
+    if (floorLaminateMasterId) additionalLaminateIds.push(floorLaminateMasterId);
+    const laminateMapSnapshot = body.useSourceRevision ? sourceSettings?.laminateMapSnapshot
+      : env.BLENDER_PATH && catalogueSwatches
+        ? await snapshotLaminateMaps(user.orgId, room?.modules ?? [], catalogueSwatches, additionalLaminateIds) : undefined;
+    const worktopMaps = body.useSourceRevision ? sourceSettings?.worktopMapSnapshot
+      : env.BLENDER_PATH && settings.useProjectMaterials !== false && room?.worktops?.length
+        ? await snapshotWorktopMaps(user.orgId, room.worktops) : undefined;
     const payload = RenderPayloadSchema.parse({
       kind: body.kind,
+      catalogueSwatches,
+      floorLaminateMasterId,
+      cabinetMapSnapshot,
+      laminateMapSnapshot,
+      // Keep older approvals on their original map coverage.
+      laminateMapCoverage: body.useSourceRevision ? sourceSettings?.laminateMapCoverage
+        : laminateMapSnapshot && 'assigned-surfaces-v2',
+      worktopMapSnapshot: worktopMaps && Object.keys(worktopMaps).length ? worktopMaps : undefined,
+      cabinetMapsRefreshed: body.useSourceRevision && captureCabinet ? true : undefined,
+      unavailableSwatches,
+      edgeBandFinishes,
       engine,
-      lighting: body.lighting,
+      lighting: body.finalizeLightingProof && sourceSettings?.lighting
+        ? lightingForProofFinal(sourceSettings.lighting, proofMeter?.exposure, proofMeter?.watts,
+          proofMeter?.daylightBalance, proofMeter?.whiteBalance)
+        : settings.lighting,
       panoResolution,
-      useProjectMaterials: body.useProjectMaterials ?? true,
-      stylePrompt: body.stylePrompt,
-      referenceImageDataUrl: body.referenceImageDataUrl,
-      roomId: body.roomId,
-      camera: body.camera,
+      stillFormat,
+      stillFocus: settings.stillFocus,
+      useProjectMaterials: settings.useProjectMaterials ?? true,
+      stylePrompt: settings.stylePrompt,
+      referenceImageDataUrl: settings.referenceImageDataUrl,
+      roomId,
+      camera,
+      cameraBookmarkName,
       designVersionId: versionId,
+      designRevision: body.useSourceRevision ? sourceSettings?.designRevision : body.designRevision ?? design.currentVersion?.revision,
+      sourceStillId: body.sourceStillId,
       purchasedDebit: fromPurchased,
     });
 
@@ -365,10 +558,10 @@ router.post(
       designId: design.id,
       designVersionId: payload.designVersionId,
       engine,
-      lighting: body.lighting,
+      lighting: payload.lighting,
       panoResolution,
-      roomId: body.roomId,
-      camera: body.camera,
+      roomId,
+      camera,
     });
     await audit.record({
       orgId: user.orgId,

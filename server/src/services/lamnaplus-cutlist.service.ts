@@ -164,17 +164,21 @@ export async function listLaminateCatalogue(token: string, query: {
   return result.data;
 }
 
-export async function readLaminateSwatch(token: string, id: number) {
-  const raw = await request(token, 'GET', '/material-catalogue/laminates/' + id);
+export async function readLaminateSwatch(token: string, id: number, rendition: 'catalogue' | 'render' = 'catalogue'): Promise<{ bytes: Buffer; type: string }> {
+  const raw = await request(token, 'GET', '/material-catalogue/laminates/' + id + (rendition === 'render' ? '?rendition=render' : ''));
   const finish = z.object({ imageUrl: z.string().nullish(), catalogueListed: z.boolean(), laminateStatus: z.string() }).safeParse(raw);
   const image = finish.success && finish.data.catalogueListed && finish.data.laminateStatus === 'active' && finish.data.imageUrl;
-  if (!image || !/^\/uploads\/\d+\/laminates\/[a-zA-Z0-9_-]+\.(?:png|jpe?g|webp)$/i.test(image)) {
+  if (!image || !/^\/uploads\/(?:\d+|shared)\/laminates\/[a-zA-Z0-9_-]+\.(?:png|jpe?g|webp)$/i.test(image)) {
     throw new LamnaPlusError(404, 'Laminate swatch unavailable', null);
   }
   const response = await fetch(new URL(image, baseUrl()), {
     headers: { Authorization: 'Bearer ' + token, Cookie: 'auth_token=' + token },
     redirect: 'error',
   });
+  if (rendition === 'render' && image.endsWith('-render.webp') && [404, 410].includes(response.status)) {
+    await response.body?.cancel();
+    return readLaminateSwatch(token, id, 'catalogue');
+  }
   const type = response.headers.get('content-type')?.split(';')[0] ?? '';
   if (!response.ok || !['image/png', 'image/jpeg', 'image/webp'].includes(type)) {
     throw new LamnaPlusError(404, 'Laminate swatch unavailable', null);
@@ -227,6 +231,7 @@ export interface LpMaterial {
   id: number;
   innerLaminateMasterId?: number | null;
   laminateMasterId?: number;
+  outerFinishName?: string;
   woodType?: string | null;
   finishName?: string | null;
   finishBrand?: string | null;
@@ -249,15 +254,16 @@ function stockFinish(row: Record<string, unknown>): string | null {
   return outer ? (inner ? `${outer} / ${inner}` : outer) : null;
 }
 
-function stockFinishIdentity(row: Record<string, unknown>): Pick<LpMaterial, 'finishBrand' | 'finishCode' | 'laminateMasterId'> {
-  const laminate = row.laminate as { id?: number; brand?: string; code?: string; subcode?: string } | undefined;
+function stockFinishIdentity(row: Record<string, unknown>): Pick<LpMaterial, 'finishBrand' | 'finishCode' | 'laminateMasterId' | 'outerFinishName'> {
+  const laminate = row.laminate as { id?: number; name?: string; brand?: string; code?: string; subcode?: string } | undefined;
   const code = laminate?.code?.trim();
   const subcode = laminate?.subcode?.trim();
   const qualified = code && subcode && subcode !== '-' && !code.toLowerCase().endsWith(' ' + subcode.toLowerCase())
     ? code + ' ' + subcode
     : code;
   const id = row.laminate_id ?? laminate?.id;
-  return { finishBrand: laminate?.brand, finishCode: qualified, ...(typeof id === 'number' && { laminateMasterId: id }) };
+  return { finishBrand: laminate?.brand, finishCode: qualified, outerFinishName: laminate?.name?.trim(),
+    ...(typeof id === 'number' && { laminateMasterId: id }) };
 }
 
 export async function listMaterialsForProject(

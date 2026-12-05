@@ -90,6 +90,14 @@ describe('coveLightsFromPolygon', () => {
 });
 
 describe('syncCoveLights', () => {
+  it('keeps the switch and authored photometry on unchanged edges when the drop changes', () => {
+    const initial = coveLightsFromPolygon(POLY, 2500);
+    const saved = initial.map(l => ({ ...l, on: false, lumens: 120, kelvin: 3300, iesPreset: undefined }));
+    const updated = syncCoveLights(saved, coveLightsFromPolygon(POLY, 2300));
+    expect(updated).toEqual(saved.map(l => ({ ...l, z: 2300 })));
+    const moved = { ...initial[0]!, x: initial[0]!.x + 500 };
+    expect(syncCoveLights(saved, [moved])).toEqual([moved]);
+  });
   it('drops previous fc-cove-* fixtures and keeps user lights', () => {
     const existing: LightFixture[] = [
       { id: 'user-1', kind: 'recessed', x: 100, y: 100, z: 2400 },

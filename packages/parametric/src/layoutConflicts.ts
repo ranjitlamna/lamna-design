@@ -17,6 +17,7 @@ import { unresolvedHardwareMessages } from './parityPilot.js';
 import { wardrobeBoard } from './wardrobeBoard.js';
 import { slidingKitSku } from './issueEnvelope.js';
 import { roomPolygon } from './roomPolygon.js';
+import { enclosingRoomPerimeter, ROOM_WALL_JOIN_MM } from './roomPerimeter.js';
 import { resolveAllPanels, placedPanelEnvironment } from './customModuleExpr.js';
 import { isSensysCupBore, moduleFittingPlacements, sensysArticle } from './manufacturerFittings.js';
 import { panelsOf } from './panelsOf.js';
@@ -78,7 +79,7 @@ export function cabinetConflicts(room: Space, candidate: Module, others: Module[
 export function closedRoomBoundary(room: Pick<Space, 'walls'>): Pair[] | null {
   const walls = room.walls.filter(w => !w.hidden);
   if (walls.length < 3) return null;
-  const near = (a: Point2D, b: Point2D) => Math.hypot(a.x - b.x, a.y - b.y) <= 2;
+  const near = (a: Point2D, b: Point2D) => Math.hypot(a.x - b.x, a.y - b.y) <= ROOM_WALL_JOIN_MM;
   const remaining = new Set(walls.slice(1));
   const first = walls[0]!;
   const outline = (w: typeof first) => w.shape === 'arc' ? sampleWall(w, 96) : [w.start, w.end];
@@ -86,7 +87,7 @@ export function closedRoomBoundary(room: Pick<Space, 'walls'>): Pair[] | null {
   let cursor = first.end;
   while (remaining.size) {
     const adjacent = [...remaining].filter(w => near(w.start, cursor) || near(w.end, cursor));
-    if (adjacent.length !== 1) return null;
+    if (adjacent.length !== 1) return enclosingRoomPerimeter(walls)?.map(p => [p.x, p.y]) ?? null;
     const next = adjacent[0]!;
     const forward = near(next.start, cursor);
     const line = outline(next);

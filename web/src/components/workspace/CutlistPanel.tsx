@@ -257,11 +257,11 @@ function CutlistNestingTab({ rows }: { rows: CutlistRow[] }) {
             </p>
           )}
           <p className="text-[color:var(--foreground)]">
-            {nesting.data.boards.length} board(s)
+            Design nesting estimate: {nesting.data.boards.length} board(s)
             {nesting.data.unplaced.length > 0
               ? ` · ${nesting.data.unplaced.length} panel(s) didn’t fit`
               : ' · all panels placed'}
-            .
+            . Use the saved LamnaPlus requirements for procurement.
           </p>
           {nesting.data.summary && (
             <p className="rounded-md border border-[color:var(--border)] bg-[color:var(--muted)]/25 px-2 py-1.5 text-[10px]">

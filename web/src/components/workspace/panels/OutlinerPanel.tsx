@@ -1,15 +1,17 @@
 import { useCatalog } from '../../../hooks/useCatalog';
 import { useMemo } from 'react';
 import { ChevronDownIcon, ChevronRightIcon } from '@heroicons/react/24/outline';
+import { toast } from 'sonner';
 import { useState } from 'react';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
 import { boundsForModule } from '../../../lib/planBounds';
 import { planEntityKey } from '../../../lib/planEntityHide';
 import { moduleDisplayName } from '../../../lib/moduleDisplayName';
-import { snapshotFurnitureModel, placedFurnitureModel, furnishingMark, sectionalKind, drawingUnitLabel, drawingUnitNumbers } from '@lamna/parametric';
-import { HatchPatternSchema, type DraftPolyline } from '@lamna/types';
+import { snapshotFurnitureModel, placedFurnitureModel, builtInFurnitureModelUrl, furnitureModelUrl, furnitureFinishVariants, hasApplianceFinishOptions, hasEditableUpholstery, supportsSupplierUpholstery, supportsSupplierFabricColor, furnishingMark, sectionalKind, drawingUnitLabel, drawingUnitNumbers } from '@lamna/parametric';
+import { CurtainFabricSchema, HatchPatternSchema, type DraftPolyline } from '@lamna/types';
 import { ColorField, Field, NumberField } from '../inspector/Field';
+import { beddingAccessoryElevation, canRestOnBedding, canRestOnSurface, diningChairOrientation, refrigeratorWorktopConflicts, surfaceAccessoryElevation, supportsFurnitureWoodGrain, worktopPlumbingElevation } from '@lamna/parametric';
 
 const hatchNames = { solid: 'Solid', hatch_45: 'Diagonal', cross_hatch: 'Crosshatch', dot: 'Dots', concrete: 'Concrete', sand: 'Sand', tile: 'Tile' };
 
@@ -118,6 +120,7 @@ export function OutlinerPanel() {
   const selectRoom = useDesignStore((s) => s.selectRoom);
   const select = useWorkspaceStore((s) => s.select);
   const [collapsedRooms, setCollapsedRooms] = useState<Set<string>>(() => new Set());
+  const workflowLocked = useDesignStore(s => s.workflowLocked);
 
   const floors = useMemo(() => {
     if (!state.floors?.length) return [{ id: undefined, active: true, label: 'Active floor', rooms: state.rooms }];
@@ -172,11 +175,24 @@ export function OutlinerPanel() {
                     <summary className="cursor-pointer">Furniture and appliances ({room.decor.length})</summary>
                     {room.decor.map(item => {
                       const entry = placedFurnitureModel(item);
+                      const modelUrl = furnitureModelUrl(item);
+                      const supplierUpholstery = supportsSupplierUpholstery(item);
+                      const supplierFabricColor = supportsSupplierFabricColor(item);
+                      const kind = entry?.decorKind;
+                      const hasFinishColor = !item.catalogModel?.modelUrl && kind &&
+                        (supplierFabricColor || (!item.catalogItemId.startsWith('built-in:decor:studio-') &&
+                          ['sofa', 'bed', 'chair', 'dining', 'art', 'rug'].includes(kind)));
+                      const variants = furnitureFinishVariants(item);
+                      const finishLabel = hasApplianceFinishOptions(item) ? 'Appliance finish' : 'Supplier finish';
                       const name = entry?.name ?? item.catalogItemId;
-                      const updateFinish = (patch: { finishReference?: string; tint?: string }) =>
+                      const worktopConflicts = refrigeratorWorktopConflicts(room, item);
+                      const worktopElevation = worktopPlumbingElevation(room, item);
+                      const chairAngle = diningChairOrientation(room, item);
+                      const updateFinish = (patch: { finishReference?: string; tint?: string; keepWoodGrain?: boolean }) =>
                         useDesignStore.getState().updateDecor(room.id, item.id, patch);
                       return <details key={item.id} className="ml-2">
                         <summary className="cursor-pointer">{item.drawingNumber && furnishingMark(item.drawingPrefix, item.drawingNumber) + ' · '}{name} · {item.position.x}, {item.position.y} mm</summary>
+                        {!!worktopConflicts.length && <p role="status" className="my-1 text-amber-700">Refrigerator overlaps a worktop. Adjust the model centre or worktop opening.</p>}
                         {entry && <button type="button" className="ws-btn" onClick={() => {
                           selectRoom(room.id);
                           select({ kind: 'decor', parentId: room.id, id: item.id });
@@ -188,8 +204,47 @@ export function OutlinerPanel() {
                           <MissingFurnitureModel roomId={room.id} itemId={item.id} catalogId={item.catalogItemId} hasSnapshot={!!entry} />}
                         <NumberField label="Base elevation" unit="mm" value={item.z} reviewSharedChanges onChange={z =>
                           useDesignStore.getState().updateDecor(room.id, item.id, { z })} />
+                        {canRestOnBedding(item) && <button type="button" className="ws-btn" onClick={() => {
+                          const store = useDesignStore.getState();
+                          const decor = store.state.rooms.find(candidate => candidate.id === room.id)?.decor ?? [];
+                          const current = decor.find(candidate => candidate.id === item.id);
+                          if (!current) return;
+                          const z = beddingAccessoryElevation(current, decor);
+                          if (z === undefined) {
+                            toast.info('Move the accessory over a supported bed first.');
+                            return;
+                          }
+                          store.updateDecor(room.id, item.id, { z });
+                        }}>Rest on bedding</button>}
+                        {!canRestOnBedding(item) && canRestOnSurface(item) && <button type="button" className="ws-btn"
+                          disabled={workflowLocked} onClick={() => {
+                            const store = useDesignStore.getState();
+                            const currentRoom = store.state.rooms.find(candidate => candidate.id === room.id);
+                            const current = currentRoom?.decor?.find(candidate => candidate.id === item.id);
+                            if (!currentRoom || !current || store.workflowLocked) return;
+                            const z = surfaceAccessoryElevation(currentRoom, current);
+                            if (z === undefined) {
+                              toast.info('Move this item over a solid worktop or a supported piece of furniture first.');
+                              return;
+                            }
+                            store.updateDecor(room.id, item.id, { z });
+                          }}>Rest on surface</button>}
+                        {worktopElevation !== undefined && Math.abs(item.z - worktopElevation) > .5 &&
+                          <button type="button" className="ws-btn" onClick={() =>
+                            useDesignStore.getState().updateDecor(room.id, item.id, { z: worktopElevation })}>
+                            Set elevation to worktop
+                          </button>}
                         <NumberField label="Rotation" unit="°" value={item.orientation} min={-360} max={360} reviewSharedChanges
                           onChange={orientation => useDesignStore.getState().updateDecor(room.id, item.id, { orientation })} />
+                        {chairAngle !== undefined && chairAngle !== ((item.orientation % 360) + 360) % 360 &&
+                          <button type="button" className="ws-btn" disabled={workflowLocked} onClick={() => {
+                            const store = useDesignStore.getState();
+                            const currentRoom = store.state.rooms.find(candidate => candidate.id === room.id);
+                            const current = currentRoom?.decor?.find(candidate => candidate.id === item.id);
+                            if (!currentRoom || !current || store.workflowLocked) return;
+                            const orientation = diningChairOrientation(currentRoom, current);
+                            if (orientation !== undefined) store.updateDecor(currentRoom.id, current.id, { orientation });
+                          }}>Face dining table</button>}
                         {(['x', 'y'] as const).map(axis =>
                           <NumberField key={axis} label={'Model centre ' + axis.toUpperCase()} unit="mm" value={item.position[axis]} reviewSharedChanges
                             onChange={value => {
@@ -208,19 +263,38 @@ export function OutlinerPanel() {
                               });
                             }} />;
                         })}
-                        {item.catalogModel?.modelUrl && <p>Supplier model uses its authored materials.</p>}
-                        {!!item.catalogModel?.variants?.length && <Field label="Supplier finish">
-                          <select aria-label="Supplier finish" className="ws-input" value={item.supplierVariant ?? ''}
-                            onChange={e => useDesignStore.getState().updateDecor(room.id, item.id, { supplierVariant: e.target.value || undefined })}>
-                            <option value="">Original finish</option>
-                            {item.catalogModel.variants.map(v => <option key={v} value={v}>{v}</option>)}
+                        {modelUrl && !supplierFabricColor && <p>3D model uses its catalogue finish.</p>}
+                        {!modelUrl && builtInFurnitureModelUrl(item.catalogItemId) && <button type="button" className="ws-btn"
+                          onClick={() => useDesignStore.getState().updateDecor(room.id, item.id, {
+                            upholstery: undefined, tint: undefined, supplierVariant: undefined,
+                          })}>Restore catalogue model and finish</button>}
+                        {!!variants.length && <Field label={finishLabel}>
+                          <select aria-label={finishLabel} className="ws-input" value={item.supplierVariant ?? ''}
+                            onChange={e => useDesignStore.getState().updateDecor(room.id, item.id, { supplierVariant: e.target.value || undefined, tint: undefined, upholstery: undefined })}>
+                            <option value="">{hasApplianceFinishOptions(item) ? 'Brushed stainless steel' : 'Original finish'}</option>
+                            {variants.map(v => <option key={v} value={v}>{v}</option>)}
                           </select>
                         </Field>}
-                        {!item.catalogModel?.modelUrl && entry?.decorKind === 'sofa' && <Field label="Upholstery">
-                          <select aria-label="Upholstery" className="ws-input" value={item.upholstery ?? 'woven'}
+                        {item.catalogItemId === 'built-in:decor:acc-curtains' && !item.catalogModel?.modelUrl && <>
+                          <Field label="Curtain fabric">
+                            <select className="ws-input" value={item.curtainFabric ?? 'linen'}
+                              onChange={e => useDesignStore.getState().updateDecor(room.id, item.id, { curtainFabric: CurtainFabricSchema.parse(e.target.value) })}>
+                              <option value="linen">Linen</option>
+                              <option value="sheer">Sheer</option>
+                              <option value="dim-out">Dim-out</option>
+                            </select>
+                          </Field>
+                          <NumberField label="Curtain opening" unit="%" min={0} max={100} precision={0}
+                            value={item.curtainOpeningPercent ?? 100}
+                            onChange={curtainOpeningPercent => useDesignStore.getState().updateDecor(room.id, item.id, { curtainOpeningPercent })} />
+                        </>}
+                        {hasEditableUpholstery(item) && <Field label="Upholstery">
+                          <select aria-label="Upholstery" className="ws-input" value={item.upholstery ?? (supplierUpholstery ? '' : 'woven')}
                             onChange={e => useDesignStore.getState().updateDecor(room.id, item.id, {
-                              upholstery: e.target.value === 'velvet' ? 'velvet' : e.target.value === 'leather' ? 'leather' : 'woven',
+                              upholstery: e.target.value === 'velvet' ? 'velvet' : e.target.value === 'leather' ? 'leather' :
+                                e.target.value === 'woven' ? 'woven' : undefined,
                             })}>
+                            {supplierUpholstery && <option value="">Catalogue upholstery</option>}
                             <option value="woven">Woven fabric</option><option value="leather">Leather</option><option value="velvet">Velvet</option>
                           </select>
                         </Field>}
@@ -234,10 +308,17 @@ export function OutlinerPanel() {
                           <input className="ws-input" value={item.finishReference ?? ''} maxLength={160}
                             placeholder="Supplier / sample code" onChange={e => updateFinish({ finishReference: e.target.value || undefined })} />
                         </Field>
-                        {!item.catalogModel?.modelUrl && entry?.decorKind && ['sofa','bed','chair','dining','art','rug'].includes(entry.decorKind) && <>
-                          <ColorField label="Finish colour" value={item.tint ?? (['chair','dining'].includes(entry.decorKind) ? '#7c5a3a' : '#94a3b8')}
+                        {hasFinishColor && <>
+                          <ColorField label={supplierFabricColor ? 'Upholstery colour' : 'Finish colour'}
+                            value={item.tint ?? (kind === 'chair' || kind === 'dining' ? '#7c5a3a' : '#94a3b8')}
                             onChange={tint => updateFinish({ tint })} />
-                          {item.tint && <button type="button" className="ws-btn" onClick={() => updateFinish({ tint: undefined })}>Use catalogue colour</button>}
+                          {item.tint && supportsFurnitureWoodGrain(item) && <label className="block">
+                            <input type="checkbox" checked={!!item.keepWoodGrain} disabled={workflowLocked}
+                              onChange={event => updateFinish({ keepWoodGrain: event.target.checked || undefined })} />{' '}
+                            Keep wood grain in render
+                          </label>}
+                          {item.tint && <button type="button" className="ws-btn" onClick={() =>
+                            updateFinish({ tint: undefined, keepWoodGrain: undefined })}>Use catalogue colour</button>}
                         </>}
                         <button type="button" className="ws-btn" aria-label={'Remove ' + name}
                           onClick={() => useDesignStore.getState().removeDecor(room.id, item.id)}>Remove</button>
@@ -245,6 +326,21 @@ export function OutlinerPanel() {
                     })}
                   </details>
                 )}
+                  {open && floor.active && !!room.sweepSolids?.length && (
+                    <details className="ml-5">
+                      <summary className="cursor-pointer">Modeled profiles ({room.sweepSolids.length})</summary>
+                      {room.sweepSolids.map((sweep, index) => (
+                        <button key={sweep.id} type="button" className="block w-full truncate px-2 py-0.5 text-left"
+                          data-testid={`outliner-sweep-${sweep.id}`} onClick={() => {
+                            selectRoom(room.id);
+                            select({ kind: 'sweep-solid', id: sweep.id, parentId: room.id });
+                          }}>
+                          {sweep.mode === 'lathe' ? 'Turned profile' : 'Profile'} {index + 1}
+                          {sweep.hidden && ' (hidden)'}
+                        </button>
+                      ))}
+                    </details>
+                  )}
                   {open && floor.active && !!room.dimensions?.length && (
                   <details className="ml-5">
                     <summary className="cursor-pointer">Dimensions ({room.dimensions.length})</summary>

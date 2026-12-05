@@ -12,21 +12,19 @@ export function blankRoomPlanLabel(): string {
   return `${BLANK_ROOM_WIDTH_MM / 1000}m × ${BLANK_ROOM_DEPTH_MM / 1000}m`;
 }
 
-function defaultWalls(): Wall[] {
-  const width = BLANK_ROOM_WIDTH_MM;
-  const depth = BLANK_ROOM_DEPTH_MM;
+function rectangularWalls(width: number, depth: number, x: number, y: number): Wall[] {
   const height = BLANK_ROOM_HEIGHT_MM;
   const thickness = BLANK_ROOM_THICKNESS_MM;
   return [
-    { id: newId('w'), start: { x: 0, y: 0 }, end: { x: width, y: 0 }, height, thickness },
-    { id: newId('w'), start: { x: width, y: 0 }, end: { x: width, y: depth }, height, thickness },
-    { id: newId('w'), start: { x: width, y: depth }, end: { x: 0, y: depth }, height, thickness },
-    { id: newId('w'), start: { x: 0, y: depth }, end: { x: 0, y: 0 }, height, thickness },
+    { id: newId('w'), start: { x, y }, end: { x: x + width, y }, height, thickness },
+    { id: newId('w'), start: { x: x + width, y }, end: { x: x + width, y: y + depth }, height, thickness },
+    { id: newId('w'), start: { x: x + width, y: y + depth }, end: { x, y: y + depth }, height, thickness },
+    { id: newId('w'), start: { x, y: y + depth }, end: { x, y }, height, thickness },
   ];
 }
 
-export function getDefaultSpace(name = BLANK_ROOM_NAME): Space {
-  return { id: newId('room'), name, walls: defaultWalls(), modules: [] };
+export function getDefaultSpace(name = BLANK_ROOM_NAME, width = BLANK_ROOM_WIDTH_MM, depth = BLANK_ROOM_DEPTH_MM, x = 0, y = 0): Space {
+  return { id: newId('room'), name, walls: rectangularWalls(width, depth, x, y), modules: [] };
 }
 
 export function getEmptySpace(name = 'New Room'): Space {

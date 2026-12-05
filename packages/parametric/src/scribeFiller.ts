@@ -1,7 +1,9 @@
-import type { Filler, Point2D, Wall } from '@lamna/types';
+import type { Filler, Point2D, Space, Wall } from '@lamna/types';
 import type { CutlistRow } from '@lamna/types';
 import type { PanelShape } from './panelShape.js';
-import { closestPointOnWall, sampleWall } from './arcs.js';
+import { closestPointOnWall, isArcWall, sampleWall } from './arcs.js';
+import { extrudePlanMesh } from './customBodyMesh.js';
+import { wallSolidChords } from './wallSolids.js';
 
 function fillerAxes(f: Filler): { ux: number; uy: number; vx: number; vy: number } {
   const o = ((f.orientation ?? 0) * Math.PI) / 180;
@@ -23,6 +25,65 @@ export function fillerPlanCorners(f: Filler): Point2D[] {
     { x: p.x + ux * f.width + vx * f.depth, y: p.y + uy * f.width + vy * f.depth },
     { x: p.x + vx * f.depth, y: p.y + vy * f.depth },
   ];
+}
+
+/** The rectangular filler shown in the editor, in millimetres. */
+export function fillerDisplayBox(f: Filler) {
+  const [start, , opposite] = fillerPlanCorners(f);
+  return {
+    x: (start!.x + opposite!.x) / 2,
+    y: (f.bottom + f.top) / 2,
+    z: (start!.y + opposite!.y) / 2,
+    width: f.width,
+    depth: f.depth,
+    height: f.top - f.bottom,
+    rotation: f.orientation ?? 0,
+  };
+}
+
+/** Trim the display blank at the nearest straight wall's visible face. */
+export function scribedFillerDisplayMesh(f: Filler, walls: Wall[], doors: Space['doors'] = [], windows: Space['windows'] = []) {
+  if (!f.scribed || f.top <= f.bottom) return undefined;
+  const visible = walls.filter(wall => !wall.hidden && wall.start && wall.end);
+  const wallId = nearestWallId(f, visible);
+  const wall = visible.find(candidate => candidate.id === wallId);
+  if (!wall || isArcWall(wall) || (wall.partialHeight?.bottom ?? 0) > f.bottom ||
+      (wall.partialHeight?.top ?? wall.height) < f.top) return undefined;
+  const dx = wall.end.x - wall.start.x;
+  const dy = wall.end.y - wall.start.y;
+  const length = Math.hypot(dx, dy);
+  if (!(length > 0 && wall.thickness > 0)) return undefined;
+  const corners = fillerPlanCorners(f);
+  const center = centroid(corners);
+  const distance = (p: Point2D) => ((p.y - wall.start.y) * dx - (p.x - wall.start.x) * dy) / length;
+  const side = Math.sign(distance(center));
+  if (side === 0) return undefined;
+  const distances = corners.map(p => side * distance(p) - wall.thickness / 2);
+  if (Math.min(...distances) >= -0.01 || Math.max(...distances) <= 0.01) return undefined;
+
+  const outline: Point2D[] = [];
+  for (let i = 0; i < corners.length; i++) {
+    const next = (i + 1) % corners.length;
+    const a = corners[i]!, b = corners[next]!;
+    const da = distances[i]!, db = distances[next]!;
+    if (da >= 0) outline.push(a);
+    if ((da < 0 && db > 0) || (da > 0 && db < 0)) {
+      const t = da / (da - db);
+      outline.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+    }
+  }
+  if (outline.length < 3) return undefined;
+  // Require solid wall along the entire contact edge and filler height.
+  // An opening, wall end or partial-height section can interrupt this face.
+  const stations = outline.filter(p => Math.abs(side * distance(p) - wall.thickness / 2) < .01)
+    .map(p => ((p.x - wall.start.x) * dx + (p.y - wall.start.y) * dy) / length);
+  const first = Math.min(...stations), last = Math.max(...stations);
+  if (stations.length < 2 || !wallSolidChords(wall, doors, windows).some(({ chord, station, span }) =>
+    first >= station - .01 && last <= station + span + .01 &&
+    f.bottom >= chord.bottom && f.top <= chord.bottom + chord.height)) return undefined;
+  return extrudePlanMesh(outline.map(p => ({ u: p.x - center.x, v: p.y - center.y })), f.top - f.bottom, {
+    width: f.width, depth: f.depth, rotation: f.orientation ?? 0,
+  });
 }
 
 function centroid(pts: Point2D[]): Point2D {

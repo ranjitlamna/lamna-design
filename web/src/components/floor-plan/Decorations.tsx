@@ -1,7 +1,6 @@
 import { floorTileSetout } from '@lamna/parametric';
 import { useMemo } from 'react';
 import { Group, Line, Rect, Shape } from 'react-konva';
-import type Konva from 'konva';
 import type { FloorTiling, Point2D, Wall, WallTreatment } from '@lamna/types';
 import { wallOverlayLocalRect } from '../../lib/wallTreatmentMask';
 
@@ -60,80 +59,14 @@ export function FloorTilingShape({ tiling }: { tiling: FloorTiling }) {
 }
 
 function TileGrid({ tiling }: { tiling: FloorTiling }) {
-  const bbox = useMemo(() => bboxOf(tiling.polygon), [tiling.polygon]);
   const geometry = useMemo(() => floorTileSetout(tiling), [tiling]);
-  if (!tiling.pattern || tiling.pattern === 'grid' || tiling.pattern === 'running-bond') {
-    return <Shape listening={false} sceneFunc={ctx => {
-      ctx.beginPath();
-      for (const [a,b] of geometry.lines) { ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); }
-      ctx.strokeStyle = withAlpha(tiling.color, 0.75);
-      ctx.lineWidth = Math.max(5, tiling.grout);
-      ctx.stroke();
-    }} />;
-  }
-  if (!bbox) return null;
-  const angle = ((tiling.rotation ?? 0) * Math.PI) / 180;
-  const cosA = Math.cos(angle);
-  const sinA = Math.sin(angle);
-  const w = tiling.tileWidth + tiling.grout;
-  const h = tiling.tileHeight + tiling.grout;
-  const diag = Math.hypot(bbox.w, bbox.h) / 2;
-  const pattern = tiling.pattern ?? 'grid';
-
-  // World-space transform helper — rotates `(u, v)` (pattern-local
-  // coordinates) into Konva canvas coordinates centred on the tile bbox.
-  const tx = (u: number, v: number): [number, number] => [
-    bbox.cx + cosA * u - sinA * v,
-    bbox.cy + sinA * u + cosA * v,
-  ];
-
-  const sceneFunc = (ctx: Konva.Context) => {
+  return <Shape listening={false} sceneFunc={ctx => {
     ctx.beginPath();
-
-    if (pattern === 'herringbone') {
-      // Alternating ±45° short tile strokes, spaced by tile diagonal.
-      const step = Math.min(w, h);
-      const half = Math.SQRT1_2 * (tiling.tileWidth || step);
-      for (let v = -diag; v <= diag; v += step) {
-        for (let u = -diag; u <= diag; u += step) {
-          const flip = (Math.floor(u / step) + Math.floor(v / step)) % 2 === 0;
-          const dx = half;
-          const dy = flip ? half : -half;
-          const [x1, y1] = tx(u - dx, v - dy);
-          const [x2, y2] = tx(u + dx, v + dy);
-          ctx.moveTo(x1, y1);
-          ctx.lineTo(x2, y2);
-        }
-      }
-    } else {
-      // Vertical (tile-width) lines
-      for (let off = -diag; off <= diag; off += w) {
-        const [x1, y1] = tx(off, -diag);
-        const [x2, y2] = tx(off, diag);
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
-      }
-      // Horizontal (tile-height) lines, with row-stagger for running-bond
-      // and basket-weave (basket-weave staggers every 2 rows by half).
-      let row = 0;
-      for (let off = -diag; off <= diag; off += h) {
-        let stagger = 0;
-        if (pattern === 'basket-weave') stagger = (Math.floor(row / 2) % 2) * (w / 2);
-        const [x1, y1] = tx(-diag + stagger, off);
-        const [x2, y2] = tx(diag + stagger, off);
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
-        row += 1;
-      }
-      // TODO: 'hexagon' pattern — needs a true hex tessellation pass; falls
-      // back to grid for now so designers still see the SKU dimensions.
-    }
-
-    ctx.strokeStyle = withAlpha(tiling.color, 0.6);
-    ctx.lineWidth = Math.max(8, tiling.grout * 2);
+    for (const [a, b] of geometry.lines) { ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); }
+    ctx.strokeStyle = withAlpha(tiling.color, 0.75);
+    ctx.lineWidth = Math.max(5, tiling.grout);
     ctx.stroke();
-  };
-  return <Shape sceneFunc={sceneFunc} listening={false} />;
+  }} />;
 }
 
 /**
@@ -211,30 +144,6 @@ function TilePatternTicks({
       ))}
     </>
   );
-}
-
-function bboxOf(points: { x: number; y: number }[]) {
-  if (points.length === 0) return null;
-  let minX = Infinity,
-    minY = Infinity,
-    maxX = -Infinity,
-    maxY = -Infinity;
-  for (const p of points) {
-    minX = Math.min(minX, p.x);
-    minY = Math.min(minY, p.y);
-    maxX = Math.max(maxX, p.x);
-    maxY = Math.max(maxY, p.y);
-  }
-  return {
-    minX,
-    minY,
-    maxX,
-    maxY,
-    w: maxX - minX,
-    h: maxY - minY,
-    cx: (minX + maxX) / 2,
-    cy: (minY + maxY) / 2,
-  };
 }
 
 function withAlpha(hex: string, a: number): string {

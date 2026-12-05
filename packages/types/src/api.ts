@@ -6,6 +6,7 @@ import {
   MaterialSchema,
   PanelDefinitionSchema,
   SpaceSchema,
+  type DesignState,
 } from './design.js';
 
 // Generic envelopes
@@ -48,6 +49,9 @@ export const ListProjectsResponseSchema = z.object({
 });
 
 // Designs
+// Keep the recursive design shape named when emitting API schema declarations.
+const designState: z.ZodType<DesignState, z.ZodTypeDef, z.input<typeof DesignStateSchema>> = DesignStateSchema;
+
 export const PipelineStageSchema = z.enum(['concept', 'design', 'review', 'production', 'completed']);
 export type PipelineStage = z.infer<typeof PipelineStageSchema>;
 
@@ -68,7 +72,7 @@ export const DesignSummarySchema = z.object({
 export type DesignSummary = z.infer<typeof DesignSummarySchema>;
 
 export const DesignDetailSchema = DesignSummarySchema.extend({
-  state: DesignStateSchema,
+  state: designState,
 });
 export type DesignDetail = z.infer<typeof DesignDetailSchema>;
 
@@ -78,13 +82,13 @@ export const CreateDesignRequestSchema = z.object({
   // Optional friendly name for the upstream LamnaPlus project; lets the server
   // mirror it as a shadow Project row without an extra round-trip.
   projectName: z.string().min(1).max(200).optional(),
-  state: DesignStateSchema.optional(),
+  state: designState.optional(),
 });
 export type CreateDesignRequest = z.infer<typeof CreateDesignRequestSchema>;
 
 export const UpdateDesignRequestSchema = z.object({
   name: z.string().min(1).max(200).optional(),
-  state: DesignStateSchema,
+  state: designState,
   /** Optional note stored on the new revision (T-W8a). */
   message: z.string().max(2000).optional(),
   /** Named version label shown in history (T-W8a). */

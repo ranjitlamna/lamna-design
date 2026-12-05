@@ -1,13 +1,100 @@
 import { describe, expect, it } from 'vitest';
+import { WallTreatmentSchema } from '@lamna/types';
 import type { Door, Wall } from '@lamna/types';
 import { cabinetCeilingIssue, cabinetConflicts } from './layoutConflicts.js';
 import { computeSection, sectionWallCuts } from './sections.js';
-import { wallSolids } from './wallSolids.js';
+import { doorPresentationParts, openingInfill, openingTrim, wallFinishSlices, wallJointChords, wallSolidChords, wallSolids } from './wallSolids.js';
 import { doorSwingGeometry } from './doorSwing.js';
 import { autoDimensionWall } from './autoDim.js';
 const wall: Wall = { id: 'w', start: { x: 0, y: 0 }, end: { x: 4000, y: 0 }, thickness: 150, height: 2700 };
 const door: Door = { id: 'd', wallId: 'w', position: 100, width: 900, height: 2100 };
+
+it('preserves saved laminate sheen without changing cladding coverage or sample dimensions', () => {
+  const laminate = { id: 150, name: 'Fine Touch 701 SF', sampleWidthMm: 1220, sampleHeightMm: 2440 };
+  const source = WallTreatmentSchema.parse({ wallId: wall.id, insideLaminate: laminate });
+  const gloss = WallTreatmentSchema.parse({ ...source, insideLaminate: { ...laminate, sheen: 'gloss' } });
+  const slices = (treatment: typeof source) => wallSolidChords(wall, [door], [])
+    .flatMap(part => wallFinishSlices(part, wall, [treatment]));
+  const prior = slices(source);
+  expect(prior.length).toBeGreaterThan(1);
+  expect(slices(gloss)).toEqual(prior.map(face => ({ ...face, laminate: { ...face.laminate, sheen: 'gloss' } })));
+});
+it('closes a narrow aligned joint without filling a doorway that reaches it', () => {
+  const next: Wall = { ...wall, id:'b', end: {x:4001.8,y:0}, start: {x:6000,y:0}, height:2400 };
+  const joint = wallJointChords([wall,next],[],[]);
+  expect(joint).toHaveLength(1);
+  expect(joint[0]).toMatchObject({wallId:'w',jointWithWallId:'b',x:4000,z:0,bottom:0,height:2400,thickness:150});
+  expect(joint[0]!.length).toBeCloseTo(1.8);
+  const atEnd = {...door,position:3100};
+  expect(wallJointChords([wall,next],[atEnd],[])[0]).toMatchObject({bottom:2100,height:300});
+  expect(wallJointChords([wall,{...next,hidden:true}],[],[])).toEqual([]);
+  expect(wallJointChords([wall,{...next,end:{x:4002.1,y:0}}],[],[])).toEqual([]);
+  expect(wallJointChords([wall,{...next,shape:'arc',arc:{bulge:500}}],[],[])).toEqual([]);
+  expect(wallJointChords([wall,{...next,start:{x:4001.8,y:1900}}],[],[])).toEqual([]);
+});
 describe('opening geometry', () => {
+  it('keeps the original flush door and fits a recessed field and both levers on a rotated door', () => {
+    const host = { ...wall, end: { x: 0, y: 4000 } };
+    expect(doorPresentationParts(host, door)).toEqual([openingInfill(host, door, 'door')]);
+    const configured: Door = { ...door, presentationStyle: 'recessed-panel', leverFinish: 'brushed-steel',
+      presentationColor: '#f0ede6', swingDirection: 'right' };
+    const parts = doorPresentationParts(host, configured);
+    expect(parts).toHaveLength(11);
+    expect(parts.find(p => p.key.endsWith('recessed-field'))).toMatchObject({ depth: 22, color: '#f0ede6' });
+    const grips = parts.filter(part => part.key.includes('lever-grip'));
+    expect(grips.map(p => p.z + p.depth / 2)).toEqual([232, 232]);
+    expect(grips[0]!.x + grips[0]!.width / 2).toBeCloseTo(55);
+    expect(grips[1]!.x + grips[1]!.width / 2).toBeCloseTo(-55);
+    expect(wallSolids(host, [configured], [])).toEqual(wallSolids(host, [door], []));
+  });
+  it('applies a chosen door veneer to the leaf without changing the hardware or rough opening', () => {
+    for (const presentationStyle of ['flush', 'recessed-panel'] as const) {
+      const input = { ...door, presentationStyle, leverFinish: 'brushed-steel' as const, presentationColor: '#805438' };
+      const timber = { ...input, presentationFinish: 'wood-veneer' as const };
+      const original = doorPresentationParts(wall, input);
+      const parts = doorPresentationParts(wall, timber);
+      expect(parts).toEqual(original.map(p => p.key.includes('-lever-') ? p
+        : { ...p, materialName: 'stained-teak-veneer', roughness: .44, metallic: 0 }));
+      expect(wallSolids(wall, [timber], [])).toEqual(wallSolids(wall, [input], []));
+      expect(doorPresentationParts(wall, { ...timber, presentationFinish: 'solid-colour' })).toEqual(original);
+    }
+  });
+  it('unions the overlapping casings and jambs of adjoining windows along a rotated wall', () => {
+    const host = { ...wall, end: { x: 0, y: 5000 } };
+    const first = { ...door, id: 'a', position: 200, width: 1200, height: 1600, sillHeight: 800 };
+    const next = { ...first, id: 'b', position: 1440 };
+    const trim = openingTrim(host, [], [next, first]);
+    expect(trim.filter(p => p.key.endsWith('-head'))).toHaveLength(1);
+    const head = trim.find(p => p.key.endsWith('-head'))!;
+    expect(head.width).toBe(2540);
+    expect(head.z + head.depth/2).toBe(1420);
+    expect(trim.find(p => p.key === 'a-right')?.width).toBeCloseTo(90);
+    expect(trim.filter(p => p.key.endsWith('seal-left'))).toHaveLength(2);
+    const separated = openingTrim(host, [], [first, { ...next, position: 1600 }]);
+    expect(separated.filter(p => p.key.endsWith('-head'))).toHaveLength(2);
+  });
+  it('fits glazing between horizontal rails and seals on a rotated frame', () => {
+    const host = { ...wall, end: { x: 0, y: 4000 } };
+    const win = { ...door, width: 1000, height: 800, sillHeight: 900, frameThickness: 60 };
+    const pane = openingInfill(host, win, 'window');
+    expect(pane).toMatchObject({ width: 940, height: 740, y: 1300, rotation: 90 });
+    const trim = openingTrim(host, [], [win]);
+    const rail = trim.find(p => p.key.endsWith('bottom-rail'))!;
+    expect(rail.y + rail.height/2).toBe(pane.y - pane.height/2);
+    const seal = trim.find(p => p.key.endsWith('seal-left'))!;
+    expect(seal.x + seal.width/2).toBeCloseTo(0);
+    expect(seal.z + seal.depth/2 - seal.width/2).toBeCloseTo(130);
+    const frameless = { ...win, frameThickness: 0 };
+    expect(openingInfill(host, frameless, 'window').height).toBe(800);
+    expect(openingTrim(host, [], [frameless]).some(p => /seal-|rail$/.test(p.key))).toBe(false);
+  });
+  it('carries door thickness and window sill into both presentation views on a rotated wall', () => {
+    const host = { ...wall, end: { x: 0, y: 4000 } };
+    const leaf = openingInfill(host, { ...door, thickness: 35 }, 'door');
+    expect(leaf).toMatchObject({ kind: 'door', rotation: 90, depth: 35, y: 1050, width: 840 });
+    expect(leaf.z + leaf.depth / 2).toBeCloseTo(550);
+    expect(openingInfill(host, { ...door, sillHeight: 700, height: 1000 }, 'window').y).toBe(1200);
+  });
   it('keeps only the traversed layers when an oblique section stops inside the wall', () => {
     const layered = { ...wall, thickness: 120, layers: [
       { material: 'Plaster', thickness: 20 }, { material: 'Brick', thickness: 85 }, { material: 'Skim', thickness: 15 },

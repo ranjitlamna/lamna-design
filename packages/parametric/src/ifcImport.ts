@@ -24,6 +24,7 @@
  */
 import { lCornerPlanPoints } from './carcassConstruction.js';
 import { closestPointOnWall } from './arcs.js';
+import { withDefaultDoorLever } from './openingSetout.js';
 import type { Door, Module, Wall, WindowOpening } from '@lamna/types';
 
 export interface IfcImportResult {
@@ -374,7 +375,7 @@ export function importIfc(source: string): IfcImportResult {
       const projected = closestPointOnWall(wall, { x: origin[0], y: origin[1] });
       const position = Math.max(0, projected.offsetAlong - (exportedByLamna ? width / 2 : 0));
       const opening = { wallId: wall.id, position, width, height };
-      if (door) result.doors.push({ ...opening, id: newId('d', ent.id) });
+      if (door) result.doors.push(withDefaultDoorLever({ ...opening, id: newId('d', ent.id) }));
       else {
         const host = hostId == null ? undefined : entities.get(hostId);
         const hostPlacement = host ? ents(splitArgs(host.args)[5], entities) : undefined;

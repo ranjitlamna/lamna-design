@@ -1,4 +1,9 @@
-import type { DesignState, Module, Space, WallTreatment } from '@lamna/types';
+import { createHash } from 'node:crypto';
+import type { DecorInstance, DesignState, Module, Point2D, Space, WallTreatment } from '@lamna/types';
+import {
+  automaticWorktopForDisplay, catalogFurnitureParts, closedRoomBoundary, DECOR_SEED, displayWorktopTopZ,
+  modulePlanOutline, placeCatalogDecor, pointInPolygon, wallSolidChords, worktopReplacesAutomaticTop,
+} from '@lamna/parametric';
 import * as designs from './design.service.js';
 import { prisma } from '../db.js';
 
@@ -26,9 +31,7 @@ export interface Stylepack {
   lighting?: { hdri?: string; daylightHour?: number; lightsOn?: boolean };
   /** Cover swatch hex or remote thumbnail (purely cosmetic for the picker). */
   swatch: string;
-  /** Phase 11 (q3) — decor placeholders dropped into each room when applied.
-   *  Each placement is interpreted by the renderer + 3D preview as a small
-   *  meshless prop for now (later: GLB hooks). */
+  /** Catalogue prop descriptions resolved into editable placements at apply time. */
   decor?: DecorPlacement[];
   /** True when this pack came from the OrgStylepack table; false for built-ins. */
   source?: 'builtin' | 'org';
@@ -224,6 +227,107 @@ interface ApplyResult {
   placedDecor: number;
 }
 
+const propKeys: Record<DecorPlacement['kind'], string> = {
+  plant: 'plant-large', vase: 'acc-vase-medium', frame: 'art-frame-medium',
+  rug: 'rug-150x210', lamp: 'lt-table', 'book-stack': 'acc-books', cushion: 'acc-cushion',
+};
+const propCatalogue = new Map(DECOR_SEED.map(item => [item.id, item]));
+
+function resolvePackProp(space: Space, prop: DecorPlacement, id: string): DecorInstance | undefined {
+  const base = propCatalogue.get('built-in:decor:' + propKeys[prop.kind]);
+  const boundary = closedRoomBoundary(space);
+  if (!base || !boundary) return undefined;
+  const item = {
+    ...base, name: prop.label,
+    defaultWidth: prop.width ?? base.defaultWidth, defaultDepth: prop.depth ?? base.defaultDepth,
+    defaultHeight: prop.height ?? base.defaultHeight,
+  };
+  const ring = boundary.map(([x, y]) => ({ x, y }));
+  const { defaultWidth: w, defaultDepth: d, defaultHeight: h } = item;
+  const margin = 25;
+  const xs = ring.map(p => p.x), ys = ring.map(p => p.y);
+  const halfWidth = w / 2 + margin, halfDepth = d / 2 + margin;
+  const wallInset = Math.max(0, ...space.walls.filter(wall => !wall.hidden).map(wall => wall.thickness / 2)) + 1;
+  const minX = Math.min(...xs) + halfWidth + wallInset, maxX = Math.max(...xs) - halfWidth - wallInset;
+  const minY = Math.min(...ys) + halfDepth + wallInset, maxY = Math.max(...ys) - halfDepth - wallInset;
+  const middle = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+  const floorCandidates = prop.kind === 'rug' ? [middle] : [
+    { x: maxX, y: maxY }, { x: minX, y: maxY }, { x: maxX, y: minY }, { x: minX, y: minY }, middle,
+  ];
+  const corners = ({ x, y }: Point2D) => [
+    { x: x - halfWidth, y: y - halfDepth }, { x: x + halfWidth, y: y - halfDepth },
+    { x: x + halfWidth, y: y + halfDepth }, { x: x - halfWidth, y: y + halfDepth },
+  ];
+  const contains = (center: Point2D, p: Point2D) =>
+    Math.abs(p.x - center.x) <= halfWidth && Math.abs(p.y - center.y) <= halfDepth;
+  const occupied = (p: Point2D, z: number) => (space.decor ?? []).some(other => {
+    const footprint = other.catalogModel ?? propCatalogue.get(other.catalogItemId);
+    if (!footprint || Math.abs(other.z - z) >= Math.max(25, h)) return false;
+    const extents = Math.max(footprint.defaultWidth * (other.sizeFactors?.width ?? 1),
+      footprint.defaultDepth * (other.sizeFactors?.depth ?? 1)) * other.scale / 2;
+    return Math.abs(other.position.x - p.x) < halfWidth + extents &&
+      Math.abs(other.position.y - p.y) < halfDepth + extents;
+  });
+  const placedAt = (p: Point2D, z: number, orientation = 0): DecorInstance => {
+    const instance = { ...placeCatalogDecor(item, space, p, id), position: p, z, orientation, tint: prop.color };
+    if (prop.kind === 'frame') {
+      // Legacy frame presets already offset their mesh above their placement origin.
+      const bottom = Math.min(...catalogFurnitureParts(instance).map(part => part.center[1] - part.size[1] / 2));
+      if (Number.isFinite(bottom)) instance.z += z - bottom;
+    }
+    return instance;
+  };
+
+  if (prop.anchor === 'surface-top') {
+    const tops = (space.worktops ?? []).filter(top => !top.hidden);
+    const supports = [...tops, ...space.modules.flatMap(mod => {
+      if (mod.hidden || mod.excludedFromProduction || tops.some(top => worktopReplacesAutomaticTop(top, mod))) return [];
+      const top = automaticWorktopForDisplay(mod, space.moduleStyles?.find(style => style.moduleId === mod.id));
+      return top ? [top] : [];
+    })];
+    for (const top of supports) {
+      if (top.polygon.length < 3) continue;
+      const xs = top.polygon.map(p => p.x), ys = top.polygon.map(p => p.y);
+      const x = Math.min(...xs) + halfWidth, y = Math.min(...ys) + halfDepth;
+      const spanX = Math.max(...xs) - halfWidth - x, spanY = Math.max(...ys) - halfDepth - y;
+      if (spanX < 0 || spanY < 0) continue;
+      const z = displayWorktopTopZ(top, space.modules, space.moduleStyles);
+      const fractions = [.5, .15, .85];
+      const candidates = fractions.flatMap(u => fractions.map(v => ({ x: x + spanX * u, y: y + spanY * v })));
+      const available = candidates.find(center => {
+        const footprint = [center, ...corners(center)];
+        const obstructed = (top.cutouts ?? []).some(hole => footprint.some(p => pointInPolygon(p, hole)) ||
+          hole.some(p => contains(center, p)));
+        return !obstructed && !occupied(center, z) && footprint.every(p => pointInPolygon(p, top.polygon));
+      });
+      if (available) return placedAt(available, z);
+    }
+    return undefined;
+  }
+  if (prop.anchor === 'wall-center') {
+    const z = Math.max(0, 1500 - h / 2);
+    const faces = space.walls.filter(wall => !wall.hidden && wall.shape !== 'arc')
+      .flatMap(wall => wallSolidChords(wall, space.doors ?? [], space.windows ?? []).map(part => part.chord))
+      .sort((a, b) => b.length - a.length);
+    for (const face of faces) {
+      if (face.length < w + margin * 2 || z < face.bottom || z + h > face.bottom + face.height) continue;
+      const radians = face.angleDeg * Math.PI / 180, dx = Math.cos(radians), dy = Math.sin(radians);
+      const offset = (face.thickness + d) / 2 + 1;
+      for (const side of [1, -1]) {
+        const p = { x: face.x + dx * face.length / 2 - side * dy * offset,
+          y: face.z + dy * face.length / 2 + side * dx * offset };
+        if (pointInPolygon(p, ring) && !occupied(p, z)) return placedAt(p, z, -face.angleDeg + (side < 0 ? 180 : 0));
+      }
+    }
+    return undefined;
+  }
+  const carcasses = space.modules.filter(mod => !mod.hidden && !mod.excludedFromProduction).map(modulePlanOutline);
+  const floor = minX <= maxX && minY <= maxY && floorCandidates.find(p => !occupied(p, 0) &&
+    [p, ...corners(p)].every(q => pointInPolygon(q, ring)) &&
+    !carcasses.some(outline => [p, ...corners(p)].some(q => pointInPolygon(q, outline)) || outline.some(q => contains(p, q))));
+  return floor ? placedAt(floor, 0) : undefined;
+}
+
 function applyToSpace(space: Space, pack: Stylepack, result: ApplyResult): void {
   if (pack.wallPaint) {
     const treatments: WallTreatment[] = (space.wallTreatments ?? []).map((t) => ({ ...t }));
@@ -266,17 +370,12 @@ function applyToSpace(space: Space, pack: Stylepack, result: ApplyResult): void 
     }
   }
   if (pack.decor && pack.decor.length) {
-    // Phase 11 (q3) — drop decor placements onto the loose `decor` field on
-    // the Space. Renderer/preview tolerate it as `unknown[]`. We tag each
-    // placement with the pack id so the editor can roll it back.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const sx = space as unknown as { decor?: Array<DecorPlacement & { stylepackId?: string }> };
-    sx.decor = sx.decor ?? [];
-    for (const d of pack.decor) {
-      // De-dupe by id within the same space — re-applying a pack should be
-      // idempotent rather than spawning duplicates.
-      if (sx.decor.some((x) => x.id === d.id)) continue;
-      sx.decor.push({ ...d, stylepackId: pack.id });
+    for (const prop of pack.decor) {
+      const id = 'stylepack:' + createHash('sha256').update(JSON.stringify([pack.id, prop.id])).digest('hex');
+      if ((space.decor?.length ?? 0) >= 500 || space.decor?.some(existing => existing.id === id || existing.id === prop.id)) continue;
+      const placement = resolvePackProp(space, prop, id);
+      if (!placement) continue;
+      (space.decor ??= []).push(placement);
       result.placedDecor++;
     }
   }
@@ -303,6 +402,7 @@ export async function applyStylepack(
 
   const updated = await designs.update(orgId, actorId, designId, {
     state,
+    expectedRevision: detail.currentRevision,
     message: `Applied stylepack: ${pack.name}`,
   });
   return { result, pack, revision: updated.currentRevision };

@@ -1,8 +1,8 @@
-import { ceilingCoveEdges } from '@lamna/parametric';
+import { ceilingCoveEdges, COVE_LIGHT_ID_PREFIX } from '@lamna/parametric';
 import type { FalseCeiling, LightFixture, Point2D, Space } from '@lamna/types';
 import { roomPolygon } from './geometry';
 
-export const COVE_LIGHT_ID_PREFIX = 'fc-cove-';
+export { COVE_LIGHT_ID_PREFIX };
 export const DEFAULT_COVE_HEIGHT_MM = 80;
 export const DEFAULT_COVE_INSET_MM = 80;
 export const DEFAULT_COVE_COLOR = '#fff8e7';
@@ -61,8 +61,16 @@ export function syncCoveLights(
   existing: LightFixture[] | undefined,
   nextCove: LightFixture[]
 ): LightFixture[] {
-  const kept = (existing ?? []).filter((l) => !isCoveLightId(l.id));
-  return [...kept, ...nextCove];
+  const current = existing ?? [];
+  const kept = current.filter((l) => !isCoveLightId(l.id));
+  const prior = new Map(current.map(l => [l.id, l]));
+  return [...kept, ...nextCove.map(edge => {
+    const saved = prior.get(edge.id);
+    // Changing a finish or the ceiling drop should not reset a lamp.
+    // Do not transfer photometry to a different edge after a plan edit.
+    return saved?.kind === 'cove' && saved.x === edge.x && saved.y === edge.y && saved.length === edge.length
+      ? { ...saved, z: edge.z } : edge;
+  })];
 }
 
 export function applyCoveToggle(

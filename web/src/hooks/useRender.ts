@@ -1,8 +1,11 @@
+import type { DaylightBalanceLevels, RenderLightingInput } from '@lamna/types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { designApi } from '../lib/api';
 import { useSavedDesignSnapshot } from './useSavedDesignSnapshot';
 
 export type RenderEngineId = 'eevee' | 'cycles-cpu' | 'cycles-gpu';
+export type RenderCameraBookmark = { id: string; keepVerticals?: boolean };
+export type StillFormat = 'landscape' | 'portrait' | 'square';
 
 export type RenderCreditsPricing = {
   still: Record<RenderEngineId, number>;
@@ -10,6 +13,8 @@ export type RenderCreditsPricing = {
   aiViewport: number;
   stillHd?: number;
   stillFhd?: number;
+  stillHdByEngine?: Record<RenderEngineId, number>;
+  stillFhdByEngine?: Record<RenderEngineId, number>;
 };
 
 export type RenderCreditsResponse = {
@@ -29,12 +34,31 @@ export type RenderCreditsResponse = {
 export interface RenderJobPayload {
   kind?: 'still_hd' | 'still_fhd' | 'still_4k' | 'panorama_360' | 'ai_viewport';
   engine?: 'eevee' | 'cycles-cpu' | 'cycles-gpu';
+  renderCompute?: 'eevee' | 'cycles-cpu' | 'cycles-gpu';
+  meteredExposure?: number;
+  resolvedWhiteBalance?: { kelvin: number; tint: number };
+  resolvedDaylightBalance?: DaylightBalanceLevels;
+  softboxMeter?: { mode: 'metered' | 'manual' | 'fixed'; watts: number };
+  nativeProgress?:
+    | { phase: 'preparing' | 'rendering' | 'saving' }
+    | { phase: 'sampling'; completed: number; limit: number };
   lighting?: RenderLightingInput;
   panoResolution?: '4k' | '6k' | '8k';
+  stillFormat?: StillFormat;
+  stillFocus?: { apertureFStop: number; distanceM?: number };
   useProjectMaterials?: boolean;
   stylePrompt?: string;
   referenceImageDataUrl?: string;
-  camera?: { pos: [number, number, number]; target: [number, number, number]; fovDeg: number };
+  roomId?: string;
+  sourceStillId?: string;
+  designVersionId?: string;
+  designRevision?: number;
+  catalogueSwatches?: Record<string, string>;
+  cabinetMapsRefreshed?: true;
+  unavailableSwatches?: Array<{ id: number; name?: string }>;
+  edgeBandFinishes?: Record<string, { id: number; name: string }>;
+  camera?: { pos: [number, number, number]; target: [number, number, number]; fovDeg: number; keepVerticals?: boolean };
+  cameraBookmarkName?: string;
   previewFallback?: boolean;
   note?: string;
   intent?: 'preview' | 'enhance';
@@ -90,6 +114,7 @@ export type RenderWorkerHealth = {
   redisConfigured: boolean;
   workerListening: boolean;
   photorealReady: boolean;
+  cyclesDevice?: 'cpu' | 'gpu' | 'mixed' | 'unknown';
   message: string;
   setupSteps: string[];
   docsPath: string;
@@ -122,13 +147,15 @@ export function useRenderJobs(designId?: string) {
   });
 }
 
-export interface RenderLightingInput {
-  timeOfDay?: 'dawn' | 'noon' | 'dusk' | 'night';
-  hdri?: string;
-  hdriStrength?: number;
-  exposure?: number;
-  sun?: { azimuthDeg: number; elevationDeg: number; strength: number; color?: string };
+export function useRenderJob(jobId?: string) {
+  return useQuery({
+    queryKey: ['render-job', jobId],
+    queryFn: async () => (await designApi.get<RenderJob>(`/render/${jobId}`)).data,
+    enabled: !!jobId,
+  });
 }
+
+export type { RenderLightingInput } from '@lamna/types';
 
 export function useEnqueueRender() {
   const qc = useQueryClient();
@@ -136,17 +163,29 @@ export function useEnqueueRender() {
   return useMutation({
     mutationFn: async (input: {
       designId: string;
+      sourceStillId?: string;
+      useSourceRevision?: boolean;
+      finalizeLightingProof?: boolean;
+      recoverMissingSwatches?: boolean;
+      recoverSwatchId?: number;
       kind: 'still_hd' | 'still_fhd' | 'still_4k' | 'panorama_360';
       engine?: 'eevee' | 'cycles-cpu' | 'cycles-gpu';
       lighting?: RenderLightingInput;
       panoResolution?: '4k' | '6k' | '8k';
+      stillFormat?: StillFormat;
+      stillFocus?: RenderJobPayload['stillFocus'];
       useProjectMaterials?: boolean;
       stylePrompt?: string;
       referenceImageDataUrl?: string;
       roomId?: string;
-      camera?: { pos: [number, number, number]; target: [number, number, number]; fovDeg: number };
+      camera?: RenderJobPayload['camera'];
+      cameraBookmark?: RenderCameraBookmark;
     }) => {
-      const { designRevision } = await captureSnapshot(input.designId);
+      if (input.useSourceRevision) return (await designApi.post<RenderJob>('/render', input)).data;
+      const { designRevision, state } = await captureSnapshot(input.designId);
+      if (input.roomId && !state.rooms.some(room => room.id === input.roomId)) {
+        throw new Error('This shot belongs to a room that is no longer in the design.');
+      }
       const res = await designApi.post<RenderJob>('/render', { ...input, designRevision });
       return res.data;
     },

@@ -81,4 +81,23 @@ describe('design.store false ceiling + wall mask (D6)', () => {
     expect(t?.paintColor).toBeUndefined();
     expect(t?.shapeMask).toEqual({ u0: 0, u1: 0.5, v0: 0, v1: 1 });
   });
+
+  it('can edit or remove one backsplash independently of other regions and whole-wall tiles', () => {
+    const store = useDesignStore.getState();
+    const tile = { tileWidth: 600, tileHeight: 300, grout: 2, color: '#ffffff' };
+    const first = { wallId: 'w1', shapeMask: { u0: .1, u1: .6, v0: .3, v1: .6 }, tilePattern: tile };
+    const second = { ...first, shapeMask: { ...first.shapeMask, u0: .7, u1: 1 } };
+    const regions = () => useDesignStore.getState().state.rooms[0]!.wallTreatments;
+    store.saveWallFinishRegion('r1', 'w1', 'new', first);
+    store.saveWallFinishRegion('r1', 'w1', 'new', second);
+    store.setWallTilePattern('r1', 'w1', tile);
+    expect(regions()).toHaveLength(3);
+    store.setWallTilePattern('r1', 'w1', null);
+    expect(regions()).toEqual([first, second]);
+    const edited = { ...first, shapeMask: { ...first.shapeMask, v1: .8 } };
+    store.saveWallFinishRegion('r1', 'w1', 0, edited);
+    expect(regions()).toEqual([edited, second]);
+    store.saveWallFinishRegion('r1', 'w1', 0, null);
+    expect(regions()).toEqual([second]);
+  });
 });

@@ -31,7 +31,8 @@ import { toast } from 'sonner';
 import { roomFaceAreas, roomPolygon } from '../../lib/geometry';
 import { TOOL_HANDLERS, resetAllTools } from './tools';
 import type { ToolContext } from './tools/types';
-import { usePlaceDecor } from '../../hooks/usePlaceLight';
+import { usePlaceDecor, usePlaceLight } from '../../hooks/usePlaceLight';
+import { catalogueLightAt } from '../../lib/placeCatalogLight';
 import { catalogFurnitureOutline, furnishingMark } from '@lamna/parametric';
 import { useFurnishQueue } from './tools/FurnishTool';
 import { SnapGuides } from './overlays/SnapGuides';
@@ -89,7 +90,7 @@ import { useAuthStore } from '../../stores/auth.store';
 import { useDesignPresence } from '../collab/DesignPresenceContext';
 import { colorForMaterialName, LAMNA_DESIGN_MATERIAL_MIME, type LamnaDesignMaterialDragPayload } from '../../lib/materialDisplay';
 import { StockCoreSchema } from '@lamna/types';
-import { applyMaterialToFront, applyMaterialToInsert, applyMaterialToModuleFace, applyMaterialToPanel } from '../../lib/facePaint';
+import { applyMaterialToFront, applyMaterialToInsert, applyMaterialToModule, applyMaterialToModuleFace, applyMaterialToPanel } from '../../lib/facePaint';
 import { isCabinetFaceKey } from '../../stores/workspace.store';
 
 interface FloorPlanProps {
@@ -171,19 +172,22 @@ function distPointToSegment(
 function tryApplyMaterialDrop(
   room: Space,
   world: { x: number; y: number },
-  material: Pick<LamnaDesignMaterialDragPayload, 'name' | 'stockCore'>,
+  material: Pick<LamnaDesignMaterialDragPayload, 'name' | 'stockCore' | 'laminateMasterId'>,
   layerVisible: (layerId?: string) => boolean
 ): boolean {
   const ds = useDesignStore.getState();
   const ws = useWorkspaceStore.getState();
-  const { updateModule, setWallPaint, selectedModuleId } = ds;
+  const { setWallPaint, selectedModuleId } = ds;
   const materialName = material.name;
-  const board = { material: materialName, ...(material.stockCore && { stockCore: material.stockCore }) };
   const sel = ws.selection;
   const applyToPart = () => {
     if (sel.parentId !== room.id || !selectedModuleId) return false;
-    if (sel.kind === 'module-panel') return applyMaterialToPanel(room.id, selectedModuleId, sel.id, materialName, material.stockCore);
-    if (sel.kind === 'module-door-leaf') return applyMaterialToFront(room.id, selectedModuleId, sel.id, materialName, material.stockCore);
+    if (sel.kind === 'module-panel') return applyMaterialToPanel(room.id, selectedModuleId, sel.id, materialName, material.stockCore, material.laminateMasterId);
+    if (sel.kind === 'module-door-leaf') return applyMaterialToFront(room.id, selectedModuleId, sel.id, materialName, material.stockCore, material.laminateMasterId);
+    if (sel.kind === 'module-face' && isCabinetFaceKey(sel.id)) {
+      applyMaterialToModuleFace(room.id, selectedModuleId, sel.id, materialName, material.laminateMasterId);
+      return true;
+    }
     if (sel.kind === 'wardrobe-internal') return applyMaterialToInsert(room.id, sel.id, materialName, material.stockCore);
     return false;
   };
@@ -192,8 +196,8 @@ function tryApplyMaterialDrop(
     if (mod.hidden) continue;
     if (!layerVisible(mod.layerId)) continue;
     if (worldPointInModule(world.x, world.y, mod)) {
-      if (mod.id === selectedModuleId && (sel.kind === 'module-panel' || sel.kind === 'module-door-leaf' || sel.kind === 'wardrobe-internal')) return applyToPart();
-      updateModule(room.id, mod.id, board);
+      if (mod.id === selectedModuleId && (sel.kind === 'module-panel' || sel.kind === 'module-door-leaf' || sel.kind === 'module-face' || sel.kind === 'wardrobe-internal')) return applyToPart();
+      applyMaterialToModule(room.id, mod.id, materialName, material.stockCore, material.laminateMasterId);
       return true;
     }
   }
@@ -220,19 +224,10 @@ function tryApplyMaterialDrop(
   }
 
   if (sel.kind === 'module' && sel.parentId === room.id) {
-    updateModule(room.id, sel.id, board);
+    applyMaterialToModule(room.id, sel.id, materialName, material.stockCore, material.laminateMasterId);
     return true;
   }
-  if (
-    sel.kind === 'module-face' &&
-    sel.parentId === room.id &&
-    selectedModuleId &&
-    isCabinetFaceKey(sel.id)
-  ) {
-    applyMaterialToModuleFace(room.id, selectedModuleId, sel.id, materialName);
-    return true;
-  }
-  if (sel.kind === 'module-panel' || sel.kind === 'module-door-leaf' || sel.kind === 'wardrobe-internal') return applyToPart();
+  if (sel.kind === 'module-panel' || sel.kind === 'module-door-leaf' || sel.kind === 'module-face' || sel.kind === 'wardrobe-internal') return applyToPart();
   if (sel.kind === 'wall' && sel.parentId === room.id) {
     setWallPaint(room.id, sel.id, colorForMaterialName(materialName));
     return true;
@@ -351,11 +346,13 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
   );
 
   const placeDecor = usePlaceDecor();
+  const placeLight = usePlaceLight();
   const ctx = useMemo<ToolContext | null>(() => {
     if (!room) return null;
     return {
       roomId: room.id,
       placeDecor,
+      placeLight,
       camera,
       screenToWorld,
       worldToScreen,
@@ -364,7 +361,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
       planSnapModeIndex,
       setHud,
     };
-  }, [room, camera, screenToWorld, worldToScreen, smartSnap, snapDetail, planSnapModeIndex, setHud, placeDecor]);
+  }, [room, camera, screenToWorld, worldToScreen, smartSnap, snapDetail, planSnapModeIndex, setHud, placeDecor, placeLight]);
 
   // BI-D4 — `S` cycles snap mask; `Tab` resets (only while drawing tools are
   // active so we do not steal Tab from the rest of the app).
@@ -450,10 +447,10 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
     return () => window.removeEventListener('keydown', onEsc);
   }, []);
 
-  // When the active tool changes, drop any half-built shape.
+  // A partially drawn polygon belongs to the room where its first point was placed.
   useEffect(() => {
     resetAllTools({ keepPendingFurnish: activeTool === 'furnish' });
-  }, [activeTool]);
+  }, [activeTool, room?.id]);
 
   const onWheel = useCallback(
     (e: Konva.KonvaEventObject<WheelEvent>) => {
@@ -758,7 +755,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
       const matRaw = e.dataTransfer.getData(LAMNA_DESIGN_MATERIAL_MIME);
       if (matRaw) {
         try {
-          const parsed = JSON.parse(matRaw) as { name?: string; stockCore?: unknown };
+          const parsed = JSON.parse(matRaw) as { name?: string; stockCore?: unknown; laminateMasterId?: number };
           if (parsed.name && typeof parsed.name === 'string') {
             const stage = stageRef.current;
             if (stage) {
@@ -766,7 +763,8 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
               const screen = { x: e.clientX - rect.left, y: e.clientY - rect.top };
               const world = snap(screenToWorld(screen));
               const core = StockCoreSchema.optional().safeParse(parsed.stockCore);
-              if (core.success && tryApplyMaterialDrop(room, world, { name: parsed.name, stockCore: core.data }, layerViz.visible)) return;
+              if (core.success && tryApplyMaterialDrop(room, world, { name: parsed.name, stockCore: core.data,
+                laminateMasterId: parsed.laminateMasterId }, layerViz.visible)) return;
             }
           }
         } catch {
@@ -790,6 +788,10 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
         const world = screenToWorld(screen);
         const snapped = snap(world);
         const ds = useDesignStore.getState();
+        if (item.photometrics) {
+          placeLight(room.id, catalogueLightAt(item.photometrics, snapped, room));
+          return;
+        }
         if (item.decorKind) {
           placeDecor(room.id, placeCatalogDecor(item, room, snapped, newId('decor')));
           return;
@@ -845,7 +847,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
         // Drag payload wasn't a valid catalog item — ignore silently.
       }
     },
-    [room, screenToWorld, snap, addModule, layerViz, placeDecor]
+    [room, screenToWorld, snap, addModule, layerViz, placeDecor, placeLight]
   );
 
   const handleDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
@@ -1110,7 +1112,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
             key={l.id}
             fixture={l}
             onSelect={() => pick({ kind: 'module', id: l.id, parentId: room.id }, false)}
-            onDrag={!publicViewerMode && activeTool === 'select' ? (patch) => updateLight(room.id, l.id, patch) : undefined}
+            onDrag={!publicViewerMode && activeTool === 'select' && !l.panelMount ? (patch) => updateLight(room.id, l.id, patch) : undefined}
           />
         ))}
         {room.modules
@@ -1161,8 +1163,9 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
           return <Group key={item.id} name="catalog-furniture" x={item.position.x} y={item.position.y}
             listening={movable} draggable={movable} onDragEnd={event => {
               const position = snap(event.target.position());
-              event.target.position(position);
               updateDecor(room.id, item.id, { position });
+              const saved = useDesignStore.getState().state.rooms.find(r => r.id === room.id)?.decor?.find(d => d.id === item.id);
+              event.target.position(saved?.position ?? item.position);
             }}>
             {outline.length > 0
               ? <Line points={outline.flatMap(p => [p.x - item.position.x, p.y - item.position.y])} closed stroke="#634979" strokeWidth={1.5} strokeScaleEnabled={false} fill="rgba(150,115,170,0.13)" />

@@ -7,6 +7,7 @@ import {
   waitForPresentationFit,
   waitForSupplierInstances,
   waitForViewportCaptureReady,
+  waitForViewportMaterialTextures,
 } from './previewViewportSnapshot';
 
 const SETTLE_MS = 900;
@@ -63,6 +64,7 @@ export async function prepareAndCaptureViewportForAiRender(): Promise<{
     }
 
     await sleep(SETTLE_MS);
+    await waitForViewportMaterialTextures();
 
     const capture = getPresentationCapture();
     if (!capture) throw new Error(failure);

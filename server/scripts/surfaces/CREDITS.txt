@@ -1,0 +1,39 @@
+White Plaster 02 and Interior Tiles, Poly Haven, CC0.
+https://polyhaven.com/a/white_plaster_02
+https://polyhaven.com/a/interior_tiles
+https://polyhaven.com/license
+
+Fabric Pattern 05, Poly Haven, CC0. Yarn contrast extracted from the colour scan
+and combined with the scanned roughness so the selected fabric controls the dye.
+https://polyhaven.com/a/fabric_pattern_05
+
+Teak Veneer, Jenelle van Heerden via Poly Haven, CC0. The diffuse, displacement
+and roughness scan maps cover one metre, with the grain along the U axis.
+https://polyhaven.com/a/teak_veneer
+
+The plaster maps cover one metre. The ceramic maps isolate the surface of one tile
+from the original scan so Lamna's selected tile size, joint and rotation control the layout.
+
+Black Marble uses ambientCG Marble 017. Grey Marble uses ambientCG Marble 012.
+The supplied colour, roughness and displacement maps are CC0. Lamna maps one
+repeat per metre and uses displacement as shader bump without changing geometry.
+https://ambientcg.com/a/Marble017
+https://ambientcg.com/a/Marble012
+https://docs.ambientcg.com/license/
+
+Oak Veneer 01 by Jenelle van Heerden via Poly Haven, CC0. The floor shader
+uses the 1.8 metre colour, roughness and displacement maps along each board.
+https://polyhaven.com/a/oak_veneer_01
+
+Natural Oak box panels use the same Oak Veneer 01 scan at its 1.8 metre repeat.
+White Marble uses ambientCG Marble 021 colour, roughness and displacement (CC0).
+This is a procedural stone material. The one-metre repeat is a display assumption.
+https://ambientcg.com/a/Marble021
+
+Natural Oak cabinet fronts use Oak Veneer 05 by Jenelle van Heerden, Poly Haven (CC0).
+Colour, roughness and tangent-space OpenGL normals use the published 1 x 1 metre scan.
+https://polyhaven.com/a/oak_veneer_05
+Oak Veneer 01 floorboards and veneer panels use the artist's OpenGL normal map at the same repeat as the colour scan.
+
+Suede HPL uses Lamna's synthetic press-plate approximation (32 mm repeat).
+The red channel stores height and the green channel modulates roughness. Catalogue photos supply the printed colour separately.

@@ -15,13 +15,13 @@ import { designApi } from '../../lib/api';
 export function LaminatePicker({ value, onChange, purpose, label }: {
   value?: { id: number; name: string } | null;
   onChange: (value: Pick<LpLaminateFinish, 'id' | 'name'> | null) => void;
-  purpose: 'internal' | 'external';
+  purpose?: 'internal' | 'external';
   label: string;
 }) {
   const inputId = useId();
   const [search, setSearch] = useState('');
   const catalogue = useLpLaminateCatalogue(search, true, purpose);
-  const choices = catalogue.data?.data?.filter(item => item.purpose === purpose) ?? [];
+  const choices = catalogue.data?.data?.filter(item => !purpose || item.purpose === purpose) ?? [];
   const noFinish = { id: 0, name: 'None' };
 
   return <div className="tray-control-row">

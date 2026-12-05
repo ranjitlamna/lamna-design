@@ -3,7 +3,20 @@ import { useDesignStore } from '../stores/design.store';
 import { isFinishableWardrobeInsert, namedBoardCore, panelFinishKey, panelsOf } from '@lamna/parametric';
 import type { StockCore } from '@lamna/types';
 
-export function applyMaterialToFront(roomId: string, moduleId: string, id: string, material: string, stockCore?: StockCore): boolean {
+function catalogueFinish(name: string, id?: number | null) {
+  return id && Number.isSafeInteger(id) && id > 0 ? { id, name } : undefined;
+}
+
+export function applyMaterialToModule(roomId: string, moduleId: string, material: string, stockCore?: StockCore,
+  laminateMasterId?: number | null) {
+  const outerLaminate = catalogueFinish(material, laminateMasterId);
+  useDesignStore.getState().updateModule(roomId, moduleId, {
+    material, outerLaminate, ...(!outerLaminate && stockCore && { stockCore }),
+  });
+}
+
+export function applyMaterialToFront(roomId: string, moduleId: string, id: string, material: string, stockCore?: StockCore,
+  laminateMasterId?: number | null): boolean {
   const ds = useDesignStore.getState();
   const room = ds.state.rooms.find(r => r.id === roomId);
   const mod = room?.modules.find(m => m.id === moduleId);
@@ -12,16 +25,26 @@ export function applyMaterialToFront(roomId: string, moduleId: string, id: strin
   const fronts = panelsOf(mod, undefined, { style }).filter(s => s.frontKey);
   const part = /^\d+$/.test(id) ? fronts[Number(id)] : fronts.find(s => s.frontKey === id);
   if (!part?.frontKey) return false;
+  const key = panelFinishKey(part);
+  const outer = catalogueFinish(material, laminateMasterId);
+  if (outer) {
+    ds.updateModule(roomId, moduleId, {
+      panelMaterials: { ...mod.panelMaterials, [key]: { ...mod.panelMaterials?.[key], outer } },
+    });
+    return true;
+  }
   const prior = mod.frontFinishes?.[part.frontKey];
   const core = stockCore ?? namedBoardCore(material) ?? prior?.stockCore;
-  if (prior?.material === material && prior.stockCore === core) return true;
+  const current = mod.panelMaterials?.[key];
+  if (prior?.material === material && prior.stockCore === core && !current?.outer) return true;
   ds.updateModule(roomId, moduleId, { frontFinishes: {
     ...mod.frontFinishes, [part.frontKey]: { material, ...(core && { stockCore: core }) },
-  } });
+  }, ...(current?.outer && { panelMaterials: { ...mod.panelMaterials, [key]: { ...current, outer: null } } }) });
   return true;
 }
 
-export function applyMaterialToPanel(roomId: string, moduleId: string, id: string, material: string, stockCore?: StockCore): boolean {
+export function applyMaterialToPanel(roomId: string, moduleId: string, id: string, material: string, stockCore?: StockCore,
+  laminateMasterId?: number | null): boolean {
   const ds = useDesignStore.getState();
   const room = ds.state.rooms.find(r => r.id === roomId);
   const mod = room?.modules.find(m => m.id === moduleId);
@@ -29,13 +52,22 @@ export function applyMaterialToPanel(roomId: string, moduleId: string, id: strin
   const style = room?.moduleStyles?.find(s => s.moduleId === moduleId);
   const panel = panelsOf(mod, undefined, { style }).find(s => s.id === id);
   if (!panel) return false;
-  if (panel.frontKey) return applyMaterialToFront(roomId, moduleId, panel.frontKey, material, stockCore);
+  if (panel.frontKey) return applyMaterialToFront(roomId, moduleId, panel.frontKey, material, stockCore, laminateMasterId);
   const key = panelFinishKey(panel);
+  const outer = catalogueFinish(material, laminateMasterId);
+  if (outer) {
+    ds.updateModule(roomId, moduleId, {
+      panelMaterials: { ...mod.panelMaterials, [key]: { ...mod.panelMaterials?.[key], outer } },
+    });
+    return true;
+  }
   const prior = mod.panelFinishes?.[key];
   const core = stockCore ?? namedBoardCore(material) ?? prior?.stockCore;
-  if (prior?.material === material && prior.stockCore === core) return true;
+  const current = mod.panelMaterials?.[key];
+  if (prior?.material === material && prior.stockCore === core && !current?.outer) return true;
   ds.updateModule(roomId, moduleId, {
     panelFinishes: { ...mod.panelFinishes, [key]: { material, ...(core && { stockCore: core }) } },
+    ...(current?.outer && { panelMaterials: { ...mod.panelMaterials, [key]: { ...current, outer: null } } }),
   });
   return true;
 }
@@ -55,7 +87,8 @@ export function applyMaterialToModuleFace(
   roomId: string,
   moduleId: string,
   face: CabinetFaceKey,
-  materialName: string
+  materialName: string,
+  laminateMasterId?: number | null,
 ): void {
   const ds = useDesignStore.getState();
   const mod = ds.state.rooms.find((r) => r.id === roomId)?.modules.find((m) => m.id === moduleId);
@@ -65,6 +98,7 @@ export function applyMaterialToModuleFace(
       ...(mod.faceFinish ?? {}),
       [face]: materialName,
     },
+    faceLaminate: { ...mod.faceLaminate, [face]: catalogueFinish(materialName, laminateMasterId) },
   });
 }
 

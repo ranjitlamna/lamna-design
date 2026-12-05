@@ -1,15 +1,192 @@
-import type { CatalogItem, DecorInstance, Point2D, Space } from '@lamna/types';
+import { FurnitureModelUrlSchema, type CatalogItem, type DecorInstance, type Point2D, type Space, type Worktop } from '@lamna/types';
 import { displayWorktopTopZ, resolveCabinetStack } from './cabinetStack.js';
 import { pointInPolygon } from './placementWarnings.js';
 import { modulePlanOutline } from './planDrawScale.js';
-import { modulePlanCenter } from './worktop.js';
+import { automaticWorktopForDisplay, automaticWorktopWithCutout, modulePlanCenter, worktopReplacesAutomaticTop } from './worktop.js';
+import { catalogFurnitureParts, furnitureModelFit, furnitureModelUrl, placedFurnitureModel } from './furniture.js';
+import { beddingAccessoryElevation, sofaSurfaceHeight } from './drapedLinen.js';
+import { wallChord } from './wallSolids.js';
+import { roomPolygon } from './roomPolygon.js';
+import { studioPropById } from './studioProps.js';
+import { collectionById } from './kitchenCollections.js';
+import { residentialSupportHeight } from './residentialSupport.js';
+
+const countertopAppliance = /^built-in:decor:app-(?:hob-|induction-|cooktop-|mw-counter$|otg$)/;
+const insetSinkId = 'built-in:decor:acc-inset-sink';
+const countertopMixerId = 'built-in:decor:studio-arched-mixer';
+
+/** The supplied chair meshes have their seat front on positive local plan Y. */
+export function diningChairOrientation(room: Space, chair: DecorInstance) {
+  if (chair.z > 50 || (chair.catalogItemId !== 'built-in:decor:chair-dining' &&
+      chair.catalogItemId !== 'built-in:decor:studio-bentwood-dining-chair')) return;
+  const point = chair.position;
+  const sides = (room.decor ?? []).flatMap(table => {
+    if (table.z > 50 || placedFurnitureModel(table)?.decorKind !== 'dining') return [];
+    const fit = furnitureModelFit(table);
+    if (!fit || fit.height < 650 || fit.height > 850 || /:(?:desk-|table-side-)/.test(table.catalogItemId)) return [];
+    const angle = table.orientation * Math.PI / 180;
+    const dx = point.x - table.position.x, dy = point.y - table.position.y;
+    const x = dx * Math.cos(angle) - dy * Math.sin(angle);
+    const y = dx * Math.sin(angle) + dy * Math.cos(angle);
+    const wx = fit.width / 2, wy = fit.depth / 2;
+    if (Math.abs(x) <= wx && Math.abs(y) > wy) {
+      return [{ gap: Math.abs(y) - wy, angle: table.orientation + (y > 0 ? 180 : 0) }];
+    }
+    if (Math.abs(y) <= wy && Math.abs(x) > wx) {
+      return [{ gap: Math.abs(x) - wx, angle: table.orientation + (x > 0 ? -90 : 90) }];
+    }
+    return [];
+  }).filter(side => side.gap <= 650).sort((a, b) => a.gap - b.gap);
+  const [nearest, other] = sides;
+  if (!nearest || (other && other.gap - nearest.gap < 100)) return;
+  return ((nearest.angle % 360) + 360) % 360;
+}
+
+function plumbingSupportPoints(item: DecorInstance): Point2D[] {
+  if (item.catalogItemId === insetSinkId) return [item.position];
+  // Deck gasket measured from the bottom of the bundled mixer GLB. The
+  // spout overhangs the sink, so the model centre can be over the cutout.
+  const widthScale = item.scale * (item.sizeFactors?.width ?? 1);
+  const depthScale = item.scale * (item.sizeFactors?.depth ?? 1);
+  const yaw = item.orientation * Math.PI / 180;
+  const cos = Math.cos(yaw), sin = Math.sin(yaw);
+  return [-41, 13].flatMap(x => [-124.5, -70.5].map(y => ({
+    x: item.position.x + x * widthScale * cos + y * depthScale * sin,
+    y: item.position.y - x * widthScale * sin + y * depthScale * cos,
+  })));
+}
+
+function plumbingMountsOnTop(id: string, points: Point2D[], top: Worktop) {
+  return !top.hidden && points.every(point => pointInPolygon(point, top.polygon) &&
+    (top.cutouts ?? []).some(hole => pointInPolygon(point, hole)) === (id === insetSinkId));
+}
+
+/** The sink needs an opening; the mixer needs solid countertop at its base. */
+export function worktopPlumbingElevation(room: Space, item: DecorInstance) {
+  const id = item.catalogItemId;
+  if (id !== insetSinkId && id !== countertopMixerId) return;
+  const points = plumbingSupportPoints(item);
+  const tops = (room.worktops ?? []).filter(top => !top.hidden);
+  const heights = tops.filter(top => plumbingMountsOnTop(id, points, top))
+    .map(top => displayWorktopTopZ(top, room.modules, room.moduleStyles));
+  for (const module of room.modules) {
+    const outline = modulePlanOutline(module);
+    if (module.hidden || !points.every(point => pointInPolygon(point, outline)) ||
+        tops.some(top => worktopReplacesAutomaticTop(top, module))) continue;
+    const style = room.moduleStyles?.find(style => style.moduleId === module.id);
+    const automatic = automaticWorktopWithCutout(module, style);
+    if (automatic) {
+      if (plumbingMountsOnTop(id, points, automatic)) heights.push(automatic.topZ);
+    } else if (id === countertopMixerId) {
+      const stack = resolveCabinetStack(module, style);
+      if (stack.countertopMm > 0) heights.push(stack.carcassTopMm + stack.countertopMm);
+    }
+  }
+  // Let the designer resolve vertically stacked, ambiguous supports.
+  const distinct = [...new Set(heights)];
+  return distinct.length === 1 ? distinct[0] : undefined;
+}
+
+/** Keep objects seated on a single moved slab, not objects manually offset above it. */
+export function worktopMountedDecorElevations(room: Space, tops: Worktop[]): Map<string, number> {
+  const changed = new Map<string, number>();
+  for (const item of room.decor ?? []) {
+    const id = item.catalogItemId;
+    const appliance = countertopAppliance.test(id) || collectionById.get(id)?.key === 'induction';
+    const mount = studioPropById.get(id)?.mount ?? collectionById.get(id)?.mount;
+    if (!appliance && mount !== 'surface' && !/^built-in:decor:(acc-|plant-tabletop|lt-table)/.test(id)) continue;
+    if (id === 'built-in:decor:acc-curtains') continue;
+    const plumbing = id === insetSinkId || id === countertopMixerId ? plumbingSupportPoints(item) : undefined;
+    const onSurface = (top: Worktop) => plumbing
+      ? plumbingMountsOnTop(id, plumbing, top)
+      : !top.hidden && pointInPolygon(item.position, top.polygon) &&
+      (appliance || !(top.cutouts ?? []).some(hole => pointInPolygon(item.position, hole)));
+    const supports = (room.worktops ?? []).filter(top => onSurface(top) &&
+      Math.abs(displayWorktopTopZ(top, room.modules, room.moduleStyles) - item.z) <= .5);
+    if (supports.length !== 1) continue;
+    const next = tops.find(top => top.id === supports[0]!.id);
+    if (next && onSurface(next) && next.topZ !== supports[0]!.topZ) changed.set(item.id, next.topZ);
+  }
+  return changed;
+}
 
 export function snapshotFurnitureModel(item: CatalogItem): DecorInstance['catalogModel'] {
   if (!item.decorKind) return undefined;
-  return { name: item.name, category: item.category, decorKind: item.decorKind,
-    skuCode: item.skuCode, variants: item.supplierVariants,
-    ...(item.modelUrl && /^\/uploads\/[a-f\d-]{36}\.glb$/i.test(item.modelUrl) && { modelUrl: item.modelUrl }),
+  return { name: item.name, decorKind: item.decorKind,
+    ...(item.category && {category: item.category}), ...(item.skuCode && {skuCode: item.skuCode}),
+    ...(item.supplierVariants && {variants: item.supplierVariants}),
+    ...(item.modelUrl && FurnitureModelUrlSchema.safeParse(item.modelUrl).success && { modelUrl: item.modelUrl }),
     defaultWidth: item.defaultWidth, defaultDepth: item.defaultDepth, defaultHeight: item.defaultHeight };
+}
+
+export function canRestOnSurface(item: DecorInstance): boolean {
+  const id = item.catalogItemId;
+  if (id === insetSinkId || id === countertopMixerId || id === 'built-in:decor:acc-curtains') return false;
+  const mount = studioPropById.get(id)?.mount ?? collectionById.get(id)?.mount;
+  return mount ? mount === 'surface' : /^built-in:decor:(acc-|plant-tabletop|lt-table)/.test(id);
+}
+
+export function surfaceAccessoryElevation(room: Space, item: DecorInstance): number | undefined {
+  if (!canRestOnSurface(item)) return;
+  const point = item.position;
+  const bedding = beddingAccessoryElevation(item, room.decor ?? []);
+  if (bedding !== undefined) return bedding;
+
+  const hasStockAtPoint = (top: Worktop) => pointInPolygon(point, top.polygon) &&
+    !(top.cutouts ?? []).some(hole => pointInPolygon(point, hole));
+  const tops = (room.worktops ?? []).filter(top => !top.hidden);
+  const heights = tops.filter(hasStockAtPoint).map(top => displayWorktopTopZ(top, room.modules, room.moduleStyles));
+  for (const module of room.modules) {
+    if (module.hidden || module.excludedFromProduction || !pointInPolygon(point, modulePlanOutline(module)) ||
+        tops.some(top => worktopReplacesAutomaticTop(top, module))) continue;
+    const style = room.moduleStyles?.find(value => value.moduleId === module.id);
+    const automatic = automaticWorktopForDisplay(module, style);
+    if (automatic) {
+      if (hasStockAtPoint(automatic)) heights.push(automatic.topZ);
+    } else {
+      const stack = resolveCabinetStack(module, style);
+      if (stack.countertopMm > 0) heights.push(stack.carcassTopMm + stack.countertopMm);
+    }
+  }
+
+  for (const support of room.decor ?? []) {
+    if (support.id === item.id) continue;
+    if (/^built-in:decor:studio-(?:bed|sofa)-/.test(support.catalogItemId) && !support.catalogModel?.modelUrl) {
+      const surface = residentialSupportHeight(support, point.x, point.y);
+      if (surface !== undefined) heights.push(surface);
+      continue;
+    }
+    const seat = sofaSurfaceHeight(support, point.x, point.y);
+    if (seat !== undefined) {
+      heights.push(seat);
+      continue;
+    }
+    if (furnitureModelUrl(support) === '/furniture/draped-table.glb') {
+      const model = placedFurnitureModel(support)!;
+      const angle = support.orientation * Math.PI / 180;
+      const dx = point.x - support.position.x, dz = point.y - support.position.y;
+      const cos = Math.cos(angle), sin = Math.sin(angle);
+      // Measured tabletop under the bundled cloth. Its outer overhang cannot support a prop.
+      if (Math.abs(dx * cos - dz * sin) < model.defaultWidth * support.scale * (support.sizeFactors?.width ?? 1) * .45 &&
+          Math.abs(dx * sin + dz * cos) < model.defaultDepth * support.scale * (support.sizeFactors?.depth ?? 1) * .4) {
+        heights.push(support.z + .9283 * model.defaultHeight * support.scale * (support.sizeFactors?.height ?? 1));
+      }
+      continue;
+    }
+    const kind = placedFurnitureModel(support)?.decorKind;
+    if (kind !== 'dining' && kind !== 'sofa' && kind !== 'bed' && kind !== 'chair') continue;
+    for (const part of catalogFurnitureParts(support)) {
+      const [x, y, z] = part.center, [w, h, d] = part.size;
+      const dx = point.x - x, dz = point.y - z;
+      const cos = Math.cos(part.yaw), sin = Math.sin(part.yaw);
+      if (Math.abs(dx * cos - dz * sin) <= w / 2 && Math.abs(dx * sin + dz * cos) <= d / 2) heights.push(y + h / 2);
+    }
+  }
+  if (!heights.length) return;
+  // Draped meshes hang below their supporting surface.
+  const drape = /:acc-(throw|quilt)$/.test(item.catalogItemId)
+    ? (placedFurnitureModel(item)?.defaultHeight ?? 0) * .78 : 0;
+  return Math.max(0, Math.max(...heights) - drape);
 }
 
 /** Catalogue quick-add may use the selected cabinet. Canvas clicks and drops use their actual plan point. */
@@ -18,7 +195,111 @@ export function placeCatalogDecor(item: CatalogItem, room: Space, point: Point2D
   const instance: DecorInstance = { id, catalogItemId, position: point, z: 0, orientation: 0, scale: 1,
     ...(item.decorKind && { catalogModel: snapshotFurnitureModel(item) }),
     drawingPrefix: item.decorKind && item.decorKind !== 'appliance' ? 'FF' : 'AP' };
-  if (!/^built-in:decor:app-(?:hob-|induction-|cooktop-|mw-counter$|otg$)/.test(catalogItemId)) return instance;
+  instance.orientation = diningChairOrientation(room, instance) ?? 0;
+  if (catalogItemId === insetSinkId || catalogItemId === countertopMixerId) {
+    instance.z = worktopPlumbingElevation(room, instance) ?? 0;
+    return instance;
+  }
+  const mount = studioPropById.get(catalogItemId)?.mount ?? collectionById.get(catalogItemId)?.mount;
+  if (collectionById.get(catalogItemId)?.key === 'strip') {
+    const host = room.modules.find(mod => mod.type === 'wall' && !mod.hidden &&
+      (selectedModuleId ? mod.id === selectedModuleId : pointInPolygon(point,modulePlanOutline(mod))));
+    instance.z = Math.max(0,(host?.mountBottomMm ?? 1400)-item.defaultHeight);
+    if(host) {
+      instance.position = modulePlanCenter(host);
+      instance.orientation = -(host.orientation ?? 0);
+    }
+    return instance;
+  }
+  const isVanityMirror = catalogItemId === 'built-in:decor:art-vanity-mirror';
+  const isShowerColumn = catalogItemId === 'built-in:decor:bath-shower-column';
+  if (isVanityMirror || isShowerColumn || mount === 'wall') {
+    // The column's catalogue height already includes the clearance under its valve.
+    const base = isShowerColumn ? 0 : isVanityMirror ? 1100 : Math.max(0, 1500 - item.defaultHeight / 2);
+    if (isVanityMirror) instance.z = base;
+    const ring = roomPolygon(room);
+    let nearest = isShowerColumn ? Infinity : 900;
+    for (const wall of room.walls) {
+      if (wall.hidden || wall.shape === 'arc' || !wall.start || !wall.end) continue;
+      const dx = wall.end.x - wall.start.x, dy = wall.end.y - wall.start.y;
+      const length = Math.hypot(dx, dy), half = item.defaultWidth / 2;
+      if (length < item.defaultWidth || wall.height < base + item.defaultHeight) continue;
+      const ux = dx / length, uy = dy / length;
+      const along = Math.max(half, Math.min(length - half, (point.x - wall.start.x) * ux + (point.y - wall.start.y) * uy));
+      const cx = wall.start.x + ux * along, cy = wall.start.y + uy * along;
+      const distance = Math.hypot(point.x - cx, point.y - cy);
+      if (distance > nearest) continue;
+      const openings = [...(room.doors ?? []), ...(room.windows ?? [])];
+      if (openings.some(o => {
+        const sill = 'sillHeight' in o ? o.sillHeight ?? 900 : 0;
+        return o.wallId === wall.id && !o.hidden && along + half > o.position && along - half < o.position + o.width &&
+          base < sill + o.height && base + item.defaultHeight > sill;
+      })) continue;
+      const offset = (wall.thickness + item.defaultDepth) / 2 + 1;
+      const side = pointInPolygon({x:cx-uy*offset,y:cy+ux*offset},ring) ? 1 : -1;
+      instance.position = {x:cx-side*uy*offset,y:cy+side*ux*offset};
+      instance.orientation = Math.atan2(-side*uy,side*ux) * 180 / Math.PI;
+      instance.z = base;
+      nearest = distance;
+    }
+    return instance;
+  }
+  // Keep the whole folded stack on the mattress when the drop lands beside the headboard.
+  if (catalogItemId === 'built-in:decor:acc-blanket-folded' || catalogItemId === 'built-in:decor:studio-quilt-stack') {
+    for (const bed of room.decor ?? []) {
+      const model = placedFurnitureModel(bed);
+      if (model?.decorKind !== 'bed' || /:(bed-headboard|bed-bunk|bed-loft|bed-cot)$/.test(bed.catalogItemId)) continue;
+      const a = bed.orientation * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
+      const dx = point.x - bed.position.x, dz = point.y - bed.position.y;
+      const x = dx * cos - dz * sin, z = dx * sin + dz * cos;
+      const width = model.defaultWidth * bed.scale * (bed.sizeFactors?.width ?? 1);
+      const depth = model.defaultDepth * bed.scale * (bed.sizeFactors?.depth ?? 1);
+      if (Math.abs(x) > width / 2 || Math.abs(z) > depth / 2) continue;
+      const side = (width * .96 - item.defaultWidth) / 2;
+      const foot = (depth * .96 - item.defaultDepth) / 2;
+      const head = Math.max(-foot, -depth / 2 + 80 * bed.scale * (bed.sizeFactors?.depth ?? 1) + item.defaultDepth / 2);
+      if (side < 0 || head > foot) continue;
+      const u = Math.max(-side, Math.min(side, x)), v = Math.max(head, Math.min(foot, z));
+      point = { x: bed.position.x + u * cos + v * sin, y: bed.position.y - u * sin + v * cos };
+      instance.position = point;
+      instance.orientation = bed.orientation;
+      break;
+    }
+  }
+  if (catalogItemId === 'built-in:decor:acc-curtains') {
+    const ring = roomPolygon(room);
+    let nearest = 1200;
+    for (const opening of room.windows ?? []) {
+      const wall = room.walls.find(w => w.id === opening.wallId && !w.hidden);
+      if (!wall || opening.hidden) continue;
+      const chord = wallChord(wall, opening.position, opening.width, 0, opening.height);
+      const a = chord.angleDeg*Math.PI/180, dx=Math.cos(a), dy=Math.sin(a);
+      const cx=chord.x+dx*chord.length/2, cy=chord.z+dy*chord.length/2;
+      const distance = Math.hypot(point.x-cx,point.y-cy);
+      if (distance > nearest) continue;
+      nearest = distance;
+      const clearance = wall.thickness/2 + Math.max(opening.sillProjection ?? 40,40) + item.defaultDepth/2 + 12;
+      const side = pointInPolygon({x:cx-dy*clearance,y:cy+dx*clearance},ring) ? 1 : -1;
+      instance.position = {x:cx-side*dy*clearance,y:cy+side*dx*clearance};
+      instance.orientation = -chord.angleDeg;
+      instance.z = 15;
+      const ceiling=wall.height-(room.falseCeiling?.enabled ? room.falseCeiling.dropMm : 0);
+      const head = Math.min(ceiling-25,(opening.sillHeight ?? 900)+opening.height+120);
+      instance.sizeFactors = {width:Math.min(10,(opening.width+300)/item.defaultWidth),depth:1,
+        height:Math.max(.02,Math.min(10,(head-instance.z)/item.defaultHeight))};
+    }
+    return instance;
+  }
+  if (mount === 'ceiling' || /^built-in:decor:lt-(chandelier|pendant)/.test(catalogItemId)) {
+    const ceiling = room.walls.length ? Math.max(...room.walls.map(w => w.height)) : 2700;
+    instance.z = Math.max(0, ceiling - (room.falseCeiling?.enabled ? room.falseCeiling.dropMm : 0) - item.defaultHeight);
+    return instance;
+  }
+  if (canRestOnSurface(instance)) {
+    instance.z = surfaceAccessoryElevation(room, instance) ?? 0;
+    return instance;
+  }
+  if (!countertopAppliance.test(catalogItemId)) return instance;
   const tops = (room.worktops ?? []).filter(top => !top.hidden);
   const selected = room.modules.find(mod => mod.id === selectedModuleId && !mod.hidden);
   function supportAt(position: Point2D) {

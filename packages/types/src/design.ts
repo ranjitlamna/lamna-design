@@ -1,3 +1,4 @@
+import { RoomRenderSetupSchema } from './renderLighting.js';
 import { MetalDrawerProfileSchema } from './metalDrawerProfile.js';
 import { z } from 'zod';
 import { ConstructionMethodSchema, ConstructionMethodTypeDefaultSchema } from './construction-method.js';
@@ -349,6 +350,27 @@ export const ProjectSettingsSchema = z.object({
 });
 export type ProjectSettings = z.infer<typeof ProjectSettingsSchema>;
 export type PanelMaterials = z.infer<typeof PanelMaterialsSchema>;
+export const PanelSheenSchema = z.enum(['matte', 'satin', 'gloss', 'suede-hpl']);
+export const EdgeBandSheenSchema = PanelSheenSchema.exclude(['suede-hpl']);
+export type PanelSheen = z.infer<typeof PanelSheenSchema>;
+export interface LaminateSample {
+  widthMm: number;
+  heightMm: number;
+  rotationDeg: number;
+  offsetXmm: number;
+  offsetYmm: number;
+  lockProportions?: boolean;
+  wrap?: 'repeat' | 'mirror';
+}
+const LaminateSampleSchema: z.ZodType<LaminateSample> = z.object({
+  widthMm: positiveDim, heightMm: positiveDim,
+  lockProportions: z.boolean().optional(),
+  wrap: z.enum(['repeat', 'mirror']).optional(),
+  rotationDeg: z.number().finite().min(-360).max(360),
+  offsetXmm: z.number().finite(), offsetYmm: z.number().finite(),
+});
+export const PanelSampleSchema = z.object({ outer: LaminateSampleSchema.optional(), inner: LaminateSampleSchema.optional() });
+export type PanelSample = z.infer<typeof PanelSampleSchema>;
 
 export const ModuleSchema = z.object({
   id: idString,
@@ -356,6 +378,12 @@ export const ModuleSchema = z.object({
   materialRule: ProjectMaterialRuleSchema.optional(),
   wallRo: z.boolean().optional(),
   panelMaterials: z.record(z.string().max(240), PanelMaterialsSchema).optional(),
+  panelSamples: z.record(z.string().max(240), PanelSampleSchema).optional(),
+  panelSheen: z.record(z.string().max(240), z.object({
+    outer: PanelSheenSchema.optional(),
+    inner: PanelSheenSchema.optional(),
+    edge: EdgeBandSheenSchema.optional(),
+  })).optional(),
   x: z.number().finite(),
   y: z.number().finite(),
   width: positiveDim,
@@ -422,6 +450,8 @@ export const ModuleSchema = z.object({
   drawerFrontGapMm: z.number().min(0).max(20).optional(),
   hingedShutterCount: z.union([z.literal(1), z.literal(2)]).optional(),
   material: z.string().min(1).max(120),
+  /** Catalogue finish inherited by panels that use the whole-unit material. */
+  outerLaminate: ProjectLaminateSchema.optional(),
   /** Structural grade when the body material is specified by a finish or trade name. */
   stockCore: StockCoreSchema.optional(),
   /** Finish of one physical shutter or drawer front, keyed within this cabinet. */
@@ -514,6 +544,11 @@ export const ModuleSchema = z.object({
     })
     .partial()
     .optional(),
+  faceLaminate: z.object({
+    front: ProjectLaminateSchema.optional(), back: ProjectLaminateSchema.optional(),
+    left: ProjectLaminateSchema.optional(), right: ProjectLaminateSchema.optional(),
+    top: ProjectLaminateSchema.optional(), bottom: ProjectLaminateSchema.optional(),
+  }).optional(),
   /**
    * Per-edge band override for the visible carcass edges. Notation strings
    * follow the same convention as cutlist rows (`'pvc-2mm'` etc). Empty
@@ -735,6 +770,10 @@ export const DoorSchema = z.object({
   height: positiveDim,
   thickness: positiveDim.optional(),
   swingDirection: z.enum(['left', 'right', 'in', 'out']).optional(),
+  presentationStyle: z.enum(['flush', 'recessed-panel']).optional(),
+  presentationFinish: z.enum(['solid-colour', 'wood-veneer']).optional(),
+  presentationColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  leverFinish: z.enum(['none', 'brushed-steel', 'matte-black']).optional(),
   /** Jamb depth (mm), how far the frame protrudes into the opening. */
   jambDepth: nonNegativeDim.optional(),
   /** Header (lintel) height above the opening, mm. */
@@ -746,6 +785,7 @@ export const DoorSchema = z.object({
 });
 export type Door = z.infer<typeof DoorSchema>;
 
+export const WindowGlazingSchema = z.enum(['clear', 'frosted', 'anti-reflective']);
 export const WindowOpeningSchema = z.object({
   id: idString,
   wallId: idString,
@@ -753,6 +793,7 @@ export const WindowOpeningSchema = z.object({
   width: positiveDim,
   height: positiveDim,
   sillHeight: nonNegativeDim.optional(),
+  glazing: WindowGlazingSchema.optional(),
   /** Jamb depth (mm), how far the frame protrudes into the opening. */
   jambDepth: nonNegativeDim.optional(),
   /** Sill projection (mm), how far the sill cap sticks out from the wall. */
@@ -842,6 +883,19 @@ export const SweepSolidSchema = z.object({
 export type SweepSolid = z.infer<typeof SweepSolidSchema>;
 
 // Wall treatments (Phase 5)
+export const TileFinishSchema = z.enum(['matte', 'satin', 'polished']);
+export const WallTileMaterialSchema = z.enum(['ceramic', 'grey-marble', 'white-marble']);
+const TileSurfaceSchema = z.object({
+  surfaceMaterial: WallTileMaterialSchema.optional(),
+  stoneRepeatMm: z.number().min(50).max(10000).optional(),
+  tileWidth: positiveDim,
+  tileHeight: positiveDim,
+  grout: z.number().nonnegative().max(50),
+  groutColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  finish: TileFinishSchema.optional(),
+});
+
 /**
  * Per-side override applied on top of the base treatment. `inside` is
  * the room-facing side (the side opposite the room's outline normal);
@@ -850,28 +904,27 @@ export type SweepSolid = z.infer<typeof SweepSolidSchema>;
  */
 const WallSideTreatmentSchema = z.object({
   paintColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
-  tilePattern: z
-    .object({
-      tileWidth: positiveDim,
-      tileHeight: positiveDim,
-      grout: z.number().nonnegative().max(50),
-      color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
-    })
-    .optional(),
+  tilePattern: TileSurfaceSchema.optional(),
 });
 export type WallSideTreatment = z.infer<typeof WallSideTreatmentSchema>;
+
+export const WallPaintSheenSchema = z.enum(['matte', 'eggshell', 'satin']);
+export type WallPaintSheen = z.infer<typeof WallPaintSheenSchema>;
+
+export const WallLaminateSchema = ProjectLaminateSchema.extend({
+  sampleWidthMm: z.number().min(50).max(10000),
+  sampleHeightMm: z.number().min(50).max(10000),
+  renderRepeat: z.enum(['automatic', 'continuous']).optional(),
+  sheen: PanelSheenSchema.exclude(['suede-hpl']).optional(),
+});
+export type WallLaminate = z.infer<typeof WallLaminateSchema>;
 
 export const WallTreatmentSchema = z.object({
   wallId: idString,
   paintColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
-  tilePattern: z
-    .object({
-      tileWidth: positiveDim,
-      tileHeight: positiveDim,
-      grout: z.number().nonnegative().max(50),
-      color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
-    })
-    .optional(),
+  paintSheen: WallPaintSheenSchema.optional(),
+  insideLaminate: WallLaminateSchema.optional(),
+  tilePattern: TileSurfaceSchema.optional(),
   /** Optional inside (room-facing) side override. */
   inside: WallSideTreatmentSchema.optional(),
   /** Optional outside (back) side override. */
@@ -894,11 +947,28 @@ export const WallTreatmentSchema = z.object({
 });
 export type WallTreatment = z.infer<typeof WallTreatmentSchema>;
 
-export const FalseCeilingSchema = z.object({
+export interface FalseCeiling {
+  enabled: boolean;
+  dropMm: number;
+  color?: string;
+  lights?: number;
+  downlights?: { lumens: number; kelvin: number; beamDeg: number };
+  coveHeightMm?: number;
+  coveInsetMm?: number;
+  coveColor?: string;
+  polygon?: Point2D[];
+}
+
+export const FalseCeilingSchema: z.ZodType<FalseCeiling> = z.object({
   enabled: z.boolean(),
   dropMm: nonNegativeDim,
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   lights: z.number().int().min(0).max(64).optional(),
+  downlights: z.object({
+    lumens: z.number().min(0).max(3000),
+    kelvin: z.number().min(2200).max(6500),
+    beamDeg: z.number().min(15).max(120),
+  }).optional(),
   /**
    * Optional perimeter cove strip (LED-style indirect light). `coveHeightMm`
    * is the strip's vertical face height, `coveInsetMm` how far the cove sits
@@ -915,7 +985,6 @@ export const FalseCeilingSchema = z.object({
    */
   polygon: z.array(Point2DSchema).min(3).max(64).optional(),
 });
-export type FalseCeiling = z.infer<typeof FalseCeilingSchema>;
 
 // Phase 6: planner annotations -- linear dimensions and floor tiling regions.
 const DimensionAnchorSchema = z.object({ wallId: idString, endpoint: z.enum(['start', 'end']) });
@@ -945,21 +1014,27 @@ export const TilingPatternSchema = z.enum([
   'hexagon',
 ]);
 export type TilingPattern = z.infer<typeof TilingPatternSchema>;
+export const FloorSurfaceMaterialSchema = z.enum([...WallTileMaterialSchema.options, 'natural-oak', 'room-finish']);
 
-export const FloorTilingSchema = z.object({
+export const FinishSampleSizeSchema = z.object({
+  widthMm: z.number().min(50).max(10000),
+  heightMm: z.number().min(50).max(10000),
+});
+
+export const FloorTilingSchema = TileSurfaceSchema.extend({
   id: idString,
   /** Intersection of the reference joint axes in plan millimetres. */
   origin: Point2DSchema.optional(),
   /** Polygon ring (mm) that bounds the tiled area. */
   polygon: z.array(Point2DSchema).min(3).max(64),
-  tileWidth: positiveDim,
-  tileHeight: positiveDim,
-  grout: z.number().nonnegative().max(50),
-  color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
   /** Pattern angle in degrees. */
   rotation: z.number().min(-180).max(180).optional(),
   /** Layout pattern. Defaults to `'grid'` when absent. */
   pattern: TilingPatternSchema.optional(),
+  surfaceMaterial: FloorSurfaceMaterialSchema.optional(),
+  woodRepeatMm: z.number().min(50).max(10000).optional(),
+  /** Physical repeat of the selected room photo, independently of tile size. */
+  roomFinishRepeat: FinishSampleSizeSchema.optional(),
   hidden: z.boolean().optional(),
 });
 export type FloorTiling = z.infer<typeof FloorTilingSchema>;
@@ -1069,10 +1144,20 @@ export type Stair = z.infer<typeof StairSchema>;
  * `IES_PRESETS` map). Position is in **plan mm**, mounting `z` is mm above
  * the slab.
  */
+export const ArchitecturalLightStyleSchema = z.enum([
+  'led-panel', 'cob-downlight', 'led-profile', 'mini-spot', 'magnetic-track', 'vanity-bar',
+  'under-cabinet-strip', 'shelf-strip',
+]);
+
 export const LightFixtureSchema = z.object({
+  catalogueRating: z.object({
+    lumens: z.number().positive().max(50_000), kelvin: z.number().min(1500).max(8000),
+  }).optional(),
   drawingNumber: z.number().int().positive().safe().optional(),
   id: idString,
   kind: z.enum(['recessed', 'pendant', 'spot', 'cove', 'wall-wash', 'strip', 'track']),
+  /** Optional physical housing and emitter for architectural fittings. */
+  style: ArchitecturalLightStyleSchema.optional(),
   x: z.number().finite(),
   y: z.number().finite(),
   z: nonNegativeDim,
@@ -1088,16 +1173,38 @@ export const LightFixtureSchema = z.object({
    * without a server round-trip.
    */
   iesUrl: z.string().max(300_000).optional(),
-  /** Beam half-angle, degrees. */
+  /** Rotation of the photometric distribution about its aim axis. */
+  iesRotationDeg: z.number().min(0).max(360).optional(),
+  /** Full outer beam angle, degrees. */
   beamDeg: z.number().min(1).max(180).optional(),
+  /** Diameter of the emitting surface of a generic spot or bulb. Zero models a point source. */
+  emitterDiameterMm: z.number().min(0).max(1000).optional(),
   lumens: z.number().positive().max(50_000).optional(),
   kelvin: z.number().min(1500).max(8000).optional(),
   /** Color rendering index 0–100 (optional; used in photometric reporting). */
   cri: z.number().min(0).max(100).optional(),
-  /** Optional aim target (mm). For spot/wall-wash. */
-  target: Point2DSchema.optional(),
+  /** Aim point in millimetres. Omitted z means floor level. */
+  target: Point2DSchema.extend({ z: nonNegativeDim.optional() }).optional(),
+  /** Absolute aim points for magnetic track heads in rail order. Null uses the fixture aim. */
+  headTargets: z.array(Point2DSchema.extend({ z: nonNegativeDim.optional() }).nullable()).max(3).optional(),
+  /** Percentage of each magnetic track head's rated output, in rail order. */
+  headOutputPercent: z.array(z.number().min(0).max(100)).max(3).optional(),
+  /** Fade at the edge of an architectural spot beam, as a percentage. */
+  beamEdgeSoftness: z.number().min(0).max(100).optional(),
+  /** Emitting face of a linear LED profile. Omitted means down. */
+  profileDirection: z.enum(['down', 'up', 'side']).optional(),
+  /** Task strip centre on the underside of a cabinet panel, in normalized panel coordinates. */
+  panelMount: z.object({
+    moduleId: idString,
+    panelId: idString,
+    u: z.number().min(0).max(1),
+    v: z.number().min(0).max(1),
+    nominalLength: positiveDim,
+  }).optional(),
   /** Strip / track length in mm. Only meaningful for `strip`/`track`/`cove`. */
   length: positiveDim.optional(),
+  /** Clockwise from the plan's positive X axis, in degrees. */
+  rotationDeg: z.number().finite().min(-360).max(360).optional(),
   on: z.boolean().optional(),
   hidden: z.boolean().optional(),
 });
@@ -1197,6 +1304,8 @@ export type Leaf = z.infer<typeof LeafSchema>;
 export const ModuleStyleSchema = z.object({
   moduleId: idString,
   doorStyle: DoorStyleSchema,
+  /** Optional visible surround for simple glass fronts in presentation views. */
+  glassFrameWidthMm: z.number().min(12).max(60).optional(),
   /** Per-module-face door style; wins over `doorStyle` for that face. */
   doorStyleBySide: z
     .object({
@@ -1360,6 +1469,12 @@ export const WorktopSchema = z.object({
   retainedSlabMm: z.number().min(0).max(600).optional(),
   fixingInstruction: z.string().max(240).optional(),
   material: z.string().min(1).max(120).default('quartz-white'),
+  /** Exact organisation material selected for the worktop finish. */
+  materialId: idString.optional(),
+  /** Colour of an untextured worktop in the editor and native stills. */
+  renderBaseColor: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
+  /** Reflective roughness of the finished worktop surface in the editor and native stills. */
+  renderRoughness: z.number().min(0).max(1).optional(),
   /** Clockwise rotation of the supplier sample from its original orientation in plan. */
   finishRotationDeg: z.number().min(-180).max(180).optional(),
   /** Physical size of one complete sample image, before rotation in plan. */
@@ -1441,6 +1556,8 @@ export const FixturePhotometricsSchema = z.object({
     .optional(),
   iesUrl: z.string().max(300_000).optional(),
   kind: z.enum(['recessed', 'pendant', 'spot', 'cove', 'wall-wash', 'strip', 'track']),
+  style: ArchitecturalLightStyleSchema.optional(),
+  length: positiveDim.optional(),
   /** Default mounting height above slab, mm. */
   mountZ: nonNegativeDim.optional(),
 });
@@ -1542,6 +1659,19 @@ export type SheetViewport = z.infer<typeof SheetViewportSchema>;
  */
 const supplierVariants = z.array(z.string().min(1).max(120)).max(64).optional();
 const decorKindSchema = z.enum(['sofa', 'bed', 'dining', 'chair', 'rug', 'plant', 'art', 'appliance']);
+export const CurtainFabricSchema = z.enum(['linen', 'sheer', 'dim-out']);
+export const FurnitureModelUrlSchema = z.string().regex(/^\/(?:uploads|api\/v1\/catalog\/personal-models)\/[a-f\d-]{36}\.glb$/i);
+
+const FurnitureLampSchema = z.object({
+  on: z.boolean(),
+  lumens: z.number().min(1).max(5000),
+  kelvin: z.number().min(1800).max(6500),
+  globeFinish: z.enum(['clear', 'etched']).optional(),
+  globeDistribution: z.literal('downward').optional(),
+  iesUrl: z.string().max(300_000).optional(),
+  iesFileName: z.string().max(255).optional(),
+});
+type FurnitureLamp = z.infer<typeof FurnitureLampSchema>;
 
 export const DecorInstanceSchema = z.object({
   id: idString,
@@ -1551,11 +1681,13 @@ export const DecorInstanceSchema = z.object({
     variants: supplierVariants,
     name: safeName, category: z.string().max(60).optional(), decorKind: decorKindSchema,
     skuCode: z.string().max(80).optional(),
-    modelUrl: z.string().regex(/^\/uploads\/[a-f\d-]{36}\.glb$/i).optional(),
+    modelUrl: FurnitureModelUrlSchema.optional(),
     defaultWidth: positiveDim, defaultDepth: positiveDim, defaultHeight: positiveDim,
   }).optional(),
   sizeFactors: z.object({ width: z.number().positive().max(10), depth: z.number().positive().max(10), height: z.number().positive().max(10) }).optional(),
   upholstery: z.enum(['woven', 'leather', 'velvet']).optional(),
+  curtainFabric: CurtainFabricSchema.optional(),
+  curtainOpeningPercent: z.number().min(0).max(100).optional(),
   chaiseSide: z.enum(['left', 'right']).optional(),
   /** Furniture placed before separate drawing prefixes keeps its issued AP mark. */
   drawingPrefix: z.enum(['AP', 'FF']).optional(),
@@ -1566,8 +1698,11 @@ export const DecorInstanceSchema = z.object({
   z: z.number().finite().default(0),
   scale: z.number().positive().max(10).default(1),
   tint: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  keepWoodGrain: z.boolean().optional(),
+  lamp: (FurnitureLampSchema as z.ZodType<FurnitureLamp>).optional(),
 });
 export type DecorInstance = z.infer<typeof DecorInstanceSchema>;
+type DecorInput = z.input<typeof DecorInstanceSchema>;
 
 /**
  * Saved 3D camera pose. Users can name "shots" of a design and jump
@@ -1576,6 +1711,7 @@ export type DecorInstance = z.infer<typeof DecorInstanceSchema>;
 export const CameraBookmarkSchema = z.object({
   id: idString,
   name: safeName,
+  roomId: idString.optional(),
   position: z.tuple([z.number(), z.number(), z.number()]),
   target: z.tuple([z.number(), z.number(), z.number()]),
   fov: z.number().min(10).max(120).default(45),
@@ -1774,6 +1910,7 @@ export const RoomLightingPresetSchema = z.enum([
 ]);
 
 export const SpaceSchema = z.object({
+  renderSetup: RoomRenderSetupSchema.optional(),
   projectMaterialRules: z.array(ProjectMaterialRuleSchema).max(100).optional(),
   id: idString,
   name: safeName,
@@ -1790,7 +1927,7 @@ export const SpaceSchema = z.object({
   columns: z.array(ColumnSchema).max(200).optional(),
   beams: z.array(BeamSchema).max(200).optional(),
   sweepSolids: z.array(SweepSolidSchema).max(200).optional(),
-  wallTreatments: z.array(WallTreatmentSchema).max(500).optional(),
+  wallTreatments: z.array<z.ZodType<WallTreatment>>(WallTreatmentSchema).max(500).optional(),
   falseCeiling: FalseCeilingSchema.optional(),
   dimensions: z.array(DimensionSchema).max(500).optional(),
   floorTilings: z.array(FloorTilingSchema).max(50).optional(),
@@ -1817,7 +1954,7 @@ export const SpaceSchema = z.object({
   sectionPlanes: z.array(SectionPlaneSchema).max(20).optional(),
   fillers: z.array(FillerSchema).max(200).optional(),
   worktops: z.array(WorktopSchema).max(50).optional(),
-  decor: z.array(DecorInstanceSchema).max(500).optional(),
+  decor: z.array<z.ZodType<DecorInstance, z.ZodTypeDef, DecorInput>>(DecorInstanceSchema).max(500).optional(),
   /** Wardrobe internal kit instances (mirrors, glass shutters, grills, etc.). */
   wardrobeInternals: z.array(WardrobeInternalSchema).max(500).optional(),
   /**
@@ -1868,6 +2005,13 @@ export const SpaceSchema = z.object({
   /** Finish applied to the room slab (E11). */
   floorFinishId: idString.optional(),
   floorFinishName: safeName.optional(),
+  floorFinishRepeat: FinishSampleSizeSchema.optional(),
+  floorFinishMirror: z.boolean().optional(),
+  floorFinishSheen: TileFinishSchema.optional(),
+  wallSkirting: z.object({
+    heightMm: z.number().min(0).max(300),
+    color: z.string().regex(/^#[0-9a-f]{6}$/i),
+  }).optional(),
 });
 export type Space = z.infer<typeof SpaceSchema>;
 
@@ -2096,7 +2240,9 @@ export type MachineProfile = z.infer<typeof MachineProfileSchema>;
  * fields, stored separately on the server. `DesignStateSchema` does not
  * embed templates; the API layer (and admin UI) own them.
  */
-export const DesignTemplateSchema = z.object({
+const DesignTemplateStateSchema: z.ZodLazy<typeof DesignStateSchema> = z.lazy(() => DesignStateSchema);
+
+const designTemplateFields = {
   id: idString,
   name: safeName,
   description: z.string().max(1000).optional(),
@@ -2105,10 +2251,12 @@ export const DesignTemplateSchema = z.object({
   /** Thumbnail data URL or asset URL. */
   thumbnailUrl: z.string().max(200_000).optional(),
   /** The starter `DesignState` cloned when a designer picks this template. */
-  state: z.lazy(() => DesignStateSchema),
   createdAt: z.string().optional(),
   updatedAt: z.string().optional(),
-});
+};
+export const DesignTemplateSchema: z.ZodObject<
+  typeof designTemplateFields & { state: typeof DesignTemplateStateSchema }
+> = z.object({ ...designTemplateFields, state: DesignTemplateStateSchema });
 export type DesignTemplate = z.infer<typeof DesignTemplateSchema>;
 
 /**
@@ -2480,6 +2628,8 @@ export const MaterialSchema = z.object({
   grainDirection: z.enum(['length', 'width', 'none']).optional(),
   /** PBR texture set for hi-fidelity preview. */
   pbr: PbrMapsSchema.optional(),
+  cabinetRoughness: z.string().max(4096).optional(),
+  cabinetNormal: z.string().max(4096).optional(),
   /** Stock sheets L×W mm + optional inventory qty (E1). Plus nest still takes `boards[]`. */
   boardSizes: z
     .array(

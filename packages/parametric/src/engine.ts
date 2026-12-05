@@ -149,7 +149,7 @@ export function generateCutlist(
   for (const sweep of sweepSolids) {
     // Solids consumed as boolean cutters are tooling geometry, not parts.
     if (cutterIds.has(sweep.id)) continue;
-    const row = sweepSolidToCutlistRow(sweep, { modules, walls: ctx.walls ?? [] });
+    const row = sweepSolidToCutlistRow(sweep, { modules, walls: ctx.walls ?? [], moduleStyles: ctx.moduleStyles });
     if (row) rows.push(row);
   }
   return ctx.preserveOwners ? rows : aggregateRows(rows);
@@ -323,7 +323,7 @@ function profileCutlistRow(sweep: SweepSolid): CutlistRow {
 /** Emit a contoured cutlist row from a plan-path sweep (F3 curved fronts). Bound sweeps → profile. */
 export function sweepSolidToCutlistRow(
   sweep: SweepSolid,
-  ctx: { modules?: Module[]; walls?: Wall[] } = {}
+  ctx: { modules?: Module[]; walls?: Wall[]; moduleStyles?: ModuleStyle[] } = {}
 ): CutlistRow | null {
   if (sweep.hidden) return null;
   if (!sweep.bindTo && sweep.mode === 'lathe') {
@@ -342,7 +342,7 @@ export function sweepSolidToCutlistRow(
     }
   }
   if (sweep.bindTo) {
-    const resolved = resolveBoundSweep(sweep, { modules: ctx.modules ?? [], walls: ctx.walls ?? [] });
+    const resolved = resolveBoundSweep(sweep, { ...ctx, modules: ctx.modules ?? [], walls: ctx.walls ?? [] });
     if (pathLengthMm(resolved) < 1) return null;
     return profileCutlistRow(resolved);
   }

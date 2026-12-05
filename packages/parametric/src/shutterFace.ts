@@ -1,9 +1,11 @@
 import polygonClipping, { type Pair } from 'polygon-clipping';
 import earcut from 'earcut';
+import { laminateSampleUv } from './materialAppearance.js';
 import type {
   CutlistRow,
   Module,
   PanelDefinition,
+  PanelSample,
   Point2D,
   ShutterFaceDesign,
   ShutterFaceRegion,
@@ -127,21 +129,73 @@ export function grooveRouteLengthsMm(resolved: ShutterFaceResolved): number[] {
   return resolved.grooves.map((g) => Math.round(g.lengthMm));
 }
 
+type ShutterStock = { width: number; length: number; thick: number; shutterFace?: ShutterFaceResolved };
+
+function activeGrooves(solid: ShutterStock) {
+  return solid.shutterFace?.grooves.filter(g => g.widthMm > 0 && g.depthMm > 0 && g.holeMm.length >= 3) ?? [];
+}
+
+/** Manifold cutter in panel-local, unit-box coordinates (front is +Z). */
+export interface ShutterRouterBit { vertices: [number, number, number][]; faces: number[][] }
+
+function triangulateRings(rings: Pair[][]) {
+  const points: Pair[] = [];
+  const holes: number[] = [];
+  for (const ring of rings) {
+    if (points.length) holes.push(points.length);
+    points.push(...ring);
+  }
+  return { points, index: earcut(points.flat(), holes) };
+}
+
+export function shutterRouteCutters(solid: ShutterStock): ShutterRouterBit[] {
+  if (Math.min(solid.width, solid.length, solid.thick) <= 0) return [];
+  return activeGrooves(solid).flatMap(g => polygonClipping.union([g.holeMm]).map(polygon => {
+    const rings = polygon.map(r => r.slice(0, -1));
+    const { points, index: tris } = triangulateRings(rings);
+    const count = points.length;
+    const depth = g.depthMm >= solid.thick ? solid.thick + 1 : g.depthMm;
+    const vertices = [.5 + 1 / solid.thick, .5 - depth / solid.thick].flatMap(z =>
+      points.map(([x, y]): [number, number, number] => [x / solid.width - .5, y / solid.length - .5, z]));
+    const faces: number[][] = [];
+    for (let i = 0; i < tris.length; i += 3) {
+      const [a, b, c] = [tris[i]!, tris[i+1]!, tris[i+2]!];
+      faces.push([a,b,c], [a+count,c+count,b+count]);
+    }
+    let start = 0;
+    for (const ring of rings) {
+      for (let j = 0; j < ring.length; j++) {
+        const a = start+j, b = start+(j+1)%ring.length;
+        faces.push([a,a+count,b+count,b]);
+      }
+      start += ring.length;
+    }
+    return { vertices, faces };
+  }));
+}
+
 /** Visible finish polygons in panel-local metres, shared by the viewport and HD export. */
-export function shutterFaceSurfaces(solid: { width: number; length: number; thick: number; shutterFace?: ShutterFaceResolved }, hostMaterial: string) {
+export function shutterFaceSurfaces(solid: ShutterStock, hostMaterial: string, sample?: PanelSample['outer']) {
   if (!solid.shutterFace) return [];
-  function surface(id: string, polygon: [number, number][], material: string, offsetMm: number) {
-    const index = earcut(polygon.flat());
+  const cuts = activeGrooves(solid).map(g => [g.holeMm]);
+  function surface(id: string, rings: Pair[][], material: string, offsetMm: number) {
+    const { points: polygon, index } = triangulateRings(rings);
     if (!index.length) return [];
     const positions = polygon.flatMap(([x, y]) => [(x - solid.width / 2) / 1000,
       (y - solid.length / 2) / 1000, (solid.thick / 2 + offsetMm) / 1000]);
-    const uv = polygon.flatMap(([x, y]) => [x / solid.width, y / solid.length]);
+    const uv = polygon.flatMap(([x, y]) => {
+      if (!sample || material !== hostMaterial) return [x / solid.width, y / solid.length];
+      return laminateSampleUv(x - solid.width / 2, y - solid.length / 2, sample);
+    });
     return [{ id, material, geometry: { positions, index, uv } }];
   }
-  return [
-    ...solid.shutterFace.panels.flatMap(p => surface(p.id, p.polyMm, p.finishId ?? hostMaterial, p.kind === 'inlay' ? 0.55 : 0.35)),
-    ...solid.shutterFace.grooves.flatMap(g => surface(g.id, g.holeMm, '#0f172a', 0.8)),
-  ];
+  return solid.shutterFace.panels.flatMap(p => {
+    if (p.polyMm.length < 3) return [];
+    const material = p.finishId ?? hostMaterial;
+    if (cuts.length && p.kind === 'panel' && material === hostMaterial) return [];
+    const pieces = cuts.length ? polygonClipping.difference([p.polyMm], ...cuts).map(poly => poly.map(r => r.slice(0,-1))) : [[p.polyMm]];
+    return pieces.flatMap((piece, i) => surface(i ? p.id + '-' + i : p.id, piece, material, p.kind === 'inlay' ? .55 : .35));
+  });
 }
 
 export function shutterFaceToShape(resolved: ShutterFaceResolved): PanelShape | undefined {

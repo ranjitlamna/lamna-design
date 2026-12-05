@@ -255,6 +255,115 @@
         }
       }
     },
+    "/projects/organization/design-settings": {
+      "get": {
+        "summary": "projects: GET /projects/organization/design-settings",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "put": {
+        "summary": "projects: PUT /projects/organization/design-settings",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/projects/{id}/design-settings": {
+      "get": {
+        "summary": "projects: GET /projects/:id/design-settings",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "put": {
+        "summary": "projects: PUT /projects/:id/design-settings",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/projects/{id}/design-settings/bands": {
+      "post": {
+        "summary": "projects: POST /projects/:id/design-settings/bands",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/projects/{id}/design-settings/factory-tapes": {
+      "get": {
+        "summary": "projects: GET /projects/:id/design-settings/factory-tapes",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "put": {
+        "summary": "projects: PUT /projects/:id/design-settings/factory-tapes",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/projects/{id}/design-settings/factory-board": {
+      "get": {
+        "summary": "projects: GET /projects/:id/design-settings/factory-board",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "post": {
+        "summary": "projects: POST /projects/:id/design-settings/factory-board",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/projects/{id}/lamnaplus-link": {
       "put": {
         "summary": "projects: PUT /projects/:id/lamnaplus-link",
@@ -356,6 +465,32 @@
     "/designs/{id}/sales-channel": {
       "patch": {
         "summary": "designs: PATCH /designs/:id/sales-channel",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/light-marks": {
+      "post": {
+        "summary": "designs: POST /designs/:id/light-marks",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/appliance-marks": {
+      "post": {
+        "summary": "designs: POST /designs/:id/appliance-marks",
         "responses": {
           "200": {
             "description": "OK"
@@ -510,6 +645,43 @@
     "/designs/{id}/revoke-share": {
       "post": {
         "summary": "designs: POST /designs/:id/revoke-share",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/drawing-issues": {
+      "get": {
+        "summary": "drawing-issues: GET /designs/:id/drawing-issues",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/designs/{id}/drawing-issues/{issueId}": {
+      "get": {
+        "summary": "drawing-issues: GET /designs/:id/drawing-issues/:issueId",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "put": {
+        "summary": "drawing-issues: PUT /designs/:id/drawing-issues/:issueId",
         "responses": {
           "200": {
             "description": "OK"
@@ -922,6 +1094,30 @@
         }
       }
     },
+    "/catalog/metal-drawer-profiles": {
+      "get": {
+        "summary": "catalog: GET /catalog/metal-drawer-profiles",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      },
+      "post": {
+        "summary": "catalog: POST /catalog/metal-drawer-profiles",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/catalog/taxonomy": {
       "get": {
         "summary": "catalog: GET /catalog/taxonomy",
@@ -1092,6 +1288,45 @@
         }
       }
     },
+    "/work-orders/{id}/drawing-source": {
+      "get": {
+        "summary": "work-orders: GET /work-orders/:id/drawing-source",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/work-orders/{id}/revisions/{revision}/worktops/send": {
+      "post": {
+        "summary": "work-orders: POST /work-orders/:id/revisions/:revision/worktops/send",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/work-orders/{id}/revisions/{revision}/rooms/{roomId}/worktops/{topId}/dxf": {
+      "get": {
+        "summary": "work-orders: GET /work-orders/:id/revisions/:revision/rooms/:roomId/worktops/:topId/dxf",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/work-orders": {
       "get": {
         "summary": "work-orders: GET /work-orders",
@@ -1207,9 +1442,9 @@
         }
       }
     },
-    "/work-orders/{id}/cnc-bundle": {
-      "post": {
-        "summary": "work-orders: POST /work-orders/:id/cnc-bundle",
+    "/work-orders/{id}/factory-artifact/{kind}/{format}": {
+      "get": {
+        "summary": "work-orders: GET /work-orders/:id/factory-artifact/:kind/:format",
         "responses": {
           "200": {
             "description": "OK"
@@ -1220,9 +1455,22 @@
         }
       }
     },
-    "/work-orders/{id}/edgeband-bundle": {
+    "/work-orders/{id}/": {
       "post": {
-        "summary": "work-orders: POST /work-orders/:id/edgeband-bundle",
+        "summary": "work-orders: POST /work-orders/:id/",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/production-designs/{id}/drawing-source": {
+      "get": {
+        "summary": "production-designs: GET /production-designs/:id/drawing-source",
         "responses": {
           "200": {
             "description": "OK"
@@ -1513,6 +1761,32 @@
         }
       }
     },
+    "/lamnaplus/laminate-catalogue": {
+      "get": {
+        "summary": "lamnaplus: GET /lamnaplus/laminate-catalogue",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/lamnaplus/laminate-catalogue/{id}/swatch": {
+      "get": {
+        "summary": "lamnaplus: GET /lamnaplus/laminate-catalogue/:id/swatch",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/lamnaplus/projects": {
       "get": {
         "summary": "lamnaplus: GET /lamnaplus/projects",
@@ -1791,6 +2065,19 @@
         }
       }
     },
+    "/lamnaplus/hardware-sheet": {
+      "get": {
+        "summary": "lamnaplus: GET /lamnaplus/hardware-sheet",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/lamnaplus/projects/{projectId}/hardware": {
       "get": {
         "summary": "lamnaplus: GET /lamnaplus/projects/:projectId/hardware",
@@ -1961,6 +2248,19 @@
     "/admin/mes-usage": {
       "get": {
         "summary": "admin: GET /admin/mes-usage",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/admin/release-manifest": {
+      "get": {
+        "summary": "admin: GET /admin/release-manifest",
         "responses": {
           "200": {
             "description": "OK"

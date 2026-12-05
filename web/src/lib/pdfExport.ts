@@ -1,4 +1,4 @@
-import { furnitureOrderSchedule } from '@lamna/parametric';
+import { furnitureOrderSchedule, issuedStockName, productionRoom, unresolvedHardwareMessages, type EnrichedCutlistRow } from '@lamna/parametric';
 import { lightSchedule, lightSetout, lightingPlanExtents, leaderNoteLayout, angularDimensionGeometry, floorTileSetout, draftHatchSegments, draftArcSweep, draftPlanPoints, dimensionEndpoints, drawingPlanExtents, drawingUnitLabel, drawingUnitNumbers, drawingWallIndices, modulePlanCenter, falseCeilingHeightMm, falseCeilingPolygon, firstDrawingGeometryIssue, openingTag, setoutMm, wallOpeningLevels, wallLetter, wallPlanBand } from '@lamna/parametric';
 import { drawShutterSetout } from './pdfShutterSetout';
 import { applianceSchedule, buildApplianceSchedule, catalogFurnitureOutline, drawingSetoutDatum } from '@lamna/parametric';
@@ -321,6 +321,7 @@ function drawCoverPage(doc: jsPDF, sheet: Sheet, pw: number, ph: number) {
 
 function drawIndexPage(doc: jsPDF, sheet: Sheet, pw: number, ph: number, ranges?: Map<string, [number, number]>) {
   const rows = sheet.indexRows ?? [];
+  const exceptions = sheet.sheetKind === 'exceptions';
   const tbH = 16;
   let y = 14;
   doc.setFont('helvetica', 'bold');
@@ -330,8 +331,8 @@ function drawIndexPage(doc: jsPDF, sheet: Sheet, pw: number, ph: number, ranges?
   y += 8;
   doc.setFontSize(8);
   doc.setTextColor(80);
-  doc.text('Sheet no.', 8, y);
-  doc.text('Title', 38, y);
+  doc.text(exceptions ? 'Item' : 'Sheet no.', 8, y);
+  doc.text(exceptions ? 'Issue' : 'Title', 38, y);
   if (ranges) doc.text('PDF pages', pw - 10, y, { align: 'right' });
   y += 4;
   doc.setDrawColor(120);
@@ -345,10 +346,11 @@ function drawIndexPage(doc: jsPDF, sheet: Sheet, pw: number, ph: number, ranges?
   for (let i = 0; i < Math.min(rows.length, maxRows); i++) {
     const row = rows[i]!;
     doc.text(row.sheetNumber, 8, y);
-    doc.text(truncate(row.title, 72), 38, y);
+    const lines: string[] = exceptions ? doc.splitTextToSize(row.title, pw - 50) : [truncate(row.title, 72)];
+    doc.text(lines, 38, y);
     const range = ranges?.get(row.sheetNumber);
     if (range) doc.text(range[0] === range[1] ? String(range[0]) : range.join(' - '), pw - 10, y, { align: 'right' });
-    y += lineH;
+    y += lineH * lines.length;
   }
   if (rows.length > maxRows) {
     doc.setTextColor(100);
@@ -408,18 +410,44 @@ function drawScheduleRows(
   // position in a filtered schedule changes when the designer removes a row.
   const showTag = !keys.includes('Project / material ID') && (!keys.includes('Assembly') || !keys.includes('Room'));
   const headers = showTag ? ['Tag', ...keys] : keys;
-  const colW = (w - 6) / headers.length;
   const x0 = x + 3;
   let cy = y + 11;
+  doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
   doc.setTextColor(30);
+  // Keep placement consistent across pages and allocate room for names and
+  // material descriptions before squeezing them into numeric-width columns.
+  const contentWidth = w - 6;
+  const nominalWidth = contentWidth / headers.length;
+  const desiredWidths = new Map(headers.map(key => [key, doc.getTextWidth(key) + 5]));
+  const measure = (key: string, value: string) => {
+    const preferred = Math.min(nominalWidth * 3, doc.getTextWidth(value) + 5);
+    if (preferred > (desiredWidths.get(key) ?? 0)) desiredWidths.set(key, preferred);
+  };
+  for (const row of rows) {
+    if (showTag) measure('Tag', row.tag);
+    for (const cell of row.cells) measure(cell.key, String(cell.value));
+  }
+  const desiredTotal = headers.reduce((sum, key) => sum + desiredWidths.get(key)!, 0);
+  const colWidths = headers.map(key => desiredTotal > contentWidth
+    ? nominalWidth * 0.32 + contentWidth * 0.68 * desiredWidths.get(key)! / desiredTotal
+    : desiredWidths.get(key)! + (contentWidth - desiredTotal) / headers.length);
+  const offsets: number[] = [];
+  let left = x0;
+  for (const width of colWidths) {
+    offsets.push(left);
+    left += width;
+  }
   const cellText = (str: string, col: number) => {
-    const available = colW - 1.5;
-    doc.text(str, x0 + col * colW, cy, { horizontalScale: Math.min(1, available / (doc.getTextWidth(str) || 1)) });
+    const available = Math.max(1, colWidths[col]! - 2.5);
+    doc.text(str, offsets[col]!, cy, { horizontalScale: Math.min(1, available / (doc.getTextWidth(str) || 1)) });
   };
   if (!page.length) { doc.text('No rows', x0, cy); return; }
   doc.setFont('helvetica', 'bold');
   headers.forEach(cellText);
+  doc.setDrawColor(175);
+  doc.setLineWidth(0.15);
+  doc.line(x0, cy + 1.3, x0 + contentWidth, cy + 1.3);
   doc.setFont('helvetica', 'normal');
   for (const row of page) {
     cy += 4.5;
@@ -483,9 +511,33 @@ function drawPlanViewport(
     });
     const p = tile.polygon[0]!;
     doc.setFontSize(6); doc.setTextColor(50);
-    doc.text([layout.spec, layout.detail],tx(p.x),ty(p.y)-4);
-    tileNotes.push({ minX: tx(p.x), maxX: tx(p.x) + Math.max(doc.getTextWidth(layout.spec), doc.getTextWidth(layout.detail)),
-      minY: ty(p.y) - 7, maxY: ty(p.y) });
+    const px = tx(p.x), py = ty(p.y);
+    const textLines = [layout.spec, layout.detail].flatMap(text => doc.splitTextToSize(text, Math.min(71, w - 4)) as string[]);
+    const noteWidth = Math.max(...textLines.map(text => doc.getTextWidth(text))) + 1;
+    const noteHeight = textLines.length * 2.65 + 1;
+    const left = Math.min(x + w - noteWidth - 2, Math.max(x + 2, px));
+    const noteFits = (box: WorldRect) => box.minY >= y + 5 && box.maxY <= y + h - 3
+      && !tileNotes.some(used => used.maxX >= box.minX && used.minX <= box.maxX
+        && used.maxY >= box.minY && used.minY <= box.maxY);
+    const candidates = Array.from({ length: 12 }, (_, row) => [
+      Math.min(py, cy) - 4 - (row + 1) * noteHeight,
+      Math.max(py, cy + drawnH) + 5 + row * noteHeight,
+    ]).flat().map(top => ({ minX: left, maxX: left + noteWidth, minY: top, maxY: top + noteHeight }));
+    const box = candidates.find(noteFits) ?? {
+      minX: left, maxX: left + noteWidth, minY: Math.max(y + 5, py - noteHeight - 4),
+      maxY: Math.max(y + 5, py - noteHeight - 4) + noteHeight,
+    };
+    const above = box.maxY < py;
+    const anchor = tile.polygon.reduce((best, point) => {
+      const distance = (above ? point.y - best.y : best.y - point.y);
+      return distance < 0 || (distance === 0 && Math.abs(tx(point.x) - left) < Math.abs(tx(best.x) - left))
+        ? point : best;
+    }, p);
+    const shelf = above ? box.maxY : box.minY;
+    const ax = tx(anchor.x);
+    doc.line(ax, ty(anchor.y), Math.min(box.maxX, Math.max(box.minX, ax)), shelf);
+    doc.text(textLines, box.minX, box.minY + 2.2);
+    tileNotes.push(box);
     doc.restoreGraphicsState();
   }
   const indices = drawingWallIndices(room.walls);
@@ -517,9 +569,11 @@ function drawPlanViewport(
         for (const shift of [0, half, -half]) {
           const lx = px + shift, ly = py + side * rise;
           const box = { minX: lx - half, maxX: lx + half, minY: ly - 2.2, maxY: ly + 0.5 };
+          const leaderEnd = ly + (side < 0 ? 0.7 : -2.4);
           if (box.minX < x || box.maxX > x + w || box.minY < y + 4 || box.maxY > y + h - 3 ||
-            occupied.some(b => b.maxX >= box.minX && b.minX <= box.maxX && b.maxY >= box.minY && b.minY <= box.maxY)) continue;
-          doc.line(px, py, lx, ly + (side < 0 ? 0.7 : -2.4));
+            occupied.some(b => (b.maxX >= box.minX && b.minX <= box.maxX && b.maxY >= box.minY && b.minY <= box.maxY)
+              || segmentIntersectsRect(px, py, lx, leaderEnd, b))) continue;
+          doc.line(px, py, lx, leaderEnd);
           doc.text(text, lx, ly, { align: 'center' });
           occupied.push(box);
           return true;
@@ -580,8 +634,18 @@ function drawPlanViewport(
     doc.line(tx(datum.x) - 2, ty(datum.y), tx(datum.x) + 2, ty(datum.y));
     doc.line(tx(datum.x), ty(datum.y) - 2, tx(datum.x), ty(datum.y) + 2);
     doc.text('D', tx(datum.x) - 1, ty(datum.y) - 2);
-    for (const { fixture: f, tag, halfWidth: w, halfHeight: h, linear } of fixtures) {
-      if (linear) doc.rect(tx(f.x - w), ty(f.y - h), 2 * w * fit, 2 * h * fit);
+    for (const { fixture: f, tag, halfWidth: w, halfHeight: h, linear, angle, heads } of fixtures) {
+      if (linear) {
+        const corners = [[-w, -h], [w, -h], [w, h], [-w, h]].map(([px, py]) => [
+          tx(f.x + px! * Math.cos(angle) - py! * Math.sin(angle)),
+          ty(f.y + px! * Math.sin(angle) + py! * Math.cos(angle)),
+        ] as const);
+        corners.forEach(([cx, cy], i) => {
+          const [nx, ny] = corners[(i + 1) % corners.length]!;
+          doc.line(cx, cy, nx, ny);
+        });
+        heads.forEach(head => doc.circle(tx(f.x + head.x), ty(f.y + head.y), 20 * fit));
+      }
       else doc.circle(tx(f.x), ty(f.y), w * fit);
       doc.line(tx(f.x - 45), ty(f.y), tx(f.x + 45), ty(f.y));
       doc.line(tx(f.x), ty(f.y - 45), tx(f.x), ty(f.y + 45));
@@ -1272,9 +1336,13 @@ function drawTitleBlock(doc: jsPDF, sheet: Sheet, pw: number, ph: number, scale 
   field(tb.date, dates, 3.6, pw * 0.14);
   field(scale ? 'Scale: ' + scale : undefined, dates, 8.1, pw * 0.14);
   field(tb.revisionStamp ? 'Revision ' + tb.revisionStamp : undefined, dates, 12.5, pw * 0.14);
+  doc.setFontSize(7);
+  const issueLabel = sheet.issueId ? 'Sign-off issue ' + sheet.issueId.slice(0, 8)
+    : (tb.revisionStamp && tb.revisionStamp !== 'DRAFT' ? 'Review copy' : 'Draft');
+  doc.text(issueLabel, right, top + 3.6, { align: 'right' });
   doc.setFontSize(10);
   const number = (doc.splitTextToSize(tb.sheetNumber ?? sheet.name, pw * 0.16) as string[])[0];
-  if (number) doc.text(number, right, top + 6.5, { align: 'right' });
+  if (number) doc.text(number, right, top + 8.1, { align: 'right' });
   doc.setFontSize(7);
   doc.text(sheet.paper + ' ' + sheet.orientation, right, top + 12.5, { align: 'right' });
 
@@ -1308,9 +1376,11 @@ function truncate(s: string, n: number): string {
 }
 
 /** Group unlike row types on separate pages so each section retains its own columns. */
-function scheduleDocument(groups: ScheduleRow[][], title: string): Blob {
-  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-  const h = 180;
+function scheduleDocument(groups: ScheduleRow[][], title: string, options?: { a3?: boolean; note?: string }): Blob {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: options?.a3 ? 'a3' : 'a4' });
+  const top = options?.note ? 22 : 16;
+  const h = doc.internal.pageSize.getHeight() - top - 14;
+  const width = doc.internal.pageSize.getWidth() - 16;
   const capacity = schedulePageCapacity(h);
   let pages = 0;
   for (const rows of groups.length ? groups : [[]]) {
@@ -1320,10 +1390,86 @@ function scheduleDocument(groups: ScheduleRow[][], title: string): Blob {
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(12);
       doc.text(title, 10, 12);
-      drawScheduleRows(doc, rows, 8, 16, 281, h, i * capacity, true);
+      if (options?.note) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9);
+        doc.text(options.note, 10, 18);
+      }
+      drawScheduleRows(doc, rows, 8, top, width, h, i * capacity, true);
     }
   }
   return doc.output('blob');
+}
+
+export function buildPanelCutSchedulePdf(rows: EnrichedCutlistRow[], rooms: Space[], title: string): Blob {
+  const registered = new Map(rooms.map(room => [room.id, { name: room.name, numbers: drawingUnitNumbers(room) }]));
+  const machiningHolds = new Set(rooms.flatMap(room => room.modules)
+    .filter(mod => unresolvedHardwareMessages(mod).length > 0).map(mod => mod.id));
+  const groups = new Map<string, ScheduleRow[]>();
+  for (const [index, row] of rows.entries()) {
+    const room = registered.get(row.roomId ?? '');
+    const unit = row.moduleId ? room?.numbers.get(row.moduleId) : undefined;
+    const notes = [...(row.publishBlockReasons ?? []), ...(row.reviewFlags ?? [])];
+    if (row.moduleId && machiningHolds.has(row.moduleId)) notes.unshift('See assembly machining hold');
+    if (row.shape?.kind === 'contour' || row.footprint === 'l-cut' || row.shape?.holesMm?.length) {
+      notes.push('Use the profile or CNC drawing');
+    }
+    const spec = row.panelMaterials;
+    const material = spec?.outer || spec?.inner
+      ? `${spec.outer?.name ?? 'Outer unspecified'} / ${spec.inner?.name ?? 'Inner unspecified'} ${spec.core ?? row.stockCore ?? 'Core unspecified'}`
+      : issuedStockName(row);
+    const list = groups.get(row.roomId ?? '') ?? [];
+    list.push({
+      tag: String(index + 1),
+      cells: [
+        { key: 'Room', value: room?.name ?? 'Unlocated' },
+        { key: 'Assembly', value: unit ? drawingUnitLabel(unit) : 'Loose part' },
+        { key: 'Part', value: row.panel },
+        { key: 'Qty', value: row.copies * (row.qty ?? 1) },
+        { key: 'L x W x T mm', value: [row.length, row.width, row.thick].join(' x ') },
+        { key: 'Outer / inner + core', value: material },
+        { key: 'Grain', value: row.grain ?? (row.stockSelection ? row.stockSelection.hasGrain ? 'Confirm direction' : 'None' : 'Unspecified') },
+        { key: 'Project edge code', value: row.panelMaterials?.edgeBandCode ?? '' },
+        { key: 'Edge bands F / B / L / R', value: [row.f, row.b, row.l, row.r].map(edge => edge || '0').join(' / ') },
+        { key: 'Operator note', value: [...new Set(notes)].join('; ') },
+      ],
+    });
+    groups.set(row.roomId ?? '', list);
+  }
+  return scheduleDocument([...groups.values()], title, {
+    a3: true,
+    note: 'Dimensions are from the design. Use the matching LamnaPlus optimizer output for saw sizes and board placement.',
+  });
+}
+
+export function buildProductionHoldsPdf(rooms: Space[]): Blob | undefined {
+  const rows: ScheduleRow[] = [];
+  for (const room of rooms.map(productionRoom)) {
+    const numbers = drawingUnitNumbers(room);
+    for (const mod of room.modules) {
+      const number = numbers.get(mod.id);
+      if (!number || mod.type === 'massing') continue;
+      const issueRows = unresolvedHardwareMessages(mod).map(message => ({
+        type: 'Machining', detail: message.replace(mod.id + ': ', ''),
+      }));
+      if (!mod.installationDetail?.trim() && !mod.installationImage) {
+        issueRows.push({ type: 'Installation', detail: 'Record the fixing system, substrate and fixing positions for this unit.' });
+      }
+      for (const issue of issueRows) {
+        rows.push({ tag: mod.id, cells: [
+          { key: 'Room', value: room.name },
+          { key: 'Assembly', value: drawingUnitLabel(number) },
+          { key: 'Operation', value: issue.type },
+          { key: 'Action before issue', value: issue.detail },
+        ] });
+      }
+    }
+  }
+  if (!rows.length) return undefined;
+  return scheduleDocument([rows], 'Production holds', {
+    a3: true,
+    note: 'Clear these items against the assembly sheet and verify the result before the matching operation.',
+  });
 }
 
 function exportRoomSchedule(rooms: Space[], kind: ScheduleRequest['kind'], title: string, methodSettings?: ScheduleRequest['methodSettings']): Blob {

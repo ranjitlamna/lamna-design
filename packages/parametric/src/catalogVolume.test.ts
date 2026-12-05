@@ -30,6 +30,10 @@ describe('BI-C1 catalog volume', () => {
   it('each SKU has a thumbnail file under packages/parametric/assets/thumbs/', () => {
     for (const it of BUILTIN_CATALOG) {
       const id = it.id ?? it.name;
+      if (it.thumbnailUrl?.startsWith('/catalog-thumbs/collections/')) {
+        expect(fs.existsSync(path.join(ROOT, 'web/public', it.thumbnailUrl)), id).toBe(true);
+        continue;
+      }
       const file = path.join(THUMB_DIR, `${catalogThumbFileSlug(id)}.webp`);
       expect(fs.existsSync(file), file).toBe(true);
     }

@@ -472,11 +472,11 @@ export default function ManufacturingRoute() {
                 </p>
               )}
               <p className="text-sm text-slate-600">
-                {nesting.data.boards.length} board(s),{' '}
+                Design nesting estimate: {nesting.data.boards.length} board(s),{' '}
                 {nesting.data.unplaced.length > 0
                   ? `${nesting.data.unplaced.length} panel(s) didn't fit`
                   : 'all panels placed'}
-                .
+                . Use the saved LamnaPlus requirements for procurement.
               </p>
               {nesting.data.summary && (
                 <p className="text-xs text-slate-700 bg-slate-100 rounded px-2 py-1.5">

@@ -45,5 +45,5 @@ export function wallFaceOverlayMm(
 }
 
 export function wallTreatmentIsEmpty(t: WallTreatment): boolean {
-  return !t.paintColor && !t.tilePattern && !t.inside && !t.outside && !t.shapeMask && !t.hidden;
+  return !t.paintColor && !t.paintSheen && !t.tilePattern && !t.insideLaminate && !t.inside && !t.outside && !t.shapeMask && !t.hidden;
 }

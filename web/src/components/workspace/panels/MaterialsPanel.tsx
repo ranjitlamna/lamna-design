@@ -1,14 +1,15 @@
 import { CabinetMaterials } from './CabinetMaterials';
+import { LaminatePicker } from '../../projects/ProjectSettingsPage';
 import { resolveModuleInDesign } from '../../../lib/resolveModuleSelection';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useDesignMaterials, useUploadMaterialAlbedo, type DesignMaterial } from '../../../hooks/useMaterials';
+import { useCabinetSurfaceMap, useDesignMaterials, useUploadMaterialAlbedo, type DesignMaterial } from '../../../hooks/useMaterials';
 import { useCreateLpMaterial, useLpEdgeBandingMasters } from '../../../hooks/useLamnaPlus';
 import { useDesignStore } from '../../../stores/design.store';
 import { isCabinetFaceKey, useWorkspaceStore } from '../../../stores/workspace.store';
 import { useOptionalDesignId } from '../dock/DesignContext';
 import { PlusIcon, SwatchIcon, CloudIcon, ServerStackIcon } from '@heroicons/react/24/outline';
 import { toast } from 'sonner';
-import { applyMaterialToFront, applyMaterialToInsert, applyMaterialToModuleFace, applyMaterialToPanel } from '../../../lib/facePaint';
+import { applyMaterialToFront, applyMaterialToInsert, applyMaterialToModule, applyMaterialToModuleFace, applyMaterialToPanel } from '../../../lib/facePaint';
 import { isFinishableWardrobeInsert, matchesProjectSheet, sheetDimensions, sheetScheduleKey } from '@lamna/parametric';
 import { StockCoreSchema } from '@lamna/types';
 import {
@@ -21,6 +22,10 @@ function stockDetails(material: DesignMaterial): string {
   const gauge = material.thickness != null ? `${material.thickness} mm` : 'Gauge unset';
   const grain = material.hasGrain == null ? '' : material.hasGrain ? 'Grained' : 'No grain';
   return [material.stockCore, gauge, material.boardSize || 'Sheet unset', grain].filter(Boolean).join(' · ');
+}
+
+function swatchFinish(material: DesignMaterial): string {
+  return material.outerFinishName ?? material.finishName ?? material.name;
 }
 
 /**
@@ -42,7 +47,9 @@ export function MaterialsPanel() {
   const selectedModuleId = useDesignStore((s) => s.selectedModuleId);
   const cabinetId = selection.kind === 'module' ? selection.id :
     ['none', 'module-panel', 'module-face', 'module-door-leaf'].includes(selection.kind) ? selectedModuleId : null;
-  const cabinet = useDesignStore(s => cabinetId ? resolveModuleInDesign(s.state, cabinetId)?.module : undefined);
+  const selectedUnit = useDesignStore(s => cabinetId ? resolveModuleInDesign(s.state, cabinetId)?.module : undefined);
+  const customBody = selectedUnit?.type === 'massing' || selectedUnit?.importMeshGeometry ? selectedUnit : undefined;
+  const cabinet = customBody ? undefined : selectedUnit;
   const cabinetRoomId = useDesignStore(s => cabinetId ? resolveModuleInDesign(s.state, cabinetId)?.room.id : undefined);
   const [libraryCabinetId, setLibraryCabinetId] = useState<string | null>(null);
   useEffect(() => {
@@ -53,7 +60,6 @@ export function MaterialsPanel() {
   }, [cabinetId]);
   const insert = useDesignStore(s => selection.kind === 'wardrobe-internal'
     ? s.state.rooms.find(r => r.id === selection.parentId)?.wardrobeInternals?.find(w => w.id === selection.id) : undefined);
-  const updateModule = useDesignStore((s) => s.updateModule);
   const setWallPaint = useDesignStore((s) => s.setWallPaint);
   const [filter, setFilter] = useState('');
   const [showCreate, setShowCreate] = useState(false);
@@ -75,28 +81,28 @@ export function MaterialsPanel() {
 
   const apply = useCallback(
     (m: DesignMaterial) => {
-      const finish = m.finishName ?? m.name;
+      const finish = swatchFinish(m);
       if (selection.kind === 'module' && selection.parentId) {
-        updateModule(selection.parentId, selection.id, { material: finish, ...(m.stockCore && { stockCore: m.stockCore }) });
+        applyMaterialToModule(selection.parentId, selection.id, finish, m.stockCore, m.laminateMasterId);
       } else if (
         selection.kind === 'module-face' &&
         selection.parentId &&
         selectedModuleId &&
         isCabinetFaceKey(selection.id)
       ) {
-        applyMaterialToModuleFace(selection.parentId, selectedModuleId, selection.id, finish);
+        applyMaterialToModuleFace(selection.parentId, selectedModuleId, selection.id, finish, m.laminateMasterId);
       } else if (selection.kind === 'module-panel' && selection.parentId && selectedModuleId) {
-        return applyMaterialToPanel(selection.parentId, selectedModuleId, selection.id, finish, m.stockCore);
+        return applyMaterialToPanel(selection.parentId, selectedModuleId, selection.id, finish, m.stockCore, m.laminateMasterId);
       } else if (selection.kind === 'module-door-leaf' && selection.parentId && selectedModuleId) {
-        return applyMaterialToFront(selection.parentId, selectedModuleId, selection.id, finish, m.stockCore);
+        return applyMaterialToFront(selection.parentId, selectedModuleId, selection.id, finish, m.stockCore, m.laminateMasterId);
       } else if (selection.kind === 'wardrobe-internal' && selection.parentId) {
-        return applyMaterialToInsert(selection.parentId, selection.id, finish, m.stockCore);
+        return applyMaterialToInsert(selection.parentId, selection.id, m.finishName ?? m.name, m.stockCore);
       } else if (selection.kind === 'wall' && selection.parentId) {
         setWallPaint(selection.parentId, selection.id, colorForMaterialName(m.name));
       } else return false;
       return true;
     },
-    [selection, selectedModuleId, updateModule, setWallPaint]
+    [selection, selectedModuleId, setWallPaint]
   );
 
   const hasSelection =
@@ -109,7 +115,8 @@ export function MaterialsPanel() {
   const isLp = matsQ.source === 'lamnaplus';
 
   const onDragStartSwatch = (e: React.DragEvent, m: DesignMaterial) => {
-    const payload: LamnaDesignMaterialDragPayload = { name: m.finishName ?? m.name, id: m.id, stockCore: m.stockCore };
+    const payload: LamnaDesignMaterialDragPayload = { name: swatchFinish(m), id: m.id,
+      stockCore: m.stockCore, laminateMasterId: m.laminateMasterId };
     e.dataTransfer.setData(LAMNA_DESIGN_MATERIAL_MIME, JSON.stringify(payload));
     e.dataTransfer.effectAllowed = 'copy';
   };
@@ -129,7 +136,7 @@ export function MaterialsPanel() {
     setShowCreate(false);
     setFocusMaterial(m);
     if (activeTool === 'tile') {
-      setPaintMaterialName(m.finishName ?? m.name);
+      setPaintMaterialName(swatchFinish(m), m.laminateMasterId);
       toast.message(`Paint: ${m.name}`, { description: 'Click a cabinet face in 3D to apply.' });
     }
   };
@@ -147,6 +154,10 @@ export function MaterialsPanel() {
     <div className="flex h-full min-h-0 flex-row">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="space-y-1.5 border-b border-[color:var(--border)] px-3 py-2">
+          {customBody && cabinetRoomId && <LaminatePicker key={customBody.id}
+            label="Body laminate" value={customBody.outerLaminate}
+            onChange={finish => useDesignStore.getState().updateModule(cabinetRoomId, customBody.id,
+              { outerLaminate: finish ?? undefined })} />}
           {cabinet && <button type="button" className="ws-input text-xs" onClick={() => {
             setLibraryCabinetId(null);
             setShowCreate(false);
@@ -215,7 +226,7 @@ export function MaterialsPanel() {
               {filtered.map((m) => {
                 const color = colorForMaterialName(m.name);
                 const active = focusMaterial?.id === m.id;
-                const paintActive = activeTool === 'tile' && paintMaterialName === m.name;
+                const paintActive = activeTool === 'tile' && paintMaterialName === swatchFinish(m);
                 return (
                   <li key={m.id}>
                     <div
@@ -279,6 +290,7 @@ export function MaterialsPanel() {
             />
           ) : focusMaterial ? (
             <MaterialSideEditor
+              key={focusMaterial.id}
               material={focusMaterial}
               projectId={matsQ.lamnaPlusProjectId}
               hasSelection={hasSelection}
@@ -288,7 +300,7 @@ export function MaterialsPanel() {
               onClose={() => setFocusMaterial(null)}
               onUpdated={updated => setFocusMaterial(current =>
                 current?.id === updated.id && current.source === updated.source
-                  ? { ...current, pbr: updated.pbr }
+                  ? { ...current, pbr: updated.pbr, cabinetRoughness: updated.cabinetRoughness, cabinetNormal: updated.cabinetNormal }
                   : current
               )}
             />
@@ -344,7 +356,16 @@ function MaterialSideEditor({
   const specified = sheet && sheets?.find(item => sheetScheduleKey(item.finish, item.core, item.thick) === sheetScheduleKey(finish, sheet.core, sheet.thick));
   const current = specified && matchesProjectSheet({ ...material, id: material.lpMaterialId, woodType: material.stockCore }, specified, projectId ?? undefined);
   const uploadAlbedo = useUploadMaterialAlbedo();
+  const surfaceMap = useCabinetSurfaceMap();
   const canUpload = material.source === 'local' && !material.id.startsWith('m-default-');
+  const [sampleWidth, setSampleWidth] = useState('');
+  const [sampleHeight, setSampleHeight] = useState('');
+  const fillSampleSizes = useDesignStore(s => s.fillLaminateSampleSizes);
+  const validSample = [sampleWidth, sampleHeight].every(value => Number(value) >= 1 && Number(value) <= 100000);
+  const saveMap = (kind: 'roughness' | 'normal', file?: File) => surfaceMap.mutate({ materialId: material.id, kind, file }, {
+    onSuccess: row => onUpdated?.({ ...material, cabinetRoughness: row.cabinetRoughness, cabinetNormal: row.cabinetNormal }),
+    onError: () => toast.error(file ? `Cabinet ${kind} upload failed` : `Could not remove cabinet ${kind}`),
+  });
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
       <div className="flex items-center justify-between gap-1">
@@ -419,6 +440,37 @@ function MaterialSideEditor({
         <p className="text-[10px] text-[color:var(--muted-foreground)]">
           Texture upload is for local org materials. Link a LamnaPlus project to manage LP finishes there.
         </p>
+      )}
+      {canUpload && (['roughness', 'normal'] as const).map(kind => <div key={kind} className="flex flex-col gap-1">
+        <label className="text-[10px]">
+          {kind === 'roughness' ? 'Surface roughness PNG' : 'Surface normal PNG (OpenGL)'}
+          <input type="file" accept="image/png,.png" className="w-full" disabled={surfaceMap.isPending}
+            onChange={e => { const file = e.currentTarget.files?.[0]; if (file) saveMap(kind, file); e.currentTarget.value = ''; }} />
+        </label>
+        {(kind === 'roughness' ? material.cabinetRoughness : material.cabinetNormal) && <button className="ws-btn self-start" type="button"
+          disabled={surfaceMap.isPending} onClick={() => saveMap(kind)}>Remove {kind} map</button>}
+      </div>)}
+      {canUpload && (material.pbr?.albedo || material.cabinetNormal || material.cabinetRoughness) && (
+        <form className="space-y-1" onSubmit={event => {
+          event.preventDefault();
+          if (!validSample) return;
+          const count = fillSampleSizes(material.name, 'outer', {
+            widthMm: Number(sampleWidth), heightMm: Number(sampleHeight), rotationDeg: 0, offsetXmm: 0, offsetYmm: 0,
+          });
+          toast(count ? `Sample size set on ${count} cabinet fronts.` : 'No matching unscaled cabinet fronts.');
+        }}>
+          <div className="grid grid-cols-2 gap-1">
+            <label className="min-w-0 text-[10px]">Sample width (mm)
+              <input className="ws-input w-full" type="number" min={1} max={100000} step="any" value={sampleWidth}
+                onChange={event => setSampleWidth(event.currentTarget.value)} />
+            </label>
+            <label className="min-w-0 text-[10px]">Sample height (mm)
+              <input className="ws-input w-full" type="number" min={1} max={100000} step="any" value={sampleHeight}
+                onChange={event => setSampleHeight(event.currentTarget.value)} />
+            </label>
+          </div>
+          <button type="submit" className="ws-btn" disabled={!validSample}>Size unscaled fronts</button>
+        </form>
       )}
       <button
         type="button"

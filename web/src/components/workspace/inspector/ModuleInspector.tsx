@@ -11,6 +11,7 @@ import {
   wardrobeBoard,
   wallMounted,
   cabinetCeilingIssue,
+  cabinetGlassParts,
   panelsOf,
   SHUTTER_GAP_MM,
   isBlindCorner,
@@ -94,7 +95,6 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
   const jaaliHoleCount = mod && room ? moduleJaaliHoles(mod, room).length : 0;
   const updateModule = useDesignStore((s) => s.updateModule);
   const removeModule = useDesignStore((s) => s.removeModule);
-  const selectModule = useDesignStore((s) => s.selectModule);
   const style = useDesignStore((s) =>
     s.state.rooms
       .find((r) => r.id === roomId)
@@ -295,10 +295,7 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
         </button>
         <button
           type="button"
-          onClick={() => {
-            removeModule(roomId, moduleId);
-            selectModule(null);
-          }}
+          onClick={() => removeModule(roomId, moduleId)}
           className="rounded-md p-1.5 text-red-600 hover:bg-red-500/10"
           title="Delete module"
           aria-label="Delete module"
@@ -781,6 +778,37 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
 
       </>}
       {(!section || section === 'fronts') && <>
+      {fronts.some(front => front.role === 'shutter' && !front.shutterFace) && <fieldset className="space-y-2">
+        <legend className="text-xs font-medium">Front appearance</legend>
+        <label className="grid gap-1">
+          <span className="text-xs">Shutter presentation style</span>
+          <select className="ws-input w-full" value={style?.doorStyle ?? 'slab'}
+            onChange={event => setModuleStyle(roomId, {
+              ...style, moduleId, doorStyle: event.target.value as DoorStyle,
+            })}>
+            <option value="slab">Slab</option>
+            <option value="shaker">Shaker</option>
+            <option value="raised">Raised panel</option>
+            <option value="glass">Clear glass</option>
+            {style?.doorStyle === 'open' &&
+              <option value={style.doorStyle}>{style.doorStyle}</option>}
+          </select>
+        </label>
+        {style?.doorStyle === 'glass' && <>
+          <label className="flex items-center gap-2 text-xs">
+            <input type="checkbox" checked={style.glassFrameWidthMm != null}
+              onChange={event => setModuleStyle(roomId, { ...style, glassFrameWidthMm: event.target.checked ? 24 : undefined })} />
+            Add charcoal glass frame
+          </label>
+          {style.glassFrameWidthMm != null && <>
+            <NumberField label="Glass frame width" value={style.glassFrameWidthMm}
+              min={12} max={60} onChange={glassFrameWidthMm => setModuleStyle(roomId, { ...style, glassFrameWidthMm })} />
+            {fronts.some(front => cabinetGlassParts(front, style)?.frame.length === 0) &&
+              <p className="text-xs">Some glass fronts cannot fit a frame at this width.</p>}
+          </>}
+          <p className="text-xs text-[color:var(--muted-foreground)]">Use Photographic interior for native glass stills. This setting controls presentation only.</p>
+        </>}
+      </fieldset>}
       <ComponentFittingPicker key={moduleId} module={mod} onChange={set} />
       </>}
       {(!section || section === 'construction') && <>

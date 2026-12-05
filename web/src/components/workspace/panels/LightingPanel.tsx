@@ -1,14 +1,29 @@
 import { toast } from 'sonner';
+import { useState } from 'react';
 import { usePlaceLight } from '../../../hooks/usePlaceLight';
 import { LightBulbIcon, PlusIcon, TrashIcon } from '@heroicons/react/24/outline';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
-import { LUX_LEGEND, LIGHTING_CATALOG, luxRampColor } from '@lamna/parametric';
+import { LUX_LEGEND, LIGHTING_CATALOG, architecturalLightGeometry, architecturalLightTarget, fixtureBeamDegrees, furnitureLampSettings, furnitureModelFit, supportsPendantGlobeFinish, supportsPendantPhotometry, isDirectionalLinearProfile, isHangingFixture, luxRampColor, placedFurnitureModel } from '@lamna/parametric';
 import { newId } from '../../../lib/ids';
-import { LIGHT_DEFAULTS, makeFixture } from '@lamna/parametric';
+import { readIesPhotometry } from '../../../lib/iesPhotometry';
+import { ceilingDownlights, ceilingFixtureHeightAt, closedRoomBoundary, falseCeilingHeightMm, falseCeilingPolygon, initialFixturePosition, LIGHT_DEFAULTS, makeFixture, spotConeAtConstantBeam } from '@lamna/parametric';
 import type { LightFixture } from '@lamna/types';
+import { catalogueLightAt, worktopTaskStrips } from '../../../lib/placeCatalogLight';
+import { currentBeamImpact, currentSurfaceTarget } from '../../../lib/previewSurfaceTarget';
+import elcoWallWash from '../../../assets/photometry/E811L6035H2.ies?raw';
+import elcoKotoDownlight from '../../../assets/photometry/ELK0930-60D.ies?raw';
+import { Field, NumberField } from '../inspector/Field';
 
 const KINDS: LightFixture['kind'][] = ['recessed', 'pendant', 'spot', 'cove', 'wall-wash', 'strip', 'track'];
+// Published LM-63 distributions. Fixture output and colour temperature remain editable.
+// https://assets.elcolighting.com/s3fs-public/dl-resource/files/E811L6035H2.ies
+// https://assets.elcolighting.com/s3fs-public/ELK0930-60D.ies
+const iesDataUrl = (text: string) => 'data:application/octet-stream;base64,' + btoa(text.replace(/\r\n/g, '\n'));
+const opticalProfiles = [
+  { id: 'elco', article: 'E811L6035H2', label: 'wall wash', url: iesDataUrl(elcoWallWash) },
+  { id: 'elco-koto', article: 'ELK0930-60D', label: 'Koto wide downlight', url: iesDataUrl(elcoKotoDownlight) },
+];
 
 /**
  * Lighting design panel — manage placeable `LightFixture` entities.
@@ -21,11 +36,38 @@ export function LightingPanel() {
   const room = useDesignStore((s) => s.state.rooms.find((r) => r.id === s.selectedRoomId) ?? s.state.rooms[0]);
   const addLight = usePlaceLight();
   const updateLight = useDesignStore((s) => s.updateLight);
+  const updateDecor = useDesignStore((s) => s.updateDecor);
+  const workflowLocked = useDesignStore((s) => s.workflowLocked);
   const removeLight = useDesignStore((s) => s.removeLight);
+  const [gridCount, setGridCount] = useState(4);
+  const [placingGrid, setPlacingGrid] = useState(false);
+  const [stripOutput, setStripOutput] = useState(120);
+  const [placingStrips, setPlacingStrips] = useState(false);
+  const [beamCheck, setBeamCheck] = useState<{ id: string; target: LightFixture['target']; text: string }>();
+  const [beamWidthLocks, setBeamWidthLocks] = useState<Record<string, boolean>>({});
 
   if (!room) {
     return <p className="p-4 text-xs text-[color:var(--muted-foreground)]">No room selected.</p>;
   }
+
+  const tables = (room.decor ?? []).filter(item => placedFurnitureModel(item)?.decorKind === 'dining');
+  const seating = (room.decor ?? []).flatMap(item => {
+    const model = placedFurnitureModel(item);
+    if (model?.decorKind !== 'chair' && model?.decorKind !== 'sofa') return [];
+    const fit = furnitureModelFit(item);
+    if (!fit) return [];
+    return [{ id: item.id, name: model.name, target: {
+      ...item.position, z: Math.round(fit.bottom + fit.height * .76),
+    } }];
+  });
+  const aimAtSurface = (fixture: LightFixture, apply: (target: NonNullable<LightFixture['target']>) => void) => {
+    const target = currentSurfaceTarget(room.id);
+    if (!target) { toast.info('Centre a visible room surface in the 3D view.'); return; }
+    if (Math.hypot(target.x - fixture.x, target.y - fixture.y, target.z - fixture.z) < 1) {
+      toast.info('Choose a surface away from the light.'); return;
+    }
+    apply(target);
+  };
 
   const onAdd = (kind: LightFixture['kind']) => {
     addLight(
@@ -33,10 +75,52 @@ export function LightingPanel() {
       makeFixture({
         id: newId('light'),
         kind,
-        x: 0,
-        y: 0,
+        ...initialFixturePosition(room),
+        ...(kind === 'recessed' && { z: falseCeilingHeightMm(room) }),
       })
     );
+  };
+
+  const addGrid = async () => {
+    const ring = room.falseCeiling?.enabled ? falseCeilingPolygon(room) :
+      closedRoomBoundary(room)?.map(([x, y]) => ({ x, y })) ?? [];
+    const positions = ceilingDownlights(ring, gridCount);
+    if (!positions.length) { toast.info('Draw a closed room outline first.'); return; }
+    const pending = positions.filter(p => !room.lights?.some(l =>
+      l.kind === 'recessed' && Math.hypot(l.x - p.x, l.y - p.y) < 100));
+    if (!pending.length) { toast.info('Each grid position already has a downlight.'); return; }
+    if ((room.lights?.length ?? 0) + pending.length > 200) { toast.error('This grid exceeds the room limit of 200 fixtures.'); return; }
+    setPlacingGrid(true);
+    try {
+      for (const point of pending) {
+        const placed = await addLight(room.id, makeFixture({ kind: 'recessed', id: newId('light'),
+          ...point, z: ceilingFixtureHeightAt(room, point), iesPreset: 'recessed-wide',
+          ...LIGHT_DEFAULTS['recessed-wide'] }));
+        if (!placed) return;
+      }
+      toast.success(`Placed ${pending.length} downlights in ${room.name}.`);
+    } finally { setPlacingGrid(false); }
+  };
+
+  const addWorktopStrips = async () => {
+    const pending = worktopTaskStrips(room, stripOutput);
+    if (!pending.length) {
+      toast.info('No new cabinet undersides above a worktop can fit a strip.');
+      return;
+    }
+    if ((room.lights?.length ?? 0) + pending.length > 200) {
+      toast.error('These strips exceed the room limit of 200 fixtures.');
+      return;
+    }
+    setPlacingStrips(true);
+    try {
+      for (const fixture of pending) {
+        if (!await addLight(room.id, fixture)) return;
+      }
+      toast.success(`Placed ${pending.length} worktop task ${pending.length === 1 ? 'strip' : 'strips'}.`);
+    } finally {
+      setPlacingStrips(false);
+    }
   };
 
   return (
@@ -47,6 +131,26 @@ export function LightingPanel() {
       </header>
       <SunControls />
       <HeatmapToggle />
+      <div className="flex flex-wrap items-end gap-2 border-b border-[color:var(--border)] p-2">
+        <label className="min-w-0 text-xs">Downlights in grid
+          <input className="ws-input block w-16" type="number" min={1} max={64} value={gridCount || ''}
+            onChange={e => setGridCount(Number(e.target.value))} />
+        </label>
+        <button type="button" className="ws-input" onClick={() => void addGrid()}
+          disabled={workflowLocked || placingGrid || placingStrips || !Number.isInteger(gridCount) || gridCount < 1 || gridCount > 64}>
+          {placingGrid ? 'Placing…' : 'Place grid'}
+        </button>
+      </div>
+      <div className="flex flex-wrap items-end gap-2 border-b border-[color:var(--border)] p-2">
+        <label className="min-w-0 text-xs">Output per strip (lm)
+          <input className="ws-input block w-20" type="number" min={1} max={380} value={stripOutput || ''}
+            onChange={event => setStripOutput(Number(event.target.value))} />
+        </label>
+        <button type="button" className="ws-input" onClick={() => void addWorktopStrips()}
+          disabled={workflowLocked || placingGrid || placingStrips || !Number.isInteger(stripOutput) || stripOutput < 1 || stripOutput > 380}>
+          {placingStrips ? 'Placing strips…' : 'Place worktop task strips'}
+        </button>
+      </div>
       <div className="border-b border-[color:var(--border)] p-2 flex flex-wrap gap-1">
         {KINDS.map((k) => (
           <button
@@ -61,28 +165,24 @@ export function LightingPanel() {
         ))}
       </div>
       <div className="border-b border-[color:var(--border)] p-2 max-h-40 overflow-y-auto space-y-1">
-        <p className="text-[9px] uppercase tracking-wider text-[color:var(--muted-foreground)]">IES catalog</p>
+        <p className="text-[10px] text-[color:var(--muted-foreground)]">Click to add at room centre or drag onto the plan. Drop task strips over a cabinet to fit them to its underside.</p>
         <div className="flex flex-col gap-0.5">
-          {LIGHTING_CATALOG.map((row) => (
+          {LIGHTING_CATALOG.map((row) => {
+            const photometrics = {
+              ...row, lumens: row.lumens ?? 800, kelvin: row.kelvin ?? 3000,
+              mountZ: row.mountZ ?? (row.style ? undefined : row.kind === 'recessed' ? falseCeilingHeightMm(room) : 2700),
+            };
+            return (
             <button
               key={row.id}
               type="button"
-              onClick={() =>
-                addLight(
-                  room.id,
-                  makeFixture({
-                    id: newId('light'),
-                    kind: row.kind,
-                    x: 0,
-                    y: 0,
-                    iesPreset: row.iesPreset,
-                    lumens: row.lumens,
-                    beamDeg: row.beamDeg,
-                    kelvin: row.kelvin,
-                  })
-                )
-              }
-              className="text-left rounded border border-[color:var(--border)] px-1.5 py-1 hover:bg-[color:var(--muted)]"
+              draggable
+              onDragStart={event => {
+                event.dataTransfer.setData('application/x-lamna-catalog-item', JSON.stringify({ name: row.label, photometrics }));
+                event.dataTransfer.effectAllowed = 'copy';
+              }}
+              onClick={() => addLight(room.id, catalogueLightAt(photometrics, initialFixturePosition(room), room))}
+              className="cursor-grab text-left rounded border border-[color:var(--border)] px-1.5 py-1 hover:bg-[color:var(--muted)]"
             >
               <span className="text-[10px] font-medium text-[color:var(--foreground)]">{row.label}</span>
               <span className="block text-[9px] text-[color:var(--muted-foreground)] tabular-nums">
@@ -93,16 +193,96 @@ export function LightingPanel() {
                 {row.kelvin ? ` · ${row.kelvin} K` : ''}
               </span>
             </button>
-          ))}
+            );
+          })}
         </div>
       </div>
       <ul className="flex-1 overflow-auto divide-y divide-[color:var(--border)]">
-        {(room.lights ?? []).length === 0 ? (
+        {room.decor?.map(item => {
+          const lamp = furnitureLampSettings(item);
+          if (!lamp) return null;
+          const name = placedFurnitureModel(item)?.name ?? 'Lamp';
+          return <li key={item.id} className="p-2 space-y-1">
+            <label className="flex items-center gap-2 font-medium">
+              <input type="checkbox" aria-label={name + ' power'} checked={lamp.on}
+                onChange={e => updateDecor(room.id, item.id, { lamp: { ...lamp, on: e.target.checked } })} />
+              {name}
+            </label>
+            <NumberField label="Lamp X" value={item.position.x}
+              onChange={x => updateDecor(room.id, item.id, { position: { ...item.position, x } })} />
+            <NumberField label="Lamp Y" value={item.position.y}
+              onChange={y => updateDecor(room.id, item.id, { position: { ...item.position, y } })} />
+            {isHangingFixture(item.catalogItemId) && tables.length > 0 && <Field label="Place above table">
+              <select className="ws-input w-full" disabled={workflowLocked} value="" onChange={event => {
+                const table = tables.find(target => target.id === event.target.value);
+                if (table) updateDecor(room.id, item.id, { position: { ...table.position } });
+              }}>
+                <option value="" disabled>Choose table</option>
+                {tables.map((table, index) => <option key={table.id} value={table.id}>
+                  {placedFurnitureModel(table)?.name} · {index + 1}
+                </option>)}
+              </select>
+            </Field>}
+            <NumberField label="Lamp elevation" value={item.z ?? 0}
+              onChange={z => updateDecor(room.id, item.id, { z })} />
+            <NumberField label="Lamp rotation" unit="°" min={-360} max={360} value={item.orientation ?? 0}
+              onChange={orientation => updateDecor(room.id, item.id, { orientation })} />
+            <NumberField label="Lamp output" unit="lm" value={lamp.lumens} min={1} max={5000}
+              onChange={lumens => updateDecor(room.id, item.id, { lamp: { ...lamp, lumens } })} />
+            <NumberField label="Colour temperature" unit="K" value={lamp.kelvin} min={1800} max={6500}
+              onChange={kelvin => updateDecor(room.id, item.id, { lamp: { ...lamp, kelvin } })} />
+            {supportsPendantGlobeFinish(item) && <Field label="Globe finish">
+              <select className="ws-input" value={lamp.globeFinish ?? 'opal'} disabled={workflowLocked}
+                onChange={event => {
+                  const finish = event.target.value;
+                  updateDecor(room.id, item.id, { lamp: { ...lamp,
+                    globeFinish: finish === 'clear' || finish === 'etched' ? finish : undefined } });
+                }}>
+                <option value="opal">Opal</option>
+                <option value="clear">Clear glass with visible bulb</option>
+                <option value="etched">Etched glass</option>
+              </select>
+            </Field>}
+            {supportsPendantGlobeFinish(item) && <fieldset className="min-w-0">
+              <legend>Light distribution</legend>
+              <div className="min-w-0 space-y-1">
+                {!lamp.globeDistribution &&
+                  <span className="block break-words">{lamp.iesFileName || 'Fixture default'}</span>}
+                <button type="button" className="ws-btn aria-pressed:border-blue-600 aria-pressed:bg-blue-50"
+                  disabled={workflowLocked} aria-pressed={lamp.globeDistribution === 'downward'}
+                  onClick={() => updateDecor(room.id, item.id, { lamp: { ...lamp, globeDistribution: 'downward',
+                    iesUrl: undefined, iesFileName: undefined } })}>Downward-biased globe</button>
+                {supportsPendantPhotometry(item) && <label className="ws-btn inline-block cursor-pointer">Upload IES
+                  <input type="file" accept=".ies" aria-label="Pendant IES profile" className="sr-only"
+                    onChange={async e => {
+                      const file = e.currentTarget.files?.[0];
+                      e.currentTarget.value = '';
+                      if (!file) return;
+                      const iesUrl = await readProfileFile(file, true);
+                      if (iesUrl) updateDecor(room.id, item.id, { lamp: { ...lamp, globeDistribution: undefined,
+                        iesUrl, iesFileName: file.name.slice(0, 255) } });
+                    }} />
+                </label>}
+                {(lamp.iesUrl || lamp.globeDistribution) && <button type="button" className="ws-btn" onClick={() =>
+                  updateDecor(room.id, item.id, { lamp: { ...lamp, globeDistribution: undefined,
+                    iesUrl: undefined, iesFileName: undefined } })}>Reset distribution</button>}
+                <small className="block">The globe preset sends about 74% of its light downward. Cycles keeps your lamp output.</small>
+              </div>
+            </fieldset>}
+          </li>;
+        })}
+        {(room.lights ?? []).length === 0 && !room.decor?.some(item => furnitureLampSettings(item)) ? (
           <li className="p-3 text-[10px] text-[color:var(--muted-foreground)]">
             No fixtures placed. Add one above to start lighting design.
           </li>
         ) : (
           (room.lights ?? []).map((l) => {
+            const geometry = architecturalLightGeometry(l);
+            const keepBeamWidth = beamWidthLocks[l.id] ?? false;
+            const canAim = geometry ? !geometry.area : fixtureBeamDegrees(l) !== undefined;
+            const directionalProfile = isDirectionalLinearProfile(l.style);
+            const upClearance = directionalProfile && l.profileDirection === 'up'
+              ? ceilingFixtureHeightAt(room, l) - l.z : undefined;
             const def = (l.iesPreset ? LIGHT_DEFAULTS[l.iesPreset] : undefined) ?? {
               beamDeg: 60,
               lumens: 800,
@@ -112,18 +292,20 @@ export function LightingPanel() {
               <li key={l.id} className="p-2 space-y-1">
                 <div className="flex items-center gap-2">
                   {l.drawingNumber && <span className="font-mono">L-{String(l.drawingNumber).padStart(2, '0')}</span>}
-                  <span className="text-[11px] font-medium uppercase tracking-wider w-20 truncate">{l.kind}</span>
-                  <select
+                  <span className="text-[11px] font-medium min-w-0 break-words flex-1">{LIGHTING_CATALOG.find(row => row.style && row.style === l.style)?.label ?? l.kind}</span>
+                  {!geometry?.area && <select
                     value={l.iesPreset ?? ''}
-                    onChange={(e) => updateLight(room.id, l.id, { iesPreset: e.target.value as LightFixture['iesPreset'] })}
-                    className="ws-input h-6 text-[11px] flex-1"
+                    onChange={(e) => updateLight(room.id, l.id, { iesPreset: (e.target.value || undefined) as LightFixture['iesPreset'] })}
+                    aria-label="IES preset"
+                    className="ws-input h-6 text-[11px] min-w-0 max-w-28"
                   >
+                    <option value="">Fixture distribution</option>
                     {Object.keys(LIGHT_DEFAULTS).map((p) => (
                       <option key={p} value={p}>
                         {p}
                       </option>
                     ))}
-                  </select>
+                  </select>}
                   <button
                     type="button"
                     onClick={() => updateLight(room.id, l.id, { on: l.on === false })}
@@ -142,15 +324,19 @@ export function LightingPanel() {
                     <TrashIcon className="size-3.5" />
                   </button>
                 </div>
-                <div className="grid grid-cols-4 gap-1">
-                  <NumField label="x mm" value={l.x} onChange={(v) => updateLight(room.id, l.id, { x: v })} />
-                  <NumField label="y mm" value={l.y} onChange={(v) => updateLight(room.id, l.id, { y: v })} />
-                  <NumField label="z mm" value={l.z} onChange={(v) => updateLight(room.id, l.id, { z: v })} />
-                  <NumField
-                    label="beam°"
-                    value={l.beamDeg ?? def.beamDeg}
+                {l.panelMount && <div className="flex flex-wrap items-center justify-between gap-1">
+                  <span>Follows cabinet panel</span>
+                  <button type="button" className="ws-input" onClick={() => updateLight(room.id, l.id, { panelMount: undefined })}>Detach strip</button>
+                </div>}
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(65px,1fr))] gap-1">
+                  <NumField label="x mm" value={l.x} readOnly={!!l.panelMount} onChange={(v) => updateLight(room.id, l.id, { x: v })} />
+                  <NumField label="y mm" value={l.y} readOnly={!!l.panelMount} onChange={(v) => updateLight(room.id, l.id, { y: v })} />
+                  <NumField label="Mount height (mm)" value={l.z} readOnly={!!l.panelMount} onChange={(v) => updateLight(room.id, l.id, { z: v })} />
+                  {!geometry?.area && !l.iesUrl?.startsWith('data:') && <NumField
+                    label={geometry ? 'Outer cone (°)' : 'beam°'}
+                    value={l.beamDeg ?? (geometry ? 36 : fixtureBeamDegrees(l) ?? def.beamDeg)}
                     onChange={(v) => updateLight(room.id, l.id, { beamDeg: v })}
-                  />
+                  />}
                   <NumField
                     label="lm"
                     value={l.lumens ?? def.lumens}
@@ -161,13 +347,129 @@ export function LightingPanel() {
                     value={l.kelvin ?? def.kelvin}
                     onChange={(v) => updateLight(room.id, l.id, { kelvin: v })}
                   />
+                  {l.length !== undefined && <NumField label="Length mm" value={l.length} readOnly={!!l.panelMount} onChange={v => {
+                    if (v > 0) updateLight(room.id, l.id, { length: v });
+                  }} />}
+                  {(l.length !== undefined || geometry?.area) &&
+                    <NumField label="Rotation °" value={l.rotationDeg ?? 0} readOnly={!!l.panelMount} onChange={v => updateLight(room.id, l.id, { rotationDeg: v % 360 })} />}
                 </div>
-                <IesUrlField
+                {directionalProfile && <Field label="Profile light direction">
+                  <select className="ws-input" disabled={!!l.panelMount} value={l.profileDirection ?? 'down'} onChange={event =>
+                    updateLight(room.id, l.id, { profileDirection: event.target.value as LightFixture['profileDirection'] })}>
+                    <option value="down">Down to work surface</option>
+                    <option value="up">Up to ceiling</option>
+                    <option value="side">Side wash</option>
+                  </select>
+                </Field>}
+                {upClearance !== undefined && upClearance < 50 && (
+                  <p className="text-[11px] text-amber-700">Set the mount height below the ceiling so the upward light can spread.</p>
+                )}
+                {canAim && <div className="grid grid-cols-[repeat(auto-fit,minmax(80px,1fr))] gap-1">
+                  <NumField label="Aim X mm" value={l.target?.x ?? l.x}
+                    onChange={x => updateLight(room.id, l.id, { target: { ...l.target, x, y: l.target?.y ?? l.y } })} />
+                  <NumField label="Aim Y mm" value={l.target?.y ?? l.y}
+                    onChange={y => updateLight(room.id, l.id, { target: { ...l.target, x: l.target?.x ?? l.x, y } })} />
+                  <NumField label="Aim height (mm)" value={l.target?.z ?? 0}
+                    onChange={z => {
+                      if (z >= 0 && z <= 100000) {
+                        updateLight(room.id, l.id, { target: { x: l.target?.x ?? l.x, y: l.target?.y ?? l.y, z } });
+                      }
+                    }} />
+                  <button type="button" className="ws-input self-end" title="Aim at the surface in the centre of the 3D view"
+                    onClick={() => aimAtSurface(l, target => updateLight(room.id, l.id, { target }))}>Aim at view centre</button>
+                  {l.target && <button type="button" className="ws-input self-end"
+                    onClick={() => updateLight(room.id, l.id, { target: undefined })}>Aim down</button>}
+                  {l.target && l.style !== 'magnetic-track' && l.on !== false && <button type="button" className="ws-input self-end"
+                    onClick={() => {
+                      const impact = currentBeamImpact(room.id, l.id);
+                      let text = 'Wait for the 3D room to load and keep this spotlight switched on.';
+                      if (impact && 'open' in impact) text = 'The beam centre leaves the visible room without hitting a surface.';
+                      if (impact && 'offsetMm' in impact) {
+                        const offset = impact.offsetMm;
+                        text = Math.abs(offset) <= 50 ? 'The beam centre hits within 50 mm of the aim point.' :
+                          `The beam centre hits a surface ${Math.abs(offset)} mm ${offset < 0 ? 'before' : 'past'} the aim point in 3D.`;
+                      }
+                      setBeamCheck({ id: l.id, target: l.target, text });
+                    }}>Check beam target</button>}
+                  {beamCheck?.id === l.id && beamCheck.target === l.target && l.on !== false &&
+                    <p className="col-span-full text-[11px] text-[color:var(--muted-foreground)]" role="status">{beamCheck.text}</p>}
+                </div>}
+                {canAim && seating.length > 0 && <Field label="Aim at seating">
+                  <select className="ws-input" value="" onChange={event => {
+                    const subject = seating.find(item => item.id === event.target.value);
+                    if (subject) updateLight(room.id, l.id, { target: subject.target });
+                  }}>
+                    <option value="">Choose a chair or sofa</option>
+                    {seating.map((item, index) => <option value={item.id} key={item.id}>
+                      {item.name} · {index + 1}
+                    </option>)}
+                  </select>
+                </Field>}
+                {!geometry && (canAim || l.kind === 'recessed' || l.kind === 'pendant') &&
+                  <NumberField label="Emitting diameter" unit="mm" value={l.emitterDiameterMm ?? 0} min={0} max={1000}
+                    onChange={emitterDiameterMm => updateLight(room.id, l.id, { emitterDiameterMm })} />}
+                {geometry && !geometry.area && !l.iesUrl?.startsWith('data:') && <>
+                  {!l.iesPreset && <label className="flex items-start gap-1.5 text-xs">
+                    <input type="checkbox" checked={keepBeamWidth} onChange={event => {
+                      const checked = event.target.checked;
+                      setBeamWidthLocks(prior => ({ ...prior, [l.id]: checked }));
+                    }}
+                      className="mt-0.5 shrink-0" />
+                    <span>Keep beam width when softening</span>
+                  </label>}
+                  <NumberField label="Beam edge softness" unit="%" value={l.beamEdgeSoftness ?? 36}
+                    min={0} max={100} onChange={beamEdgeSoftness => {
+                      if (!keepBeamWidth || l.iesPreset) {
+                        updateLight(room.id, l.id, { beamEdgeSoftness });
+                        return;
+                      }
+                      const beamDeg = spotConeAtConstantBeam(l.beamDeg ?? 36, l.beamEdgeSoftness ?? 36, beamEdgeSoftness);
+                      if (beamDeg === undefined) {
+                        toast.info('This softness would put the outer cone outside 1°–180°.');
+                        return;
+                      }
+                      updateLight(room.id, l.id, { beamEdgeSoftness, beamDeg });
+                    }} />
+                </>}
+                {l.style === 'magnetic-track' && geometry && (
+                  <details className="space-y-1">
+                    <summary className="cursor-pointer">Track heads</summary>
+                    {l.target && <button type="button" className="ws-btn" onClick={() => {
+                      const target = l.target!;
+                      updateLight(room.id, l.id, { headTargets: geometry.points.map(point =>
+                        ({ ...target, x: target.x + point.x, y: target.y + point.y })) });
+                    }}>Spread aim along the rail</button>}
+                    {geometry.points.map((point, i) => {
+                      const target = architecturalLightTarget(l, i) ?? { x: l.x + point.x, y: l.y + point.y };
+                      const setTarget = (next: LightFixture['target']) => {
+                        const headTargets = geometry.points.map((_, head) => head === i ? next ?? null : l.headTargets?.[head] ?? null);
+                        updateLight(room.id, l.id, { headTargets: headTargets.some(Boolean) ? headTargets : undefined });
+                      };
+                      return <fieldset key={i} className="space-y-1 rounded border border-[color:var(--border)] px-2">
+                        <legend className="px-1">Head {i + 1}</legend>
+                        <NumberField label="Light output" unit="%" value={l.headOutputPercent?.[i] ?? 100} min={0} max={100}
+                          onChange={output => updateLight(room.id, l.id, { headOutputPercent: geometry.points.map((_, head) =>
+                            head === i ? output : l.headOutputPercent?.[head] ?? 100) })} />
+                        <NumberField label="Aim X" unit="mm" value={target.x} onChange={x => setTarget({ ...target, x })} />
+                        <NumberField label="Aim Y" unit="mm" value={target.y} onChange={y => setTarget({ ...target, y })} />
+                        <NumberField label="Aim height" unit="mm" value={target.z ?? 0} min={0}
+                          onChange={z => setTarget({ ...target, z })} />
+                        <button type="button" className="ws-btn" onClick={() => aimAtSurface(l, setTarget)}>Aim head at view centre</button>
+                        {l.headTargets?.[i] && <button type="button" className="ws-btn" onClick={() => setTarget(undefined)}>Use fixture aim</button>}
+                      </fieldset>;
+                    })}
+                  </details>
+                )}
+                {!geometry?.area && <IesUrlField
                   value={l.iesUrl ?? ''}
+                  recessed={l.kind === 'recessed' || l.style === 'cob-downlight'}
                   onChange={(v) =>
                     updateLight(room.id, l.id, { iesUrl: v.trim() === '' ? undefined : v.trim() })
                   }
-                />
+                />}
+                {!geometry?.area && l.iesUrl && <NumberField label="IES rotation" unit="°"
+                  value={l.iesRotationDeg ?? 0} min={0} max={360} precision={0}
+                  onChange={iesRotationDeg => updateLight(room.id, l.id, { iesRotationDeg })} />}
               </li>
             );
           })
@@ -177,54 +479,75 @@ export function LightingPanel() {
   );
 }
 
-function IesUrlField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+async function readProfileFile(file: File, typeCOnly = false): Promise<string | undefined> {
+  if (file.size > 224000) { toast.error('Choose an IES profile under 224 KB.'); return; }
+  try {
+    const text = await file.text();
+    const profile = readIesPhotometry(text);
+    if (!/^IES/i.test(text.trimStart()) || !profile) {
+      toast.error('Choose an LM-63 IES file with TILT=NONE and a complete candela table.');
+      return;
+    }
+    if (typeCOnly && profile.type !== 1) { toast.error('Choose Type C photometry for this pendant.'); return; }
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    });
+  } catch { toast.error('Could not read the IES file.'); }
+}
+
+function IesUrlField({ value, recessed, onChange }: { value: string; recessed: boolean; onChange: (v: string) => void }) {
+  const selectedProfile = opticalProfiles.find(profile => profile.url === value);
+  const availableProfiles = opticalProfiles.filter(profile => profile.id !== 'elco-koto' || recessed || profile === selectedProfile);
   const onPick = async (file: File | null) => {
     if (!file) return;
-    if (file.size > 224000) { toast.error('Choose an IES profile under 224 KB.'); return; }
-    try {
-      const text = await file.text();
-      if (!/^IES/i.test(text.trimStart()) || !/^TILT=NONE\s*$/im.test(text)) {
-        toast.error('Choose an LM-63 IES file with TILT=NONE.');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = () => onChange(String(reader.result));
-      reader.onerror = () => toast.error('Could not read the IES file.');
-      reader.readAsDataURL(file);
-    } catch { toast.error('Could not read the IES file.'); }
+    const uri = await readProfileFile(file);
+    if (uri) onChange(uri);
   };
   return (
-    <div className="flex items-center gap-1">
-      <span className="text-[9px] uppercase tracking-wider text-[color:var(--muted-foreground)] w-10">
-        IES
-      </span>
-      <input
-        type="text"
-        value={value.startsWith('data:') ? '(uploaded)' : value}
-        readOnly={value.startsWith('data:')}
-        placeholder="Preview URL or upload .ies" title="Upload an IES file to include its distribution in the Cycles render."
-        onChange={(e) => onChange(e.target.value)}
-        className="ws-input h-6 text-[10px] flex-1"
-      />
-      <label className="px-1.5 py-0.5 text-[10px] uppercase tracking-wider rounded border border-[color:var(--border)] cursor-pointer hover:bg-[color:var(--muted)]">
-        Upload
+    <div className="space-y-1">
+      <Field label="Optical distribution">
+        <select className="ws-input" value={selectedProfile?.id ?? (value ? 'custom' : 'fixture')}
+          onChange={e => onChange(availableProfiles.find(profile => profile.id === e.target.value)?.url ?? '')}>
+          <option value="fixture">Fixture default</option>
+          {availableProfiles.map(profile => <option key={profile.id} value={profile.id}>ELCO {profile.article} · {profile.label}</option>)}
+          {value && !selectedProfile && <option value="custom">Custom IES profile</option>}
+        </select>
+      </Field>
+      <div className="flex items-center gap-1">
+        <span className="text-[9px] uppercase tracking-wider text-[color:var(--muted-foreground)] w-10">
+          IES
+        </span>
         <input
-          type="file"
-          accept=".ies,application/octet-stream"
-          className="hidden"
-          onChange={(e) => onPick(e.target.files?.[0] ?? null)}
+          type="text"
+          value={selectedProfile ? 'ELCO ' + selectedProfile.article : value.startsWith('data:') ? '(uploaded)' : value}
+          readOnly={value.startsWith('data:')}
+          placeholder="Preview URL or upload .ies" title="Upload an IES file to include its distribution in the Cycles render."
+          onChange={(e) => onChange(e.target.value)}
+          className="ws-input h-6 text-[10px] flex-1"
         />
-      </label>
-      {value && (
-        <button
-          type="button"
-          onClick={() => onChange('')}
-          title="Clear custom IES profile"
-          className="text-[color:var(--muted-foreground)] hover:text-red-600"
-        >
-          <TrashIcon className="size-3" />
-        </button>
-      )}
+        <label className="px-1.5 py-0.5 text-[10px] uppercase tracking-wider rounded border border-[color:var(--border)] cursor-pointer hover:bg-[color:var(--muted)]">
+          Upload
+          <input
+            type="file"
+            accept=".ies,application/octet-stream"
+            className="hidden"
+            onChange={(e) => onPick(e.target.files?.[0] ?? null)}
+          />
+        </label>
+        {value && (
+          <button
+            type="button"
+            onClick={() => onChange('')}
+            title="Clear custom IES profile"
+            className="text-[color:var(--muted-foreground)] hover:text-red-600"
+          >
+            <TrashIcon className="size-3" />
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -317,12 +640,13 @@ function SunControls() {
   );
 }
 
-function NumField({ label, value, onChange }: { label: string; value: number; onChange: (n: number) => void }) {
+function NumField({ label, value, readOnly, onChange }: { label: string; value: number; readOnly?: boolean; onChange: (n: number) => void }) {
   return (
     <label className="flex flex-col gap-0.5">
       <span className="text-[9px] uppercase tracking-wider text-[color:var(--muted-foreground)]">{label}</span>
       <input
         type="number"
+        readOnly={readOnly}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
         className="ws-input h-6 text-[11px] tabular-nums"

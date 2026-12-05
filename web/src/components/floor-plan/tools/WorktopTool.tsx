@@ -1,4 +1,4 @@
-import { supportsWorktop, buildWorktopFromModules, connectedBaseModules, getKwPrefs, modulePlanCenter } from '@lamna/parametric';
+import { supportsWorktop, buildWorktopRun, getKwPrefs, modulePlanCenter, worktopReplacesAutomaticTop } from '@lamna/parametric';
 import { toast } from 'sonner';
 import { useDesignStore } from '../../../stores/design.store';
 import { newId } from '../../../lib/ids';
@@ -33,31 +33,31 @@ export const worktopTool: ToolHandler = {
       toast.message('No base cabinet within 1.5 m of the click.');
       return;
     }
-    const run = connectedBaseModules(bases, [nearest.module]);
+    if (room.worktops?.some(top => worktopReplacesAutomaticTop(top, nearest.module))) {
+      toast.message('This cabinet already has a worktop.');
+      return;
+    }
     const kw = getKwPrefs(ds.state.kwPrefs, 'kitchen');
-    const ct = kw?.countertopSpec;
-    const wt = buildWorktopFromModules(run, {
-      room, overhang: 20,
-      thickness: ct?.thicknessMm ?? 40,
-      edgeProfile: ct?.edgeProfile ?? 'eased',
-      material: ct?.material ?? kw?.countertop ?? 'quartz-white',
-      styles: room.moduleStyles,
+    const wt = buildWorktopRun(room, nearest.module, {
+      ...kw?.countertopSpec,
+      material: kw?.countertopSpec?.material ?? kw?.countertop,
     });
     if (!wt) {
       toast.message('The selected run needs separate slabs. Check the gaps between its base cabinets.');
       return;
     }
-    ds.addWorktop(ctx.roomId, {
+    const placed = ds.addWorktop(ctx.roomId, {
       ...wt,
       id: newId('wt'),
-      sourceModuleIds: run.map((m) => m.id),
     });
+    if (!placed) return;
     const shape = wt.polygon.length > 4 ? 'L' : 'straight';
     const openings = wt.cutouts?.length ?? 0;
+    const count = wt.sourceModuleIds?.length ?? 1;
     toast.success(
       openings > 0
         ? `Saved a ${shape} worktop with ${openings} opening${openings === 1 ? '' : 's'}.`
-        : `Saved a ${shape} worktop over ${run.length} base unit${run.length === 1 ? '' : 's'}.`
+        : `Saved a ${shape} worktop over ${count} base unit${count === 1 ? '' : 's'}.`
     );
   },
 };

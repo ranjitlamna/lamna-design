@@ -2,8 +2,13 @@
 
 Drop vendor-supplied `.ies` files in this directory using the canonical names
 listed below. The Blender renderer (`blender-render.py`) maps light-source
-preset keys to these files. Missing files fall back to a plain SPOT light
-with the preset's beam angle, so renders never abort on missing profiles.
+preset keys to these files. Cycles uses the measured distribution without
+clipping it to the fixture's beam angle. EEVEE approximates the beam with a spot.
+When a generic recessed downlight or track spot is rated in lumens and has no
+profile file, Cycles models a symmetric beam with half peak intensity at half
+the selected beam angle. Valid uploaded or installed photometry takes
+precedence. Invalid files fall back to a spot. Profiles need `TILT=NONE` and
+a complete candela table.
 
 | Preset key         | File name                | Notes                                |
 | ------------------ | ------------------------ | ------------------------------------ |

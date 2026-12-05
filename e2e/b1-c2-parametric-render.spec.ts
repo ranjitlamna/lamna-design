@@ -104,7 +104,7 @@ test.describe('B1 parametric pull + C2 AI default render', () => {
     await page.getByText('Toggle Render panel', { exact: true }).click();
     const cta = page.getByTestId('render-client-presentation-cta');
     await expect(cta).toBeVisible({ timeout: 15_000 });
-    await expect(cta).toContainText(/Preview|Photoreal still/i);
+    await expect(cta).toContainText(/Preview|Interior still/i);
     await expect(page.getByTestId('render-ai-viewport-btn')).toBeVisible();
 
     await page.getByTestId('render-ai-viewport-btn').click();

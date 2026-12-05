@@ -35,4 +35,16 @@ describe('presentation viewport readiness', () => {
     await result;
     expect(snapshot).not.toHaveBeenCalled();
   });
+  it('waits for the finish textures before capturing the room', async () => {
+    let finishLoading!: () => void;
+    vi.spyOn(viewport, 'waitForViewportMaterialTextures').mockReturnValue(new Promise(resolve => {
+      finishLoading = resolve;
+    }));
+    const result = prepareAndCaptureViewportForAiRender();
+    await vi.runAllTimersAsync();
+    expect(snapshot).not.toHaveBeenCalled();
+    finishLoading();
+    await expect(result).resolves.toEqual({ dataUrl: 'data:image/png;base64,frame', roomName: 'Kitchen' });
+    expect(snapshot).toHaveBeenCalledOnce();
+  });
 });

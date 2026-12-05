@@ -2,6 +2,7 @@ import { collectFloorRollouts, catalogCommitBlock } from '@lamna/parametric';
 import type { DesignState } from '@lamna/types';
 import { prisma } from '../db.js';
 import { BadRequest } from '../errors.js';
+import { addedPersonalModels } from '../lib/personal-model.js';
 
 function moduleCatalogIds(state: DesignState | null | undefined): Map<string, string | undefined> {
   const out = new Map<string, string | undefined>();
@@ -46,7 +47,17 @@ export async function assertCatalogPlacementsAllowed(
   orgId: string,
   previous: DesignState | null | undefined,
   next: DesignState,
+  actorId: string,
 ): Promise<void> {
+  const placed = addedPersonalModels(previous, next);
+  if (placed.length) {
+    const available = await prisma.catalogItem.findMany({where:{orgId, id:{in:placed.map(item => item.id)},
+      OR:[{ownerUserId:actorId},{promotedToOrgCatalog:true}]}, select:{id:true, modelUrl:true}});
+    const urls = new Map(available.map(row => [row.id,row.modelUrl]));
+    for (const {url,id} of placed) {
+      if (urls.get(id) !== url) throw BadRequest('This personal model is unavailable for a new design.');
+    }
+  }
   const ids = newlyPlacedCatalogIds(previous, next);
   if (!ids.length) return;
   const items = await prisma.catalogItem.findMany({

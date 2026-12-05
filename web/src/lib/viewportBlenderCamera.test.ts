@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { viewportPoseToBlenderCamera } from './viewportBlenderCamera';
+import { Vector3 } from 'three';
+import { stillFramingCamera, viewportPoseToBlenderCamera } from './viewportBlenderCamera';
 
 describe('viewportPoseToBlenderCamera (E4)', () => {
   it('swaps Y-up height onto Blender Z', () => {
@@ -13,4 +14,29 @@ describe('viewportPoseToBlenderCamera (E4)', () => {
     expect(cam.target).toEqual([2, 1, 1.2]);
     expect(cam.fovDeg).toBe(42);
   });
+});
+
+it('centres the aimed point and preserves vertical lines in the shifted still frame', () => {
+  const camera = stillFramingCamera({ pos: [1, 4, 1.5], target: [1, 1, .8], fovDeg: 52, keepVerticals: true });
+  const focus = new Vector3(1, .8, 1).project(camera);
+  expect(focus.x).toBeCloseTo(0);
+  expect(focus.y).toBeCloseTo(0);
+  const foot = new Vector3(2, 0, 1).project(camera);
+  const head = new Vector3(2, 2.5, 1).project(camera);
+  expect(head.x).toBeCloseTo(foot.x);
+});
+
+it('keeps the optical centre and vertical field while narrowing the horizontal crop', () => {
+  const pose: Parameters<typeof stillFramingCamera>[0] = {
+    pos: [1, 4, 1.5], target: [1, 1, .8], fovDeg: 52, keepVerticals: true,
+  };
+  const landscape = stillFramingCamera(pose);
+  const portrait = stillFramingCamera(pose, 'portrait');
+  const square = stillFramingCamera(pose, 'square');
+  const project = (camera: typeof portrait) => new Vector3(2, 1.4, 1).project(camera);
+  expect(portrait.aspect).toBe(9 / 16);
+  expect(square.aspect).toBe(1);
+  expect(project(portrait).y).toBeCloseTo(project(landscape).y);
+  expect(project(portrait).x).toBeCloseTo(project(landscape).x * 256 / 81);
+  expect(new Vector3(1, .8, 1).project(portrait).y).toBeCloseTo(0);
 });

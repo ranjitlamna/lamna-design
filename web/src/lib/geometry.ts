@@ -46,7 +46,7 @@ export function roomFaceAreas(space: Space): { centrelineM2: number; insideM2: n
   return { centrelineM2, insideM2 };
 }
 
-function insetRoomRing(poly: Point2D[], walls: Wall[]): Point2D[] {
+export function insetRoomRing(poly: Point2D[], walls: Wall[]): Point2D[] {
   const signed = signedArea(poly);
   const inward = signed > 0 ? 1 : -1;
   const lines = poly.map((a, i) => {

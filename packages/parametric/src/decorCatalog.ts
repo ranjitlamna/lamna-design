@@ -1,14 +1,14 @@
 import type { CatalogItem } from '@lamna/types';
 import { catalogThumbWebPath } from './catalogThumbSlug.js';
+import { studioProps } from './studioProps.js';
+import { kitchenCollection } from './kitchenCollections.js';
 
 /**
  * Built-in decor / furniture / appliance catalog seed.
  *
- * Each entry omits `modelUrl` (the renderer falls back to a parametric
- * placeholder box with `decorKind`-coloured primitives) but supplies real
- * dimensions sourced from common Indian + EU manufacturer catalogues so a
- * designer can drop a realistic 3-seater sofa, queen bed, side-by-side
- * fridge, or 65" TV without authoring a custom mesh first.
+ * Each entry supplies placement dimensions. Shared furniture code resolves a
+ * bundled model by catalogue ID or builds its parametric geometry for the
+ * editor and the render worker. Studio model dimensions come from their meshes.
  *
  * Categorisation
  * --------------
@@ -102,6 +102,7 @@ const SEATING: CatalogItem[] = [
 // ---------------------------------------------------------------------------
 
 const TABLES: CatalogItem[] = [
+  make('dining-draped', 'Dining table · with tablecloth', 'dining', 'decor-tables', 2256, 1390, 877),
   // Coffee tables
   make('table-coffee-rect', 'Coffee table · rect', 'dining', 'decor-tables', 1200, 700, 400),
   make('table-coffee-square', 'Coffee table · square', 'dining', 'decor-tables', 800, 800, 400),
@@ -172,6 +173,8 @@ const RUGS: CatalogItem[] = [
 // ---------------------------------------------------------------------------
 
 const PLANTS: CatalogItem[] = [
+  make('plant-tabletop-haworthia', 'Haworthia · tabletop planter', 'plant', 'decor-plants', 168, 185, 267),
+  make('plant-foliage-pot', 'Foliage planter · ceramic pot', 'plant', 'decor-plants', 480, 480, 680),
   make('plant-tabletop', 'Plant · tabletop succulent', 'plant', 'decor-plants', 150, 150, 200),
   make('plant-small', 'Plant · small (snake)', 'plant', 'decor-plants', 250, 250, 500),
   make('plant-small-2', 'Plant · small (peace lily)', 'plant', 'decor-plants', 350, 350, 700),
@@ -196,6 +199,7 @@ const ART: CatalogItem[] = [
   make('art-gallery-3', 'Art · gallery wall (3-piece)', 'art', 'decor-art', 1500, 30, 800),
   make('art-mural', 'Wall mural panel', 'art', 'decor-art', 2400, 20, 2400),
   make('art-mirror-round', 'Mirror · round Ø900', 'art', 'decor-art', 900, 30, 900),
+  make('art-vanity-mirror', 'Vanity mirror · oval brass frame', 'art', 'decor-art', 650, 40, 900),
   make('art-mirror-rect', 'Mirror · rect 600×1500', 'art', 'decor-art', 600, 30, 1500),
   make('art-mirror-arch', 'Mirror · arch 700×1800', 'art', 'decor-art', 700, 30, 1800),
   make('art-clock', 'Wall clock Ø450', 'art', 'decor-art', 450, 50, 450),
@@ -207,10 +211,13 @@ const ART: CatalogItem[] = [
 // ---------------------------------------------------------------------------
 
 const LIGHTING: CatalogItem[] = [
+  make('lt-chandelier-classic', 'Chandelier · traditional', 'art', 'decor-lighting', 746, 816, 798),
   make('lt-pendant-small', 'Pendant · small Ø250', 'art', 'decor-lighting', 250, 250, 350),
   make('lt-pendant-large', 'Pendant · large Ø450', 'art', 'decor-lighting', 450, 450, 500),
+  make('lt-pendant-bell', 'Bell pendant · spun metal', 'art', 'decor-lighting', 255, 255, 870),
   make('lt-pendant-cluster', 'Pendant · cluster (3-arm)', 'art', 'decor-lighting', 600, 600, 800),
   make('lt-chandelier', 'Chandelier · medium', 'art', 'decor-lighting', 800, 800, 800),
+  make('lt-chandelier-linear', 'Chandelier · linear opal globes', 'art', 'decor-lighting', 1100, 170, 600),
   make('lt-floor', 'Floor lamp · standing', 'art', 'decor-lighting', 350, 350, 1600),
   make('lt-floor-arc', 'Floor lamp · arc', 'art', 'decor-lighting', 1600, 350, 2000),
   make('lt-table', 'Table lamp', 'art', 'decor-lighting', 300, 300, 550),
@@ -225,6 +232,7 @@ const LIGHTING: CatalogItem[] = [
 // ---------------------------------------------------------------------------
 
 const ACCESSORIES: CatalogItem[] = [
+  make('acc-cushion-pair', 'Throw pillows · woven pair', 'art', 'decor-accessories', 1022, 627, 450),
   make('acc-vase-small', 'Vase · small', 'art', 'decor-accessories', 150, 150, 250),
   make('acc-vase-medium', 'Vase · medium', 'art', 'decor-accessories', 250, 250, 400),
   make('acc-vase-tall', 'Vase · tall floor', 'art', 'decor-accessories', 350, 350, 900),
@@ -234,7 +242,11 @@ const ACCESSORIES: CatalogItem[] = [
   make('acc-bookend', 'Bookend pair', 'art', 'decor-accessories', 150, 150, 200),
   make('acc-cushion', 'Cushion · 45×45', 'art', 'decor-accessories', 450, 100, 450),
   make('acc-cushion-l', 'Cushion · 60×60', 'art', 'decor-accessories', 600, 100, 600),
-  make('acc-throw', 'Throw blanket', 'art', 'decor-accessories', 1500, 50, 1500),
+  make('acc-throw', 'Throw blanket', 'art', 'decor-accessories', 1000, 720, 180),
+  make('acc-pillow', 'Bed pillow · cotton', 'art', 'decor-accessories', 680, 440, 135),
+  make('acc-blanket-folded', 'Blanket · folded wool', 'art', 'decor-accessories', 680, 420, 84),
+  make('acc-quilt', 'Quilt · channel stitched', 'art', 'decor-accessories', 1420, 1150, 160),
+  make('acc-curtains', 'Curtains · double panel', 'art', 'decor-accessories', 1800, 130, 2300),
   make('acc-sculpture', 'Sculpture · small', 'art', 'decor-accessories', 250, 250, 350),
   make('acc-candle', 'Candle pillar set', 'art', 'decor-accessories', 200, 200, 250),
 ];
@@ -284,6 +296,8 @@ const COOLING: CatalogItem[] = [
   make('app-fridge-1d', 'Fridge · single-door (190 L)', 'appliance', 'appliance-cooling', 550, 600, 1230),
   make('app-fridge-2d', 'Fridge · double-door (260 L)', 'appliance', 'appliance-cooling', 550, 650, 1500),
   make('app-fridge-2d-l', 'Fridge · double-door (335 L)', 'appliance', 'appliance-cooling', 600, 650, 1700),
+  make('app-fridge-sage-column', 'Fridge freezer · sage enamel', 'appliance', 'appliance-cooling', 615, 708, 1824),
+  make('app-fridge-white-enamel', 'Fridge freezer · gloss white', 'appliance', 'appliance-cooling', 600, 717, 1850),
   make('app-fridge-sbs', 'Fridge · side-by-side (570 L)', 'appliance', 'appliance-cooling', 900, 720, 1780),
   make('app-fridge-french', 'Fridge · French door (650 L)', 'appliance', 'appliance-cooling', 900, 720, 1810),
   make('app-fridge-built', 'Fridge · built-in 60 cm', 'appliance', 'appliance-cooling', 540, 545, 1770),
@@ -305,6 +319,10 @@ const CLEANING: CatalogItem[] = [
 ];
 
 const WATER: CatalogItem[] = [
+  make('acc-inset-sink', 'Inset stainless basin · Ø480', 'art', 'appliance-sanitary', 480, 480, 180),
+  make('bath-pedestal-basin', 'Pedestal washbasin', 'appliance', 'appliance-sanitary', 560, 460, 850),
+  make('bath-close-coupled-wc', 'Close-coupled WC', 'appliance', 'appliance-sanitary', 390, 680, 790),
+  make('bath-shower-column', 'Rain shower column', 'appliance', 'appliance-sanitary', 240, 420, 2150),
   make('app-ro', 'RO water purifier', 'appliance', 'appliance-water', 380, 250, 510),
   make('app-water-cooler', 'Water dispenser', 'appliance', 'appliance-water', 320, 320, 980),
   make('app-geyser-15', 'Geyser · 15 L', 'appliance', 'appliance-water', 460, 280, 510),
@@ -350,6 +368,8 @@ const COMFORT: CatalogItem[] = [
  * catalog browser can group consistently.
  */
 export const DECOR_SEED: CatalogItem[] = [
+  ...studioProps.map(({ slug, name, kind, category, width, depth, height }) =>
+    make(slug, name, kind, category, width, depth, height)),
   ...SEATING,
   ...TABLES,
   ...BEDDING,
@@ -365,6 +385,8 @@ export const DECOR_SEED: CatalogItem[] = [
   ...WATER,
   ...ELECTRONICS,
   ...COMFORT,
+  ...kitchenCollection.map(({slug,name,kind,category,width,depth,height}) =>
+    make(slug,name,kind,category,width,depth,height)),
 ];
 
 /** Distinct decor categories surfaced in the catalog browser sidebar. */
@@ -378,14 +400,24 @@ export const DECOR_CATEGORIES: ReadonlyArray<{
   { slug: 'decor-bedding', label: 'Bedding', group: 'decor' },
   { slug: 'decor-rugs', label: 'Rugs', group: 'decor' },
   { slug: 'decor-plants', label: 'Plants', group: 'decor' },
+  { slug: 'decor-flowers', label: 'Flowers', group: 'decor' },
   { slug: 'decor-art', label: 'Art & mirrors', group: 'decor' },
   { slug: 'decor-lighting', label: 'Lighting', group: 'decor' },
   { slug: 'decor-accessories', label: 'Accessories', group: 'decor' },
+  { slug: 'decor-objects', label: 'Decor & sculpture', group: 'decor' },
+  { slug: 'decor-vessels', label: 'Vases & vessels', group: 'decor' },
+  { slug: 'decor-tableware', label: 'Kitchen & tableware', group: 'decor' },
+  { slug: 'decor-produce', label: 'Fruit & produce', group: 'decor' },
+  { slug: 'decor-study', label: 'Study & leisure', group: 'decor' },
+  { slug: 'decor-storage', label: 'Storage & utility', group: 'decor' },
+  { slug: 'decor-bath', label: 'Bathroom accessories', group: 'decor' },
+  { slug: 'decor-textiles', label: 'Soft furnishings', group: 'decor' },
   { slug: 'decor-outdoor', label: 'Outdoor', group: 'decor' },
   { slug: 'appliance-cooking', label: 'Cooking', group: 'appliance' },
   { slug: 'appliance-cooling', label: 'Cooling', group: 'appliance' },
   { slug: 'appliance-cleaning', label: 'Laundry & cleaning', group: 'appliance' },
   { slug: 'appliance-water', label: 'Water', group: 'appliance' },
+  { slug: 'appliance-sanitary', label: 'Sanitary fixtures', group: 'appliance' },
   { slug: 'appliance-elec', label: 'Electronics', group: 'appliance' },
   { slug: 'appliance-comfort', label: 'Climate & fans', group: 'appliance' },
 ];

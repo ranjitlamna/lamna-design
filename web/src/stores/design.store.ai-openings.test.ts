@@ -32,7 +32,19 @@ describe('design.store applyAiOpenings (D2)', () => {
     ]);
     const room = useDesignStore.getState().state.rooms[0]!;
     expect(room.doors).toHaveLength(1);
+    expect(room.doors?.[0]?.leverFinish).toBe('brushed-steel');
     expect(room.windows).toHaveLength(1);
     expect(room.windows?.[0]?.sillHeight).toBe(900);
+  });
+
+  it('preserves an intentional handle choice on created doors', () => {
+    const store = useDesignStore.getState();
+    store.applyAiOpenings([{
+      roomId: 'r1',
+      door: { id: 'd1', wallId: 'w1', position: 400, width: 900, height: 2100, leverFinish: 'none' },
+    }]);
+    store.addDoor('r1', { id: 'd2', wallId: 'w1', position: 1600, width: 900, height: 2100 });
+    expect(useDesignStore.getState().state.rooms[0]?.doors?.map(door => door.leverFinish))
+      .toEqual(['none', 'brushed-steel']);
   });
 });

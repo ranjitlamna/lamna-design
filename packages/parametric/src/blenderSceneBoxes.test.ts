@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { matchFrontGrain, panelEdgeBandSurface, panelFinishKey, panelInnerFace, panelsOf, panelSolidToCutlistRow } from './panelsOf.js';
+import { cabinetRoughnessMapRange, laminateSampleUv } from './materialAppearance.js';
+import { roomFrontGrain } from './roomFrontGrain.js';
 import type { Module } from '@lamna/types';
-import { looseRecordToModule, moduleToBlenderBoxes } from './blenderSceneBoxes.js';
+import { cabinetPullParts, looseRecordToModule, moduleToBlenderBoxes } from './blenderSceneBoxes.js';
+import { meshCornerNormals } from './customBodyMesh.js';
 
 const base: Module = {
   id: 'm1',
@@ -17,6 +21,414 @@ const base: Module = {
 };
 
 describe('moduleToBlenderBoxes', () => {
+  it('carries a whole-unit or face laminate without replacing explicit finishes or the core', () => {
+    const oak = { id: 150, name: 'Fine Touch 701 SF' };
+    const walnut = { id: 3, name: 'Merino 14540 SF' };
+    const side = panelsOf(base).find(panel => panel.role === 'side-L')!;
+    const right = panelsOf(base).find(panel => panel.role === 'side-R')!;
+    const coat = { ...base, material: oak.name, outerLaminate: oak,
+      faceFinish: { left: walnut.name }, faceLaminate: { left: walnut },
+      panelMaterials: { [panelFinishKey(right)]: { core: 'MR Plywood', outer: null } } };
+    const matching = panelsOf(coat);
+    expect(matching.find(panel => panel.id === side.id)?.panelMaterials?.outer).toEqual(walnut);
+    expect(matching.find(panel => panel.id === right.id)?.panelMaterials).toMatchObject({ core: 'MR Plywood', outer: null });
+    const exported = moduleToBlenderBoxes(looseRecordToModule(JSON.parse(JSON.stringify(coat))));
+    expect(exported).toEqual(expect.arrayContaining([
+      expect.objectContaining({ materialName: walnut.name, laminateMasterId: walnut.id }),
+      expect.objectContaining({ materialName: oak.name, laminateMasterId: oak.id }),
+    ]));
+    const inner = { id: 7, name: 'Alimo 8080 SF' };
+    const withRule = looseRecordToModule({ ...coat, materialRule: {
+      carcassCore: 'MR Plywood', shutterCore: 'HDHMR', inner, edgeBandCode: 'IN',
+    } });
+    expect(panelsOf(withRule).find(panel => panel.id === side.id)?.panelMaterials)
+      .toMatchObject({ outer: walnut, core: 'MR Plywood', inner, edgeBandCode: 'IN' });
+    expect(moduleToBlenderBoxes({ ...coat, material: 'White Laminate', faceFinish: { left: 'White Laminate' } })
+      .every(panel => panel.laminateMasterId === undefined)).toBe(true);
+  });
+
+  it('renders the built-in Shaker recess at the authored door datum only in the opt-in profile', () => {
+    const unit = { ...base, orientation: 90 };
+    const style = { doorStyle: 'shaker' as const, toeKick: { enabled: false } };
+    const legacy = moduleToBlenderBoxes(unit, style);
+    const candidate = moduleToBlenderBoxes(unit, style, true, [], true);
+    const door = candidate.find(box => box.cabinetFront)!;
+    const { shutterRoutes, ...dimensions } = door;
+    expect(dimensions).toEqual(legacy.find(box => box.cabinetFront));
+    expect(shutterRoutes).toHaveLength(1);
+    const back = Math.min(...shutterRoutes![0]!.vertices.map(point => point[2]));
+    expect((.5 - back) * door.depth).toBeCloseTo(5);
+    expect(candidate.filter(box => !box.cabinetFront)).toEqual(legacy.filter(box => !box.cabinetFront));
+  });
+  it('exports the raised preset without altering the front dimensions or pull mounts', () => {
+    const unit = { ...base, orientation: 90 };
+    const style = { doorStyle: 'raised' as const };
+    const slab = moduleToBlenderBoxes(unit, { doorStyle: 'slab' }, true, [], true);
+    const raised = moduleToBlenderBoxes(unit, style, true, [], true);
+    const door = raised.find(box => box.cabinetFront)!;
+    const { shutterRoutes, ...dimensions } = door;
+    expect(dimensions).toEqual(slab.find(box => box.cabinetFront));
+    expect(shutterRoutes).toHaveLength(1);
+    expect(shutterRoutes?.[0]?.vertices).toHaveLength(16);
+    expect(raised.filter(box => !box.cabinetFront)).toEqual(slab.filter(box => !box.cabinetFront));
+    expect(moduleToBlenderBoxes(unit, style).some(box => box.shutterRoutes)).toBe(false);
+  });
+  it('keeps legacy fronts and exports clear glass only on the opted-in hinged shutters', () => {
+    const unit = base;
+    const style = { doorStyle: 'glass' as const };
+    const legacy = moduleToBlenderBoxes(unit, style);
+    const candidate = moduleToBlenderBoxes(unit, style, true, [], true);
+    expect(legacy.some(box => box.cabinetGlass)).toBe(false);
+    const glazing = candidate.filter(box => box.cabinetGlass);
+    expect(glazing).toHaveLength(1);
+    expect(glazing[0]).toMatchObject({ materialName: 'Clear cabinet glass' });
+    expect(candidate.some(box => box.cabinetFront)).toBe(false);
+    expect(candidate).toHaveLength(legacy.length);
+  });
+
+  it('fits a 5 mm pane and four frame members inside the rotated opt-in shutter datum', () => {
+    const unit = { ...base, orientation: 90 };
+    const style = { doorStyle: 'glass' as const, glassFrameWidthMm: 28, revealMm: 2 };
+    const framelessStyle = { doorStyle: 'glass' as const, revealMm: style.revealMm };
+    const frameless = moduleToBlenderBoxes(unit, framelessStyle, true, [], true);
+    const rendered = moduleToBlenderBoxes(unit, style, true, [], true);
+    const oldPane = frameless.find(box => box.cabinetGlass)!;
+    const pane = rendered.find(box => box.cabinetGlass)!;
+    expect(pane.width).toBeCloseTo(oldPane.width - 56 + .4);
+    expect(pane.height).toBeCloseTo(oldPane.height - 56 + .4);
+    expect(pane.z + pane.depth / 2).toBeCloseTo(oldPane.z + oldPane.depth / 2);
+    expect(pane.depth).toBe(5);
+    const rails = rendered.filter(box => box.materialName === 'Charcoal cabinet glazing frame');
+    expect(rails).toHaveLength(4);
+    expect(rails.every(box => box.depth === oldPane.depth && box.rotation === 90)).toBe(true);
+    const hardware = rendered.filter(box => box.materialName === 'brushed-steel');
+    expect(hardware).toHaveLength(3);
+    for (const part of hardware) {
+      expect(rails.some(rail => rail.width === 28 &&
+        Math.abs(part.z + part.depth / 2 - rail.z - rail.depth / 2) < .001)).toBe(true);
+    }
+    expect(rendered.filter(box => !box.cabinetGlass && !rails.includes(box) && !hardware.includes(box)))
+      .toEqual(frameless.filter(box => !box.cabinetGlass && box.materialName !== 'brushed-steel'));
+    expect(panelsOf(unit, undefined, { style })).toEqual(panelsOf(unit, undefined, { style: { revealMm: style.revealMm } }));
+    expect(moduleToBlenderBoxes(unit, style)).toEqual(moduleToBlenderBoxes(unit, framelessStyle));
+  });
+
+  it('omits hinged shutters from opt-in open units and keeps drawer fronts', () => {
+    const unit = base;
+    const style = { doorStyle: 'open' as const, toeKick: { enabled: false } };
+    const legacy = moduleToBlenderBoxes(unit, style);
+    const candidate = moduleToBlenderBoxes(unit, style, true, [], true);
+    expect(legacy.filter(box => box.cabinetFront)).toHaveLength(1);
+    expect(candidate.some(box => box.cabinetFront)).toBe(false);
+    expect(candidate).toHaveLength(legacy.length - 1);
+    const drawer = { ...base, drawers: 1 };
+    expect(moduleToBlenderBoxes(drawer, style, true, [], true)).toEqual(moduleToBlenderBoxes(drawer, style));
+  });
+  it.each([
+    base,
+    { ...base, height: 2200, orientation: 90, catalogItemId: 'built-in:cab:wh-900x2200x580' },
+  ])('grounds rendered skirting while preserving the authored stack and cutlist', unit => {
+    const mod = { ...unit, skirtingSpec: { material: 'Black plinth' } };
+    const legacy = moduleToBlenderBoxes(mod);
+    const cutlist = panelsOf(mod).map(panelSolidToCutlistRow);
+    const candidate = moduleToBlenderBoxes(mod, undefined, true, [], true);
+    const skirting = candidate.filter(box => box.materialName === 'Black plinth');
+    expect(skirting.length).toBeGreaterThan(0);
+    for (const box of skirting) expect(box.y! - box.height / 2).toBeCloseTo(0);
+    expect(candidate).toEqual(legacy.map(box => box.materialName === 'Black plinth'
+      ? { ...box, y: box.y! - 6, height: box.height + 12 } : box));
+    expect(panelsOf(mod).map(panelSolidToCutlistRow)).toEqual(cutlist);
+  });
+  it.each([{ ...base, type: 'wall' as const, mountBottomMm: 1400 }, base])(
+    'preserves clear floor space when skirting is disabled or the unit is mounted', unit => {
+    const style = unit.type === 'wall' ? undefined : { toeKick: { enabled: false } };
+    expect(moduleToBlenderBoxes(unit, style, true, [], true)).toEqual(moduleToBlenderBoxes(unit, style));
+  });
+  it('exports explicit roughness map sheen only for the affected local shutter', () => {
+    const shutter = panelsOf(base).find(panel => panel.role === 'shutter')!;
+    const key = panelFinishKey(shutter);
+    const defaults = moduleToBlenderBoxes(base);
+    expect(defaults.every(box => box.cabinetRoughnessRange === undefined)).toBe(true);
+    const change = moduleToBlenderBoxes({ ...base, panelSheen: { [key]: { outer: 'satin' } },
+      panelSamples: { [key]: { outer: { widthMm: 1000, heightMm: 1000, rotationDeg: 0, offsetXmm: 0, offsetYmm: 0 } } } });
+    const selected = change.filter(box => box.cabinetRoughnessRange !== undefined);
+    expect(selected).toHaveLength(1);
+    expect(selected[0]).toMatchObject({ cabinetFront: true, cabinetRoughnessRange: [0, .72],
+      innerFace: { cabinetRoughnessRange: [0, .72] } });
+    const back = moduleToBlenderBoxes({ ...base, panelSheen: { [key]: { outer: 'satin', inner: 'gloss' } } })
+      .find(box => box.cabinetFront);
+    expect(back).toMatchObject({ cabinetRoughnessRange: [0, .72],
+      innerFace: { roughness: .14, cabinetRoughnessRange: [0, .28] } });
+  });
+
+  it.each([.14, .36, .57, .76])('remaps roughness with bounds and no clipping at nominal %s', roughness => {
+    const [low, high] = cabinetRoughnessMapRange(roughness);
+    expect(low).toBeGreaterThanOrEqual(0);
+    expect(high).toBeLessThanOrEqual(1);
+    expect(high).toBeGreaterThan(low);
+    expect((low + high) / 2).toBeCloseTo(roughness);
+  });
+
+  it.each([[900, 0, 385], [1200, 90, 725], [900, 0, undefined]] as const)(
+    'keeps blind opening and filler at the cutlist dimensions (width %s, yaw %s, opening %s)', (width, orientation, shutterWidthMm) => {
+      const unit: Module = { ...base, type: 'corner', catalogItemId: 'built-in:cab:kcorn-base-blind-900x720x580-blind',
+        width, orientation, shutterWidthMm };
+      const native = moduleToBlenderBoxes(looseRecordToModule(unit));
+      expect(native).toEqual(moduleToBlenderBoxes(unit));
+      const parts = panelsOf(unit).filter(s => s.name === 'Shutter' || s.name === 'Blind Panel').map(panelSolidToCutlistRow);
+      expect(parts).toHaveLength(2);
+      expect(parts[0]!.width).toBe(shutterWidthMm ?? base.depth);
+      for (const part of parts) expect(native).toContainEqual(expect.objectContaining({ width: part.width, height: part.length, depth: part.thick }));
+    });
+  it.each(['full-overlay', 'half-overlay', 'inset'] as const)('preserves %s mounting on a resized, rotated two-door unit', shutterMounting => {
+    const mod: Module = { ...base, width: 1200, orientation: 90, shutterMounting, hingedShutterCount: 2 };
+    const doors = moduleToBlenderBoxes(looseRecordToModule(mod)).filter(b => b.cabinetFront);
+    const cutlist = panelsOf(mod).filter(s => s.role === 'shutter').map(panelSolidToCutlistRow);
+    expect(doors).toHaveLength(2);
+    expect(doors.map(b => [b.width, b.height, b.depth])).toEqual(cutlist.map(r => [r.width, r.length, r.thick]));
+    expect(doors).toEqual(moduleToBlenderBoxes(mod).filter(b => b.cabinetFront));
+  });
+  it('draws the same mounted bar and selected finish for a compiled shutter', () => {
+    const style = { pull: { kind: 'bar', size: 128, position: 'center', finish: 'matte-black' } } as const;
+    const solids = panelsOf(base);
+    const shutter = solids.find(solid => solid.frontKey)!;
+    const parts = cabinetPullParts(solids, style).get(shutter.id)!;
+    expect(parts).toHaveLength(3);
+    const [bottom, top, rail] = parts;
+    expect(bottom!.offset[2] - bottom!.size[2] / 2).toBe(shutter.boxSize[2] / 2);
+    expect(top!.offset[1]).toBe(-bottom!.offset[1]);
+    expect(rail!.size).toEqual([12, 128, 12]);
+    expect(rail!.offset[2] - rail!.size[2] / 2).toBeLessThan(top!.offset[2] + top!.size[2] / 2);
+    const rendered = moduleToBlenderBoxes({ ...base, orientation: 90 }, style).filter(part => part.materialName === 'matte-black');
+    expect(rendered).toHaveLength(3);
+    expect(rendered.at(-1)).toMatchObject({ rotation: 90, color: '#171719', cornerRadiusMm: rail!.radius });
+    expect(cabinetPullParts(solids, { pull: { ...style.pull, kind: 'none' } }).size).toBe(0);
+    expect(cabinetPullParts(solids, { pull: { kind: 'knob', size: 32, position: 'center', finish: 'aged-brass' } }).get(shutter.id)?.at(-1))
+      .toMatchObject({ size: [32, 32, 12], color: '#b89a61' });
+  });
+  it('resolves pinned render materials from panel overrides and inherited inner finishes', () => {
+    const cabinet = looseRecordToModule({ ...base,
+      materialRule: { inner: { id: 7, name: 'Alimo 8080 SF' }, edgeBandCode: 'IN' },
+      panelMaterials: { [panelFinishKey(panelsOf(base)[0]!)]: { outer: { id: 471, name: 'Levin 1001' } } },
+    });
+    const boxes = moduleToBlenderBoxes(cabinet);
+    expect(boxes).toContainEqual(expect.objectContaining({ materialName: 'Alimo 8080 SF', laminateMasterId: 7 }));
+    expect(boxes).toContainEqual(expect.objectContaining({ materialName: 'Levin 1001', laminateMasterId: 471 }));
+  });
+  it('keeps the inside swatch on the inward carcass face when rotating a cabinet', () => {
+    const inner = { id: 7, name: 'Alimo' }, outer = { id: 150, name: 'Fine Touch' };
+    const solid = panelsOf(base).find(s => s.role === 'shutter')!;
+    const mod = looseRecordToModule({ ...base, orientation: 90, materialRule: { inner },
+      panelMaterials: { [panelFinishKey(solid)]: { inner, outer } } });
+    expect(moduleToBlenderBoxes(mod)).toContainEqual(expect.objectContaining({
+      laminateMasterId: 150, innerFace: { ...inner, index: 5, roughness: .45, metalness: 0 }, rotation: 90,
+    }));
+    expect(panelInnerFace('side-L', [18,720,580])).toBe(0);
+    expect(panelInnerFace('side-R', [18,720,580])).toBe(1);
+    expect(panelInnerFace('side-L', [720,580,18])).toBeUndefined();
+    expect(panelInnerFace('other', [720,580,18])).toBeUndefined();
+  });
+  it.each([
+    ['front', [4]], ['back', [5]], ['left', [1]], ['right', [0]],
+  ] as const)('keeps the saved %s tape on the correct local edge of a rotated top', (edge, faces) => {
+    const unit: Module = { ...base, type: 'open', orientation: 270, panelMaterials: { top: { edgeBandCode: 'C1' } },
+      edgeBands: { front: 'none', back: 'none', left: 'none', right: 'none', [edge]: '1.0' } };
+    const top = panelsOf(unit).find(p => p.role === 'top')!;
+    expect(panelEdgeBandSurface(top)).toEqual({ code: 'C1', faces });
+    expect(moduleToBlenderBoxes(looseRecordToModule(unit)).filter(p => p.edgeBand).map(p => p.edgeBand)).toEqual([{ code: 'C1', faces }]);
+    expect(panelEdgeBandSurface({ ...top, f: 'none', b: '0.00', l: '', r: 'bare' })).toBeUndefined();
+  });
+  it('maps front-only shelf and side edging, without projecting it onto broad faces', () => {
+    const unit: Module = { ...base, type: 'open', panelMaterials: { left: { edgeBandCode: 'C1' }, 'shelf-1': { edgeBandCode: 'C1' } },
+      edgeBands: { front: '2', back: 'none', left: 'none', right: 'none' } };
+    const edges = moduleToBlenderBoxes(looseRecordToModule(unit)).flatMap(p => p.edgeBand?.faces ?? []);
+    expect(edges).toEqual([4, 4]);
+    expect(looseRecordToModule({ ...unit, edgeBands: { front: 2 } }).edgeBands).toBeUndefined();
+  });
+  it('reserves the four narrow shutter faces for the project tape and skips ambiguous partial shutter banding', () => {
+    const shutter = panelsOf(base).find(s => s.role === 'shutter')!;
+    const inner = { id: 150, name: 'Fine Touch 701 SF' };
+    const outer = { id: 471, name: 'Levin 1001' };
+    const panelMaterials = { inner, outer, edgeBandCode: 'IN' };
+    const cabinet = { ...base, orientation: 90, panelMaterials: { [panelFinishKey(shutter)]: panelMaterials } };
+    expect(moduleToBlenderBoxes(cabinet)).toContainEqual(expect.objectContaining({
+      laminateMasterId: 471, innerFace: { ...inner, index: 5, roughness: .57, metalness: 0, surfaceRelief: 'hpl-suede' }, rotation: 90,
+      edgeBand: { code: 'IN', faces: [0, 1, 2, 3] },
+    }));
+    expect(panelEdgeBandSurface({ ...shutter, panelMaterials, r: 'none' })).toBeUndefined();
+  });
+  it.each([['matte', .76], ['satin', .36], ['gloss', .14]] as const)('changes only the taped edges for a %s tape specification', (edge, roughness) => {
+    const unit: Module = { ...base, type: 'open', orientation: 90, edgeBands: { front: '1.0', back: 'none', left: 'none', right: 'none' },
+      panelMaterials: { 'shelf-1': { edgeBandCode: 'IN', outer: { id: 471, name: 'Levin 1001' } } },
+      panelSheen: { 'shelf-1': { outer: 'matte' } } };
+    const before = moduleToBlenderBoxes(looseRecordToModule(unit));
+    const after = moduleToBlenderBoxes(looseRecordToModule({ ...unit, panelSheen: { 'shelf-1': { outer: 'matte', edge } } }));
+    expect(after).toEqual(before.map(p => !p.edgeBand ? p : { ...p, edgeBand: {
+      code: 'IN', faces: [4], roughness, clearcoat: edge === 'gloss' ? 1 : undefined,
+    } }));
+    expect(after.find(p => p.edgeBand)?.roughness).toBe(.76);
+    expect(before.find(p => p.edgeBand)?.edgeBand).toEqual({ code: 'IN', faces: [4] });
+  });
+  it('lets the designer override the stock press finish independently on either face', () => {
+    const front = panelsOf(base).find(s => s.role === 'shutter')!;
+    const key = panelFinishKey(front);
+    const outer = { id: 150, name: 'Fine Touch 701 SF' };
+    const inner = { id: 471, name: 'Levin 1001' };
+    const mod = { ...base, panelMaterials: { [key]: { outer, inner } } };
+    const original = moduleToBlenderBoxes(mod).find(box => box.cabinetFront)!;
+    expect(original.surfaceRelief).toBe('hpl-suede');
+    expect(original.innerFace?.surfaceRelief).toBeUndefined();
+    const edited = looseRecordToModule({ ...mod, panelSheen: { [key]: { outer: 'gloss', inner: 'suede-hpl' } } });
+    const box = moduleToBlenderBoxes(edited).find(box => box.cabinetFront)!;
+    expect(box.surfaceRelief).toBeUndefined();
+    expect(box.clearcoat).toBe(1);
+    expect(box.innerFace?.surfaceRelief).toBe('hpl-suede');
+    expect(panelsOf(edited).map(panelSolidToCutlistRow)).toEqual(panelsOf(mod).map(panelSolidToCutlistRow));
+  });
+  it('renders separate sheen for the same laminate without changing the panel cutlist', () => {
+    const front = panelsOf(base).find(s => s.role === 'shutter')!;
+    const laminate = { id: 7, name: 'White laminate' };
+    const key = panelFinishKey(front);
+    const cabinet = { ...base, panelMaterials: { [key]: { inner: laminate, outer: laminate } } };
+    const resetInner = looseRecordToModule({ ...cabinet, panelSheen: { [key]: { outer: 'gloss' } } });
+    expect(moduleToBlenderBoxes(resetInner)).toContainEqual(expect.objectContaining({
+      laminateMasterId: 7, clearcoat: 1,
+      innerFace: expect.objectContaining({ id: 7, roughness: .45 }),
+    }));
+    const edited = looseRecordToModule({ ...cabinet, panelSheen: { [key]: { outer: 'gloss', inner: 'matte' } } });
+    expect(moduleToBlenderBoxes(edited)).toContainEqual(expect.objectContaining({
+      laminateMasterId: 7, roughness: .14, clearcoat: 1, cabinetRoughnessRange: [0, .28],
+      innerFace: expect.objectContaining({ id: 7, index: 5, roughness: .76, cabinetRoughnessRange: [.52, 1] }),
+    }));
+    expect(panelsOf(edited).map(panelSolidToCutlistRow)).toEqual(panelsOf(cabinet).map(panelSolidToCutlistRow));
+  });
+  it.each([0, 37, 90])('continues one physical sheet across a rotated double shutter at %i degrees', rotationDeg => {
+    const cabinet = { ...base, width: 1000, hingedShutterCount: 2 as const, orientation: 90 };
+    const doors = panelsOf(cabinet).filter(p => p.frontKey);
+    expect(doors).toHaveLength(2);
+    const stock = { id: 150, name: 'Fine Touch 701 SF' };
+    const [left, right] = doors.map(p => ({ ...p, panelMaterials: { outer: stock } })).sort((a,b) => a.origin[0] - b.origin[0]);
+    const sample = { widthMm: 1200, heightMm: 2400, rotationDeg, offsetXmm: 81, offsetYmm: -42 };
+    const inner = { ...sample, rotationDeg: 19 };
+    const samples = { [panelFinishKey(left!)]: { outer: sample }, [panelFinishKey(right!)]: { inner } };
+    const match = matchFrontGrain([left!, right!, { ...right!, id: 'other-stock', panelMaterials: { outer: { ...stock, id: 5 } } },
+      { ...right!, id: 'inset', origin: [0,0,0] }], left!, samples)!;
+    expect(match.matches).toBe(1);
+    const other = match.samples[panelFinishKey(right!)]!;
+    expect(other.inner).toEqual(inner);
+    expect(matchFrontGrain([left!, right!], left!, match.samples)?.changed).toBe(0);
+    const mirrored = { ...sample, wrap: 'mirror' as const };
+    const continued = matchFrontGrain([left!, right!], left!, match.samples, mirrored);
+    expect(continued?.changed).toBe(1);
+    expect(continued?.samples[panelFinishKey(right!)]?.outer?.wrap).toBe('mirror');
+    const mid = (right!.origin[0] - left!.origin[0]) / 2;
+    expect(laminateSampleUv(mid, 100, sample)).toEqual(laminateSampleUv(-mid, 100, other.outer!));
+    const boxes = moduleToBlenderBoxes({ ...cabinet, panelSamples: match.samples, panelMaterials:
+      Object.fromEntries(doors.map(p => [panelFinishKey(p), { outer: stock }])) });
+    expect(boxes.filter(b => b.cabinetFront).map(b => b.sample?.outer)).toEqual(doors.map(p => match.samples[panelFinishKey(p)]?.outer));
+    expect(boxes.find(b => b.cabinetFront)?.roughness).toBe(.57);
+  });
+  it('carries the sample past a gap and a change of mounting height on a rotated wall run', () => {
+    const finish = { id: 150, name: 'Fine Touch 701 SF' };
+    const make = (id: string, y: number, z: number, rotation = 90): Module => {
+      const mod: Module = { ...base, type: 'wall', id, y, mountBottomMm: z, orientation: rotation };
+      const front = panelsOf(mod).find(p => p.frontKey)!;
+      return { ...mod, panelMaterials: { [panelFinishKey(front)]: { outer: finish } } };
+    };
+    const source = make('first', 0, 1400), next = make('second', 620, 1550);
+    const anchor = panelsOf(source).find(p => p.frontKey)!;
+    const sample = { widthMm: 1200, heightMm: 2400, rotationDeg: 90, offsetXmm: 30, offsetYmm: 10 };
+    source.panelSamples = { [panelFinishKey(anchor)]: { outer: sample } };
+    const changes = roomFrontGrain({ moduleStyles: [], modules: [source, next, { ...make('inset', 1240, 1400), x: 40 }, make('return', 0, 1400, 0)] },
+      source.id, anchor.id);
+    expect(changes).toHaveLength(1);
+    expect(changes[0]?.moduleId).toBe('second');
+    expect(Object.values(changes[0]!.samples)[0]?.outer).toEqual({ ...sample, offsetXmm: -590, offsetYmm: -140 });
+    const automaticRoom = { modules: [{ ...source, panelSamples: undefined }, next, make('return', 0, 1400, 0)] };
+    const automatic = roomFrontGrain(automaticRoom, source.id, anchor.id, sample);
+    expect(automatic.map(result => result.moduleId).sort()).toEqual(['first', 'second']);
+    expect(automatic.find(change => change.moduleId === 'first')?.samples[panelFinishKey(anchor)]?.outer).toEqual(sample);
+    expect(automatic.find(change => change.moduleId === 'second')?.samples).toEqual(changes[0]!.samples);
+    expect(roomFrontGrain({ modules: [automaticRoom.modules[0]!] }, source.id, anchor.id, sample)).toEqual([]);
+  });
+  it('exports independent sample transforms on a single shutter using the same stock on both sides', () => {
+    const shutter = panelsOf(base).find(solid => solid.role === 'shutter')!;
+    const key = panelFinishKey(shutter);
+    const finish = { id: 7, name: 'Test stock' };
+    const outer = { widthMm: 600, heightMm: 1200, rotationDeg: 90, offsetXmm: 50, offsetYmm: -20 };
+    const sample = { outer, inner: { ...outer, widthMm: 300, rotationDeg: 0 } };
+    const cabinet = looseRecordToModule({ ...base, panelMaterials: { [key]: { outer: finish, inner: finish } },
+      panelSamples: { [key]: sample } });
+    const boxes = moduleToBlenderBoxes(cabinet);
+    expect(boxes.filter(box => box.sample)).toHaveLength(1);
+    expect(boxes.find(box => box.cabinetFront)).toMatchObject({ sample, innerFace: { id: 7, index: 5 } });
+  });
+  it('keeps automatic photo cuts with numbered leaves after moving or rotating the cabinet', () => {
+    const unit: Module = { ...base, hingedShutterCount: 2 };
+    const fronts = panelsOf(unit).filter(s => s.role === 'shutter');
+    expect(fronts).toHaveLength(2);
+    const panelMaterials = Object.fromEntries(fronts.map(s => [panelFinishKey(s), { outer: { id: 150, name: 'Wood' } }]));
+    const crops = (mod: Module) => moduleToBlenderBoxes(mod).filter(b => b.cabinetFront).map(b => b.photoAnchor!);
+    const a = crops({ ...unit, panelMaterials });
+    expect(a).toEqual(crops({ ...unit, x: unit.x + 900, orientation: 90, panelMaterials }));
+    expect(a.flat().every(x => x >= 0 && x < 1)).toBe(true);
+    expect(Math.abs(a[0]![0] - a[1]![0])).toBeGreaterThan(.35);
+  });
+  it('carries the shutter sample across a raised face and preserves independently finished inlays', () => {
+    const poly = [{ x: 0, y: 0 }, { x: .5, y: 0 }, { x: 0, y: 1 }];
+    const mod: Module = { ...base, shutterFace: { regions: [
+      { id: 'host', kind: 'panel', poly }, { id: 'inlay', kind: 'inlay', finishId: 'Cherry inlay', poly },
+    ] } };
+    const shutter = panelsOf(mod).find(s => s.role === 'shutter')!;
+    const key = panelFinishKey(shutter);
+    const outer = { widthMm: 600, heightMm: 1200, rotationDeg: 90, offsetXmm: 50, offsetYmm: -20 };
+    const edited = { ...mod, panelMaterials: { [key]: { outer: { id: 7, name: 'Test stock' } } }, panelSamples: { [key]: { outer } } };
+    const boxes = moduleToBlenderBoxes(edited);
+    const overlay = boxes.find(b => b.geometry && b.laminateMasterId === 7)!;
+    expect(overlay.geometry!.uv![0]).toBeCloseTo(.5 + (-shutter.length / 2 + 20) / 600);
+    expect(overlay.geometry!.uv![1]).toBeCloseTo(.5 + (shutter.width / 2 + 50) / 1200);
+    const inlay = boxes.find(b => b.materialName === 'Cherry inlay')!;
+    expect(inlay.geometry?.uv).toEqual([0,0,.5,0,0,1]);
+    expect(inlay.laminateMasterId).toBeUndefined();
+    expect(inlay.sample).toBeUndefined();
+  });
+
+  it('keeps raised oak UVs in the host sheet until the render resolves its albedo', () => {
+    const poly = [{ x: .2, y: .3 }, { x: .8, y: .3 }, { x: .2, y: .7 }];
+    const mod: Module = { ...base, material: 'Natural Oak', orientation: 90, x: 1300, y: 2200,
+      shutterFace: { regions: [{ id: 'raised', kind: 'panel', poly }] } };
+    const [host, raised] = moduleToBlenderBoxes(mod).filter(box => box.cabinetFront);
+    expect(raised!.geometry!.uv).toEqual([.2, .3, .8, .3, .2, .7]);
+    expect(raised!.oakStockUvOrigin![0]).toBeCloseTo((host!.z + host!.depth / 2) / 1000);
+    expect(raised!.oakStockUvOrigin![1]).toBeCloseTo(host!.y! / 1000);
+    expect(host!.oakStockUvOrigin).toBeUndefined();
+  });
+  it('keeps a routed laminate, its board core and a clipped inlay separate', () => {
+    const panel = panelsOf(base).find(s => s.role === 'shutter')!;
+    const key = panelFinishKey(panel);
+    const poly = [{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}];
+    const mod: Module = { ...base, panelMaterials: { [key]: { core:'HDHMR', outer:{id:150,name:'Fine Touch 701 SF'} } },
+      shutterFace: { grooveWidthMm: 12, regions: [
+        { id:'inlay', kind:'inlay', finishId:'Copper', poly },
+        { id:'groove', kind:'groove', depthMm: 5, poly:[{x:.2,y:.6},{x:.8,y:.6}] },
+      ] } };
+    const boxes = moduleToBlenderBoxes(mod);
+    expect(moduleToBlenderBoxes(mod, { doorStyle: 'shaker' }, true, [], true)
+      .filter(box => box.cabinetFront)).toEqual(boxes.filter(box => box.cabinetFront));
+    const shutter = boxes.find(b => b.shutterRoutes?.length)!;
+    expect(shutter).toMatchObject({ routedCore:'HDHMR', laminateMasterId:150, materialName:'Fine Touch 701 SF' });
+    const overlay = boxes.find(b => b.materialName === 'Copper')!;
+    expect(overlay.shutterRoutes).toBeUndefined();
+    const { positions, index } = overlay.geometry!;
+    if (!index) throw new Error('Missing triangulated inlay');
+    let area = 0;
+    for (let i = 0; i < index.length; i += 3) {
+      const [a,b,c] = [index[i]!*3,index[i+1]!*3,index[i+2]!*3];
+      area += Math.abs((positions[b]!-positions[a]!)*(positions[c+1]!-positions[a+1]!) -
+        (positions[c]!-positions[a]!)*(positions[b+1]!-positions[a+1]!))/2;
+    }
+    expect(area*1e6).toBeCloseTo(panel.width*panel.length-panel.width*.6*12, 3);
+  });
   it('places a triangular finish on its rotated shutter and retains its door-relative texture coordinates', () => {
     const mod: Module = { ...base, shutterFace: { regions: [{ id: 'triangle', kind: 'inlay', finishId: 'Cherry inlay',
       poly: [{ x: 0, y: 0 }, { x: 0.5, y: 0 }, { x: 0, y: 1 }] }] } };
@@ -84,6 +496,46 @@ describe('moduleToBlenderBoxes', () => {
     expect(boxes[0]!.height).toBe(720);
     expect(boxes[0]!.y).toBeUndefined();
   });
+
+  it('preserves the exact applied finish and body-local metre UVs on rotated custom geometry', () => {
+    const outerLaminate = { id: 150, name: 'Fine Touch 701 SF' };
+    const mass = { ...base, type: 'massing' as const, outerLaminate, orientation: 35,
+      importMeshGeometry: { positions: [0, 0, 0, .6, 0, 0, .6, .4, 0, 0, .4, 0], index: [0, 1, 2, 0, 2, 3] } };
+    const [box] = moduleToBlenderBoxes(mass);
+    expect(box).toMatchObject({ materialName: outerLaminate.name, laminateMasterId: 150, roughness: .57 });
+    expect(box!.geometry!.cornerUvMetres).toEqual([0, 0, .6, 0, .6, .4, 0, 0, .6, .4, 0, .4]);
+    expect(box!.geometry!.positions).not.toEqual(mass.importMeshGeometry.positions);
+    expect(box!.geometry!.index).toEqual(mass.importMeshGeometry.index);
+    expect(moduleToBlenderBoxes({ ...mass, outerLaminate: undefined })[0]!.geometry!.cornerUvMetres).toBeUndefined();
+  });
+
+  it('wraps curved bodies in physical perimeter metres with a single rear join', () => {
+    const radius = 400;
+    const points = Array.from({ length: 36 }, (_, i) => ({
+      u: radius * Math.cos(i * Math.PI / 18), v: radius * Math.sin(i * Math.PI / 18),
+    }));
+    const mass = { ...base, type: 'massing' as const, width: 800, depth: 800,
+      outerLaminate: { id: 150, name: 'Fine Touch 701 SF' },
+      massingProfile: { kind: 'polygon' as const, uvPoints: points } };
+    const [wrapped] = moduleToBlenderBoxes(mass);
+    const [plain] = moduleToBlenderBoxes({ ...mass, outerLaminate: undefined });
+    const mesh = wrapped!.geometry!;
+    expect(mesh.positions).toEqual(plain!.geometry!.positions);
+    expect(mesh.index).toEqual(plain!.geometry!.index);
+    const uv = mesh.cornerUvMetres!;
+    const sides = uv.slice(-points.length * 12);
+    const segmentMetres = 2 * radius * Math.sin(Math.PI / 36) / 1000;
+    const joins: number[] = [];
+    for (let i = 0; i < points.length; i++) {
+      const base = i * 12;
+      expect(sides[base]! - sides[base + 4]!).toBeCloseTo(segmentMetres);
+      expect(sides[base + 3]! - sides[base + 1]!).toBeCloseTo(mass.height / 1000);
+      const next = (i + 1) % points.length;
+      if (Math.abs(sides[base + 4]! - sides[next * 12]!) > 1e-9) joins.push(next);
+    }
+    expect(joins).toEqual([27]);
+    expect(moduleToBlenderBoxes({ ...mass, orientation: 90 })[0]!.geometry!.cornerUvMetres).toEqual(uv);
+  });
 });
 
 describe('rotated assembly stack', () => {
@@ -98,4 +550,21 @@ describe('rotated assembly stack', () => {
     expect(Math.max(...skirts.map(s => s.z + s.depth))).toBeCloseTo(2000);
     expect(b.some(x => x.materialName === 'skirting')).toBe(false);
   });
+});
+it('softens shared mesh edges in a render without changing vertices, indices or hard creases', () => {
+  const geometry = { positions: [
+    0, 0, 0, 1, 0, 0, 0, 1, 0,
+    1, 0, 0, 0, 0, 0, 0, -.8, -.6,
+  ] };
+  const flat = meshCornerNormals(geometry, 30);
+  const smooth = meshCornerNormals(geometry, 45);
+  expect(flat.slice(0, 3)).toEqual([0, 0, 1]);
+  expect(smooth[1]).toBeCloseTo(-.3162278);
+  expect(smooth[2]).toBeCloseTo(.9486833);
+  expect(smooth.slice(0, 3)).toEqual(smooth.slice(12, 15));
+  expect(smooth.slice(6, 9)).toEqual([0, 0, 1]);
+  const unit = { ...base, importMeshGeometry: geometry, importMeshSmoothAngleDeg: 45 };
+  const compiled = moduleToBlenderBoxes(looseRecordToModule(unit))[0]!;
+  expect(compiled.geometry).toEqual({ ...geometry, cornerNormals: smooth });
+  expect(moduleToBlenderBoxes({ ...unit, importMeshSmoothAngleDeg: undefined })[0]?.geometry).toEqual(geometry);
 });

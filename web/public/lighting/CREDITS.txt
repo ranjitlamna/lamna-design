@@ -13,3 +13,4 @@ park              rooitou_park_1k.hdr
 studio            studio_small_03_1k.hdr
 sunset            venice_sunset_1k.hdr
 warehouse         empty_warehouse_01_1k.hdr
+courtyard         residential_garden_1k.hdr (Poly Haven, CC0)
