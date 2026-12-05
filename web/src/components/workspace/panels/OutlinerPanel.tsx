@@ -11,7 +11,7 @@ import { moduleDisplayName } from '../../../lib/moduleDisplayName';
 import { snapshotFurnitureModel, placedFurnitureModel, builtInFurnitureModelUrl, furnitureModelUrl, furnitureFinishVariants, hasApplianceFinishOptions, hasEditableUpholstery, supportsSupplierUpholstery, supportsSupplierFabricColor, furnishingMark, sectionalKind, drawingUnitLabel, drawingUnitNumbers } from '@lamna/parametric';
 import { CurtainFabricSchema, HatchPatternSchema, type DraftPolyline } from '@lamna/types';
 import { ColorField, Field, NumberField } from '../inspector/Field';
-import { beddingAccessoryElevation, canRestOnBedding, canRestOnSurface, diningChairOrientation, refrigeratorWorktopConflicts, surfaceAccessoryElevation, supportsFurnitureWoodGrain, worktopPlumbingElevation } from '@lamna/parametric';
+import { beddingAccessoryElevation, canRestOnBedding, canRestOnSurface, diningChairOrientation, refitCurtainToWindow, refrigeratorWorktopConflicts, surfaceAccessoryElevation, supportsFurnitureWoodGrain, worktopPlumbingElevation } from '@lamna/parametric';
 import { roundedSofaModelUrl } from '@lamna/parametric';
 
 const hatchNames = { solid: 'Solid', hatch_45: 'Diagonal', cross_hatch: 'Crosshatch', dot: 'Dots', concrete: 'Concrete', sand: 'Sand', tile: 'Tile' };
@@ -295,6 +295,11 @@ export function OutlinerPanel() {
                           <NumberField label="Curtain opening" unit="%" min={0} max={100} precision={0}
                             value={item.curtainOpeningPercent ?? 100}
                             onChange={curtainOpeningPercent => useDesignStore.getState().updateDecor(room.id, item.id, { curtainOpeningPercent })} />
+                          <button type="button" className="ws-btn" onClick={() => {
+                            const fit = refitCurtainToWindow(room, item);
+                            if (!fit) { toast.info('Move the curtains near a visible window to fit them.'); return; }
+                            useDesignStore.getState().updateDecor(room.id, item.id, fit);
+                          }}>Fit to nearby window</button>
                         </>}
                         {hasEditableUpholstery(item) && <Field label="Upholstery">
                           <select aria-label="Upholstery" className="ws-input" value={item.upholstery ?? (supplierUpholstery ? '' : 'woven')}

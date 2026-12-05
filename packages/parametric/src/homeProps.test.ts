@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { DecorInstanceSchema, type Module, type Space } from '@lamna/types';
 import { DECOR_SEED } from './decorCatalog.js';
-import { placeCatalogDecor } from './decorPlacement.js';
+import { placeCatalogDecor, refitCurtainToWindow } from './decorPlacement.js';
 import { catalogFurnitureParts } from './furniture.js';
 import { bedLinenMesh } from './bedLinen.js';
 import { beddingAccessoryElevation, drapedLinenMesh, sofaSurfaceHeight } from './drapedLinen.js';
@@ -148,6 +148,16 @@ it('fits curtains to the window and keeps both panels on the inside of a reverse
   expect(curtains.position.y).toBeCloseTo(192);
   expect(curtains.sizeFactors!.width*item.defaultWidth).toBe(1500);
   expect(curtains.z+curtains.sizeFactors!.height*item.defaultHeight).toBe(2220);
+  const saved = { ...curtains, z: 80, scale: 1.2, curtainOpeningPercent: 0, curtainFabric: 'dim-out' as const };
+  const patch = refitCurtainToWindow(space, saved);
+  expect(patch).toEqual({ position: curtains.position, orientation: curtains.orientation, z: curtains.z,
+    scale: 1, sizeFactors: curtains.sizeFactors });
+  const refitted = catalogFurnitureParts({ ...saved, ...patch }).filter(part => part.linen === 'curtain');
+  expect(refitted.every(part => part.curtainFabric === 'dim-out')).toBe(true);
+  expect(refitCurtainToWindow({ ...space, windows: [] }, saved)).toBeUndefined();
+  const clipped = { ...space, windows: [{ ...space.windows![0]!, position: 3000, width: 1800 }] };
+  const clippedFit = refitCurtainToWindow(clipped, { ...saved, position: { x: 500, y: 192 } });
+  expect(clippedFit?.sizeFactors?.width).toBeCloseTo(1300 / item.defaultWidth);
   const original = catalogFurnitureParts(curtains);
   expect(original.filter(part => part.linen === 'curtain').map(part => part.curtainFabric)).toEqual(['linen', 'linen']);
   const panels = original.filter(part => part.linen === 'curtain');

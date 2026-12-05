@@ -18,10 +18,8 @@ export const LaminateMapSnapshotSchema = z.record(z.string().regex(/^[1-9]\d*$/)
 export type LaminateMapSnapshot = z.infer<typeof LaminateMapSnapshotSchema>;
 export const LaminateMapCoverageSchema = z.enum(['assigned-surfaces-v1', 'assigned-surfaces-v2']);
 export type LaminateMapCoverage = z.infer<typeof LaminateMapCoverageSchema>;
-export const WorktopMapSnapshotSchema = z.record(mapFiles.refine(
-  ({ albedo, roughness, normal }) => Boolean(albedo || roughness || normal),
-  'A worktop map snapshot needs at least one texture',
-));
+// An empty entry freezes the absence of maps for that worktop material.
+export const WorktopMapSnapshotSchema = z.record(mapFiles.extend({ materialName: z.string().optional() }));
 export type WorktopMapSnapshot = z.infer<typeof WorktopMapSnapshotSchema>;
 
 async function capture(path: string | null | undefined) {
@@ -36,9 +34,9 @@ async function capture(path: string | null | undefined) {
 export async function snapshotWorktopMaps(orgId: string, worktops: BlenderScene['rooms'][number]['worktops']): Promise<WorktopMapSnapshot> {
   const ids = [...new Set((worktops ?? []).flatMap(top => top.materialId ? [top.materialId] : []))];
   if (!ids.length) return {};
-  const materials = await prisma.material.findMany({ where: { orgId, id: { in: ids } }, select: { id: true } });
-  const result: WorktopMapSnapshot = {};
-  for (const { id } of materials) {
+  const materials = await prisma.material.findMany({ where: { orgId, id: { in: ids } }, select: { id: true, name: true } });
+  const result: WorktopMapSnapshot = Object.fromEntries(ids.map(id => [id, {}]));
+  for (const { id, name } of materials) {
     const [roughnessFile, normalFile] = await Promise.all([
       findCabinetSurfaceMap(orgId, id, 'roughness'),
       findCabinetSurfaceMap(orgId, id, 'normal'),
@@ -47,7 +45,7 @@ export async function snapshotWorktopMaps(orgId: string, worktops: BlenderScene[
     const [albedo, roughness, normal] = await Promise.all([
       capture(colorUrl && fsPathFromUploadUrl(colorUrl)), capture(roughnessFile?.file), capture(normalFile?.file),
     ]);
-    if (albedo || roughness || normal) result[id] = {
+    result[id] = { materialName: name,
       ...(albedo && { albedo }), ...(roughness && { roughness }), ...(normal && { normal }),
     };
   }

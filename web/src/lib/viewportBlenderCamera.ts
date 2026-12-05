@@ -1,6 +1,6 @@
 import type { PreviewCameraPose } from './previewCameraBookmark';
 import { savedViewToBlenderCamera, type BlenderCamera } from '@lamna/parametric';
-import { PerspectiveCamera } from 'three';
+import { PerspectiveCamera, Vector3 } from 'three';
 import type { StillFormat } from '../hooks/useRender';
 
 export const STILL_PREVIEW_SIZE: Record<StillFormat, readonly [number, number]> = {
@@ -23,6 +23,14 @@ export type BlenderRenderCamera = {
 /** Serialized render camera uses plan x, plan depth, height in metres. */
 export function viewportPoseToBlenderCamera(pose: PreviewCameraPose): BlenderRenderCamera {
   return savedViewToBlenderCamera(pose);
+}
+
+/** Native depth of field uses depth along the optical axis, even in a shifted frame. */
+export function stillFocusDistance(camera: PerspectiveCamera, point: { x: number; y: number; z: number }) {
+  const viewPoint = new Vector3(point.x / 1000, point.z / 1000, point.y / 1000)
+    .applyMatrix4(camera.matrixWorldInverse);
+  const distance = -viewPoint.z;
+  return distance >= .25 && distance <= 50 ? distance.toFixed(2) : undefined;
 }
 
 /** Match the native still's vertical field of view and two-point perspective. */

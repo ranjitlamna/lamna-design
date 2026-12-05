@@ -34,7 +34,7 @@ import { RenderRevisionCompare } from './RenderRevisionCompare';
 import { renderFixtureName, stillComparisonKey } from '../../lib/renderStillComparison';
 import { captureStillFraming, captureViewportSnapshotDataUrl, waitForAnimationFrames, waitForSupplierInstances, waitForViewportCaptureReady, waitForViewportMaterialTextures } from '../../lib/previewViewportSnapshot';
 import { getPreviewCameraPoseOrNull } from '../../lib/previewCameraBookmark';
-import { stillAspect, stillFramingCamera, viewportPoseToBlenderCamera } from '../../lib/viewportBlenderCamera';
+import { stillAspect, stillFocusDistance, stillFramingCamera, viewportPoseToBlenderCamera } from '../../lib/viewportBlenderCamera';
 import type { BlenderCamera } from '@lamna/parametric';
 import { currentSurfaceTarget, sunReachesSurfaceFront } from '../../lib/previewSurfaceTarget';
 import { shortenSoftboxDistance } from '../../lib/softboxDistance';
@@ -220,6 +220,7 @@ export function RenderPanel({ designId }: Props) {
   const aimPickerRef = useRef<HTMLButtonElement>(null);
   const [pickSunWindow, setPickSunWindow] = useState<string>();
   const [pickHighlight, setPickHighlight] = useState(false);
+  const [pickFocus, setPickFocus] = useState(false);
   const [highlightDistanceMm, setHighlightDistanceMm] = useState(1000);
   const focusAimPicker = useRef(false);
   useEffect(() => {
@@ -228,6 +229,9 @@ export function RenderPanel({ designId }: Props) {
       focusAimPicker.current = false;
     }
   }, [framingPreview]);
+  useEffect(() => {
+    if (pickFocus) aimPickerRef.current?.focus();
+  }, [pickFocus]);
   const [engineChoice, setEngine] = useState<RenderEngineId>();
   const health = workerHealth.data;
   const preferredCyclesEngine = health?.cyclesDevice === 'gpu' || health?.cyclesDevice === 'mixed'
@@ -455,6 +459,7 @@ export function RenderPanel({ designId }: Props) {
   const applyRoomSetup = useCallback((setup: RoomRenderSetup, roomId: string) => {
     applyLighting(setup.lighting, setup.engine, roomId, setup.sunSource);
     setAperture(setup.stillFocus?.apertureFStop ?? 0);
+    setPickFocus(false);
     setFocusDistance(setup.stillFocus?.distanceM?.toString() ?? '');
     setStillCamera(setup.stillFraming?.camera ?? 'viewport');
     setStillFormat(setup.stillFraming?.format ?? 'landscape');
@@ -574,13 +579,19 @@ export function RenderPanel({ designId }: Props) {
     const ndc = event.detail === 0 ? new Vector2() : new Vector2(
       2 * (event.clientX - bounds.left) / bounds.width - 1, 1 - 2 * (event.clientY - bounds.top) / bounds.height,
     );
-    const placingHighlight = pickHighlight && presentationFill && softbox && !sunPick;
-    const hit = currentSurfaceTarget(roomId, { camera: stillFramingCamera(framingPreview.camera, stillFormat), ndc, clearGlass: !!backdrop,
-      highlightDistanceMm: placingHighlight ? highlightDistanceMm : undefined, includeNormal: !!sunPick,
+    const placingHighlight = !focusing && pickHighlight && presentationFill && softbox && !sunPick;
+    const camera = stillFramingCamera(framingPreview.camera, framingPreview.format);
+    const hit = currentSurfaceTarget(roomId, { camera, ndc, clearGlass: focusing || !!backdrop,
+      highlightDistanceMm: placingHighlight ? highlightDistanceMm : undefined, includeNormal: !focusing && !!sunPick,
       highlightRadiusMm: placingHighlight ? Math.hypot(softbox.widthMm, softbox.heightMm) / 2 : undefined });
     if (!hit) { toast('Choose a visible room surface in the preview.'); return; }
     const { reflectionSource, surfaceNormal, ...roomTarget } = hit;
-    if (sunPick && activeRoom) {
+    if (focusing) {
+      const distance = stillFocusDistance(camera, roomTarget);
+      if (!distance) { toast.error('Pick a surface with a focus distance between 0.25 and 50 m.'); return; }
+      setFocusDistance(distance);
+      setPickFocus(false);
+    } else if (sunPick && activeRoom) {
       const direction = sunThroughWindow(activeRoom, sunPick.id, { x: roomTarget.x, y: roomTarget.y, height: roomTarget.z });
       if (!direction) { toast.error('Pick a surface inside the window wall and below the window centre.'); return; }
       if (surfaceNormal && !sunReachesSurfaceFront(surfaceNormal, direction, sunDiameterDeg)) {
@@ -762,6 +773,7 @@ export function RenderPanel({ designId }: Props) {
     workerHealth.isSuccess && health && !health.photorealReady;
   const showCpuPreviewDefault =
     workerHealth.isSuccess && health?.mode === 'cpu-preview' && !health.photorealReady;
+  const focusing = pickFocus && aperture > 0 && !showCpuPreviewDefault;
   const showPhotorealOnboarding =
     workerHealth.isSuccess &&
     health &&
@@ -1346,7 +1358,10 @@ export function RenderPanel({ designId }: Props) {
           <div className="grid grid-cols-2 gap-2">
             <label className="block text-[11px] text-slate-500">
               Camera aperture
-              <select aria-label="Camera aperture" className="ws-input" value={aperture} onChange={e => setAperture(Number(e.target.value))}>
+              <select aria-label="Camera aperture" className="ws-input" value={aperture} onChange={e => {
+                setAperture(Number(e.target.value));
+                if (e.target.value === '0') setPickFocus(false);
+              }}>
                 <option value={0}>Keep everything sharp</option>
                 {[1.4, 2, 2.8, 4, 5.6, 8, 11, 16].map(value =>
                   <option key={value} value={value}>f/{value}</option>)}
@@ -1355,7 +1370,7 @@ export function RenderPanel({ designId }: Props) {
             {aperture > 0 && (
               <label className="block text-[11px] text-slate-500">
                 Focus distance (m)
-                <input type="number" min={.25} max={50} step={.05} className="ws-input"
+                <input type="number" min={.25} max={50} step={.01} className="ws-input"
                   value={focusDistance} onChange={e => setFocusDistance(e.target.value)}
                   placeholder="Auto · camera target" aria-invalid={invalidFocus} />
               </label>
@@ -1372,17 +1387,22 @@ export function RenderPanel({ designId }: Props) {
           <figure>
             <div className="relative mx-auto w-fit max-w-full">
               <img src={framingPreview.url} alt="Still camera framing preview" className="block max-h-80 max-w-full rounded" />
-              {(sunPick || (presentationFill && softbox)) && <button type="button" ref={aimPickerRef} className="absolute inset-0 cursor-crosshair rounded focus-visible:ring-2"
-                aria-label={sunPick ? 'Aim sunlight at preview surface' : pickHighlight ? 'Place reflected highlight on preview surface' : 'Aim softbox at preview surface'} onClick={aimFromFrame}>
-                {!sunPick && aimMarker && aimVisible && <span aria-hidden="true" className="pointer-events-none absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_black]"
+              {(focusing || sunPick || (presentationFill && softbox)) && <button type="button" ref={aimPickerRef} className="absolute inset-0 cursor-crosshair rounded focus-visible:ring-2"
+                aria-label={focusing ? 'Focus on preview surface' : sunPick ? 'Aim sunlight at preview surface' : pickHighlight ? 'Place reflected highlight on preview surface' : 'Aim softbox at preview surface'} onClick={aimFromFrame}>
+                {!focusing && !sunPick && aimMarker && aimVisible && <span aria-hidden="true" className="pointer-events-none absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_black]"
                   style={{ left: `${(aimMarker.x + 1) * 50}%`, top: `${(1 - aimMarker.y) * 50}%` }} />}
               </button>}
             </div>
             <figcaption className="text-[11px] text-slate-500">
-              {sunPick ? <>Pick where sunlight through {sunPick.label.toLowerCase()} should land. Enter picks the centre. <button type="button" className="underline" onClick={() => setPickSunWindow(undefined)}>Cancel</button></> : pickHighlight && presentationFill && softbox ? <>Pick a reflective surface to place the softbox. Enter picks the centre. <button type="button" className="underline" onClick={() => setPickHighlight(false)}>Cancel</button></> : presentationFill && softbox ? 'Click a surface to aim the softbox. Enter picks the centre.' :
+              {focusing ? <>Pick a surface to keep sharp. Enter picks the centre. <button type="button" className="underline" onClick={() => setPickFocus(false)}>Cancel</button></> : sunPick ? <>Pick where sunlight through {sunPick.label.toLowerCase()} should land. Enter picks the centre. <button type="button" className="underline" onClick={() => setPickSunWindow(undefined)}>Cancel</button></> : pickHighlight && presentationFill && softbox ? <>Pick a reflective surface to place the softbox. Enter picks the centre. <button type="button" className="underline" onClick={() => setPickHighlight(false)}>Cancel</button></> : presentationFill && softbox ? 'Click a surface to aim the softbox. Enter picks the centre.' :
                 `Final lighting, reflections, finish detail${aperture > 0 ? ', and depth of field' : ''} are resolved during rendering.`}
-              {!sunPick && presentationFill && roomAim && !aimVisible && ' The saved target is outside this view.'}
+              {!focusing && !sunPick && presentationFill && roomAim && !aimVisible && ' The saved target is outside this view.'}
             </figcaption>
+            {!focusing && aperture > 0 && !showCpuPreviewDefault && <button type="button" className="ws-btn" onClick={() => {
+              setPickSunWindow(undefined);
+              setPickHighlight(false);
+              setPickFocus(true);
+            }}>Pick focus point</button>}
           </figure>
         )}
         <label className="block text-[11px] text-slate-500">
@@ -1465,6 +1485,7 @@ export function RenderPanel({ designId }: Props) {
                 const option = event.target.selectedOptions[0];
                 const windowId = option?.dataset.windowId ?? event.target.value;
                 if (option?.dataset.pick) {
+                  setPickFocus(false);
                   setPickHighlight(false);
                   setPickSunWindow(windowId);
                   focusAimPicker.current = true;
@@ -1599,6 +1620,7 @@ export function RenderPanel({ designId }: Props) {
             <legend className="px-1 text-xs">Softbox placement</legend>
             <p className="text-[11px] text-slate-500">Position the softbox in the room or relative to the camera. Pick a surface in the still preview to aim it.</p>
             <button type="button" className="ws-btn" disabled={framingBusy} onClick={() => {
+              setPickFocus(false);
               focusAimPicker.current = true;
               setPickSunWindow(undefined);
               setPickHighlight(false);
@@ -1608,6 +1630,7 @@ export function RenderPanel({ designId }: Props) {
             <button type="button" className="ws-btn" disabled={framingBusy}
               title="Place the light along the camera’s reflected ray. Nearby surfaces can shorten the distance."
               onClick={() => {
+              setPickFocus(false);
               focusAimPicker.current = true;
               setPickSunWindow(undefined);
               setPickHighlight(true);

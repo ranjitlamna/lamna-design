@@ -90,7 +90,7 @@ it('pins worktop colour, roughness and normal maps even as library files change'
     expect(await readFile(nativeTop!.normalMap!, 'utf8')).toBe('normal');
     expect(otherTop!.roughnessMap).toBeUndefined();
     expect(otherTop!.normalMap).toBeUndefined();
-    expect(findMany).toHaveBeenLastCalledWith({ where: { orgId: 'org', id: { in: ['local-stone', 'same-name'] } }, select: { id: true } });
+    expect(findMany).toHaveBeenLastCalledWith({ where: { orgId: 'org', id: { in: ['local-stone', 'same-name'] } }, select: { id: true, name: true } });
     const normalOnly = WorktopMapSnapshotSchema.parse(await snapshotWorktopMaps('org', [top]));
     expect(normalOnly['local-stone']?.roughness).toBeUndefined();
     expect(await readFile(renderSwatchPath(normalOnly['local-stone']!.normal!), 'utf8')).toBe('replaced normal');
@@ -116,6 +116,21 @@ it('pins worktop colour, roughness and normal maps even as library files change'
     expect(nativeTop!.albedo).toBeUndefined();
     expect(await readFile(nativeTop!.roughnessMap!, 'utf8')).toBe('solid finish roughness');
     expect(await readFile(nativeTop!.normalMap!, 'utf8')).toBe('solid finish relief');
+
+    await rm(color);
+    await deleteCabinetSurfaceMap('org', 'local-stone', 'roughness');
+    await deleteCabinetSurfaceMap('org', 'local-stone', 'normal');
+    findMany.mockResolvedValue([{ id: 'local-stone', name: 'White Marble' }]);
+    const noMaps = WorktopMapSnapshotSchema.parse(await snapshotWorktopMaps('org', [top, other]));
+    expect(noMaps).toEqual({ 'local-stone': { materialName: 'White Marble' }, 'same-name': {} });
+    await writeFile(color, 'newly uploaded slab');
+    Object.assign(nativeTop!, { albedo: color, materialName: 'Renamed stone' });
+    await verifyPinnedCabinetMaps(noMaps, 'worktop');
+    applyPinnedWorktopMaps(scene, noMaps);
+    expect(nativeTop).toMatchObject({ materialName: 'White Marble', albedo: undefined, roughnessMap: undefined, normalMap: undefined });
+    const fresh = await snapshotWorktopMaps('org', [top]);
+    applyPinnedWorktopMaps(scene, fresh);
+    expect(await readFile(nativeTop!.albedo!, 'utf8')).toBe('newly uploaded slab');
   } finally {
     env.UPLOAD_DIR = previous;
     await rm(temp, { recursive: true, force: true });

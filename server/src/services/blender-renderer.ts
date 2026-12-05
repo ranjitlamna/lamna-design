@@ -839,6 +839,10 @@ export function applyPinnedWorktopMaps(scene: BlenderScene, snapshot: WorktopMap
   for (const room of scene.rooms) for (const top of room.worktops ?? []) {
     if (!top.materialId || !Object.hasOwn(snapshot, top.materialId)) continue;
     const maps = snapshot[top.materialId]!;
+    if (maps.materialName !== undefined) {
+      top.materialName = maps.materialName;
+      top.color = top.renderBaseColor ?? colorForMaterialName(maps.materialName);
+    }
     top.albedo = maps.albedo ? renderSwatchPath(maps.albedo) : undefined;
     top.roughnessMap = maps.roughness ? renderSwatchPath(maps.roughness) : undefined;
     top.normalMap = maps.normal ? renderSwatchPath(maps.normal) : undefined;

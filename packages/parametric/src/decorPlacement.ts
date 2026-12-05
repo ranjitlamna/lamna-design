@@ -14,6 +14,47 @@ import { residentialSupportHeight } from './residentialSupport.js';
 const countertopAppliance = /^built-in:decor:app-(?:hob-|induction-|cooktop-|mw-counter$|otg$)/;
 const insetSinkId = 'built-in:decor:acc-inset-sink';
 const countertopMixerId = 'built-in:decor:studio-arched-mixer';
+const curtainId = 'built-in:decor:acc-curtains';
+
+function curtainWindowPlacement(room: Space, point: Point2D, dimensions: Pick<CatalogItem, 'defaultWidth' | 'defaultDepth' | 'defaultHeight'>) {
+  const ring = roomPolygon(room);
+  let nearest = 1200;
+  let result: Pick<DecorInstance, 'position' | 'orientation' | 'z' | 'sizeFactors'> | undefined;
+  for (const opening of room.windows ?? []) {
+    const wall = room.walls.find(candidate => candidate.id === opening.wallId && !candidate.hidden);
+    if (!wall || opening.hidden) continue;
+    const chord = wallChord(wall, opening.position, opening.width, 0, opening.height);
+    if (chord.length <= 0) continue;
+    const angle = chord.angleDeg * Math.PI / 180;
+    const dx = Math.cos(angle), dy = Math.sin(angle);
+    const cx = chord.x + dx * chord.length / 2, cy = chord.z + dy * chord.length / 2;
+    const distance = Math.hypot(point.x - cx, point.y - cy);
+    if (distance > nearest) continue;
+    nearest = distance;
+    const clearance = wall.thickness / 2 + Math.max(opening.sillProjection ?? 40, 40) + dimensions.defaultDepth / 2 + 12;
+    const side = pointInPolygon({ x: cx - dy * clearance, y: cy + dx * clearance }, ring) ? 1 : -1;
+    const z = 15;
+    const ceiling = wall.height - (room.falseCeiling?.enabled ? room.falseCeiling.dropMm : 0);
+    const head = Math.min(ceiling - 25, (opening.sillHeight ?? 900) + opening.height + 120);
+    result = {
+      position: { x: cx - side * dy * clearance, y: cy + side * dx * clearance },
+      orientation: chord.angleDeg === 0 ? 0 : -chord.angleDeg,
+      z,
+      sizeFactors: { width: Math.min(10, (chord.length + 300) / dimensions.defaultWidth), depth: 1,
+        height: Math.max(.02, Math.min(10, (head - z) / dimensions.defaultHeight)) },
+    };
+  }
+  return result;
+}
+
+/** Refit placed stock curtains using the same window geometry as new placement. */
+export function refitCurtainToWindow(room: Space, item: DecorInstance) {
+  if (item.catalogItemId !== curtainId || item.catalogModel?.modelUrl) return;
+  const dimensions = placedFurnitureModel(item);
+  if (!dimensions) return;
+  const placement = curtainWindowPlacement(room, item.position, dimensions);
+  return placement && { ...placement, scale: 1 };
+}
 
 /** The supplied chair meshes have their seat front on positive local plan Y. */
 export function diningChairOrientation(room: Space, chair: DecorInstance) {
@@ -267,29 +308,8 @@ export function placeCatalogDecor(item: CatalogItem, room: Space, point: Point2D
       break;
     }
   }
-  if (catalogItemId === 'built-in:decor:acc-curtains') {
-    const ring = roomPolygon(room);
-    let nearest = 1200;
-    for (const opening of room.windows ?? []) {
-      const wall = room.walls.find(w => w.id === opening.wallId && !w.hidden);
-      if (!wall || opening.hidden) continue;
-      const chord = wallChord(wall, opening.position, opening.width, 0, opening.height);
-      const a = chord.angleDeg*Math.PI/180, dx=Math.cos(a), dy=Math.sin(a);
-      const cx=chord.x+dx*chord.length/2, cy=chord.z+dy*chord.length/2;
-      const distance = Math.hypot(point.x-cx,point.y-cy);
-      if (distance > nearest) continue;
-      nearest = distance;
-      const clearance = wall.thickness/2 + Math.max(opening.sillProjection ?? 40,40) + item.defaultDepth/2 + 12;
-      const side = pointInPolygon({x:cx-dy*clearance,y:cy+dx*clearance},ring) ? 1 : -1;
-      instance.position = {x:cx-side*dy*clearance,y:cy+side*dx*clearance};
-      instance.orientation = -chord.angleDeg;
-      instance.z = 15;
-      const ceiling=wall.height-(room.falseCeiling?.enabled ? room.falseCeiling.dropMm : 0);
-      const head = Math.min(ceiling-25,(opening.sillHeight ?? 900)+opening.height+120);
-      instance.sizeFactors = {width:Math.min(10,(opening.width+300)/item.defaultWidth),depth:1,
-        height:Math.max(.02,Math.min(10,(head-instance.z)/item.defaultHeight))};
-    }
-    return instance;
+  if (catalogItemId === curtainId) {
+    return { ...instance, ...curtainWindowPlacement(room, point, item) };
   }
   if (mount === 'ceiling' || /^built-in:decor:lt-(chandelier|pendant)/.test(catalogItemId)) {
     const ceiling = room.walls.length ? Math.max(...room.walls.map(w => w.height)) : 2700;
