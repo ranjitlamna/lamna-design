@@ -44,7 +44,7 @@ import { powerForSoftboxLock, type SoftboxPowerSource } from '../../lib/softboxP
 import { clippedDaylightWindows } from '../../lib/renderWindowFit';
 import { cabinetDetailView, furnishedLightingView, furnishedRoomView } from '../../lib/sceneBounds3d';
 import { moduleDisplayName } from '../../lib/moduleDisplayName';
-import { architecturalHeadOutput, closedRoomBoundary, drawingUnitNumbers, furnitureLampSettings, placedFurnitureModel, productionRoom, refrigeratorWorktopConflicts, resolveCeilingDownlights, sunThroughWindow, surfaceAccessoryElevation } from '@lamna/parametric';
+import { architecturalHeadOutput, closedRoomBoundary, drawingUnitNumbers, furnitureLampSettings, placedFurnitureModel, productionRoom, refrigeratorWorktopConflicts, resolveCeilingDownlights, resolveRenderPassage, sunThroughWindow, surfaceAccessoryElevation } from '@lamna/parametric';
 import { NumberField } from './inspector/Field';
 import { RenderAppearanceControls } from './RenderAppearanceControls';
 import { RenderLaminateCoverage } from './RenderLaminateCoverage';
@@ -150,6 +150,7 @@ export function RenderPanel({ designId }: Props) {
   const acceptRefine = useAcceptRenderRefine();
   const bakeAll = useEnqueueBakeAll(designId);
   const activeRoom = useDesignStore(s => s.state.rooms.find(room => room.id === s.selectedRoomId) ?? s.state.rooms[0]);
+  const floorRooms = useDesignStore(s => s.state.rooms);
   const refrigeratorClashes = activeRoom?.decor?.filter(item => refrigeratorWorktopConflicts(activeRoom, item).length) ?? [];
   const misalignedWorktops = useMemo(() => renderWorktopClearances(activeRoom), [activeRoom]);
   const misalignedAccessories = useMemo(() => renderSurfaceClearances(activeRoom), [activeRoom]);
@@ -270,6 +271,25 @@ export function RenderPanel({ designId }: Props) {
     ...roomFixtures.map((fixture, index) => ({ id: fixture.id, label: renderFixtureName(fixture, index) })),
     ...furnitureLamps.map((item, index) => ({ id: item.id, label: (placedFurnitureModel(item)?.name ?? 'Lamp') + ' · ' + (index + 1) })),
   ];
+  const passage = useMemo(() => {
+    if (!activeRoom || engine === 'eevee') return;
+    const doors = activeRoom.doors?.filter(door => !door.hidden && door.renderPassage) ?? [];
+    if (doors.length === 1) return resolveRenderPassage(activeRoom, doors[0]!, floorRooms);
+  }, [activeRoom, engine, floorRooms]);
+  const connectedRoom = floorRooms.find(room => room.id === passage?.adjacentRoomId);
+  const connectedFixtures = useMemo(() => connectedRoom ? [
+    ...[...(connectedRoom.lights ?? []), ...resolveCeilingDownlights(connectedRoom).generated]
+      .filter(fixture => !fixture.hidden && fixture.on !== false)
+      .map((fixture, index) => ({ id: fixture.id, label: renderFixtureName(fixture, index) })),
+    ...(connectedRoom.decor ?? []).filter(item => furnitureLampSettings(item)?.on)
+      .map((item, index) => ({ id: item.id, label: (placedFurnitureModel(item)?.name ?? 'Lamp') + ' · ' + (index + 1) })),
+  ] : [], [connectedRoom]);
+  const connectedBalanceKey = balanceKey + ':connected';
+  const connectedFixtureOutputOverrides = Object.fromEntries(connectedFixtures.flatMap(fixture => {
+    const output = fixtureBalances[connectedBalanceKey]?.[fixture.id];
+    return output !== undefined && output !== 100 ? [[fixture.id, output]] : [];
+  }));
+  const hasConnectedFixtureBalance = Object.keys(connectedFixtureOutputOverrides).length > 0;
   const fixtureOutputOverrides = Object.fromEntries(adjustableFixtures.flatMap(fixture => {
     const output = fixtureBalances[balanceKey]?.[fixture.id];
     return output !== undefined && output !== 100 ? [[fixture.id, output]] : [];
@@ -327,6 +347,7 @@ export function RenderPanel({ designId }: Props) {
       ...(autoExposure && { autoExposure }),
       ...(timeOfDay === 'night' && nightHighlightRolloff !== undefined && { nightHighlightRolloff }),
       ...(hasFixtureBalance && { fixtureOutputOverrides }),
+      ...(hasConnectedFixtureBalance && { connectedFixtureOutputOverrides }),
       ...(backdrop && { backdropHdri: backdrop, backdropExposure, ...(backdropRotation && { backdropRotationDeg: backdropRotation }),
         ...(backdropElevation && { backdropElevationDeg: backdropElevation }),
         ...(independentBackdropExposure && { independentBackdropExposure }),
@@ -449,7 +470,9 @@ export function RenderPanel({ designId }: Props) {
     setTone(lighting.tone ?? 'crisp');
     setEeveeIndirect(lighting.eeveeIndirect ?? true);
     (time === 'night' ? setNightFixtureOutput : setDayFixtureOutput)(lighting.fixtureOutputPercent ?? 100);
-    setFixtureBalances(prev => ({ ...prev, [roomId + ':' + (time === 'night' ? 'night' : 'day')]: lighting.fixtureOutputOverrides ?? {} }));
+    const fixtureKey = roomId + ':' + (time === 'night' ? 'night' : 'day');
+    setFixtureBalances(prev => ({ ...prev, [fixtureKey]: lighting.fixtureOutputOverrides ?? {},
+      [fixtureKey + ':connected']: lighting.connectedFixtureOutputOverrides ?? {} }));
     const sun = lighting.sun;
     setSunDiameterDeg(lighting.sunDiameterDeg ?? .53);
     setSunSource(source ?? (sun ? (sun.strength === 0 ? 'diffuse' : 'custom') : 'project'));
@@ -1747,6 +1770,22 @@ export function RenderPanel({ designId }: Props) {
             })}
             {hasFixtureBalance && <button type="button" className="ws-btn" onClick={() =>
               setFixtureBalances(prev => ({ ...prev, [balanceKey]: {} }))}>Reset fixture outputs</button>}
+          </div>
+        </details>}
+        {connectedRoom && connectedFixtures.length > 0 && <details className="my-2 rounded border border-slate-200 p-2">
+          <summary className="cursor-pointer text-xs font-medium">Connected room lights · {connectedRoom.name}</summary>
+          <div className="mt-2 space-y-2">
+            <p className="text-[11px] text-slate-500">Percent of each fixture's saved output for this Cycles still.</p>
+            {connectedFixtures.map(fixture => <NumberField key={fixture.id} label={fixture.label}
+              unit="%" value={connectedFixtureOutputOverrides[fixture.id] ?? 100} min={0} max={100} precision={0}
+              onChange={output => {
+                setFixtureBalances(prev => ({ ...prev, [connectedBalanceKey]: { ...prev[connectedBalanceKey], [fixture.id]: output } }));
+                setActivePresetId(null);
+              }} />)}
+            {hasConnectedFixtureBalance && <button type="button" className="ws-btn" onClick={() => {
+              setFixtureBalances(prev => ({ ...prev, [connectedBalanceKey]: {} }));
+              setActivePresetId(null);
+            }}>Reset connected room outputs</button>}
           </div>
         </details>}
         <label className="block text-[11px] text-slate-500">

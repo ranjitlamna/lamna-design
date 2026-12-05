@@ -95,6 +95,63 @@ function promote(sourceStillId: string) {
   });
 }
 
+it('pins the connected room floor in a Cycles proof and its final render', async () => {
+  vi.clearAllMocks();
+  const originalUploadDir = env.UPLOAD_DIR;
+  const originalBlender = env.BLENDER_PATH;
+  const uploadDir = await mkdtemp(path.join(os.tmpdir(), 'lamna-passage-proof-'));
+  env.UPLOAD_DIR = uploadDir;
+  env.BLENDER_PATH = 'mocked-blender-worker';
+  try {
+    const room = (id: string, floor: string, points: Array<[number, number]>) => ({
+      id, name: id, modules: [], floorFinishId: floor, floorFinishName: 'Woodgrain',
+      walls: points.map(([x, y], index) => {
+        const [ex, ey] = points[(index + 1) % points.length]!;
+        return { id: id + index, start: { x, y }, end: { x: ex, y: ey }, height: 2700, thickness: 120 };
+      }),
+    });
+    const kitchen = { ...room(roomId, 'lp-442', [[0, 0], [3000, 0], [3000, 2500], [0, 2500]]),
+      doors: [{ id: 'shared-door', wallId: roomId + '0', position: 600, width: 900, height: 2100, renderPassage: true }] };
+    const hall = { ...room('hall', 'lp-443', [[-1000, -2000], [3500, -2000], [3500, 0], [-1000, 0]]),
+      wallTreatments: [{ wallId: 'hall2', insideLaminate: {
+        id: 592, name: 'Levin 1538 SF', sampleWidthMm: 1220, sampleHeightMm: 2440,
+      } }] };
+    mocks.findDesign.mockResolvedValue({ id: designId, projectId: 'local', project: { lamnaPlusProjectId: '124' },
+      currentVersionId: versionId, currentVersion: { revision: 1 } });
+    mocks.findVersion.mockResolvedValue({ state: JSON.stringify({ rooms: [kitchen, hall] }) });
+    mocks.findMaterials.mockResolvedValue([]);
+    mocks.listLpMaterials.mockResolvedValue([
+      { id: 442, name: 'Woodgrain', laminateMasterId: 150 },
+      { id: 443, name: 'Woodgrain', laminateMasterId: 471 },
+    ]);
+    mocks.readSwatch.mockImplementation(async (_token: string, id: number) => ({
+      bytes: normalMap(id === 150 ? 95 : id === 471 ? 203 : 52), type: 'image/png',
+    }));
+    const proof = await request(app).post('/api/v1/render').send({
+      designId, roomId, camera, kind: 'still_hd', engine: 'cycles-cpu', lighting: { cyclesProof: true },
+    });
+    expect(proof.status).toBe(202);
+    const pins = {
+      connectedPassageVersion: 2, floorLaminateMasterId: 150, connectedFloorFinishes: { hall: { id: 471 } },
+      catalogueSwatches: { 150: textureId(normalMap(95)), 471: textureId(normalMap(203)), 592: textureId(normalMap(52)) },
+    };
+    expect(proof.body.payload).toMatchObject(pins);
+    mocks.findProof.mockResolvedValue({ kind: 'still_hd', payload: proof.body.payload, outputUrl: '/uploads/proof.png' });
+    const final = await promote(proof.body.id);
+    expect(final.status).toBe(202);
+    expect(final.body.payload).toMatchObject(pins);
+    expect(mocks.readSwatch).toHaveBeenCalledTimes(3);
+    const eevee = await request(app).post('/api/v1/render').send({
+      designId, sourceStillId: proof.body.id, kind: 'still_hd', engine: 'eevee', useSourceRevision: true,
+    });
+    expect(eevee.status).toBe(409);
+  } finally {
+    env.UPLOAD_DIR = originalUploadDir;
+    env.BLENDER_PATH = originalBlender;
+    await rm(uploadDir, { recursive: true, force: true });
+  }
+});
+
 it('pins the selected floor swatch and catalogue optics when promoting the proof', async () => {
   vi.clearAllMocks();
   const originalUploadDir = env.UPLOAD_DIR;

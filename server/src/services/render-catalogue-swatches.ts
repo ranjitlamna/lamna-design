@@ -12,6 +12,10 @@ export const FloorLaminateAppearanceSchema = z.object({
 });
 
 export type FloorLaminateAppearance = z.infer<typeof FloorLaminateAppearanceSchema>;
+export const ConnectedFloorFinishesSchema = z.record(z.object({
+  id: z.number().int().positive(),
+  appearance: FloorLaminateAppearanceSchema.optional(),
+}));
 
 // The job stores content hashes. A retry must use the same uploaded photographs.
 export function renderSwatchPath(file: string) {

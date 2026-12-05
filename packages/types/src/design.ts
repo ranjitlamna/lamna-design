@@ -771,6 +771,8 @@ export const DoorSchema = z.object({
   thickness: positiveDim.optional(),
   swingDirection: z.enum(['left', 'right', 'in', 'out']).optional(),
   presentationStyle: z.enum(['flush', 'recessed-panel']).optional(),
+  /** Show the authored interior opening and its neighboring room in native stills. */
+  renderPassage: z.boolean().optional(),
   presentationFinish: z.enum(['solid-colour', 'wood-veneer']).optional(),
   presentationColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   leverFinish: z.enum(['none', 'brushed-steel', 'matte-black']).optional(),

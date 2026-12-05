@@ -3,9 +3,11 @@ import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
 import { ColorField, NumberField, SectionHeader, Field } from './Field';
 import { TrashIcon } from '@heroicons/react/24/outline';
+import { resolveRenderPassage } from '@lamna/parametric';
 
 export function DoorInspector({ doorId }: { doorId: string }) {
   const roomId = useDesignStore((s) => s.selectedRoomId);
+  const floorRooms = useDesignStore(s => s.state.rooms);
   const room = useDesignStore(s => s.state.rooms.find(r => r.id === s.selectedRoomId));
   const door = room?.doors?.find(o => o.id === doorId);
   const updateDoor = useDesignStore((s) => s.updateDoor);
@@ -15,6 +17,8 @@ export function DoorInspector({ doorId }: { doorId: string }) {
   if (!roomId || !room || !door) {
     return <p className="p-4 text-xs text-[color:var(--muted-foreground)]">Door not found.</p>;
   }
+  const passage = resolveRenderPassage(room, door, floorRooms);
+  const alreadyOpen = room.doors?.some(other => other.id !== door.id && !other.hidden && other.renderPassage);
 
   return (
     <div className="p-3">
@@ -66,6 +70,16 @@ export function DoorInspector({ doorId }: { doorId: string }) {
         </select>
       </Field>
       <p className="text-[10px] text-[color:var(--muted-foreground)]">Appearance settings apply to the closed door in 3D and renders.</p>
+      {(passage || door.renderPassage) && (
+        <label className="mt-2 flex items-start gap-2 text-xs">
+          <input type="checkbox" className="mt-0.5" checked={door.renderPassage === true}
+            disabled={!door.renderPassage && (!passage || alreadyOpen)}
+            onChange={e => updateDoor(roomId, doorId, { renderPassage: e.target.checked })} />
+          <span>{passage ? `Open passage to ${passage.adjacentRoomName} in Cycles stills` : 'Open passage in Cycles stills'}
+            {!passage && <span className="block text-[color:var(--muted-foreground)]">A matching shared wall is required. This door renders closed until it is restored.</span>}
+          </span>
+        </label>
+      )}
 
       <SectionHeader title="Swing" />
       <Field label="Direction">

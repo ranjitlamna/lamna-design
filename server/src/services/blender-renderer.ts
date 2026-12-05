@@ -24,7 +24,7 @@ import { automaticWorktopForDisplay, moduleCarcassCenterYMm, modulePlanCenter, w
 import { prisma } from '../db.js';
 import { env } from '../config/env.js';
 import { loadPinnedDesignState, requireDesignVersionId } from './pinned-design-version.js';
-import { FloorLaminateAppearanceSchema, renderSwatchPath, type FloorLaminateAppearance } from './render-catalogue-swatches.js';
+import { ConnectedFloorFinishesSchema, FloorLaminateAppearanceSchema, renderSwatchPath, type FloorLaminateAppearance } from './render-catalogue-swatches.js';
 import { cataloguePhotoSpanMm } from './catalogue-photo-span.js';
 import { floorTileCoverageMesh, isLegacyFullRoomBoardLayout, renderSweepMesh, roomStructureBoxes, sweepFinishAppearance, visibleFloorTileRegions, wallJointChords, type SweepMeshData } from '@lamna/parametric';
 import { buildReleaseManifest } from './release-manifest.js';
@@ -37,6 +37,8 @@ import { CabinetMapSnapshotSchema, LaminateMapCoverageSchema, LaminateMapSnapsho
   type CabinetMapSnapshot, type LaminateMapCoverage, type LaminateMapSnapshot, type WorktopMapSnapshot } from './render-cabinet-maps.js';
 import { LIGHT_DEFAULTS, productionSelection, tileJointOrigin, patternedFloorTiles, closedRoomBoundary, roomSkirting, kelvinToRgbHex, falseCeilingHeightMm, falseCeilingPolygon, ceilingCoveEdges, resolveCeilingDownlights, COVE_LIGHT_ID_PREFIX, hasManagedCeilingCove, canUseConcealedCove, CONCEALED_COVE_GEOMETRY, floorFinishFallbackColor, floorFinishRoughness, cabinetRoughnessMapRange } from '@lamna/parametric';
 import { doorPresentationParts } from '@lamna/parametric';
+import { collectFloorRollouts, resolveRenderPassage, type RenderPassage } from '@lamna/parametric';
+import { RenderLightingSchema, type DesignState } from '@lamna/types';
 import { fillerDisplayBox, scribedFillerDisplayMesh } from '@lamna/parametric';
 import { roundedSofaModelUrl } from '@lamna/parametric';
 import { cameraForScene, type BlenderSubjectRoom } from './blender-camera.js';
@@ -90,6 +92,7 @@ interface BlenderModule {
 }
 
 interface BlenderWall {
+  wallId?: string;
   jointWithWallId?: string;
   bottom?: number;
   height?: number;
@@ -100,16 +103,19 @@ interface BlenderWall {
   angleDeg: number;
   thickness: number;
   paintRoughness?: number;
-  finishes?: Array<WallFinishSlice & {
-    paintRoughness?: number;
-    laminateAlbedo?: string;
-    laminateRoughness?: number;
-    laminateRoughnessRange?: [number, number];
-    laminateClearcoat?: number;
-    laminateRoughnessMap?: string;
-    laminateNormalMap?: string;
-  }>;
+  finishes?: BlenderWallFinish[];
 }
+
+type BlenderWallFinish = WallFinishSlice & {
+  uEnd?: number;
+  paintRoughness?: number;
+  laminateAlbedo?: string;
+  laminateRoughness?: number;
+  laminateRoughnessRange?: [number, number];
+  laminateClearcoat?: number;
+  laminateRoughnessMap?: string;
+  laminateNormalMap?: string;
+};
 
 interface BlenderLight {
   id?: string;
@@ -155,6 +161,8 @@ interface BlenderReflectionProbe {
 }
 
 interface BlenderRoom {
+  renderPassage?: RenderPassage;
+  connectedFixtureLighting?: Pick<BlenderLighting, 'fixtureOutputPercent' | 'fixtureOutputOverrides'>;
   hasAuthoredFixtures?: true;
   cataloguePhotoSpansMm?: Record<string, readonly [number, number]>;
   id?: string;
@@ -264,6 +272,7 @@ export interface BlenderLighting {
   balanceDaylight?: boolean;
   sunDiameterDeg?: number;
   fixtureOutputOverrides?: Record<string, number>;
+  connectedFixtureOutputOverrides?: Record<string, number>;
   timeOfDay?: 'dawn' | 'noon' | 'dusk' | 'night';
   sun?: {
     azimuthDeg: number;
@@ -275,6 +284,7 @@ export interface BlenderLighting {
 
 export interface BlenderScene {
   rooms: BlenderRoom[];
+  connectedPassage?: true;
   lighting?: BlenderLighting;
   camera?: BlenderCamera;
 }
@@ -305,6 +315,9 @@ export function projectStateToScene(
   const stateRooms = [...(Array.isArray(data?.rooms) ? data.rooms : []), ...(Array.isArray(data?.floors) ? data.floors.flatMap(f => Array.isArray(f?.rooms) ? f.rooms : []) : [])];
   for (const building of data?.buildings ?? []) for (const floor of building.floors ?? []) stateRooms.push(...(floor.rooms ?? []));
   const visited = new Set<string>();
+  const passageFloors = stateRooms.some(r => (r as Space | undefined)?.doors?.some?.(door => door.renderPassage))
+    ? collectFloorRollouts(parsed as DesignState)
+    : [];
   let sweepVertices = 0;
   for (const r of stateRooms as Array<Record<string, unknown>>) {
     if (!r || typeof r !== 'object' || (typeof r.id === 'string' && visited.has(r.id))) continue;
@@ -629,8 +642,20 @@ export function projectStateToScene(
     const hasAuthoredFixtures = (fc?.coveHeightMm && hasCoveBank) ||
       (Array.isArray(r.lights) && r.lights.some(light => light && !light.hidden))
       || decor.some(item => furnitureLampSettings(item) && (!furnitureModelUrl(item) || supplierLampOptics(item)));
+    const floor = passageFloors.find(candidate => candidate.rooms.some(candidateRoom => candidateRoom.id === r.id));
+    const passageRoom = floor?.rooms.find(candidate => candidate.id === r.id);
+    const openDoors = passageRoom?.doors?.filter(door => !door.hidden && door.renderPassage) ?? [];
+    const renderPassage = floor && passageRoom && openDoors.length === 1
+      ? resolveRenderPassage(passageRoom, openDoors[0]!, floor.rooms)
+      : undefined;
+    const secondaryLighting = passageRoom ? RenderLightingSchema.safeParse(passageRoom.renderSetup?.lighting) : undefined;
     rooms.push({
       id: typeof r.id === 'string' ? r.id : undefined,
+      ...(renderPassage && { renderPassage }),
+      ...(secondaryLighting?.success && { connectedFixtureLighting: {
+        fixtureOutputPercent: secondaryLighting.data.fixtureOutputPercent,
+        fixtureOutputOverrides: secondaryLighting.data.fixtureOutputOverrides,
+      } }),
       minX: floorX,
       minZ: floorZ,
       width,
@@ -988,10 +1013,81 @@ export async function probeCyclesDevice(): Promise<CyclesDevice> {
 export type PanoResolutionTier = '4k' | '6k' | '8k';
 
 /** Match the scene seen by the camera to the room Blender actually draws. */
-export function selectRenderRoom(scene: BlenderScene, roomId?: string) {
+export function selectRenderRoom(scene: BlenderScene, roomId?: string, passageVersion?: 1 | 2) {
   const room = roomId ? scene.rooms.find(r => r.id === roomId) : scene.rooms[0];
   if (roomId && !room) throw new Error('Selected room does not exist in the pinned design revision');
+  const link = passageVersion ? room?.renderPassage : undefined;
+  const adjacent = link ? scene.rooms.find(candidate => candidate.id === link.adjacentRoomId) : undefined;
+  delete scene.connectedPassage;
+  if (room && link && adjacent && room.floorOutline && adjacent.floorOutline &&
+      (passageVersion === 2 || !link.adjacentHasTreatment)) {
+    const coordinates = adjacent.walls.filter(wall => wall.wallId === link.adjacentWallId);
+    if (coordinates.length) {
+      const axis = coordinates[0]!;
+      const radians = axis.angleDeg * Math.PI / 180;
+      const ux = Math.cos(radians), uy = Math.sin(radians);
+      const origin = link.adjacentWallStart.x * ux + link.adjacentWallStart.y * uy;
+      // Rebuild only the hall's duplicate wall span. The selected room retains the
+      // physical separator, its opening and jambs, and its existing finish layers.
+      const walls = adjacent.walls.flatMap(wall => {
+        if (wall.wallId !== link.adjacentWallId) return [wall];
+        const from = wall.x * ux + wall.z * uy - origin;
+        const to = from + wall.length;
+        const remaining: Array<[number, number]> = [[from, Math.min(to, link.adjacentFrom)], [Math.max(from, link.adjacentTo), to]];
+        return remaining.filter(([start, end]) => end - start > .01)
+          .map(([start, end]) => {
+            const stub = { ...wall, x: wall.x + (start - from) * ux, z: wall.z + (start - from) * uy, length: end - start };
+            return passageVersion === 2 && wall.finishes
+              ? { ...stub, finishes: rebaseWallFinishes(wall, stub, wall.finishes) }
+              : stub;
+          });
+      });
+      const trim = room.trim?.filter(part => part.kind !== 'door' ||
+        (part.key !== link.doorId && !part.key?.startsWith(link.doorId + '-')));
+      const ownerWalls = passageVersion === 2 ? room.walls.map(wall => wall.wallId === link.wallId
+        ? mergeSharedWallFinishes(wall, coordinates, link, room.height)
+        : wall) : room.walls;
+      scene.rooms = [{ ...room, walls: ownerWalls, trim }, { ...adjacent, walls }];
+      scene.connectedPassage = true;
+      return;
+    }
+  }
   scene.rooms = room ? [room] : [];
+}
+
+/** Project a finish onto a shorter or reversed chord without restarting its sample. */
+function rebaseWallFinishes(source: BlenderWall, target: BlenderWall, faces: BlenderWallFinish[], targetSide?: number) {
+  const angle = source.angleDeg * Math.PI / 180;
+  const ux = Math.cos(angle), uy = Math.sin(angle);
+  const direction = Math.cos((target.angleDeg - source.angleDeg) * Math.PI / 180) >= 0 ? 1 : -1;
+  const start = (target.x - source.x) * ux + (target.z - source.z) * uy;
+  return faces.flatMap(face => {
+    const sourceFirst = face.from * source.length, sourceLast = face.to * source.length;
+    const first = (sourceFirst - start) * direction, last = (sourceLast - start) * direction;
+    const from = Math.max(0, Math.min(first, last)), to = Math.min(target.length, Math.max(first, last));
+    const bottom = Math.max(target.bottom ?? 0, face.bottom);
+    const top = Math.min((target.bottom ?? 0) + (target.height ?? Infinity), face.top);
+    if (to - from <= .01 || top - bottom <= .01) return [];
+    return [{ ...face, side: targetSide ?? face.side * direction, from: from / target.length, to: to / target.length,
+      width: to - from, bottom, top, u: face.u + start + from * direction - sourceFirst,
+      uEnd: face.u + start + to * direction - sourceFirst, v: face.v + bottom - face.bottom }];
+  });
+}
+
+function mergeSharedWallFinishes(owner: BlenderWall, adjacent: BlenderWall[], link: RenderPassage, roomHeight: number) {
+  const retained = owner.finishes?.filter(face => face.side === link.ownerSide) ?? [];
+  const back = adjacent.flatMap(wall => {
+    const bottom = wall.bottom ?? 0;
+    const paintColor = wall.color ?? '#e9e3d8', paintRoughness = wall.paintRoughness ?? .85;
+    const base: BlenderWallFinish[] = paintColor !== (owner.color ?? '#e9e3d8') || paintRoughness !== (owner.paintRoughness ?? .85)
+      ? [{ paintColor, paintRoughness, side: link.adjacentSide, from: 0, to: 1, width: wall.length,
+          bottom, top: bottom + (wall.height ?? roomHeight), u: 0, v: 0, layer: -1 }]
+      : [];
+    const inside = wall.finishes?.filter(face => face.side === link.adjacentSide) ?? [];
+    return rebaseWallFinishes(wall, owner, [...base, ...inside], -link.ownerSide);
+  });
+  const finishes = [...retained, ...back];
+  return owner.finishes || finishes.length ? { ...owner, finishes } : owner;
 }
 
 export async function renderWithBlender(params: {
@@ -1026,7 +1122,11 @@ export async function renderWithBlender(params: {
     params.lighting?.interiorProfile === 'photographic-v1', settings?.doorPresentationVersion === 1,
     settings?.skirtingFinishVersion !== 1);
   if (!scene) throw new Error(`No DesignVersion for design ${params.designId}`);
-  selectRenderRoom(scene, params.roomId);
+  const passageVersion = settings?.connectedPassageVersion;
+  const usesCyclesStill = params.kind !== 'panorama_360' &&
+    (params.engine === 'cycles-cpu' || params.engine === 'cycles-gpu');
+  selectRenderRoom(scene, params.roomId, usesCyclesStill && (passageVersion === 1 || passageVersion === 2)
+    ? passageVersion : undefined);
   if (settings?.cabinetMapSnapshot !== undefined) {
     const snapshot = CabinetMapSnapshotSchema.parse(settings.cabinetMapSnapshot);
     await verifyPinnedCabinetMaps(snapshot);
@@ -1076,14 +1176,23 @@ export async function renderWithBlender(params: {
       }
     }
   }
+  const connectedFloorFinishes = ConnectedFloorFinishesSchema.optional().parse(settings?.connectedFloorFinishes);
+  const applyFloors = (snapshot?: LaminateMapSnapshot) => {
+    applyPinnedFloorFinish(scene.rooms[0], floorSwatch, floorId ? snapshot?.[floorId] : undefined, floorAppearance);
+    for (const room of scene.rooms.slice(1)) {
+      const floor = room.id && connectedFloorFinishes && Object.hasOwn(connectedFloorFinishes, room.id)
+        ? connectedFloorFinishes[room.id] : undefined;
+      if (floor) applyPinnedFloorFinish(room, swatchPath(floor.id), snapshot?.[floor.id], floor.appearance);
+    }
+  };
   if (settings?.laminateMapSnapshot !== undefined) {
     const snapshot = LaminateMapSnapshotSchema.parse(settings.laminateMapSnapshot);
     await verifyPinnedCabinetMaps(snapshot);
     const coverage = LaminateMapCoverageSchema.optional().parse(settings.laminateMapCoverage);
     applyPinnedLaminateMaps(scene, snapshot, coverage);
-    applyPinnedFloorFinish(scene.rooms[0], floorSwatch, floorId ? snapshot[floorId] : undefined, floorAppearance);
+    applyFloors(snapshot);
   } else {
-    applyPinnedFloorFinish(scene.rooms[0], floorSwatch, undefined, floorAppearance);
+    applyFloors();
   }
   if (settings?.worktopMapSnapshot !== undefined) {
     const snapshot = WorktopMapSnapshotSchema.parse(settings.worktopMapSnapshot);

@@ -6,6 +6,15 @@ const softbox = { ambientPercent: 12, widthMm: 500, heightMm: 800, sideMm: 100, 
   riseMm: 120, reflections: true, kelvin: 5600 };
 
 describe('final from lighting proof', () => {
+  it('keeps the connected room balance recorded in the approved proof', () => {
+    const proof = RenderLightingSchema.parse({
+      cyclesProof: true, fixtureOutputOverrides: { spot: 25 }, connectedFixtureOutputOverrides: { spot: 8 },
+    });
+    const final = RenderLightingSchema.parse(lightingForProofFinal(proof));
+    expect(final.fixtureOutputOverrides).toEqual({ spot: 25 });
+    expect(final.connectedFixtureOutputOverrides).toEqual({ spot: 8 });
+  });
+
   it('uses the measured room white balance in the approved final', () => {
     const proof: RenderLightingInput = { cyclesProof: true, meterWhiteBalance: true, timeOfDay: 'noon', exposure: 1 };
     const final = lightingForProofFinal(proof, undefined, undefined, undefined, { kelvin: 3056, tint: -24 });

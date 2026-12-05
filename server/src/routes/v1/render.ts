@@ -8,14 +8,14 @@ import { validateBody, validateParams } from '../../middleware/validate.js';
 import { prisma } from '../../db.js';
 import { BadRequest, Conflict, NotFound, Unauthorized, UnprocessableEntity } from '../../errors.js';
 import { enqueueRender, assertOrgRenderCapacity, reapStaleRenderJobs } from '../../services/render-queue.service.js';
-import { FloorLaminateAppearanceSchema, snapshotRenderSwatches } from '../../services/render-catalogue-swatches.js';
+import { ConnectedFloorFinishesSchema, FloorLaminateAppearanceSchema, snapshotRenderSwatches } from '../../services/render-catalogue-swatches.js';
 import { listMaterialsForProject } from '../../services/lamnaplus-cutlist.service.js';
 import { resolveEffectiveLpProjectId } from '../../lib/lp-project-id.js';
 import { CabinetMapSnapshotSchema, LaminateMapSnapshotSchema, WorktopMapSnapshotSchema,
   LaminateMapCoverageSchema, snapshotCabinetMaps, snapshotLaminateMaps, snapshotWorktopMaps } from '../../services/render-cabinet-maps.js';
 import { lightingForProofFinal } from '../../services/render-lighting-proof.js';
 import { loadPinnedDesignState } from '../../services/pinned-design-version.js';
-import { projectStateToScene } from '../../services/blender-renderer.js';
+import { projectStateToScene, selectRenderRoom } from '../../services/blender-renderer.js';
 import { getRenderWorkerHealth } from '../../services/render-worker-health.service.js';
 import * as audit from '../../services/audit.service.js';
 import { logOpsEvent } from '../../services/observability.service.js';
@@ -110,6 +110,8 @@ const RenderPayloadSchema = z.object({
   floorLaminateAppearance: FloorLaminateAppearanceSchema.optional(),
   doorPresentationVersion: z.literal(1).optional(),
   skirtingFinishVersion: z.literal(1).optional(),
+  connectedPassageVersion: z.union([z.literal(1), z.literal(2)]).optional(),
+  connectedFloorFinishes: ConnectedFloorFinishesSchema.optional(),
   cabinetMapSnapshot: CabinetMapSnapshotSchema.optional(),
   laminateMapSnapshot: LaminateMapSnapshotSchema.optional(),
   laminateMapCoverage: LaminateMapCoverageSchema.optional(),
@@ -418,6 +420,9 @@ router.post(
     }
 
     const engine: RenderEngine = (body.useSourceRevision ? body.engine : undefined) ?? settings.engine ?? 'eevee';
+    if (engine === 'eevee' && sourceSettings?.connectedPassageVersion !== undefined) {
+      throw Conflict('This saved render includes a connected passage. Use Cycles to replay it.');
+    }
     const panoResolution =
       body.kind === 'panorama_360' ? (body.panoResolution ?? '4k') : undefined;
     const cost = computeRenderCreditCost({
@@ -456,14 +461,29 @@ router.post(
     // Replay a proof using the same cabinet geometry it was approved with.
     const doorPresentationVersion = body.useSourceRevision ? sourceSettings?.doorPresentationVersion : 1;
     const skirtingFinishVersion = body.useSourceRevision ? sourceSettings?.skirtingFinishVersion : 1;
-    const rooms = state && (captureCatalogue || captureCabinet) ? projectStateToScene(state, undefined,
-      settings.lighting?.interiorProfile === 'photographic-v1', doorPresentationVersion === 1, skirtingFinishVersion !== 1).rooms : [];
-    const room = roomId ? rooms.find(r => r.id === roomId) : rooms[0];
-    if (captureCabinet) cabinetMapSnapshot = await snapshotCabinetMaps(user.orgId, room?.modules ?? []);
+    let connectedPassageVersion = body.useSourceRevision ? sourceSettings?.connectedPassageVersion : undefined;
+    let connectedFloorFinishes = body.useSourceRevision ? sourceSettings?.connectedFloorFinishes : undefined;
+    const materialScene = state && (captureCatalogue || captureCabinet) ? projectStateToScene(state, undefined,
+      settings.lighting?.interiorProfile === 'photographic-v1', doorPresentationVersion === 1, skirtingFinishVersion !== 1) : { rooms: [] };
+    if (materialScene.rooms.some(r => !roomId || r.id === roomId)) {
+      if (engine !== 'eevee' && body.kind !== 'panorama_360') {
+        selectRenderRoom(materialScene, roomId, body.useSourceRevision ? connectedPassageVersion : 2);
+      } else selectRenderRoom(materialScene, roomId);
+      if (!body.useSourceRevision && materialScene.rooms.length > 1) connectedPassageVersion = 2;
+    } else materialScene.rooms = [];
+    const [room, ...connectedRooms] = materialScene.rooms;
+    const modules = materialScene.rooms.flatMap(candidate => candidate.modules);
+    const walls = materialScene.rooms.flatMap(candidate => candidate.walls);
+    const worktops = materialScene.rooms.flatMap(candidate => candidate.worktops ?? []);
+    if (captureCabinet) cabinetMapSnapshot = await snapshotCabinetMaps(user.orgId, modules);
     if (captureCatalogue && user.token) {
       const finishes = new Map<number, string | undefined>();
       const floorStockId = room?.floorFinish?.materialId.match(/^lp-([1-9]\d*)$/)?.[1];
-      if (floorStockId) {
+      const connectedStockIds = connectedRooms.flatMap(candidate => {
+        const stock = candidate.floorFinish?.materialId.match(/^lp-([1-9]\d*)$/)?.[1];
+        return stock && candidate.id ? [{ roomId: candidate.id, stockId: Number(stock) }] : [];
+      });
+      if (floorStockId || connectedStockIds.length) {
         const projectId = resolveEffectiveLpProjectId({
           designLpProjectId: design.lamnaPlusProjectId, projectLpProjectId: design.project?.lamnaPlusProjectId,
           designProjectId: design.projectId,
@@ -479,16 +499,27 @@ router.post(
             finishes.set(floorLaminateMasterId, finishName);
             floorLaminateAppearance = stockSurface(finishName, undefined, floorLaminateMasterId);
           }
+          const hallFinishes = connectedStockIds.flatMap(({ roomId: connectedId, stockId }) => {
+            const matched = materials.find(material => material.id === stockId);
+            if (!matched?.laminateMasterId) return [];
+            const finishName = matched.finishName || matched.name;
+            finishes.set(matched.laminateMasterId, finishName);
+            return [[connectedId, {
+              id: matched.laminateMasterId,
+              appearance: stockSurface(finishName, undefined, matched.laminateMasterId),
+            }] as const];
+          });
+          if (hallFinishes.length) connectedFloorFinishes = Object.fromEntries(hallFinishes);
         }
       }
-      for (const part of room?.modules ?? []) {
+      for (const part of modules) {
         if (part.laminateMasterId !== undefined) finishes.set(part.laminateMasterId, part.materialName ?? finishes.get(part.laminateMasterId));
         if (part.innerFace?.id !== undefined) finishes.set(part.innerFace.id, part.innerFace.name);
       }
-      for (const wall of room?.walls ?? []) for (const finish of wall.finishes ?? []) {
+      for (const wall of walls) for (const finish of wall.finishes ?? []) {
         if (finish.laminate) finishes.set(finish.laminate.id, finish.laminate.name);
       }
-      const codes = new Set(room?.modules.flatMap(part => part.edgeBand?.code ? [part.edgeBand.code] : []));
+      const codes = new Set(modules.flatMap(part => part.edgeBand?.code ? [part.edgeBand.code] : []));
       const projectSettings = ProjectSettingsSchema.safeParse(design.project?.designSettings);
       if (codes.size && projectSettings.success) {
         const bands = projectSettings.data.bands.filter(band => codes.has(band.code));
@@ -502,15 +533,16 @@ router.post(
         if (missing.length) unavailableSwatches = missing;
       }
     }
-    const additionalLaminateIds = room?.walls.flatMap(wall =>
-      wall.finishes?.flatMap(face => face.laminate ? [face.laminate.id] : []) ?? []) ?? [];
+    const additionalLaminateIds = walls.flatMap(wall =>
+      wall.finishes?.flatMap(face => face.laminate ? [face.laminate.id] : []) ?? []);
     if (floorLaminateMasterId) additionalLaminateIds.push(floorLaminateMasterId);
+    additionalLaminateIds.push(...Object.values(connectedFloorFinishes ?? {}).map(floor => floor.id));
     const laminateMapSnapshot = body.useSourceRevision ? sourceSettings?.laminateMapSnapshot
       : env.BLENDER_PATH && catalogueSwatches
-        ? await snapshotLaminateMaps(user.orgId, room?.modules ?? [], catalogueSwatches, additionalLaminateIds) : undefined;
+        ? await snapshotLaminateMaps(user.orgId, modules, catalogueSwatches, additionalLaminateIds) : undefined;
     const worktopMaps = body.useSourceRevision ? sourceSettings?.worktopMapSnapshot
-      : env.BLENDER_PATH && settings.useProjectMaterials !== false && room?.worktops?.length
-        ? await snapshotWorktopMaps(user.orgId, room.worktops) : undefined;
+      : env.BLENDER_PATH && settings.useProjectMaterials !== false && worktops.length
+        ? await snapshotWorktopMaps(user.orgId, worktops) : undefined;
     const payload = RenderPayloadSchema.parse({
       kind: body.kind,
       catalogueSwatches,
@@ -518,6 +550,8 @@ router.post(
       floorLaminateAppearance,
       doorPresentationVersion,
       skirtingFinishVersion,
+      connectedPassageVersion,
+      connectedFloorFinishes,
       cabinetMapSnapshot,
       laminateMapSnapshot,
       // Keep older approvals on their original map coverage.

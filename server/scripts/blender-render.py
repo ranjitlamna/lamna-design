@@ -2534,8 +2534,9 @@ def add_wall_finish(name, face, start_x, start_y, length, thickness, angle):
         height_mm = face['top'] - face['bottom']
         pitch_x = laminate['sampleWidthMm'] if laminate else tile['tileWidth'] + tile['grout']
         pitch_y = laminate['sampleHeightMm'] if laminate else tile['tileHeight'] + tile['grout']
-        coords = [(u / pitch_x, v / pitch_y), ((u + span_mm) / pitch_x, v / pitch_y),
-                  ((u + span_mm) / pitch_x, (v + height_mm) / pitch_y), (u / pitch_x, (v + height_mm) / pitch_y)]
+        end_u = face.get('uEnd', u + span_mm)
+        coords = [(u / pitch_x, v / pitch_y), (end_u / pitch_x, v / pitch_y),
+                  (end_u / pitch_x, (v + height_mm) / pitch_y), (u / pitch_x, (v + height_mm) / pitch_y)]
         layer = mesh.uv_layers.new(name='Laminate sample' if laminate else 'Tile pitches')
         for loop in mesh.loops:
             layer.data[loop.index].uv = coords[loop.vertex_index]
@@ -3492,7 +3493,7 @@ def add_frosted_sun_transfer(room, camera, rh):
         light.data.energy = sun.data.energy * width * height * incidence * per_face**2 * exposed / 9
 
 
-def add_presentation_fill(scene_data, rw, rd, rh, fill_ratio, interior_eevee_daylight=False):
+def add_presentation_fill(scene_data, rw, rd, rh, fill_ratio, interior_eevee_daylight=False, connected_room=False):
     """Diffuse sky at window apertures and optional presentation fill."""
     camera = scene_data.get('camera') or {}
     if not camera.get('pos') or not camera.get('target'):
@@ -3507,7 +3508,7 @@ def add_presentation_fill(scene_data, rw, rd, rh, fill_ratio, interior_eevee_day
     profile = None
     sample_sky = interior_eevee_daylight and lighting.get('physicalWindowLight') and lighting.get('hdri')
     outline = room.get('floorOutline')
-    interior = not outline or inside_room(camera['pos'], outline, rh)
+    interior = connected_room or not outline or inside_room(camera['pos'], outline, rh)
     if time != 'night' and sky > 0 and interior:
         for pane in room.get('trim', []):
             if pane.get('kind') != 'window':
@@ -4671,6 +4672,22 @@ def prepare_native_scene(scene_data, args):
     add_frosted_sun_transfer(room, camera, rh)
     fill = (lighting.get('presentationFillPercent', 100) / 100) if lighting.get('presentationFill') else 0
     has_skylight = add_presentation_fill(scene_data, rw, rd, rh, fill, interior_eevee_daylight)
+    connected_rooms = (scene_data.get('rooms') or [])[1:] if scene_data.get('connectedPassage') is True else []
+    for adjacent in connected_rooms:
+        adjacent_lighting = {**lighting, 'fixtureOutputPercent': 100, 'fixtureOutputOverrides': {},
+                             **adjacent.get('connectedFixtureLighting', {})}
+        authored_outputs = adjacent_lighting['fixtureOutputOverrides']
+        shot_outputs = lighting.get('connectedFixtureOutputOverrides', {})
+        adjacent_lighting['fixtureOutputOverrides'] = {
+            **authored_outputs,
+            **{fixture: authored_outputs.get(fixture, 100) * output / 100
+               for fixture, output in shot_outputs.items()},
+        }
+        adjacent_scene = {**scene_data, 'rooms': [adjacent], 'lighting': adjacent_lighting}
+        aw, ad, ah = build_scene(adjacent_scene, use_ies=use_ies)
+        add_frosted_sun_transfer(adjacent, camera, ah)
+        adjacent_sky = add_presentation_fill(adjacent_scene, aw, ad, ah, 0, connected_room=True)
+        has_skylight = has_skylight or adjacent_sky or bool(adjacent.get('lights'))
     if not fill and not has_skylight:
         add_default_lighting_if_empty(scene_data, rw, rd, rh)
     add_camera(args.kind, rw, rd, rh, camera, (room.get('minX', 0)/1000, room.get('minZ', 0)/1000), scene_data.get('stillFocus'))

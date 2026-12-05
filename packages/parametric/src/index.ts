@@ -107,6 +107,7 @@ export * from './planDrawScale.js';
 export * from './workingViewScale.js';
 export * from './layoutConflicts.js';
 export * from './wallSolids.js';
+export * from './renderPassage.js';
 export * from './materialAppearance.js';
 export * from './laminateSheetCoverage.js';
 export * from './doorSwing.js';

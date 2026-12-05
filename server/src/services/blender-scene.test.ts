@@ -1,6 +1,65 @@
 import { describe, expect, it } from 'vitest';
-import { projectStateToScene } from './blender-renderer.js';
+import { projectStateToScene, selectRenderRoom } from './blender-renderer.js';
 import { DOWNWARD_GLOBE_IES, kelvinToRgbHex } from '@lamna/parametric';
+
+it('owns a rotated shared wall once when opening a saved door into the hall', () => {
+  const rotate = ([x, y]: [number, number]) => ({ x: .8 * x - .6 * y, y: .6 * x + .8 * y });
+  const room = (id: string, points: Array<[number, number]>) => ({
+    id, name: id, modules: [], walls: points.map((point, index) => ({
+      id: id + index, start: rotate(point), end: rotate(points[(index + 1) % points.length]!),
+      height: 2700, thickness: 120,
+    })),
+  });
+  const source = { ...room('bedroom', [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]),
+    doors: [{ id: 'shared-door', wallId: 'bedroom0', position: 1000, width: 900, height: 2100, renderPassage: true }] };
+  const hall = room('hall', [[-1200, -1500], [4700, -1500], [4700, 0], [-1200, 0]]);
+  const scene = () => projectStateToScene(JSON.stringify({ rooms: [source, hall] }));
+  const closed = scene();
+  selectRenderRoom(closed, 'bedroom');
+  expect(closed.rooms).toHaveLength(1);
+  expect(closed.connectedPassage).toBeUndefined();
+  expect(closed.rooms[0]?.trim?.some(part => part.key === 'shared-door')).toBe(true);
+  const open = scene();
+  selectRenderRoom(open, 'bedroom', 1);
+  expect(open.connectedPassage).toBe(true);
+  expect(open.rooms.map(candidate => candidate.id)).toEqual(['bedroom', 'hall']);
+  expect(open.rooms[0]?.trim?.some(part => part.key === 'shared-door')).toBe(false);
+  expect(open.rooms[0]?.trim?.some(part => part.key === 'shared-door-head')).toBe(true);
+  expect(open.rooms[0]?.walls).toEqual(closed.rooms[0]?.walls);
+  const wall = open.rooms[1]?.walls.filter(solid => solid.wallId === 'hall2');
+  expect(wall).toHaveLength(2);
+  expect(wall?.map(solid => Math.round(solid.length))).toEqual([700, 1200]);
+
+  const fitted = projectStateToScene(JSON.stringify({ rooms: [
+    { ...source, wallTreatments: [{ wallId: 'bedroom0', paintColor: '#394741' }] },
+    { ...hall, wallTreatments: [{ wallId: 'hall2', paintColor: '#e0cab0', insideLaminate: {
+      id: 150, name: 'Fine Touch 701 SF', sampleWidthMm: 1220, sampleHeightMm: 2440, renderRepeat: 'continuous',
+    } }] },
+  ] }));
+  const legacy = structuredClone(fitted);
+  selectRenderRoom(legacy, 'bedroom', 1);
+  expect(legacy.rooms).toHaveLength(1);
+  selectRenderRoom(fitted, 'bedroom', 2);
+  expect(fitted.rooms).toHaveLength(2);
+  const receiver = fitted.rooms[0]!.walls.filter(solid => solid.wallId === 'bedroom0');
+  expect(receiver).toHaveLength(3);
+  for (const solid of receiver) {
+    expect(solid.color).toBe('#394741');
+    const back = solid.finishes?.find(face => face.laminate?.id === 150);
+    expect(back).toMatchObject({ side: -1, paintColor: '#e0cab0', from: 0, to: 1 });
+    expect(back!.u - back!.uEnd!).toBeCloseTo(solid.length);
+  }
+  const retained = fitted.rooms[1]!.walls.filter(solid => solid.wallId === 'hall2');
+  expect(retained.map(solid => Math.round(solid.finishes![0]!.u))).toEqual([0, 4700]);
+
+  const unrelatedFloor = projectStateToScene(JSON.stringify({
+    activeFloorId: 'ground', rooms: [source],
+    floors: [{ id: 'ground', rooms: [source] }, { id: 'upstairs', rooms: [hall] }],
+  }));
+  selectRenderRoom(unrelatedFloor, 'bedroom', 1);
+  expect(unrelatedFloor.rooms).toHaveLength(1);
+  expect(unrelatedFloor.rooms[0]?.trim?.some(part => part.key === 'shared-door')).toBe(true);
+});
 
 it('exports the specified preset photometry when fields are absent, preserving explicit overrides', () => {
   const light = { id: 'track', kind: 'spot', iesPreset: 'spot-track', x: 200, y: 300, z: 2600 };

@@ -60,6 +60,8 @@ export const RenderLightingSchema = z
     sunDiameterDeg: z.number().min(.53).max(10).optional(),
     fixtureOutputOverrides: z.record(z.string().min(1).max(128), z.number().int().min(0).max(100))
       .refine(outputs => Object.keys(outputs).length <= 1000, 'Too many fixture outputs').optional(),
+    connectedFixtureOutputOverrides: z.record(z.string().min(1).max(128), z.number().int().min(0).max(100))
+      .refine(outputs => Object.keys(outputs).length <= 1000, 'Too many connected fixture outputs').optional(),
     sun: z
       .object({
         azimuthDeg: z.number().min(0).max(360),
