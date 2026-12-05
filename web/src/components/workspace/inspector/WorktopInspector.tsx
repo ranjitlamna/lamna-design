@@ -18,6 +18,7 @@ export function WorktopInspector({ worktopId, roomId }: { worktopId: string; roo
   const materials = useMaterials();
   const room = useDesignStore((s) => s.state.rooms.find((r) => r.id === roomId));
   const worktop = room?.worktops?.find((w) => w.id === worktopId);
+  const locked = useDesignStore(s => s.workflowLocked);
   const update = useDesignStore((s) => s.updateWorktop);
   const remove = useDesignStore((s) => s.removeWorktop);
 
@@ -62,7 +63,7 @@ export function WorktopInspector({ worktopId, roomId }: { worktopId: string; roo
           <p role="status" className="text-xs text-amber-700">Worktop underside is {clearance.gapMm > 0
             ? `${Math.round(clearance.gapMm)} mm above the cabinet tops.`
             : `${Math.round(clearance.overlapMm)} mm below the cabinet tops.`}</p>
-          <button type="button" className="ws-btn" onClick={() => set({ topZ: clearance.fitTopZ })}>
+          <button type="button" className="ws-btn" disabled={locked} onClick={() => set({ topZ: clearance.fitTopZ })}>
             Fit height to cabinets
           </button>
         </div>
