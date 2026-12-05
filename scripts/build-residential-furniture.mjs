@@ -6,7 +6,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PNG } from 'pngjs';
-import { residentialCollections } from '../packages/parametric/src/residentialFurniture.ts';
+import { residentialCollections, roundedSofaAssetSlug } from '../packages/parametric/src/residentialFurniture.ts';
 import { bedLinenMesh } from '../packages/parametric/src/bedLinen.ts';
 
 const output = process.env.LAMNA_RESIDENTIAL_FURNITURE_OUTPUT ?? 'web/public/furniture';
@@ -55,6 +55,30 @@ function beam(a,b,r,mat,top=r) {
   if (!geometry.has(key)) geometry.set(key,new T.CylinderGeometry(top,r,dir.length(),12));
   const object = put(geometry.get(key),mat,...center.toArray());
   object.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),dir.normalize());
+}
+function upholsteredRoll(x, y, start, end, radius, mat) {
+  const half = (end - start) / 2;
+  const turn = Math.min(radius * .42, half / 3);
+  const crown = .006;
+  const profile = [new T.Vector2(0, -half), new T.Vector2(radius - turn, -half)];
+  // A padded edge turns into the front face instead of meeting it at a hard rim.
+  for (let step = 1; step <= 6; step++) {
+    const angle = step * Math.PI / 12;
+    const r = radius - turn + turn * Math.sin(angle);
+    profile.push(new T.Vector2(r, -half + turn * (1 - Math.cos(angle))));
+  }
+  for (let step = 6; step >= 0; step--) {
+    const angle = step * Math.PI / 12;
+    const r = radius - turn + turn * Math.sin(angle);
+    profile.push(new T.Vector2(r, half - crown - turn * (1 - Math.cos(angle))));
+  }
+  for (let step = 5; step >= 0; step--) {
+    const t = step / 6;
+    profile.push(new T.Vector2((radius - turn) * t, half - crown * t * t * (3 - 2 * t)));
+  }
+  const roll = new T.LatheGeometry(profile, 32);
+  roll.rotateX(Math.PI / 2);
+  put(roll, mat, x, y, (start + end) / 2);
 }
 function tube(points,r,mat) {
   const curve = new T.CatmullRomCurve3(points.map(p=>new T.Vector3(...p)));
@@ -218,7 +242,7 @@ function bed(style,w,d,h,m) {
       for(const s of [-1,1])box(s*(frame/2+(w-frame)/4),surface,headZ+.15,(w-frame)*.39,.09,.35,m.wood);break;
   }
 }
-function sofa(style,w,d,h,m) {
+function sofa(style,w,d,h,m,roundedArms) {
   const extended=['chaise','corner','pit'].includes(style);
   const arm=['slipper','bolster','rail','openframe'].includes(style)?.055:(style==='cloud'?.21:.14);
   const seats=w<1.8?2:3, span=(w-2*arm)/seats;
@@ -304,7 +328,11 @@ function sofa(style,w,d,h,m) {
         const thick=style==='cloud'?.225:arm*1.42;
         const x=s*(w/2-thick/2);
         box(x,(leg+height)/2,rear+depth*.49,thick,height-leg,depth-.035,m.fabric,Math.min(.095,thick/2-.001));
-        if(style==='chester'||style==='camel')beam([x,height-.02,rear+.005],[x,height-.02,rear+depth-.014],.109,m.fabric);
+        if(style==='chester'||style==='camel'){
+          const start=rear+.005, end=rear+depth-.014;
+          if(roundedArms) upholsteredRoll(x,height-.02,start,end,.109,m.fabric);
+          else beam([x,height-.02,start],[x,height-.02,end],.109,m.fabric);
+        }
       }
     }
   }
@@ -408,31 +436,39 @@ function withClothTexture(buffer) {
   out.writeUInt32LE(n,20+j);out.writeUInt32LE(0x004e4942,24+j);bin.copy(out,28+j);clothTexture.copy(out,28+j+imageOffset);
   return out;
 }
-for(const collection of residentialCollections){
-  for(const [i,[slug,name,width,depth,height]] of collection.models.entries()){
+async function buildModel(collection, model, i, roundedArms = false) {
+    const [slug,name,width,depth,height]=model;
+    const assetSlug=roundedArms ? roundedSofaAssetSlug(slug) : slug;
     const style=slug.split('-').slice(2).join('-');
     group=new T.Group(); materials=new Map();
     const m={wood:material('Oiled timber',timber[i%timber.length],.57),fabric:material('Upholstery weave',cloth[i%cloth.length],.89),
       dark:material('Recessed base','#504940',.67),white:material('Cotton pillowcase','#e8e0d1',.84),
       cover:material('Washed linen',cloth[(i+4)%cloth.length],.92),accent:material('Quilted linen',cloth[(i+2)%cloth.length],.86),
       trim:material('Upholstery piping','#8b7860',.7),cane:material('Woven cane','#c19a68',.69),metal:material('Blackened steel','#4c4c45',.41,.67)};
-    (collection.kind==='bed'?bed:sofa)(style,width/1000,depth/1000,height/1000,m);
+    (collection.kind==='bed'?bed:sofa)(style,width/1000,depth/1000,height/1000,m,roundedArms);
     const fitted=compactModel(group,[width/1000,height/1000,depth/1000]);
     fitted.name=name;
     const bounds=new T.Box3().setFromObject(fitted,true);
     const surface=surfaces(fitted.children,bounds);
-    supportRows.push([slug,surface]);
+    supportRows.push([assetSlug,surface]);
     const data=await new GLTFExporter().parseAsync(fitted,{binary:true,onlyVisible:true});
-    const model=withClothTexture(data);
-    fs.writeFileSync(join(output,slug+'.glb'),model);
-    console.log(slug,model.length);
+    const glb=withClothTexture(data);
+    fs.writeFileSync(join(output,assetSlug+'.glb'),glb);
+    console.log(assetSlug,glb.length);
     for(const child of fitted.children)child.geometry.dispose();
     for(const geo of geometry.values())geo.dispose();
     geometry.clear();
     for(const mat of materials.values())mat.dispose();
+}
+for(const collection of residentialCollections){
+  for(const [i,model] of collection.models.entries()){
+    await buildModel(collection,model,i);
+    if(roundedSofaAssetSlug(model[0])) await buildModel(collection,model,i,true);
   }
 }
 const header='// Generated from the bundled meshes by scripts/build-residential-furniture.mjs.\n';
-if (!process.env.LAMNA_RESIDENTIAL_FURNITURE_OUTPUT) fs.writeFileSync('packages/parametric/src/residentialSurfaces.ts',header+
+const surfaceOutput=process.env.LAMNA_RESIDENTIAL_SURFACES_OUTPUT ??
+  (!process.env.LAMNA_RESIDENTIAL_FURNITURE_OUTPUT ? 'packages/parametric/src/residentialSurfaces.ts' : undefined);
+if (surfaceOutput) fs.writeFileSync(surfaceOutput,header+
   'export const gridWidth = '+gridWidth+', gridDepth = '+gridDepth+';\nexport const residentialSurfaces = new Map([\n'+
   supportRows.map(row=>'  '+JSON.stringify(row)+',').join('\n')+'\n]);\n');

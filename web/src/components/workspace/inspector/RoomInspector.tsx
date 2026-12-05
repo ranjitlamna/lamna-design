@@ -7,7 +7,7 @@ import { RoomLightingPresetSchema, TileFinishSchema, type Module } from '@lamna/
 import { autoDimensionRoom, DEFAULT_STYLEPACKS, getStylepack, rectangleLockTargets, roomSheetDims, stylepackModulePatch } from '@lamna/parametric';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
-import { TextField, SectionHeader, ToggleField, ColorField, NumberField } from './Field';
+import { Field, TextField, SectionHeader, ToggleField, ColorField, NumberField } from './Field';
 import { TrashIcon, HomeIcon, ArrowsPointingOutIcon } from '@heroicons/react/24/outline';
 import { newId } from '../../../lib/ids';
 import { buildDecorRowAlongLongestWall } from '../../../lib/decorAutoplace';
@@ -31,6 +31,7 @@ export function RoomInspector() {
   const addFloorTiling = useDesignStore((s) => s.addFloorTiling);
   const setRoomWallSkirting = useDesignStore((s) => s.setRoomWallSkirting);
   const setRoomStructurePaint = useDesignStore((s) => s.setRoomStructurePaint);
+  const setRoomWindowFrameColor = useDesignStore((s) => s.setRoomWindowFrameColor);
   const setRoomServicePoints = useDesignStore((s) => s.setRoomServicePoints);
   const setRoomIbl = useDesignStore((s) => s.setRoomIbl);
   const setWallPaint = useDesignStore((s) => s.setWallPaint);
@@ -203,6 +204,17 @@ export function RoomInspector() {
       </label>
       {!!room.wallSkirting?.heightMm && <ColorField label="Skirting colour" value={room.wallSkirting.color}
         onChange={color => setRoomWallSkirting(roomId, { heightMm: room.wallSkirting!.heightMm, color })} />}
+      {room.windows?.some(window => !window.hidden) && <>
+        <Field label="Window frame finish">
+          <select aria-label="Window frame finish" className="ws-input" value={room.windowFrameColor ? 'custom' : 'default'}
+            onChange={event => setRoomWindowFrameColor(roomId, event.target.value === 'custom' ? '#515558' : undefined)}>
+            <option value="default">Default</option>
+            <option value="custom">Custom colour</option>
+          </select>
+        </Field>
+        {room.windowFrameColor && <ColorField label="Window frame colour" value={room.windowFrameColor}
+          onChange={color => setRoomWindowFrameColor(roomId, color)} />}
+      </>}
       {(room.beams?.some(beam => !beam.hidden) || room.columns?.some(column => !column.hidden)) && (
         <>
           <label className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-0.5">

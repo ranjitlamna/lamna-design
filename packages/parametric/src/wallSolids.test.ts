@@ -88,6 +88,14 @@ describe('opening geometry', () => {
     expect(openingInfill(host, frameless, 'window').height).toBe(800);
     expect(openingTrim(host, [], [frameless]).some(p => /seal-|rail$/.test(p.key))).toBe(false);
   });
+  it('changes the window casing and rails without repainting the door, sill or seal', () => {
+    const win = { ...door, id: 'win', position: 1600, width: 1000, height: 800, sillHeight: 900 };
+    const baseline = openingTrim(wall, [door], [win]);
+    const painted = openingTrim(wall, [door], [win], '#515558');
+    expect(painted).toEqual(baseline.map(part => /^win-(left|right|head|bottom-rail|top-rail)$/.test(part.key)
+      ? { ...part, color: '#515558' } : part));
+    expect(painted.filter(part => part.color === '#515558')).toHaveLength(5);
+  });
   it('carries door thickness and window sill into both presentation views on a rotated wall', () => {
     const host = { ...wall, end: { x: 0, y: 4000 } };
     const leaf = openingInfill(host, { ...door, thickness: 35 }, 'door');

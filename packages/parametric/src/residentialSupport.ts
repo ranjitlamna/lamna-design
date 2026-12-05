@@ -1,5 +1,5 @@
 import type { DecorInstance } from '@lamna/types';
-import { residentialCollections } from './residentialFurniture.js';
+import { residentialCollections, roundedSofaAssetSlug } from './residentialFurniture.js';
 import { gridDepth, gridWidth, residentialSurfaces } from './residentialSurfaces.js';
 
 const bounds = new Map(residentialCollections.flatMap(collection => collection.models)
@@ -18,12 +18,13 @@ export function residentialSupportHeight(instance: DecorInstance, x: number, z: 
   const u = (dx * Math.cos(angle) - dz * Math.sin(angle)) / width + .5;
   const v = (dx * Math.sin(angle) + dz * Math.cos(angle)) / depth + .5;
   if (u < 0 || u > 1 || v < 0 || v > 1) return;
-  let heights = decoded.get(slug);
+  const surface = instance.sofaArmShape === 'rounded' ? roundedSofaAssetSlug(slug) ?? slug : slug;
+  let heights = decoded.get(surface);
   if (!heights) {
-    const data = residentialSurfaces.get(slug);
+    const data = residentialSurfaces.get(surface);
     if (!data) return;
     heights = atob(data);
-    decoded.set(slug, heights);
+    decoded.set(surface, heights);
   }
   const col = u * (gridWidth - 1), row = v * (gridDepth - 1);
   const left = Math.min(gridWidth - 2, Math.floor(col));

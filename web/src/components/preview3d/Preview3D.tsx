@@ -2849,9 +2849,10 @@ function poseFor(d: DecorPlacement, index: number, aabb: RoomAabb, tallest: Retu
  * when the opening kind didn't store its own frame depth.
  */
 function OpeningTrimLayer({ room }: { room: Space }) {
-  const parts = useMemo(() => [...roomSkirting(room), ...room.walls.flatMap(wall => openingTrim(wall, room.doors ?? [], room.windows ?? []))], [room]);
+  const parts = useMemo(() => [...roomSkirting(room), ...room.walls.flatMap(wall =>
+    openingTrim(wall, room.doors ?? [], room.windows ?? [], room.windowFrameColor))], [room]);
   return <group>{parts.map(p => (
-    <mesh key={p.key} position={[(p.x + p.width/2)*M, p.y*M, (p.z + p.depth/2)*M]}
+    <mesh key={p.key} name={p.key} position={[(p.x + p.width/2)*M, p.y*M, (p.z + p.depth/2)*M]}
       rotation={[0, -p.rotation*Math.PI/180, 0]} material={mat(p.color)} castShadow receiveShadow>
       <boxGeometry args={[p.width*M, p.height*M, p.depth*M]} />
     </mesh>

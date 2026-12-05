@@ -806,7 +806,7 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
             {fronts.some(front => cabinetGlassParts(front, style)?.frame.length === 0) &&
               <p className="text-xs">Some glass fronts cannot fit a frame at this width.</p>}
           </>}
-          <p className="text-xs text-[color:var(--muted-foreground)]">Use Photographic interior for native glass stills. This setting controls presentation only.</p>
+          <p className="text-xs text-[color:var(--muted-foreground)]">Glass appears in the 3D view and native renders. This setting controls presentation only.</p>
         </>}
       </fieldset>}
       <ComponentFittingPicker key={moduleId} module={mod} onChange={set} />

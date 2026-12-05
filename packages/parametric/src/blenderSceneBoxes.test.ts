@@ -47,18 +47,20 @@ describe('moduleToBlenderBoxes', () => {
       .every(panel => panel.laminateMasterId === undefined)).toBe(true);
   });
 
-  it('renders the built-in Shaker recess at the authored door datum only in the opt-in profile', () => {
+  it('renders the built-in Shaker recess at the authored door datum in both profiles', () => {
     const unit = { ...base, orientation: 90 };
     const style = { doorStyle: 'shaker' as const, toeKick: { enabled: false } };
-    const legacy = moduleToBlenderBoxes(unit, style);
+    const slab = moduleToBlenderBoxes(unit, { ...style, doorStyle: 'slab' });
+    const rendered = moduleToBlenderBoxes(unit, style);
     const candidate = moduleToBlenderBoxes(unit, style, true, [], true);
-    const door = candidate.find(box => box.cabinetFront)!;
+    const door = rendered.find(box => box.cabinetFront)!;
     const { shutterRoutes, ...dimensions } = door;
-    expect(dimensions).toEqual(legacy.find(box => box.cabinetFront));
+    expect(dimensions).toEqual(slab.find(box => box.cabinetFront));
     expect(shutterRoutes).toHaveLength(1);
     const back = Math.min(...shutterRoutes![0]!.vertices.map(point => point[2]));
     expect((.5 - back) * door.depth).toBeCloseTo(5);
-    expect(candidate.filter(box => !box.cabinetFront)).toEqual(legacy.filter(box => !box.cabinetFront));
+    expect(rendered.filter(box => !box.cabinetFront)).toEqual(slab.filter(box => !box.cabinetFront));
+    expect(candidate.find(box => box.cabinetFront)).toEqual(door);
   });
   it('exports the raised preset without altering the front dimensions or pull mounts', () => {
     const unit = { ...base, orientation: 90 };
@@ -71,22 +73,21 @@ describe('moduleToBlenderBoxes', () => {
     expect(shutterRoutes).toHaveLength(1);
     expect(shutterRoutes?.[0]?.vertices).toHaveLength(16);
     expect(raised.filter(box => !box.cabinetFront)).toEqual(slab.filter(box => !box.cabinetFront));
-    expect(moduleToBlenderBoxes(unit, style).some(box => box.shutterRoutes)).toBe(false);
+    expect(moduleToBlenderBoxes(unit, style).find(box => box.cabinetFront)).toEqual(door);
   });
-  it('keeps legacy fronts and exports clear glass only on the opted-in hinged shutters', () => {
+  it('exports clear glass on hinged shutters in both render profiles', () => {
     const unit = base;
     const style = { doorStyle: 'glass' as const };
-    const legacy = moduleToBlenderBoxes(unit, style);
-    const candidate = moduleToBlenderBoxes(unit, style, true, [], true);
-    expect(legacy.some(box => box.cabinetGlass)).toBe(false);
-    const glazing = candidate.filter(box => box.cabinetGlass);
-    expect(glazing).toHaveLength(1);
-    expect(glazing[0]).toMatchObject({ materialName: 'Clear cabinet glass' });
-    expect(candidate.some(box => box.cabinetFront)).toBe(false);
-    expect(candidate).toHaveLength(legacy.length);
+    for (const photographic of [false, true]) {
+      const rendered = moduleToBlenderBoxes(unit, style, true, [], photographic);
+      expect(rendered.filter(box => box.cabinetGlass)).toEqual([
+        expect.objectContaining({ materialName: 'Clear cabinet glass' }),
+      ]);
+      expect(rendered.some(box => box.cabinetFront)).toBe(false);
+    }
   });
 
-  it('fits a 5 mm pane and four frame members inside the rotated opt-in shutter datum', () => {
+  it('fits a 5 mm pane and four frame members inside the rotated shutter datum', () => {
     const unit = { ...base, orientation: 90 };
     const style = { doorStyle: 'glass' as const, glassFrameWidthMm: 28, revealMm: 2 };
     const framelessStyle = { doorStyle: 'glass' as const, revealMm: style.revealMm };
@@ -110,7 +111,9 @@ describe('moduleToBlenderBoxes', () => {
     expect(rendered.filter(box => !box.cabinetGlass && !rails.includes(box) && !hardware.includes(box)))
       .toEqual(frameless.filter(box => !box.cabinetGlass && box.materialName !== 'brushed-steel'));
     expect(panelsOf(unit, undefined, { style })).toEqual(panelsOf(unit, undefined, { style: { revealMm: style.revealMm } }));
-    expect(moduleToBlenderBoxes(unit, style)).toEqual(moduleToBlenderBoxes(unit, framelessStyle));
+    const glazingAndHardware = (boxes: typeof rendered) => boxes.filter(box =>
+      box.cabinetGlass || ['Charcoal cabinet glazing frame', 'brushed-steel'].includes(box.materialName ?? ''));
+    expect(glazingAndHardware(moduleToBlenderBoxes(unit, style))).toEqual(glazingAndHardware(rendered));
   });
 
   it('omits hinged shutters from opt-in open units and keeps drawer fronts', () => {

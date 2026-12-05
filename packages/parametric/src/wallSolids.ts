@@ -100,7 +100,7 @@ export function doorPresentationParts(wall: Wall, door: Door): DoorPresentationP
 }
 
 /** Jambs, heads and sills use the same plan stations as their openings. */
-export function openingTrim(wall: Wall, doors: NonNullable<Space['doors']>, windows: NonNullable<Space['windows']>) {
+export function openingTrim(wall: Wall, doors: NonNullable<Space['doors']>, windows: NonNullable<Space['windows']>, windowFrameColor?: Space['windowFrameColor']) {
   const parts: Array<{ key: string; x: number; z: number; y: number; width: number; depth: number; height: number; rotation: number; color: string }> = [];
   if (wall.hidden) return parts;
   const continuousTrim = new Map<string, (typeof parts)[number]>();
@@ -141,9 +141,10 @@ export function openingTrim(wall: Wall, doors: NonNullable<Space['doors']>, wind
       parts.push(part);
     };
     const cx = (a.x+b.x)/2, cz = (a.y+b.y)/2;
-    push('left', a.x, a.y, sill+o.height/2, t, o.height, depth, '#fafaf9');
-    push('right', b.x, b.y, sill+o.height/2, t, o.height, depth, '#fafaf9');
-    push('head', cx, cz, sill+o.height+header/2, span+2*t, header, depth, '#e7e5e4');
+    const frameColor = window ? windowFrameColor : undefined;
+    push('left', a.x, a.y, sill+o.height/2, t, o.height, depth, frameColor ?? '#fafaf9');
+    push('right', b.x, b.y, sill+o.height/2, t, o.height, depth, frameColor ?? '#fafaf9');
+    push('head', cx, cz, sill+o.height+header/2, span+2*t, header, depth, frameColor ?? '#e7e5e4');
     if (window) {
       push('sill', cx, cz, sill-30, span+2*t, 60, depth+2*projection, '#d6d3d1');
       // The head casing and projecting sill sit outside the opening. The glass
@@ -152,8 +153,8 @@ export function openingTrim(wall: Wall, doors: NonNullable<Space['doors']>, wind
       if (t <= 0 || paneWidth <= 0 || paneHeight <= 0) continue;
       const rail = t / 2;
       const paneBottom = sill + rail, paneTop = paneBottom + paneHeight;
-      push('bottom-rail', cx, cz, sill + rail/2, paneWidth, rail, depth, '#fafaf9');
-      push('top-rail', cx, cz, paneTop + rail/2, paneWidth, rail, depth, '#fafaf9');
+      push('bottom-rail', cx, cz, sill + rail/2, paneWidth, rail, depth, frameColor ?? '#fafaf9');
+      push('top-rail', cx, cz, paneTop + rail/2, paneWidth, rail, depth, frameColor ?? '#fafaf9');
       // A narrow seal sits against both faces of the 6 mm pane. Keep its
       // visible width proportional on small openings and unusually thin frames.
       const seal = Math.min(5, rail/2, paneWidth/4, paneHeight/4);

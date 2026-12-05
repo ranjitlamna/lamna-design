@@ -1691,6 +1691,7 @@ export const DecorInstanceSchema = z.object({
   }).optional(),
   sizeFactors: z.object({ width: z.number().positive().max(10), depth: z.number().positive().max(10), height: z.number().positive().max(10) }).optional(),
   upholstery: z.enum(['woven', 'leather', 'velvet']).optional(),
+  sofaArmShape: z.literal('rounded').optional(),
   curtainFabric: CurtainFabricSchema.optional(),
   curtainOpeningPercent: z.number().min(0).max(100).optional(),
   chaiseSide: z.enum(['left', 'right']).optional(),
@@ -2014,6 +2015,7 @@ export const SpaceSchema = z.object({
   floorFinishMirror: z.boolean().optional(),
   floorFinishSheen: TileFinishSchema.optional(),
   structurePaintColor: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
+  windowFrameColor: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
   wallSkirting: z.object({
     heightMm: z.number().min(0).max(300),
     color: z.string().regex(/^#[0-9a-f]{6}$/i),

@@ -3,7 +3,7 @@ import { displayWorktopTopZ, resolveCabinetStack } from './cabinetStack.js';
 import { pointInPolygon } from './placementWarnings.js';
 import { modulePlanOutline } from './planDrawScale.js';
 import { automaticWorktopForDisplay, automaticWorktopWithCutout, modulePlanCenter, worktopReplacesAutomaticTop } from './worktop.js';
-import { catalogFurnitureParts, furnitureModelFit, furnitureModelUrl, placedFurnitureModel } from './furniture.js';
+import { catalogFurnitureParts, furnitureModelFit, furnitureModelUrl, placedFurnitureModel, roundedSofaModelUrl } from './furniture.js';
 import { beddingAccessoryElevation, sofaSurfaceHeight } from './drapedLinen.js';
 import { wallChord } from './wallSolids.js';
 import { roomPolygon } from './roomPolygon.js';
@@ -194,6 +194,7 @@ export function placeCatalogDecor(item: CatalogItem, room: Space, point: Point2D
   const catalogItemId = item.id ?? `built-in:decor:${item.name}`;
   const instance: DecorInstance = { id, catalogItemId, position: point, z: 0, orientation: 0, scale: 1,
     ...(item.decorKind && { catalogModel: snapshotFurnitureModel(item) }),
+    ...(roundedSofaModelUrl(catalogItemId) && { sofaArmShape: 'rounded' }),
     drawingPrefix: item.decorKind && item.decorKind !== 'appliance' ? 'FF' : 'AP' };
   instance.orientation = diningChairOrientation(room, instance) ?? 0;
   if (catalogItemId === insetSinkId || catalogItemId === countertopMixerId) {

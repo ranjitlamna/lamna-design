@@ -1,10 +1,10 @@
 import { expect, it } from 'vitest';
-import type { Space } from '@lamna/types';
+import { DecorInstanceSchema, type Space } from '@lamna/types';
 import { DECOR_SEED } from './decorCatalog.js';
 import { placeCatalogDecor } from './decorPlacement.js';
 import { catalogFurnitureOutline, furnitureModelFit, furnitureModelUrl } from './furniture.js';
 import { pointInPolygon } from './placementWarnings.js';
-import { residentialCollections } from './residentialFurniture.js';
+import { residentialCollections, roundedSofaAssetSlug } from './residentialFurniture.js';
 import { residentialSupportHeight } from './residentialSupport.js';
 
 const room = { walls: [], modules: [], decor: [] } as unknown as Space;
@@ -14,12 +14,23 @@ const model = (slug: string) => DECOR_SEED.find(m => m.id === 'built-in:decor:'+
 it('places every residential style on the floor at its advertised dimensions, with a usable seat or mattress', () => {
   for (const collection of residentialCollections) for (const [slug,,width,depth,height] of collection.models) {
     const instance = placeCatalogDecor(model(slug),room,point,slug);
-    expect(furnitureModelUrl(instance)).toBe('/furniture/'+slug+'.glb');
+    expect(furnitureModelUrl(instance)).toBe('/furniture/'+(roundedSofaAssetSlug(slug) ?? slug)+'.glb');
     expect(furnitureModelFit(instance)).toMatchObject({width,depth,height,bottom:0});
     const support = residentialSupportHeight(instance,point.x,point.y);
     expect(support,slug).toBeGreaterThan(200);
     expect(support,slug).toBeLessThan(height);
   }
+});
+
+it.each(['studio-sofa-chester', 'studio-sofa-camel'])('keeps saved flat arms and defaults new %s placements to rounded arms', (slug) => {
+  const added = placeCatalogDecor(model(slug),room,point,'sofa');
+  const rounded = DecorInstanceSchema.parse(added);
+  const flat = DecorInstanceSchema.parse({ ...added, sofaArmShape: undefined });
+  expect(rounded.sofaArmShape).toBe('rounded');
+  expect(furnitureModelUrl(rounded)).toBe(`/furniture/${slug}-rounded.glb`);
+  expect(furnitureModelUrl(flat)).toBe(`/furniture/${slug}.glb`);
+  expect(furnitureModelFit(rounded)).toEqual(furnitureModelFit(flat));
+  expect(catalogFurnitureOutline(rounded)).toEqual(catalogFurnitureOutline(flat));
 });
 
 it('preserves the free floor area between sectional returns in the editor plan', () => {

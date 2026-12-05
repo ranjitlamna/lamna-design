@@ -38,6 +38,7 @@ import { CabinetMapSnapshotSchema, LaminateMapCoverageSchema, LaminateMapSnapsho
 import { LIGHT_DEFAULTS, productionSelection, tileJointOrigin, patternedFloorTiles, closedRoomBoundary, roomSkirting, kelvinToRgbHex, falseCeilingHeightMm, falseCeilingPolygon, ceilingCoveEdges, resolveCeilingDownlights, COVE_LIGHT_ID_PREFIX, hasManagedCeilingCove, canUseConcealedCove, CONCEALED_COVE_GEOMETRY, floorFinishFallbackColor, floorFinishRoughness, cabinetRoughnessMapRange } from '@lamna/parametric';
 import { doorPresentationParts } from '@lamna/parametric';
 import { fillerDisplayBox, scribedFillerDisplayMesh } from '@lamna/parametric';
+import { roundedSofaModelUrl } from '@lamna/parametric';
 import { cameraForScene, type BlenderSubjectRoom } from './blender-camera.js';
 import type { BlenderCamera } from '@lamna/parametric';
 import { personalModelFile, personalModelPrefix } from '../lib/personal-model.js';
@@ -290,6 +291,7 @@ export function projectStateToScene(
   stateJson: string,
   camera?: BlenderScene['camera'],
   photographicFronts = false,
+  useSavedFronts = true,
 ): BlenderScene {
   let parsed: unknown;
   try {
@@ -307,6 +309,7 @@ export function projectStateToScene(
     if (!r || typeof r !== 'object' || (typeof r.id === 'string' && visited.has(r.id))) continue;
     if (typeof r.id === 'string') visited.add(r.id);
     const trim: BlenderModule[] = [];
+    const windowFrameColor = SpaceSchema.shape.windowFrameColor.safeParse(r.windowFrameColor);
     const wallTreatments = Array.isArray(r.wallTreatments)
       ? (r.wallTreatments as WallTreatment[]).filter(treatment => !treatment.hidden) : [];
     const wallSource = Array.isArray(r.walls) ? r.walls as Wall[] : [];
@@ -334,7 +337,7 @@ export function projectStateToScene(
           const treatments = wallTreatments.filter(t => t.wallId === wall.id);
           const treatment = treatments.find(t => !t.shapeMask);
           const doors = Array.isArray(r.doors) ? r.doors : [], windows = Array.isArray(r.windows) ? r.windows : [];
-          trim.push(...openingTrim(wall, doors, windows));
+          trim.push(...openingTrim(wall, doors, windows, windowFrameColor.success ? windowFrameColor.data : undefined));
           if (!wall.hidden) {
             for (const door of doors) if (!door.hidden && door.wallId === wall.id) trim.push(...doorPresentationParts(wall, door));
             for (const win of windows) if (!win.hidden && win.wallId === wall.id) {
@@ -400,7 +403,7 @@ export function projectStateToScene(
           const automatic = covered ? undefined : automaticWorktopForDisplay(mod, style);
           if (automatic) automaticWorktops.push(automatic);
           const inserts = Array.isArray(r.wardrobeInternals) ? r.wardrobeInternals.filter(insert => insert.moduleId === mod.id) : [];
-          const compiled = moduleToBlenderBoxes(mod, style, !covered && !automatic, inserts, photographicFronts);
+          const compiled = moduleToBlenderBoxes(mod, style, !covered && !automatic, inserts, photographicFronts, useSavedFronts);
           const color = typeof m.color === 'string' ? m.color : undefined;
           return compiled.map((b) => {
             const out: BlenderModule = {
@@ -892,9 +895,9 @@ async function loadLatestDesignState(designId: string): Promise<string | null> {
   return v?.state ?? null;
 }
 
-async function sceneFromState(designId: string, state: string | null, photographicFronts = false): Promise<BlenderScene | null> {
+async function sceneFromState(designId: string, state: string | null, photographicFronts = false, useSavedFronts = true): Promise<BlenderScene | null> {
   if (!state) return null;
-  const scene = projectStateToScene(state, undefined, photographicFronts);
+  const scene = projectStateToScene(state, undefined, photographicFronts, useSavedFronts);
   const designRow = await prisma.design.findUnique({
     where: { id: designId },
     select: { orgId: true },
@@ -907,7 +910,7 @@ async function sceneFromState(designId: string, state: string | null, photograph
         OR: [{ orgId: designRow.orgId }, { orgId: null }] }, select: { id: true, modelUrl: true } });
       const allowed = new Map(entries.map(e => [e.id, e.modelUrl]));
       for (const model of models) {
-        if (builtInFurnitureModelUrl(model.catalogId, model.variant) === model.url) {
+        if (builtInFurnitureModelUrl(model.catalogId, model.variant) === model.url || roundedSofaModelUrl(model.catalogId) === model.url) {
           const file = path.basename(model.url);
           const packed = path.resolve(__dirname, '../../scripts/furniture', file);
           model.file = await fs.access(packed).then(() => packed, () => path.resolve(__dirname, '../../../web/public/furniture', file));
@@ -918,10 +921,6 @@ async function sceneFromState(designId: string, state: string | null, photograph
     }
   }
   return scene;
-}
-
-async function sceneForDesign(designId: string, designVersionId: string, photographicFronts = false): Promise<BlenderScene | null> {
-  return sceneFromState(designId, await loadPinnedDesignState(designId, designVersionId), photographicFronts);
 }
 
 function runBlender(
@@ -1015,12 +1014,13 @@ export async function renderWithBlender(params: {
   const reportProgress = nativeRenderProgressReporter(params.jobId);
   reportProgress({ phase: 'preparing' });
   const designVersionId = requireDesignVersionId(params.designVersionId, `Render job ${params.jobId}`);
-  const scene = await sceneForDesign(params.designId, designVersionId, params.lighting?.interiorProfile === 'photographic-v1');
-  if (!scene) throw new Error(`No DesignVersion for design ${params.designId}`);
-  selectRenderRoom(scene, params.roomId);
   const job = await prisma.renderJob.findUnique({ where: { id: params.jobId }, select: { payload: true } });
   const payload = job?.payload;
   const settings = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : undefined;
+  const scene = await sceneFromState(params.designId, await loadPinnedDesignState(params.designId, designVersionId),
+    params.lighting?.interiorProfile === 'photographic-v1', settings?.doorPresentationVersion === 1);
+  if (!scene) throw new Error(`No DesignVersion for design ${params.designId}`);
+  selectRenderRoom(scene, params.roomId);
   if (settings?.cabinetMapSnapshot !== undefined) {
     const snapshot = CabinetMapSnapshotSchema.parse(settings.cabinetMapSnapshot);
     await verifyPinnedCabinetMaps(snapshot);

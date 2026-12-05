@@ -12,6 +12,7 @@ import { snapshotFurnitureModel, placedFurnitureModel, builtInFurnitureModelUrl,
 import { CurtainFabricSchema, HatchPatternSchema, type DraftPolyline } from '@lamna/types';
 import { ColorField, Field, NumberField } from '../inspector/Field';
 import { beddingAccessoryElevation, canRestOnBedding, canRestOnSurface, diningChairOrientation, refrigeratorWorktopConflicts, surfaceAccessoryElevation, supportsFurnitureWoodGrain, worktopPlumbingElevation } from '@lamna/parametric';
+import { roundedSofaModelUrl } from '@lamna/parametric';
 
 const hatchNames = { solid: 'Solid', hatch_45: 'Diagonal', cross_hatch: 'Crosshatch', dot: 'Dots', concrete: 'Concrete', sand: 'Sand', tile: 'Tile' };
 
@@ -264,6 +265,13 @@ export function OutlinerPanel() {
                             }} />;
                         })}
                         {modelUrl && !supplierFabricColor && <p>3D model uses its catalogue finish.</p>}
+                        {!item.catalogModel?.modelUrl && roundedSofaModelUrl(item.catalogItemId) && <Field label="Sofa arm shape">
+                          <select aria-label="Sofa arm shape" className="ws-input" value={item.sofaArmShape ?? ''}
+                            onChange={e => useDesignStore.getState().updateDecor(room.id, item.id, { sofaArmShape: e.target.value === 'rounded' ? 'rounded' : undefined })}>
+                            <option value="">Flat end</option>
+                            <option value="rounded">Rounded end</option>
+                          </select>
+                        </Field>}
                         {!modelUrl && builtInFurnitureModelUrl(item.catalogItemId) && <button type="button" className="ws-btn"
                           onClick={() => useDesignStore.getState().updateDecor(room.id, item.id, {
                             upholstery: undefined, tint: undefined, supplierVariant: undefined,

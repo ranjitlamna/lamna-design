@@ -66,6 +66,7 @@ const pinnedState = JSON.stringify({
       thick: 18, shelves: 1, drawers: 0, material: materialName,
       shutter: { enabled: true, type: 'single', material: materialName },
     }],
+    moduleStyles: [{ moduleId: 'base', doorStyle: 'shaker' }],
   }],
 });
 
@@ -123,6 +124,7 @@ it('pins the selected floor swatch and catalogue optics when promoting the proof
       designId, roomId, camera, kind: 'still_hd', engine: 'cycles-cpu', lighting: { cyclesProof: true },
     });
     expect(proof.status).toBe(202);
+    expect(proof.body.payload.doorPresentationVersion).toBe(1);
     expect(mocks.listLpMaterials).toHaveBeenCalledWith('fixture-token', 124);
     expect(mocks.readSwatch).toHaveBeenCalledTimes(1);
     expect(mocks.readSwatch).toHaveBeenCalledWith('fixture-token', 150, 'render');
@@ -136,6 +138,7 @@ it('pins the selected floor swatch and catalogue optics when promoting the proof
     mocks.findProof.mockResolvedValue({ kind: 'still_hd', payload: proof.body.payload, outputUrl: '/uploads/proof.png' });
     const final = await promote(proof.body.id);
     expect(final.status).toBe(202);
+    expect(final.body.payload.doorPresentationVersion).toBe(1);
     expect(mocks.listLpMaterials).toHaveBeenCalledTimes(1);
     expect(mocks.readSwatch).toHaveBeenCalledTimes(1);
     expect(final.body.payload).toMatchObject(pinnedFloor);
@@ -189,6 +192,7 @@ it.each(['assigned-surfaces-v1', 'assigned-surfaces-v2'])('legacy promotion refr
       if (where.id === 'legacy-proof') return source;
       if (where.id === 'pinned-proof') {
         return { ...source, payload: { ...source.payload, cabinetMapSnapshot: originalSnapshot,
+          doorPresentationVersion: 1,
           worktopMapSnapshot: worktopSnapshot,
           laminateMapSnapshot: laminateSnapshot, laminateMapCoverage: coverage,
           lighting: { cyclesProof: true, balanceDaylight: true, physicalWindowLight: true },
@@ -208,6 +212,7 @@ it.each(['assigned-surfaces-v1', 'assigned-surfaces-v2'])('legacy promotion refr
     });
     expect(pinned.body.payload).toMatchObject({
       sourceStillId: 'pinned-proof', cabinetMapSnapshot: originalSnapshot,
+      doorPresentationVersion: 1,
       worktopMapSnapshot: worktopSnapshot,
       laminateMapSnapshot: laminateSnapshot, laminateMapCoverage: coverage,
       lighting: { ...measuredLight, cyclesDetail: true, physicalWindowLight: true },
@@ -215,6 +220,7 @@ it.each(['assigned-surfaces-v1', 'assigned-surfaces-v2'])('legacy promotion refr
     expect(pinned.body.payload.lighting).not.toHaveProperty('balanceDaylight');
     expect(pinned.body.payload).not.toHaveProperty('cabinetMapsRefreshed');
     expect(legacy.body.payload).not.toHaveProperty('laminateMapCoverage');
+    expect(legacy.body.payload).not.toHaveProperty('doorPresentationVersion');
     expect(source.payload).not.toHaveProperty('cabinetMapSnapshot');
     expect(mocks.findMaterials).toHaveBeenCalledTimes(1);
 
@@ -224,10 +230,12 @@ it.each(['assigned-surfaces-v1', 'assigned-surfaces-v2'])('legacy promotion refr
         stillFormat: source.payload.stillFormat, stillFocus: source.payload.stillFocus,
         lighting: { cyclesDetail: true },
       });
-      const scene = projectStateToScene(pinnedState);
+      const savedFronts = result.body.payload.doorPresentationVersion === 1;
+      const scene = projectStateToScene(pinnedState, undefined, false, savedFronts);
       applyPinnedCabinetMaps(scene, result.body.payload.cabinetMapSnapshot);
       const front = scene.rooms[0]!.modules.find(part => part.cabinetFront && part.materialName === materialName);
       expect(front?.cabinetNormal).toBeTruthy();
+      expect(Boolean(front?.shutterRoutes?.length)).toBe(savedFronts);
       expect(await readFile(front!.cabinetNormal!)).toEqual(expectedBytes);
     }
     expect(mocks.enqueue).toHaveBeenCalledTimes(2);

@@ -260,7 +260,7 @@ export function cabinetPresetRecess(front: PanelSolid, style?: ModuleStyle['door
  * One Blender box per compiled panel, so CPU-preview / EEVEE match `panelsOf`.
  * Authored massing and imported meshes retain their vertices and triangles.
  */
-export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Partial<Pick<ModuleStyle, 'pull' | 'leaves' | 'doorStyle' | 'glassFrameWidthMm'>>, includeCountertop = true, inserts: WardrobeInternal[] = [], photographic = false): BlenderSceneBox[] {
+export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Partial<Pick<ModuleStyle, 'pull' | 'leaves' | 'doorStyle' | 'glassFrameWidthMm'>>, includeCountertop = true, inserts: WardrobeInternal[] = [], photographic = false, useSavedFronts = true): BlenderSceneBox[] {
   const geometry = orientedCustomBodyMesh(mod);
   if (geometry) {
     const center = modulePlanCenter(mod);
@@ -284,6 +284,7 @@ export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Pa
   // Native floor finishes are thin render surfaces at slab level. Close the
   // nominal tile allowance under the plinth without moving the cabinet or top.
   const floorAllowance = photographic && !wallMounted(mod) ? stack.floorTileMm : 0;
+  const renderSavedFronts = photographic || useSavedFronts;
   const boxes = solids.flatMap(s => {
     const box = solidToBox(mod, s, center);
     if (floorAllowance && stack.skirtingMm > 0 && s.id.startsWith(`${mod.id}-skirt-`) &&
@@ -291,7 +292,7 @@ export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Pa
       box.height += floorAllowance;
       box.y! -= floorAllowance / 2;
     }
-    const glass = photographic ? cabinetGlassParts(s, style) : undefined;
+    const glass = renderSavedFronts ? cabinetGlassParts(s, style) : undefined;
     if (glass?.frame.length) {
       const partAt = ({ size, offset }: typeof glass.glass, material: string) => solidToBox(mod, {
         origin: [s.origin[0] + offset[0], s.origin[1] + offset[1], s.origin[2] + offset[2]],
@@ -312,7 +313,7 @@ export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Pa
     if (routes?.length) {
       box.shutterRoutes = routes;
       if (s.panelMaterials?.outer && s.panelMaterials.core) box.routedCore = s.panelMaterials.core;
-    } else if (photographic) {
+    } else if (renderSavedFronts) {
       const recess = cabinetPresetRecess(s, style?.doorStyle);
       if (recess) box.shutterRoutes = [recess];
     }
@@ -342,7 +343,7 @@ export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Pa
         geometry: { ...face.geometry, positions } });
     }
   }
-  const pulls = cabinetPullParts(solids, photographic ? style : style && { ...style, glassFrameWidthMm: undefined });
+  const pulls = cabinetPullParts(solids, renderSavedFronts ? style : style && { ...style, glassFrameWidthMm: undefined });
   for (const front of solids) {
     for (const pull of pulls.get(front.id) ?? []) {
       const [x, y, z] = pull.offset;

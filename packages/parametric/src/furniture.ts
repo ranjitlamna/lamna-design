@@ -7,6 +7,7 @@ import { DECOR_SEED } from './decorCatalog.js';
 import { studioPropById } from './studioProps.js';
 import { collectionById, collectionFamily, kitchenObjectParts } from './kitchenCollections.js';
 import { kelvinToRgbHex } from './lighting.js';
+import { roundedSofaAssetSlug } from './residentialFurniture.js';
 
 const studioModels: ReadonlyMap<string, string> = new Map([
   ['built-in:decor:app-fridge-sage-column', '/furniture/fridge-sage-column.glb'],
@@ -61,6 +62,12 @@ export function builtInFurnitureModelUrl(catalogItemId: string, variant?: string
   return studioModels.get(catalogItemId);
 }
 
+export function roundedSofaModelUrl(catalogItemId: string): string | undefined {
+  const prop = studioPropById.get(catalogItemId);
+  const slug = prop && roundedSofaAssetSlug(prop.slug);
+  if (slug) return `/furniture/${slug}.glb`;
+}
+
 export function supportsSupplierUpholstery(item: DecorInstance) {
   return item.catalogItemId === velvetSofaId && !item.catalogModel?.modelUrl;
 }
@@ -90,6 +97,10 @@ export function supplierUpholstery(item: DecorInstance) {
 
 export function furnitureModelUrl(item: DecorInstance) {
   if (item.catalogModel?.modelUrl) return item.catalogModel.modelUrl;
+  if (item.sofaArmShape === 'rounded') {
+    const rounded = roundedSofaModelUrl(item.catalogItemId);
+    if (rounded) return rounded;
+  }
   if ((item.tint || item.upholstery) && !supportsSupplierUpholstery(item) && !studioPropById.has(item.catalogItemId)) return undefined;
   return builtInFurnitureModelUrl(item.catalogItemId, item.supplierVariant);
 }

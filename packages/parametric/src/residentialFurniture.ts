@@ -1,6 +1,10 @@
 /** Original residential furnishings. Dimensions are the overall envelopes in millimetres. */
 type Model = [style: string, name: string, width: number, depth: number, height: number];
 
+export function roundedSofaAssetSlug(slug: string): string | undefined {
+  if (slug === 'studio-sofa-chester' || slug === 'studio-sofa-camel') return `${slug}-rounded`;
+}
+
 const beds: Model[] = [
   ['arch', 'Arched linen bed', 1700, 2140, 1220],
   ['double-arch', 'Twin-arch upholstered bed', 1930, 2160, 1280],
