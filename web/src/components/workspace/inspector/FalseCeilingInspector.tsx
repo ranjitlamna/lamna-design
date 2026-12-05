@@ -1,4 +1,4 @@
-import { CEILING_DOWNLIGHT_DEFAULTS, resolveCeilingDownlights } from '@lamna/parametric';
+import { canUseConcealedCove, CEILING_DOWNLIGHT_DEFAULTS, resolveCeilingDownlights } from '@lamna/parametric';
 import type { FalseCeiling, Point2D } from '@lamna/types';
 import { useDesignStore } from '../../../stores/design.store';
 import { NumberField, ColorField, ToggleField, SectionHeader } from './Field';
@@ -34,6 +34,8 @@ export function FalseCeilingInspector() {
   const fittedLights = recessedGrid.positions.length;
   const downlights = fc?.downlights ?? CEILING_DOWNLIGHT_DEFAULTS;
   const coveOn = (fc?.coveHeightMm ?? 0) > 0;
+  const concealed = fc?.coveProfile === 'concealed-upward';
+  const canConceal = canUseConcealedCove(room);
 
   const commit = (next: FalseCeiling) => setFalseCeiling(roomId, next);
 
@@ -168,14 +170,25 @@ export function FalseCeilingInspector() {
           />
           {coveOn && (
             <>
-              <NumberField
+              <label className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-0.5">
+                Cove profile
+                <select aria-label="Cove profile" className="ws-input" value={concealed ? 'concealed-upward' : 'exposed'}
+                  onChange={event => patch({ coveProfile: event.target.value === 'concealed-upward' ? 'concealed-upward' : undefined })}>
+                  <option value="exposed">Exposed strip</option>
+                  <option value="concealed-upward" disabled={!canConceal}>Concealed upward</option>
+                </select>
+              </label>
+              {!canConceal && <p className="text-xs text-[color:var(--muted-foreground)]">
+                Concealed lighting needs a partial ceiling panel with an open gap above it.
+              </p>}
+              {!(concealed && canConceal) && <NumberField
                 label="Cove height"
                 value={fc?.coveHeightMm ?? 80}
                 onChange={(coveHeightMm) => patch({ coveHeightMm })}
                 min={20}
                 max={500}
                 step={5}
-              />
+              />}
               <NumberField
                 label="Cove inset"
                 value={fc?.coveInsetMm ?? 80}

@@ -62,6 +62,22 @@ describe('design.store false ceiling + wall mask (D6)', () => {
     expect(lights.filter((l) => l.id.startsWith(COVE_LIGHT_ID_PREFIX))).toHaveLength(4);
   });
 
+  it('keeps deleted cove fixtures absent through ceiling edits and restores them on re-enable', () => {
+    const store = useDesignStore.getState();
+    const ceiling = { enabled: true, dropMm: 200, polygon: POLY, coveHeightMm: 80 };
+    store.setFalseCeiling('r1', ceiling);
+    const room = () => useDesignStore.getState().state.rooms[0]!;
+    for (const light of room().lights ?? []) {
+      if (light.id.startsWith(COVE_LIGHT_ID_PREFIX)) store.removeLight('r1', light.id);
+    }
+    expect(room().falseCeiling?.coveFixtureBank).toBe(true);
+    store.setFalseCeiling('r1', { ...ceiling, coveColor: '#efefef' });
+    expect(room().lights?.map(light => light.id)).toEqual(['user-1']);
+    store.setFalseCeiling('r1', { ...ceiling, coveHeightMm: undefined });
+    store.setFalseCeiling('r1', ceiling);
+    expect(room().lights?.filter(light => light.id.startsWith(COVE_LIGHT_ID_PREFIX))).toHaveLength(4);
+  });
+
   it('setWallShapeMask writes a UV window without dropping paint', () => {
     const store = useDesignStore.getState();
     store.setWallPaint('r1', 'w1', '#ff00aa');

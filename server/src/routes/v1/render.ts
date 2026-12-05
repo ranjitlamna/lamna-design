@@ -2,13 +2,13 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { DaylightBalanceLevelsSchema, RenderLightingSchema, RenderStillFocusSchema, CameraBookmarkSchema, ProjectLaminateSchema, ProjectSettingsSchema,
   type DaylightBalanceLevels } from '@lamna/types';
-import { savedViewToBlenderCamera } from '@lamna/parametric';
+import { savedViewToBlenderCamera, stockSurface } from '@lamna/parametric';
 import { asyncHandler } from '../../middleware/error-handler.js';
 import { validateBody, validateParams } from '../../middleware/validate.js';
 import { prisma } from '../../db.js';
 import { BadRequest, Conflict, NotFound, Unauthorized, UnprocessableEntity } from '../../errors.js';
 import { enqueueRender, assertOrgRenderCapacity, reapStaleRenderJobs } from '../../services/render-queue.service.js';
-import { snapshotRenderSwatches } from '../../services/render-catalogue-swatches.js';
+import { FloorLaminateAppearanceSchema, snapshotRenderSwatches } from '../../services/render-catalogue-swatches.js';
 import { listMaterialsForProject } from '../../services/lamnaplus-cutlist.service.js';
 import { resolveEffectiveLpProjectId } from '../../lib/lp-project-id.js';
 import { CabinetMapSnapshotSchema, LaminateMapSnapshotSchema, WorktopMapSnapshotSchema,
@@ -107,6 +107,7 @@ const RenderPayloadSchema = z.object({
   /** DesignVersion frozen at enqueue so a later save cannot change the render. */
   catalogueSwatches: z.record(z.string()).optional(),
   floorLaminateMasterId: z.number().int().positive().optional(),
+  floorLaminateAppearance: FloorLaminateAppearanceSchema.optional(),
   cabinetMapSnapshot: CabinetMapSnapshotSchema.optional(),
   laminateMapSnapshot: LaminateMapSnapshotSchema.optional(),
   laminateMapCoverage: LaminateMapCoverageSchema.optional(),
@@ -428,6 +429,7 @@ router.post(
 
     let catalogueSwatches = body.useSourceRevision ? sourceSettings?.catalogueSwatches : undefined;
     let floorLaminateMasterId = body.useSourceRevision ? sourceSettings?.floorLaminateMasterId : undefined;
+    let floorLaminateAppearance = body.useSourceRevision ? sourceSettings?.floorLaminateAppearance : undefined;
     let cabinetMapSnapshot = body.useSourceRevision ? sourceSettings?.cabinetMapSnapshot : undefined;
     let unavailableSwatches = body.useSourceRevision ? sourceSettings?.unavailableSwatches : undefined;
     let edgeBandFinishes = body.useSourceRevision ? sourceSettings?.edgeBandFinishes : undefined;
@@ -466,7 +468,11 @@ router.post(
           });
           const selected = materials.find(material => material.id === Number(floorStockId));
           floorLaminateMasterId = selected?.laminateMasterId;
-          if (floorLaminateMasterId) finishes.set(floorLaminateMasterId, selected?.finishName || selected?.name);
+          if (floorLaminateMasterId && selected) {
+            const finishName = selected.finishName || selected.name;
+            finishes.set(floorLaminateMasterId, finishName);
+            floorLaminateAppearance = stockSurface(finishName, undefined, floorLaminateMasterId);
+          }
         }
       }
       for (const part of room?.modules ?? []) {
@@ -503,6 +509,7 @@ router.post(
       kind: body.kind,
       catalogueSwatches,
       floorLaminateMasterId,
+      floorLaminateAppearance,
       cabinetMapSnapshot,
       laminateMapSnapshot,
       // Keep older approvals on their original map coverage.

@@ -1,10 +1,34 @@
 import type { LightFixture, Point2D, Space } from '@lamna/types';
+import polygonClipping, { type Pair } from 'polygon-clipping';
 import { roomPolygon } from './roomPolygon.js';
 import { pointInPolygon } from './placementWarnings.js';
-import { falseCeilingHeightMm, falseCeilingPolygon } from './layoutConflicts.js';
+import { closedRoomBoundary, falseCeilingHeightMm, falseCeilingPolygon } from './layoutConflicts.js';
 
 export const COVE_LIGHT_ID_PREFIX = 'fc-cove-';
 export const CEILING_DOWNLIGHT_DEFAULTS = { lumens: 450, kelvin: 3500, beamDeg: 55 } as const;
+export const CONCEALED_COVE_GEOMETRY = { trayThicknessMm: 18, emitterOffsetMm: 23 } as const;
+
+/** An upward fixture needs a ceiling above it and space for the reflected light to leave the tray. */
+export function canUseConcealedCove(room: Pick<Space, 'walls' | 'falseCeiling'>): boolean {
+  const ceiling = room.falseCeiling;
+  const panel = ceiling?.polygon;
+  if (!ceiling?.enabled || !panel || panel.length < 3 || ceiling.dropMm <= CONCEALED_COVE_GEOMETRY.emitterOffsetMm) return false;
+  const boundary = closedRoomBoundary(room)?.map(([x, y]) => ({ x, y }));
+  if (!boundary) return false;
+  const area = (ring: Point2D[]) => Math.abs(ring.reduce((sum, a, i) => {
+    const b = ring[(i + 1) % ring.length]!;
+    return sum + a.x * b.y - b.x * a.y;
+  }, 0));
+  const panelArea = area(panel);
+  const ring = (polygon: Point2D[]) => polygon.map(({ x, y }): Pair => [x, y]);
+  return panelArea > 0 && panelArea < area(boundary) &&
+    !polygonClipping.difference([ring(panel)], [ring(boundary)]).length;
+}
+
+export function hasManagedCeilingCove(room: Pick<Space, 'falseCeiling' | 'lights'>): boolean {
+  return room.falseCeiling?.coveFixtureBank === true || (room.lights ?? []).some(light =>
+    light?.kind === 'cove' && typeof light.id === 'string' && light.id.startsWith(COVE_LIGHT_ID_PREFIX));
+}
 
 /** Keep a grid aperture attached to one recessed fitting, including when switched off. */
 export function ceilingFixtureGrid(ring: Point2D[], count: number, heightMm: number, fixtures: LightFixture[]):

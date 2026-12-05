@@ -1,8 +1,8 @@
 import { BUILTIN_SUPPLY_CATALOG, componentFittingIssue, componentFittingOptions, drawerSystemFamilies, fittingRef, hingeCountForHeightMm, hingeFamilies, isSlidingWardrobe, panelFinishKey, panelInnerFace, panelsOf, resolveDrawerRunner, resolveDrawerSystem, resolveHingeSku, runnerFamilies, supplierHingeArticle, withWidthMatchedBottle } from '@lamna/parametric';
-import { coveLightsFromPolygon, syncCoveLights } from '../lib/falseCeilingOps';
+import { coveLightsFromPolygon, isCoveLightId, syncCoveLights } from '../lib/falseCeilingOps';
 import { sharedHistoryPatch } from '../lib/sharedHistory';
 import { panelPhotoAnchor, roomFrontGrain } from '@lamna/parametric';
-import { falseCeilingPolygon, falseCeilingHeightMm } from '@lamna/parametric';
+import { falseCeilingPolygon, falseCeilingHeightMm, hasManagedCeilingCove } from '@lamna/parametric';
 import { evaluateModuleCsgOps } from '../lib/csgEntityEval';
 import { buildJaaliSweepsAndOps, type JaaliApplyParams } from '../lib/jaaliApply';
 import { bufferGeometryToImportMesh, importMeshToBufferGeometry } from '../lib/meshPushPull';
@@ -181,6 +181,7 @@ export interface DesignStore {
   setRoomFloorFinishSheen: (id: string, sheen: Space['floorFinishSheen']) => void;
   setRoomFloorFinishMirror: (id: string, mirror: boolean) => void;
   setRoomWallSkirting: (id: string, skirting: Space['wallSkirting']) => void;
+  setRoomStructurePaint: (id: string, color: Space['structurePaintColor']) => void;
   setRoomServicePoints: (id: string, points: NonNullable<Space['servicePoints']>) => void;
   addModule: (roomId: string, module: Module) => void;
   /** BI-X3 deepen — batch-add AI modules in one undo step. */
@@ -830,6 +831,15 @@ export const useDesignStore = create<DesignStore>()(
           s.revision += 1;
         }),
 
+      setRoomStructurePaint: (id, color) =>
+        set((s) => {
+          const room = s.state.rooms.find(room => room.id === id);
+          if (!room || room.structurePaintColor === color) return;
+          if (color) room.structurePaintColor = color;
+          else delete room.structurePaintColor;
+          s.revision += 1;
+        }),
+
       addModule: (roomId, mod) =>
         set((s) => {
           const r = s.state.rooms.find((x) => x.id === roomId);
@@ -1315,12 +1325,15 @@ export const useDesignStore = create<DesignStore>()(
         set((s) => {
           const r = s.state.rooms.find((x) => x.id === roomId);
           if (!r) return;
+          const previous = r.falseCeiling;
+          const previousCove = previous?.enabled && previous.coveHeightMm && hasManagedCeilingCove(r)
+            ? coveLightsFromPolygon(falseCeilingPolygon(r), falseCeilingHeightMm(r), previous.coveInsetMm ?? 80) : [];
           if (config === null) delete r.falseCeiling;
-          else r.falseCeiling = config;
-          if (config?.coveHeightMm || r.lights?.some(light => light.id.startsWith('fc-cove-'))) {
+          else r.falseCeiling = config.enabled && config.coveHeightMm ? { ...config, coveFixtureBank: true } : config;
+          if (config?.coveHeightMm || r.lights?.some(light => isCoveLightId(light.id))) {
             const cove = config?.enabled && config.coveHeightMm
               ? coveLightsFromPolygon(falseCeilingPolygon(r), falseCeilingHeightMm(r), config.coveInsetMm ?? 80) : [];
-            r.lights = syncCoveLights(r.lights, cove);
+            r.lights = syncCoveLights(r.lights, cove, previousCove);
           }
           s.revision += 1;
         }),
@@ -1329,6 +1342,7 @@ export const useDesignStore = create<DesignStore>()(
         set((s) => {
           const r = s.state.rooms.find((x) => x.id === roomId);
           if (!r) return;
+          if (r.falseCeiling?.coveHeightMm && hasManagedCeilingCove(r)) r.falseCeiling.coveFixtureBank = true;
           r.lights = lights;
           s.revision += 1;
         }),
@@ -1761,6 +1775,9 @@ export const useDesignStore = create<DesignStore>()(
         set((s) => {
           const r = s.state.rooms.find((x) => x.id === roomId);
           if (!r?.lights) return;
+          if (r.falseCeiling?.coveHeightMm && isCoveLightId(id) && r.lights.some(light => light.id === id && light.kind === 'cove')) {
+            r.falseCeiling.coveFixtureBank = true;
+          }
           r.lights = r.lights.filter((l) => l.id !== id);
           s.revision += 1;
         }),

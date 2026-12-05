@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useDesignMaterials, type DesignMaterial } from '../../../hooks/useMaterials';
 import { useOptionalDesignId } from '../dock/DesignContext';
 import { toast } from 'sonner';
-import { closedRoomBoundary, drawingSetoutDatum, floorFinishFallbackColor } from '@lamna/parametric';
+import { closedRoomBoundary, drawingSetoutDatum, floorFinishFallbackColor, ROOM_CEILING_PAINT_COLOR } from '@lamna/parametric';
 import { RoomLightingPresetSchema, TileFinishSchema, type Module } from '@lamna/types';
 import { autoDimensionRoom, DEFAULT_STYLEPACKS, getStylepack, rectangleLockTargets, roomSheetDims, stylepackModulePatch } from '@lamna/parametric';
 import { useDesignStore } from '../../../stores/design.store';
@@ -30,6 +30,7 @@ export function RoomInspector() {
   const setRoomFloorFinishMirror = useDesignStore((s) => s.setRoomFloorFinishMirror);
   const addFloorTiling = useDesignStore((s) => s.addFloorTiling);
   const setRoomWallSkirting = useDesignStore((s) => s.setRoomWallSkirting);
+  const setRoomStructurePaint = useDesignStore((s) => s.setRoomStructurePaint);
   const setRoomServicePoints = useDesignStore((s) => s.setRoomServicePoints);
   const setRoomIbl = useDesignStore((s) => s.setRoomIbl);
   const setWallPaint = useDesignStore((s) => s.setWallPaint);
@@ -202,6 +203,22 @@ export function RoomInspector() {
       </label>
       {!!room.wallSkirting?.heightMm && <ColorField label="Skirting colour" value={room.wallSkirting.color}
         onChange={color => setRoomWallSkirting(roomId, { heightMm: room.wallSkirting!.heightMm, color })} />}
+      {(room.beams?.some(beam => !beam.hidden) || room.columns?.some(column => !column.hidden)) && (
+        <>
+          <label className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-0.5">
+            Beam and column finish
+            <select aria-label="Beam and column finish" className="ws-input"
+              value={room.structurePaintColor ? 'paint' : 'default'}
+              onChange={event => setRoomStructurePaint(roomId,
+                event.target.value === 'paint' ? ROOM_CEILING_PAINT_COLOR : undefined)}>
+              <option value="default">Default grey</option>
+              <option value="paint">Paint</option>
+            </select>
+          </label>
+          {room.structurePaintColor && <ColorField label="Beam and column paint" value={room.structurePaintColor}
+            onChange={color => setRoomStructurePaint(roomId, color)} />}
+        </>
+      )}
       <label className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-0.5">
         Floor material
         <select className="ws-input" aria-label="Floor material" value={room.floorFinishId ?? ''} onChange={event => {

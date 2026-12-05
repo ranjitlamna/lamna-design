@@ -52,3 +52,20 @@ assert r['add_false_ceiling'](ceiling, lights=[lamp], physical_coves=False) == s
 r['add_false_ceiling'](ceiling, lights=[{**lamp,'on':False}], physical_coves=True)
 assert len([o for o in bpy.data.objects if o.name.startswith('Cove aperture')]) == 3
 print('PASS: three exposed faces share one rated output; position, beam, yaw, custom optics, aim, off and preview guards')
+
+r['reset_scene']()
+concealed = {**ceiling, 'concealedCove': {'trayThicknessMm': 18, 'emitterOffsetMm': 23}}
+handled = r['add_false_ceiling'](concealed, .5, lights=[lamp], overrides={lamp['id']:25})
+assert handled == {lamp['id']}
+emitter = bpy.data.objects['Concealed cove '+lamp['id']]
+assert emitter.data.type == 'AREA' and emitter.data.shape == 'RECTANGLE'
+assert not any(obj.name.startswith(('Cove strip', 'Cove aperture')) for obj in bpy.data.objects)
+for actual, expected in [(emitter.location.z, 2.273), (emitter.rotation_euler.x, math.pi),
+                         (emitter.data.size, lamp['size']), (emitter.data.spread, math.radians(95)),
+                         (emitter.data['lamna_white_balance_weight'], 1.4*.5*.25),
+                         (bpy.data.objects['False ceiling'].modifiers[0].thickness, .018)]:
+    assert math.isclose(actual, expected, abs_tol=1e-6), (actual, expected)
+r['reset_scene']()
+assert r['add_false_ceiling'](concealed, lights=[{**lamp, 'on':False}]) == {lamp['id']}
+assert not any(obj.type == 'LIGHT' for obj in bpy.data.objects)
+print('PASS: concealed stock source points up at rated output and switches off without exposing the strip')

@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { projectStateToScene, stampOrgAlbedoOnScene } from './blender-renderer.js';
+import { applyPinnedFloorFinish, projectStateToScene, stampOrgAlbedoOnScene } from './blender-renderer.js';
 
 const { findMany, findImage, findMap } = vi.hoisted(() => ({ findMany: vi.fn(), findImage: vi.fn(), findMap: vi.fn() }));
 vi.mock('../db.js', () => ({ prisma: { material: { findMany } } }));
@@ -74,6 +74,26 @@ it('exports the saved continuous floor sheen without changing tile finishes', ()
   expect(withSheen.floorFinish).toEqual({ ...defaults.floorFinish, roughness: .36, roughnessRange: [0, .72] });
   expect(withSheen.floorTilings).toEqual(defaults.floorTilings);
   expect(withSheen.floorTilings?.[0]?.finish).toBe('polished');
+});
+
+it('uses pinned catalogue optics for continuous floors while respecting a saved sheen and legacy jobs', () => {
+  const stock = scene('lp-701', 'Fine Touch 701 HGL').rooms[0]!;
+  const legacy = structuredClone(stock);
+  const local = scene('local-floor', 'Fine Touch 701 HGL').rooms[0]!;
+  const override = projectStateToScene(JSON.stringify({ rooms: [{
+    walls, floorFinishId: 'lp-701', floorFinishName: 'Fine Touch 701 HGL', floorFinishSheen: 'satin',
+  }] })).rooms[0]!;
+  const gloss = { roughness: .14, clearcoat: 1 };
+  applyPinnedFloorFinish(stock, 'floor.jpg', undefined, gloss);
+  applyPinnedFloorFinish(legacy, 'floor.jpg');
+  applyPinnedFloorFinish(local, 'floor.jpg', undefined, gloss);
+  applyPinnedFloorFinish(override, undefined, undefined, gloss);
+  expect(stock.floorFinish).toMatchObject({ albedo: 'floor.jpg', roughness: .14, clearcoat: 1 });
+  expect(override.floorFinish).toMatchObject({ roughness: .36, roughnessRange: [0, .72], clearcoat: 1 });
+  expect(override.floorFinish?.albedo).toBeUndefined();
+  expect(legacy.floorFinish?.roughness).toBeUndefined();
+  expect(legacy.floorFinish?.clearcoat).toBeUndefined();
+  expect(local.floorFinish?.roughness).toBeUndefined();
 });
 
 it('exports selected worktop IDs, not a similarly named stock photo', async () => {

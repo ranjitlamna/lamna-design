@@ -11,7 +11,7 @@
  * placeholder in-memory queue.
  */
 import fs from 'node:fs/promises';
-import { ArchitecturalLightStyleSchema, BeamSchema, CatalogAccessoryRefSchema, ColumnSchema, DecorInstanceSchema, FillerSchema, FinishSampleSizeSchema, StairSchema, SweepSolidSchema, TileFinishSchema } from '@lamna/types';
+import { ArchitecturalLightStyleSchema, BeamSchema, CatalogAccessoryRefSchema, ColumnSchema, DecorInstanceSchema, FillerSchema, FinishSampleSizeSchema, SpaceSchema, StairSchema, SweepSolidSchema, TileFinishSchema } from '@lamna/types';
 import { architecturalLightGeometry, computeStair, moduleFittingPlacements, moduleRunnerPlacements, ogeeWorktopMesh, panelsOf, stairMonoStringerDropMm, stairTreadFront, wallLength } from '@lamna/parametric';
 import { bedLinenMesh, drapedLinenMesh, builtInFurnitureModelUrl, furnitureModelUrl, furnitureModelFit, catalogFurnitureParts, furnitureLampSettings, supportsPendantPhotometry, supplierLampOptics, supplierUpholstery, furnitureSubject, type FurniturePart } from '@lamna/parametric';
 import path from 'node:path';
@@ -24,7 +24,7 @@ import { automaticWorktopForDisplay, moduleCarcassCenterYMm, modulePlanCenter, w
 import { prisma } from '../db.js';
 import { env } from '../config/env.js';
 import { loadPinnedDesignState, requireDesignVersionId } from './pinned-design-version.js';
-import { renderSwatchPath } from './render-catalogue-swatches.js';
+import { FloorLaminateAppearanceSchema, renderSwatchPath, type FloorLaminateAppearance } from './render-catalogue-swatches.js';
 import { cataloguePhotoSpanMm } from './catalogue-photo-span.js';
 import { floorTileCoverageMesh, isLegacyFullRoomBoardLayout, renderSweepMesh, roomStructureBoxes, sweepFinishAppearance, visibleFloorTileRegions, wallJointChords, type SweepMeshData } from '@lamna/parametric';
 import { buildReleaseManifest } from './release-manifest.js';
@@ -35,7 +35,7 @@ import { findCabinetSurfaceMap } from '../lib/cabinetSurfaceMap.js';
 import { DOWNWARD_GLOBE_IES, supportsPendantGlobeFinish } from '@lamna/parametric';
 import { CabinetMapSnapshotSchema, LaminateMapCoverageSchema, LaminateMapSnapshotSchema, WorktopMapSnapshotSchema, verifyPinnedCabinetMaps,
   type CabinetMapSnapshot, type LaminateMapCoverage, type LaminateMapSnapshot, type WorktopMapSnapshot } from './render-cabinet-maps.js';
-import { LIGHT_DEFAULTS, productionSelection, tileJointOrigin, patternedFloorTiles, closedRoomBoundary, roomSkirting, kelvinToRgbHex, falseCeilingHeightMm, falseCeilingPolygon, ceilingCoveEdges, resolveCeilingDownlights, COVE_LIGHT_ID_PREFIX, floorFinishFallbackColor, floorFinishRoughness, cabinetRoughnessMapRange } from '@lamna/parametric';
+import { LIGHT_DEFAULTS, productionSelection, tileJointOrigin, patternedFloorTiles, closedRoomBoundary, roomSkirting, kelvinToRgbHex, falseCeilingHeightMm, falseCeilingPolygon, ceilingCoveEdges, resolveCeilingDownlights, COVE_LIGHT_ID_PREFIX, hasManagedCeilingCove, canUseConcealedCove, CONCEALED_COVE_GEOMETRY, floorFinishFallbackColor, floorFinishRoughness, cabinetRoughnessMapRange } from '@lamna/parametric';
 import { doorPresentationParts } from '@lamna/parametric';
 import { fillerDisplayBox, scribedFillerDisplayMesh } from '@lamna/parametric';
 import { cameraForScene, type BlenderSubjectRoom } from './blender-camera.js';
@@ -179,11 +179,12 @@ interface BlenderRoom {
     fixtures: ReturnType<typeof resolveCeilingDownlights>['positions'];
     cove: Array<ReturnType<typeof ceilingCoveEdges>[number] & { fixtureId?: string }>;
     coveHeight: number; coveColor: string;
+    concealedCove?: typeof CONCEALED_COVE_GEOMETRY;
   };
   floorOutline?: Array<{x: number; y: number}>;
   floorFinish?: { polygon: Array<{x: number; y: number}>; materialId: string; materialName: string; color: string;
     repeat?: Space['floorFinishRepeat']; mirrored?: boolean; albedo?: string; roughnessMap?: string; normalMap?: string;
-    roughness?: number; roughnessRange?: [number, number] };
+    roughness?: number; roughnessRange?: [number, number]; clearcoat?: number };
   floorTilings?: (NonNullable<Space['floorTilings']>[number] & {
     legacyFullRoomBoardLayout?: true;
     coverageMesh?: ReturnType<typeof floorTileCoverageMesh>;
@@ -596,7 +597,9 @@ export function projectStateToScene(
       const beam = BeamSchema.safeParse(raw);
       return beam.success ? [beam.data] : [];
     }) : [];
-    const structures = roomStructureBoxes({ columns, beams }, height);
+    const structurePaint = SpaceSchema.shape.structurePaintColor.safeParse(r.structurePaintColor);
+    const structures = roomStructureBoxes({ columns, beams,
+      structurePaintColor: structurePaint.success ? structurePaint.data : undefined }, height);
     const sweeps = Array.isArray(r.sweepSolids) ? r.sweepSolids.flatMap(raw => {
       const parsed = SweepSolidSchema.safeParse(raw);
       if (!parsed.success) return [];
@@ -612,15 +615,15 @@ export function projectStateToScene(
     const ceilingZ = fc && outline.length >= 3 ? falseCeilingHeightMm(ceilingRoom) : 0;
     // The native light list omits switched-off lamps; use the saved design to
     // distinguish a managed cove bank from a legacy geometry-only ceiling.
-    const hasCoveBank = fc?.coveHeightMm && Array.isArray(r.lights) && r.lights.some(l =>
-      l?.kind === 'cove' && typeof l.id === 'string' && l.id.startsWith(COVE_LIGHT_ID_PREFIX));
+    const hasCoveBank = hasManagedCeilingCove(ceilingRoom);
     const decor = Array.isArray(r.decor) ? r.decor.flatMap(raw => {
       const parsed = DecorInstanceSchema.safeParse(raw);
       return parsed.success ? [parsed.data] : [];
     }) : [];
     // An off lamp still represents an authored fixture, even when its mesh
     // emits nothing. Only unconfigured rooms should get the automatic fill.
-    const hasAuthoredFixtures = (Array.isArray(r.lights) && r.lights.some(light => light && !light.hidden))
+    const hasAuthoredFixtures = (fc?.coveHeightMm && hasCoveBank) ||
+      (Array.isArray(r.lights) && r.lights.some(light => light && !light.hidden))
       || decor.some(item => furnitureLampSettings(item) && (!furnitureModelUrl(item) || supplierLampOptics(item)));
     rooms.push({
       id: typeof r.id === 'string' ? r.id : undefined,
@@ -659,6 +662,8 @@ export function projectStateToScene(
         cove: fc.coveHeightMm ? ceilingCoveEdges(outline, fc.coveInsetMm ?? 80).map((edge, i) =>
           hasCoveBank ? { ...edge, fixtureId: COVE_LIGHT_ID_PREFIX + i } : edge) : [],
         coveHeight: fc.coveHeightMm ?? 0, coveColor: fc.coveColor ?? '#fff8e7',
+        ...(fc.coveHeightMm && fc.coveProfile === 'concealed-upward' && hasCoveBank &&
+          canUseConcealedCove(ceilingRoom) && { concealedCove: CONCEALED_COVE_GEOMETRY }),
       } : undefined,
       ...(floorOutline && { floorOutline }),
       ...(floorOutline && floorId && floorName && { floorFinish: { materialId: floorId, materialName: floorName,
@@ -836,9 +841,19 @@ export function applyPinnedWorktopMaps(scene: BlenderScene, snapshot: WorktopMap
   }
 }
 
-export function applyPinnedFloorFinish(room: BlenderRoom | undefined, swatch?: string, maps?: LaminateMapSnapshot[string]) {
+export function applyPinnedFloorFinish(
+  room: BlenderRoom | undefined,
+  swatch?: string,
+  maps?: LaminateMapSnapshot[string],
+  appearance?: FloorLaminateAppearance,
+) {
   const floor = room?.floorFinish;
-  if (!floor?.materialId.startsWith('lp-') || !swatch) return;
+  if (!floor?.materialId.startsWith('lp-')) return;
+  if (appearance) {
+    floor.roughness ??= appearance.roughness;
+    if (appearance.clearcoat !== undefined) floor.clearcoat = appearance.clearcoat;
+  }
+  if (!swatch) return;
   floor.albedo = swatch;
   floor.roughnessMap = maps?.roughness ? renderSwatchPath(maps.roughness) : undefined;
   floor.normalMap = maps?.normal ? renderSwatchPath(maps.normal) : undefined;
@@ -1026,6 +1041,7 @@ export async function renderWithBlender(params: {
   };
   const floorId = typeof settings?.floorLaminateMasterId === 'number' ? settings.floorLaminateMasterId : undefined;
   const floorSwatch = swatchPath(floorId);
+  const floorAppearance = FloorLaminateAppearanceSchema.optional().parse(settings?.floorLaminateAppearance);
   for (const room of scene.rooms) for (const wall of room.walls) for (const face of wall.finishes ?? []) {
     if (!face.laminate) continue;
     const { name, id, sheen } = face.laminate;
@@ -1059,9 +1075,9 @@ export async function renderWithBlender(params: {
     await verifyPinnedCabinetMaps(snapshot);
     const coverage = LaminateMapCoverageSchema.optional().parse(settings.laminateMapCoverage);
     applyPinnedLaminateMaps(scene, snapshot, coverage);
-    applyPinnedFloorFinish(scene.rooms[0], floorSwatch, floorId ? snapshot[floorId] : undefined);
+    applyPinnedFloorFinish(scene.rooms[0], floorSwatch, floorId ? snapshot[floorId] : undefined, floorAppearance);
   } else {
-    applyPinnedFloorFinish(scene.rooms[0], floorSwatch);
+    applyPinnedFloorFinish(scene.rooms[0], floorSwatch, undefined, floorAppearance);
   }
   if (settings?.worktopMapSnapshot !== undefined) {
     const snapshot = WorktopMapSnapshotSchema.parse(settings.worktopMapSnapshot);

@@ -216,11 +216,35 @@ it('preserves the plan angle on plain linear emitters without overriding IES or 
 it('retains the emitter links of a switched-off ceiling bank without inventing legacy fixtures', () => {
   const polygon = [{ x: 0, y: 0 }, { x: 2000, y: 300 }, { x: 700, y: 1600 }];
   const room = { walls: [], modules: [], falseCeiling: { enabled: true, dropMm: 100, polygon, coveHeightMm: 80 } };
-  const compile = (lights: unknown[]) => projectStateToScene(JSON.stringify({ rooms: [{ ...room, lights }] })).rooms[0]!;
+  const compile = (lights: unknown[], coveFixtureBank?: true) => projectStateToScene(JSON.stringify({
+    rooms: [{ ...room, lights, falseCeiling: { ...room.falseCeiling, coveFixtureBank } }],
+  })).rooms[0]!;
   const off = compile([{ id: 'fc-cove-0', kind: 'cove', on: false }]);
   expect(off.lights).toHaveLength(0);
   expect(off.ceiling?.cove.map(e => e.fixtureId)).toEqual(['fc-cove-0', 'fc-cove-1', 'fc-cove-2']);
   expect(compile([]).ceiling?.cove.every(e => e.fixtureId === undefined)).toBe(true);
+  const deleted = compile([], true);
+  expect(deleted.lights).toHaveLength(0);
+  expect(deleted.hasAuthoredFixtures).toBe(true);
+  expect(deleted.ceiling?.cove).toEqual(off.ceiling?.cove);
+});
+
+it('exports concealed cove optics only when the saved ceiling leaves an opening to the room', () => {
+  const points = [{ x: 0, y: 0 }, { x: 3000, y: 0 }, { x: 3000, y: 2400 }, { x: 0, y: 2400 }];
+  const panel = [{ x: 250, y: 250 }, { x: 2750, y: 250 }, { x: 2750, y: 2100 }, { x: 250, y: 2100 }];
+  const walls = points.map((start, i) => ({ id: 'wall-' + i, start, end: points[(i + 1) % points.length],
+    height: 2700, thickness: 120 }));
+  const compile = (polygon: typeof panel, dropMm: number, coveProfile?: 'concealed-upward') =>
+    projectStateToScene(JSON.stringify({ rooms: [{ walls, modules: [],
+      falseCeiling: { enabled: true, dropMm, polygon, coveHeightMm: 80, coveFixtureBank: true, coveProfile },
+    }] })).rooms[0]!.ceiling;
+  const exposed = compile(panel, 200);
+  expect(compile(panel, 200, 'concealed-upward')).toEqual({
+    ...exposed, concealedCove: { trayThicknessMm: 18, emitterOffsetMm: 23 },
+  });
+  expect(compile(points, 200, 'concealed-upward')).not.toHaveProperty('concealedCove');
+  expect(compile(panel, 20, 'concealed-upward')).not.toHaveProperty('concealedCove');
+  expect(compile([{ x: -20, y: 250 }, ...panel.slice(1)], 200, 'concealed-upward')).not.toHaveProperty('concealedCove');
 });
 
 describe('projectStateToScene panelsOf', () => {

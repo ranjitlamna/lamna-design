@@ -94,7 +94,7 @@ function promote(sourceStillId: string) {
   });
 }
 
-it('captures the selected project floor swatch and keeps its exact bytes when promoting the proof', async () => {
+it('pins the selected floor swatch and catalogue optics when promoting the proof', async () => {
   vi.clearAllMocks();
   const originalUploadDir = env.UPLOAD_DIR;
   const originalBlender = env.BLENDER_PATH;
@@ -115,7 +115,7 @@ it('captures the selected project floor swatch and keeps its exact bytes when pr
     mocks.findMaterials.mockResolvedValue([]);
     mocks.listLpMaterials.mockResolvedValue([
       { id: 443, name: 'Woodgrain', laminateMasterId: 471 },
-      { id: 442, name: 'Woodgrain', laminateMasterId: 150 },
+      { id: 442, name: 'Woodgrain', finishName: 'Fine Touch 701 HGL', laminateMasterId: 150 },
     ]);
     const bytes = normalMap(95);
     mocks.readSwatch.mockResolvedValue({ bytes, type: 'image/png' });
@@ -126,7 +126,11 @@ it('captures the selected project floor swatch and keeps its exact bytes when pr
     expect(mocks.listLpMaterials).toHaveBeenCalledWith('fixture-token', 124);
     expect(mocks.readSwatch).toHaveBeenCalledTimes(1);
     expect(mocks.readSwatch).toHaveBeenCalledWith('fixture-token', 150, 'render');
-    expect(proof.body.payload).toMatchObject({ floorLaminateMasterId: 150, catalogueSwatches: { 150: textureId(bytes) } });
+    const pinnedFloor = {
+      floorLaminateMasterId: 150, catalogueSwatches: { 150: textureId(bytes) },
+      floorLaminateAppearance: { roughness: .14, clearcoat: 1 },
+    };
+    expect(proof.body.payload).toMatchObject(pinnedFloor);
 
     mocks.listLpMaterials.mockResolvedValue([{ id: 442, name: 'Woodgrain', laminateMasterId: 471 }]);
     mocks.findProof.mockResolvedValue({ kind: 'still_hd', payload: proof.body.payload, outputUrl: '/uploads/proof.png' });
@@ -134,10 +138,12 @@ it('captures the selected project floor swatch and keeps its exact bytes when pr
     expect(final.status).toBe(202);
     expect(mocks.listLpMaterials).toHaveBeenCalledTimes(1);
     expect(mocks.readSwatch).toHaveBeenCalledTimes(1);
-    expect(final.body.payload).toMatchObject({ floorLaminateMasterId: 150, catalogueSwatches: { 150: textureId(bytes) } });
+    expect(final.body.payload).toMatchObject(pinnedFloor);
     const room = projectStateToScene(state).rooms[0]!;
-    applyPinnedFloorFinish(room, renderSwatchPath(final.body.payload.catalogueSwatches['150']));
+    applyPinnedFloorFinish(room, renderSwatchPath(final.body.payload.catalogueSwatches['150']),
+      undefined, final.body.payload.floorLaminateAppearance);
     expect(await readFile(room.floorFinish!.albedo!)).toEqual(bytes);
+    expect(room.floorFinish).toMatchObject({ roughness: .14, clearcoat: 1 });
   } finally {
     env.UPLOAD_DIR = originalUploadDir;
     env.BLENDER_PATH = originalBlender;

@@ -24,3 +24,13 @@ it('does not change the native schema of rooms with no visible structure', () =>
   const r = projectStateToScene(JSON.stringify({rooms:[{id:'test', walls:[wall],columns:[{...column,hidden:true}]}]})).rooms[0]!;
   expect(r).not.toHaveProperty('structures');
 });
+
+it('applies room paint to visible structure and leaves the saved geometry intact', () => {
+  const room = { id: 'test', walls: [wall], beams: [beam], columns: [column] };
+  const compile = (structurePaintColor?: string) =>
+    projectStateToScene(JSON.stringify({ rooms: [{ ...room, structurePaintColor }] })).rooms[0]!.structures;
+  const base = compile();
+  expect(base).toHaveLength(2);
+  expect(compile('#f8f6f2')).toEqual(base?.map(box => ({ ...box, paintColor: '#f8f6f2' })));
+  expect(compile('invalid paint')).toEqual(base);
+});

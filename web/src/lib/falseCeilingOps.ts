@@ -59,16 +59,21 @@ export function coveLightsFromPolygon(polygon: Point2D[], zMm: number, insetMm =
 
 export function syncCoveLights(
   existing: LightFixture[] | undefined,
-  nextCove: LightFixture[]
+  nextCove: LightFixture[],
+  previousCove: LightFixture[] = [],
 ): LightFixture[] {
   const current = existing ?? [];
   const kept = current.filter((l) => !isCoveLightId(l.id));
   const prior = new Map(current.map(l => [l.id, l]));
-  return [...kept, ...nextCove.map(edge => {
+  const previous = new Map(previousCove.map(edge => [edge.id, edge]));
+  const sameRun = (a: LightFixture, b?: LightFixture) =>
+    b?.kind === 'cove' && a.x === b.x && a.y === b.y && a.length === b.length;
+  const next = nextCove.filter(edge => prior.has(edge.id) || !sameRun(edge, previous.get(edge.id)));
+  return [...kept, ...next.map(edge => {
     const saved = prior.get(edge.id);
     // Changing a finish or the ceiling drop should not reset a lamp.
     // Do not transfer photometry to a different edge after a plan edit.
-    return saved?.kind === 'cove' && saved.x === edge.x && saved.y === edge.y && saved.length === edge.length
+    return saved && sameRun(edge, saved)
       ? { ...saved, z: edge.z } : edge;
   })];
 }

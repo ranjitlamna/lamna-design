@@ -227,7 +227,8 @@ import {
   type CabinetStack,
   tileJointOrigin,
   patternedFloorTiles,
-  falseCeilingHeightMm, ceilingCoveEdges, resolveCeilingDownlights,
+  falseCeilingHeightMm, ceilingCoveEdges, resolveCeilingDownlights, COVE_LIGHT_ID_PREFIX, hasManagedCeilingCove,
+  canUseConcealedCove, CONCEALED_COVE_GEOMETRY,
   falseCeilingPolygon, closedRoomBoundary, kelvinToRgbHex,
 } from '@lamna/parametric';
 
@@ -1772,7 +1773,7 @@ export function RoomScene({ room, localCoordinates = false }: { room: Space; loc
       {structures.map(box => (
         <mesh key={box.kind + ':' + box.id} name={'structure:' + box.id}
           position={[box.x * M, box.y * M, box.z * M]} rotation={[0, -box.rotation * Math.PI / 180, 0]}
-          material={mat(ROOM_STRUCTURE_COLOR, { roughness: .85, metalness: 0 })} castShadow receiveShadow>
+          material={mat(box.paintColor ?? ROOM_STRUCTURE_COLOR, { roughness: .85, metalness: 0 })} castShadow receiveShadow>
           <boxGeometry args={[box.width * M, box.height * M, box.depth * M]} />
         </mesh>
       ))}
@@ -1846,6 +1847,9 @@ export function RoomScene({ room, localCoordinates = false }: { room: Space; loc
       {room.falseCeiling?.enabled && (
         <FalseCeilingMesh
           ceiling={room.falseCeiling}
+          lights={room.lights}
+          concealed={Boolean(room.falseCeiling.coveHeightMm && room.falseCeiling.coveProfile === 'concealed-upward' &&
+            hasManagedCeilingCove(room) && canUseConcealedCove(room))}
           heightMm={ceilingHeightMm}
           points={ceilingOutline}
         />
@@ -2150,10 +2154,14 @@ function FalseCeilingMesh({
   ceiling,
   heightMm,
   points,
+  lights,
+  concealed,
 }: {
   ceiling: FalseCeiling;
   heightMm: number;
   points: ReturnType<typeof falseCeilingPolygon>;
+  lights: Space['lights'];
+  concealed: boolean;
 }) {
 
   const geom = useMemo(() => {
@@ -2162,10 +2170,13 @@ function FalseCeilingMesh({
     shape.moveTo(points[0]!.x * M, points[0]!.y * M);
     for (let i = 1; i < points.length; i++) shape.lineTo(points[i]!.x * M, points[i]!.y * M);
     shape.closePath();
-    const g = new THREE.ShapeGeometry(shape);
+    const depth = concealed ? CONCEALED_COVE_GEOMETRY.trayThicknessMm * M : 0;
+    const g = depth ? new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false }) : new THREE.ShapeGeometry(shape);
     g.rotateX(Math.PI / 2);
+    if (depth) g.translate(0, depth, 0);
     return g;
-  }, [points]);
+  }, [points, concealed]);
+  useEffect(() => () => geom?.dispose(), [geom]);
 
   if (!geom) return null;
   const yM = heightMm * M;
@@ -2186,6 +2197,9 @@ function FalseCeilingMesh({
           heightM={(ceiling.coveHeightMm ?? 0) * M}
           insetM={(ceiling.coveInsetMm ?? 80) * M}
           color={ceiling.coveColor ?? '#fff8e7'}
+          lights={lights}
+          managed={hasManagedCeilingCove({ falseCeiling: ceiling, lights })}
+          concealed={concealed}
         />
       )}
     </group>
@@ -2204,31 +2218,56 @@ function CoveStrip({
   heightM,
   insetM,
   color,
+  lights,
+  managed,
+  concealed,
 }: {
   polygon: { x: number; y: number }[];
   yM: number;
   heightM: number;
   insetM: number;
   color: string;
+  lights: Space['lights'];
+  managed: boolean;
+  concealed: boolean;
 }) {
   const segs = useMemo(() => ceilingCoveEdges(polygon, insetM/M), [polygon,insetM]);
 
-  const matRef = useMemo(() => {
-    return new THREE.MeshStandardMaterial({
-      color,
-      emissive: color,
-      emissiveIntensity: 1.4,
-      roughness: 0.4,
-    });
-  }, [color]);
+  const fixtures = useMemo(() => new Map(lights?.map(light => [light.id, light])), [lights]);
+  const lit = useMemo(() => new THREE.MeshStandardMaterial({
+    color, emissive: color, emissiveIntensity: 1.4, roughness: 0.4,
+  }), [color]);
+  const unlit = useMemo(() => new THREE.MeshStandardMaterial({
+    color, emissiveIntensity: 0, roughness: 0.4,
+  }), [color]);
+  useEffect(() => () => { lit.dispose(); unlit.dispose(); }, [lit, unlit]);
+  if (concealed) initAreaLightUniforms();
 
   return (
     <group>
-      {segs.map((s, i) => (
-        <mesh key={i} position={[s.x*M, yM-heightM/2, s.y*M]} rotation={[0,-s.angle,0]} material={matRef}>
+      {segs.map((s, i) => {
+        const fixtureId = COVE_LIGHT_ID_PREFIX + i;
+        const fixture = fixtures.get(fixtureId);
+        const on = !managed || Boolean(fixture?.kind === 'cove' && !fixture.hidden &&
+          fixture.on !== false && (fixture.lumens ?? 420) > 0);
+        const stock = fixture && fixture.iesPreset === 'cove-strip' && !fixture.iesUrl && !fixture.target && !fixture.style &&
+          Math.abs(fixture.x - s.x) <= 1 && Math.abs(fixture.y - s.y) <= 1 &&
+          Math.abs(fixture.z - yM / M) <= 1 && Math.abs((fixture.length ?? 0) - s.length) <= 1;
+        if (concealed && (!fixture || stock)) {
+          if (!on) return null;
+          const tint = new THREE.Color().setHex(kelvinToRgbHex(fixture?.kelvin ?? 2700)).multiply(new THREE.Color(color));
+          const center = yM + CONCEALED_COVE_GEOMETRY.emitterOffsetMm * M;
+          const width = s.length * M;
+          return <group key={i} position={[s.x*M, center, s.y*M]} rotation={[0, -s.angle, 0]}>
+            <rectAreaLight name={fixtureId + '-upward'} rotation={[Math.PI / 2, 0, 0]} width={width} height={.02}
+              color={tint} intensity={luminousPreviewIntensity(tint, (fixture?.lumens ?? 420) / (Math.PI * width * .02))} />
+          </group>;
+        }
+        return <mesh key={i} name={fixtureId + '-strip'} position={[s.x*M, yM-heightM/2, s.y*M]}
+          rotation={[0,-s.angle,0]} material={on ? lit : unlit}>
           <boxGeometry args={[s.length*M, heightM, 0.02]} />
-        </mesh>
-      ))}
+        </mesh>;
+      })}
     </group>
   );
 }

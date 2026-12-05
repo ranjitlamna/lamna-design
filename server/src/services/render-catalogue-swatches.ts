@@ -1,9 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { z } from 'zod';
 import { env } from '../config/env.js';
 import { logger } from '../logger.js';
 import { readLaminateSwatch } from './lamnaplus-cutlist.service.js';
+
+export const FloorLaminateAppearanceSchema = z.object({
+  roughness: z.number().min(0).max(1),
+  clearcoat: z.number().min(0).max(1).optional(),
+});
+
+export type FloorLaminateAppearance = z.infer<typeof FloorLaminateAppearanceSchema>;
 
 // The job stores content hashes. A retry must use the same uploaded photographs.
 export function renderSwatchPath(file: string) {

@@ -956,6 +956,8 @@ export interface FalseCeiling {
   coveHeightMm?: number;
   coveInsetMm?: number;
   coveColor?: string;
+  coveFixtureBank?: true;
+  coveProfile?: 'concealed-upward';
   polygon?: Point2D[];
 }
 
@@ -978,6 +980,9 @@ export const FalseCeilingSchema: z.ZodType<FalseCeiling> = z.object({
   coveHeightMm: z.number().nonnegative().max(500).optional(),
   coveInsetMm: z.number().nonnegative().max(2000).optional(),
   coveColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  // Keep intentionally empty fixture banks distinct from older emissive coves.
+  coveFixtureBank: z.literal(true).optional(),
+  coveProfile: z.literal('concealed-upward').optional(),
   /**
    * Optional custom polygon (mm) that overrides the room outline used to
    * generate the false-ceiling mesh. Lets designers cut bulkheads / drops
@@ -2008,6 +2013,7 @@ export const SpaceSchema = z.object({
   floorFinishRepeat: FinishSampleSizeSchema.optional(),
   floorFinishMirror: z.boolean().optional(),
   floorFinishSheen: TileFinishSchema.optional(),
+  structurePaintColor: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
   wallSkirting: z.object({
     heightMm: z.number().min(0).max(300),
     color: z.string().regex(/^#[0-9a-f]{6}$/i),

@@ -2135,7 +2135,10 @@ def add_false_ceiling(ceiling, fixture_output=1, soffit_top=None, lights=(), ove
     handled = set()
     z = ceiling['height'] / 1000
     # Extend the downward-facing underside up to the lid on solid partial drops.
+    concealed = ceiling.get('concealedCove')
     thickness = max(0, soffit_top-z) if soffit_top is not None and not ceiling['cove'] else 0
+    if concealed:
+        thickness = concealed['trayThicknessMm'] / 1000
     mesh = horizontal_surface('False ceiling', ceiling['polygon'], z, facing_up=False, thickness=thickness)
     mesh.materials.append(make_pbr_material('Ceiling finish', ceiling['color'], roughness=0.85, finish='interior-paint'))
     if ceiling['fixtures']:
@@ -2186,6 +2189,13 @@ def add_false_ceiling(ceiling, fixture_output=1, soffit_top=None, lights=(), ove
                 strength = (lamp['power'] * fixture_output * (overrides or {}).get(key, 100) / 100
                             if lamp and lamp.get('on') is not False else 0)
             lamp = fixtures.get(key)
+            if concealed and (not lamp or default_cove_aperture(edge, lamp, ceiling['height'])):
+                if lamp:
+                    output = fixture_output * (overrides or {}).get(key, 100) / 100 if lamp.get('on') is not False else 0
+                    add_concealed_cove_light(edge, lamp, output, z + concealed['emitterOffsetMm'] / 1000,
+                                             ceiling['coveColor'])
+                    handled.add(key)
+                continue
             if physical_coves and default_cove_aperture(edge, lamp, ceiling['height']):
                 output = fixture_output * (overrides or {}).get(key, 100)/100 if lamp.get('on') is not False else 0
                 material = add_cove_aperture(edge, z, height, ceiling['coveColor'], lamp, output)
@@ -2198,6 +2208,24 @@ def add_false_ceiling(ceiling, fixture_output=1, soffit_top=None, lights=(), ove
                 (edge['x']/1000, edge['y']/1000, z-height/2), edge['angle'])
             obj.data.materials[0] = material
     return handled
+
+
+def add_concealed_cove_light(edge, lamp, output, height, strip_color):
+    if output <= 0 or lamp['power'] <= 0:
+        return
+    # The opaque tray hides the emitter from below. Light reaches the room by reflection.
+    bpy.ops.object.light_add(type='AREA', location=blender_point((edge['x']/1000, edge['y']/1000, height)))
+    emitter = bpy.context.object
+    emitter.name = 'Concealed cove ' + lamp['id']
+    emitter.rotation_euler = (math.pi, 0, -edge['angle'])
+    emitter.data.shape = 'RECTANGLE'
+    emitter.data.size = edge['length'] / 1000
+    emitter.data.size_y = .02
+    emitter.data.spread = math.radians(max(1, min(180, lamp.get('beamDeg', 95))))
+    set_fixture_output(emitter.data, lamp.get('color') or '#ffffff', lamp['power'] * output,
+                       lamp.get('normalizeLuminousOutput'))
+    tint = hex_to_rgba(strip_color)
+    emitter.data.color = tuple(channel * tint[i] for i, channel in enumerate(emitter.data.color))
 
 
 def resolve_floor_tiling(tile, floor):
@@ -2978,6 +3006,7 @@ def build_scene(scene, use_ies=True):
                 uv.data[loop.index].uv = (x * 1000 / span[0], -y * 1000 / span[1])
         surface.materials.append(make_pbr_material('Floor finish', floor['color'], roughness=floor.get('roughness', .7),
             finish=floor['materialName'], albedo_path=floor.get('albedo'), plan_mapping=True, panel_uv=mapped,
+            clearcoat=floor.get('clearcoat', 0),
             plan_repeat=span, mirror_photo=bool(floor.get('mirrored') and floor.get('albedo')),
             cabinet_roughness=floor_roughness, cabinet_normal=floor_normal, repeat_bounds=photo_bounds,
             cabinet_roughness_range=tuple(floor['roughnessRange']) if floor.get('roughnessRange') else None))
@@ -3252,10 +3281,12 @@ def build_scene(scene, use_ies=True):
     for sweep in room.get('sweeps', []):
         add_sweep(sweep)
     for structure in room.get('structures', []):
+        paint = structure.get('paintColor')
         add_box('Structure-' + structure['kind'] + '-' + structure['id'],
                 (structure['width']/1000, structure['depth']/1000, structure['height']/1000),
                 (structure['x']/1000, structure['z']/1000, structure['y']/1000),
-                rotation_z=math.radians(structure['rotation']), color='#94a3b8', roughness=.85)
+                rotation_z=math.radians(structure['rotation']), color=paint or '#94a3b8', roughness=.85,
+                finish='interior-paint' if paint else '')
 
     # Per-room point/area lights described in JSON. Each light may declare an
     # `ies` preset key (q6); when set, we look up scripts/ies/<file> and load
