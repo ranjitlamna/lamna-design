@@ -109,6 +109,7 @@ const RenderPayloadSchema = z.object({
   floorLaminateMasterId: z.number().int().positive().optional(),
   floorLaminateAppearance: FloorLaminateAppearanceSchema.optional(),
   doorPresentationVersion: z.literal(1).optional(),
+  skirtingFinishVersion: z.literal(1).optional(),
   cabinetMapSnapshot: CabinetMapSnapshotSchema.optional(),
   laminateMapSnapshot: LaminateMapSnapshotSchema.optional(),
   laminateMapCoverage: LaminateMapCoverageSchema.optional(),
@@ -454,8 +455,9 @@ router.post(
     const captureCabinet = !!env.BLENDER_PATH && cabinetMapSnapshot === undefined;
     // Replay a proof using the same cabinet geometry it was approved with.
     const doorPresentationVersion = body.useSourceRevision ? sourceSettings?.doorPresentationVersion : 1;
+    const skirtingFinishVersion = body.useSourceRevision ? sourceSettings?.skirtingFinishVersion : 1;
     const rooms = state && (captureCatalogue || captureCabinet) ? projectStateToScene(state, undefined,
-      settings.lighting?.interiorProfile === 'photographic-v1', doorPresentationVersion === 1).rooms : [];
+      settings.lighting?.interiorProfile === 'photographic-v1', doorPresentationVersion === 1, skirtingFinishVersion !== 1).rooms : [];
     const room = roomId ? rooms.find(r => r.id === roomId) : rooms[0];
     if (captureCabinet) cabinetMapSnapshot = await snapshotCabinetMaps(user.orgId, room?.modules ?? []);
     if (captureCatalogue && user.token) {
@@ -515,6 +517,7 @@ router.post(
       floorLaminateMasterId,
       floorLaminateAppearance,
       doorPresentationVersion,
+      skirtingFinishVersion,
       cabinetMapSnapshot,
       laminateMapSnapshot,
       // Keep older approvals on their original map coverage.

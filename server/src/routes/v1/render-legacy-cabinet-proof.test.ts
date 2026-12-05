@@ -125,6 +125,7 @@ it('pins the selected floor swatch and catalogue optics when promoting the proof
     });
     expect(proof.status).toBe(202);
     expect(proof.body.payload.doorPresentationVersion).toBe(1);
+    expect(proof.body.payload.skirtingFinishVersion).toBe(1);
     expect(mocks.listLpMaterials).toHaveBeenCalledWith('fixture-token', 124);
     expect(mocks.readSwatch).toHaveBeenCalledTimes(1);
     expect(mocks.readSwatch).toHaveBeenCalledWith('fixture-token', 150, 'render');
@@ -139,6 +140,7 @@ it('pins the selected floor swatch and catalogue optics when promoting the proof
     const final = await promote(proof.body.id);
     expect(final.status).toBe(202);
     expect(final.body.payload.doorPresentationVersion).toBe(1);
+    expect(final.body.payload.skirtingFinishVersion).toBe(1);
     expect(mocks.listLpMaterials).toHaveBeenCalledTimes(1);
     expect(mocks.readSwatch).toHaveBeenCalledTimes(1);
     expect(final.body.payload).toMatchObject(pinnedFloor);
@@ -221,6 +223,7 @@ it.each(['assigned-surfaces-v1', 'assigned-surfaces-v2'])('legacy promotion refr
     expect(pinned.body.payload).not.toHaveProperty('cabinetMapsRefreshed');
     expect(legacy.body.payload).not.toHaveProperty('laminateMapCoverage');
     expect(legacy.body.payload).not.toHaveProperty('doorPresentationVersion');
+    expect(legacy.body.payload).not.toHaveProperty('skirtingFinishVersion');
     expect(source.payload).not.toHaveProperty('cabinetMapSnapshot');
     expect(mocks.findMaterials).toHaveBeenCalledTimes(1);
 

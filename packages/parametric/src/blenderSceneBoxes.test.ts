@@ -21,6 +21,31 @@ const base: Module = {
 };
 
 describe('moduleToBlenderBoxes', () => {
+  it('honours dedicated skirting stock with an inherited cabinet liner', () => {
+    const inner = { id: 7, name: 'Alimo 8080 SF' };
+    const unit: Module = {
+      ...base,
+      materialRule: { roomCategory: 'kitchen', unitType: 'base', carcassCore: 'MR Plywood', shutterCore: 'HDHMR',
+        inner, edgeBandCode: 'IN', hingeSku: '' },
+      skirtingSpec: { material: 'Black plinth' },
+    };
+    const skirts = panelsOf(unit).filter(panel => panel.name.includes('Skirting'));
+    expect(skirts).toHaveLength(4);
+    expect(skirts.every(panel => panel.material === 'Black plinth' && !panel.panelMaterials?.inner)).toBe(true);
+    expect(moduleToBlenderBoxes(unit).filter(box => box.materialName === 'Black plinth')).toHaveLength(4);
+    const oldProof = moduleToBlenderBoxes(unit, undefined, true, [], false, true, true);
+    expect(oldProof.some(box => box.materialName === 'Black plinth')).toBe(false);
+    expect(panelsOf(unit).find(panel => panel.role === 'side-L')?.panelMaterials?.inner).toEqual(inner);
+
+    const outer = { id: 150, name: 'Fine Touch 701 SF' };
+    const overridden = { ...unit, panelMaterials: { [panelFinishKey(skirts[0]!)]: { outer } } };
+    expect(moduleToBlenderBoxes(overridden)).toContainEqual(expect.objectContaining({
+      materialName: outer.name, laminateMasterId: outer.id,
+    }));
+    const inherited = panelsOf({ ...unit, skirtingSpec: undefined }).filter(panel => panel.name.includes('Skirting'));
+    expect(inherited.every(panel => panel.material === inner.name)).toBe(true);
+  });
+
   it('carries a whole-unit or face laminate without replacing explicit finishes or the core', () => {
     const oak = { id: 150, name: 'Fine Touch 701 SF' };
     const walnut = { id: 3, name: 'Merino 14540 SF' };

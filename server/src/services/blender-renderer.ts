@@ -292,6 +292,7 @@ export function projectStateToScene(
   camera?: BlenderScene['camera'],
   photographicFronts = false,
   useSavedFronts = true,
+  legacySkirtingFinish = false,
 ): BlenderScene {
   let parsed: unknown;
   try {
@@ -403,7 +404,7 @@ export function projectStateToScene(
           const automatic = covered ? undefined : automaticWorktopForDisplay(mod, style);
           if (automatic) automaticWorktops.push(automatic);
           const inserts = Array.isArray(r.wardrobeInternals) ? r.wardrobeInternals.filter(insert => insert.moduleId === mod.id) : [];
-          const compiled = moduleToBlenderBoxes(mod, style, !covered && !automatic, inserts, photographicFronts, useSavedFronts);
+          const compiled = moduleToBlenderBoxes(mod, style, !covered && !automatic, inserts, photographicFronts, useSavedFronts, legacySkirtingFinish);
           const color = typeof m.color === 'string' ? m.color : undefined;
           return compiled.map((b) => {
             const out: BlenderModule = {
@@ -895,9 +896,9 @@ async function loadLatestDesignState(designId: string): Promise<string | null> {
   return v?.state ?? null;
 }
 
-async function sceneFromState(designId: string, state: string | null, photographicFronts = false, useSavedFronts = true): Promise<BlenderScene | null> {
+async function sceneFromState(designId: string, state: string | null, photographicFronts = false, useSavedFronts = true, legacySkirtingFinish = false): Promise<BlenderScene | null> {
   if (!state) return null;
-  const scene = projectStateToScene(state, undefined, photographicFronts, useSavedFronts);
+  const scene = projectStateToScene(state, undefined, photographicFronts, useSavedFronts, legacySkirtingFinish);
   const designRow = await prisma.design.findUnique({
     where: { id: designId },
     select: { orgId: true },
@@ -1018,7 +1019,8 @@ export async function renderWithBlender(params: {
   const payload = job?.payload;
   const settings = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : undefined;
   const scene = await sceneFromState(params.designId, await loadPinnedDesignState(params.designId, designVersionId),
-    params.lighting?.interiorProfile === 'photographic-v1', settings?.doorPresentationVersion === 1);
+    params.lighting?.interiorProfile === 'photographic-v1', settings?.doorPresentationVersion === 1,
+    settings?.skirtingFinishVersion !== 1);
   if (!scene) throw new Error(`No DesignVersion for design ${params.designId}`);
   selectRenderRoom(scene, params.roomId);
   if (settings?.cabinetMapSnapshot !== undefined) {

@@ -456,6 +456,7 @@ function shopToSolid(mod: Module, board: ShopBoard, keywords: Record<string, str
 export type PanelsOfOptions = {
   style?: CabinetStackStyle & { revealMm?: number; shutterGapMm?: number };
   category?: string | null;
+  legacySkirtingFinish?: boolean;
 };
 
 /**
@@ -556,7 +557,7 @@ export function panelsOf(
         const copies = p.copies || 1;
         for (let i = 0; i < copies; i++) drafts.push(draftFromDefinition(mod, p, i, keywords));
       }
-      return attachShutterFaces(mod, poseDrafts(draftMod, drafts), mod.customPanelsRaw ?? []);
+      return attachShutterFaces(mod, poseDrafts(draftMod, drafts), mod.customPanelsRaw ?? [], options?.legacySkirtingFinish);
     }
     if (mod.customPanels?.length) {
       const drafts = mod.customPanels.flatMap((row, i) => {
@@ -581,7 +582,7 @@ export function panelsOf(
           r: row.r,
         }));
       });
-      return attachShutterFaces(mod, poseDrafts(mod, drafts), []);
+      return attachShutterFaces(mod, poseDrafts(mod, drafts), [], options?.legacySkirtingFinish);
     }
   }
   if (lCornerExtents(asConstruction(mod))) {
@@ -590,7 +591,8 @@ export function panelsOf(
     return attachShutterFaces(
       mod,
       boards.map((board) => shopToSolid(mod, board, keywords)),
-      []
+      [],
+      options?.legacySkirtingFinish
     );
   }
   const posed = applySiteJoints(draftMod, poseDrafts(draftMod, standardDrafts(draftMod, keywords)));
@@ -601,7 +603,7 @@ export function panelsOf(
   if (joint) carcass = splitWardrobeCarcass(mod, carcass, joint.axes);
   const shop = buildShopBoards(asConstruction(mod), stack, options?.style?.revealMm, options?.style?.shutterGapMm)
     .map((board) => shopToSolid(mod, board, keywords));
-  return attachShutterFaces(mod, [...carcass, ...shop], []);
+  return attachShutterFaces(mod, [...carcass, ...shop], [], options?.legacySkirtingFinish);
 }
 
 /** Keep the seam on solid timber and leave clearance for each shelf beside the partition. */
@@ -714,7 +716,8 @@ export function panelEdgeBandSurface(panel: Pick<PanelSolid, 'panelMaterials' | 
 function attachShutterFaces(
   mod: Module,
   solids: PanelSolid[],
-  defs: PanelDefinition[]
+  defs: PanelDefinition[],
+  legacySkirtingFinish = false,
 ): PanelSolid[] {
   return solids.map((base) => {
     const finish = mod.panelFinishes?.[panelFinishKey(base)] ?? (base.frontKey ? mod.frontFinishes?.[base.frontKey] : undefined);
@@ -725,8 +728,10 @@ function attachShutterFaces(
     const face = finishFace[base.role];
     const inheritedLaminate = face && mod.faceFinish?.[face] ? mod.faceLaminate?.[face] : mod.outerLaminate;
     const outer = inheritedLaminate?.name === legacy.material ? inheritedLaminate : undefined;
+    const dedicatedSkirting = !legacySkirtingFinish && mod.skirtingSpec?.material?.trim() && base.name.includes('Skirting');
+    const inner = dedicatedSkirting ? undefined : rule?.inner;
     const specification = rule || override || outer ? {
-      core: core || undefined, inner: rule?.inner, edgeBandCode: rule?.edgeBandCode || undefined, ...(outer && { outer }), ...override,
+      core: core || undefined, inner, edgeBandCode: rule?.edgeBandCode || undefined, ...(outer && { outer }), ...override,
     } : undefined;
     const solid = specification ? {
       ...legacy,

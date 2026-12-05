@@ -260,7 +260,7 @@ export function cabinetPresetRecess(front: PanelSolid, style?: ModuleStyle['door
  * One Blender box per compiled panel, so CPU-preview / EEVEE match `panelsOf`.
  * Authored massing and imported meshes retain their vertices and triangles.
  */
-export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Partial<Pick<ModuleStyle, 'pull' | 'leaves' | 'doorStyle' | 'glassFrameWidthMm'>>, includeCountertop = true, inserts: WardrobeInternal[] = [], photographic = false, useSavedFronts = true): BlenderSceneBox[] {
+export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Partial<Pick<ModuleStyle, 'pull' | 'leaves' | 'doorStyle' | 'glassFrameWidthMm'>>, includeCountertop = true, inserts: WardrobeInternal[] = [], photographic = false, useSavedFronts = true, legacySkirtingFinish = false): BlenderSceneBox[] {
   const geometry = orientedCustomBodyMesh(mod);
   if (geometry) {
     const center = modulePlanCenter(mod);
@@ -276,7 +276,7 @@ export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Pa
       geometry: angle == null ? geometry : { ...geometry, cornerNormals: meshCornerNormals(geometry, angle) } }];
   }
   const stack = resolveCabinetStack(mod, style);
-  const compiled = panelsOf(mod, undefined, { style });
+  const compiled = panelsOf(mod, undefined, { style, legacySkirtingFinish });
   const solids = photographic && style?.doorStyle === 'open'
     ? compiled.filter(panel => panel.role !== 'shutter') : compiled;
   if (!solids.length) return [aabbBox(mod)];
