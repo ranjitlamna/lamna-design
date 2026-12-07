@@ -8,7 +8,7 @@ export function lightingForProofFinal(
   daylightBalance?: DaylightBalanceLevels,
   whiteBalance?: { kelvin: number; tint: number },
 ): RenderLightingInput {
-  const { cyclesProof: _proof, ...lighting } = proof;
+  const { cyclesProof: _proof, autoCutawayDaylight: _cutaway, ...lighting } = proof;
   if (lighting.balanceDaylight) {
     delete lighting.balanceDaylight;
     if (daylightBalance) Object.assign(lighting, daylightBalance);

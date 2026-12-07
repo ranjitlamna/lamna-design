@@ -89,5 +89,7 @@ describe('same-view lighting comparison', () => {
     expect(stillLightingDifferences(fixed, { ...fixed, presentationFillPercent: 10 })).toEqual([]);
     expect(stillLightingDifferences(fixed, { ...fixed, softbox: { ...fixed.softbox, fixedPowerW: 1 } })[0]?.after)
       .toContain('1 W fixed');
+    expect(stillLightingDifferences(fixed, { ...fixed, softbox: { ...fixed.softbox, reflectionPercent: 35 } })[0]?.after)
+      .toContain('reflections 35%');
   });
 });

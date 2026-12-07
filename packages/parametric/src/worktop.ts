@@ -87,7 +87,10 @@ export function refitLinkedWorktopElevations(room: Space, moduleId: string, next
 }
 
 /** Editable backsplash rectangles for straight slab edges meeting this wall face. */
-export function worktopBacksplashRegions(wall: Wall, tops: Worktop[], boundary?: Point2D[], modules: Module[] = []) {
+export function worktopBacksplashRegions(
+  wall: Wall, tops: Pick<Worktop, 'id' | 'polygon' | 'topZ' | 'hidden'>[], boundary?: Point2D[],
+  modules: Module[] = [], styles?: CabinetStackStyle[],
+) {
   const length = wallLength(wall);
   if (isArcWall(wall) || !length || wall.hidden) return [];
   const dx = (wall.end.x - wall.start.x) / length, dy = (wall.end.y - wall.start.y) / length;
@@ -98,7 +101,7 @@ export function worktopBacksplashRegions(wall: Wall, tops: Worktop[], boundary?:
   const overheads = modules.flatMap(mod => {
     if (mod.hidden || !wallMounted(mod)) return [];
     const ring = modulePlanCorners(mod);
-    const bottom = moduleCarcassCenterYMm(mod) - mod.height / 2;
+    const bottom = moduleCarcassCenterYMm(mod, styles?.find(style => style.moduleId === mod.id)) - mod.height / 2;
     return ring.flatMap((a, i) => {
       const b = ring[(i + 1) % ring.length]!;
       const at = across(a);
@@ -127,6 +130,34 @@ export function worktopBacksplashRegions(wall: Wall, tops: Worktop[], boundary?:
       u0: start / length, u1: end / length, v0: top.topZ / wall.height, v1: head / wall.height,
     } }];
   }));
+}
+
+/** Use the same visible worktop footprint and height as the cabinet preview. */
+export function roomWorktopBacksplashRegions(
+  wall: Wall, room: Pick<Space, 'modules' | 'moduleStyles' | 'worktops'>, boundary?: Point2D[],
+) {
+  const authored = room.worktops ?? [];
+  const automaticByHeight = new Map<number, Polygon[]>();
+  for (const mod of room.modules) {
+    if (!supportsWorktop(mod) || authored.some(top => worktopReplacesAutomaticTop(top, mod))) continue;
+    const style = room.moduleStyles?.find(candidate => candidate.moduleId === mod.id);
+    const stack = resolveCabinetStack(mod, style);
+    if (stack.countertopMm <= 0) continue;
+    const topZ = stack.carcassTopMm + stack.countertopMm;
+    const profiles = automaticByHeight.get(topZ) ?? [];
+    profiles.push(slabPolygon(mod, 0));
+    automaticByHeight.set(topZ, profiles);
+  }
+  const automatic = Array.from(automaticByHeight).flatMap(([topZ, polygons]) =>
+    polygonClipping.union(polygons[0]!, ...polygons.slice(1)).map(([outer], index) => ({
+      id: `automatic-${topZ}-${index}`, topZ,
+      polygon: outer!.slice(0, -1).map(([x, y]) => ({ x, y })),
+    })),
+  );
+  const displayed = authored.map(top => ({
+    ...top, topZ: displayWorktopTopZ(top, room.modules, room.moduleStyles),
+  }));
+  return worktopBacksplashRegions(wall, [...displayed, ...automatic], boundary, room.modules, room.moduleStyles);
 }
 
 /**

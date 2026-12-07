@@ -234,6 +234,17 @@ describe('moduleToBlenderBoxes', () => {
     expect(cabinetPullParts(solids, { pull: { kind: 'knob', size: 32, position: 'center', finish: 'aged-brass' } }).get(shutter.id)?.at(-1))
       .toMatchObject({ size: [32, 32, 12], color: '#b89a61' });
   });
+  it('tags only the long brushed segments on horizontal drawer hardware for the native frame', () => {
+    const unit = { ...base, drawers: 2, orientation: 90 };
+    const brushed = moduleToBlenderBoxes(unit).filter(part => part.materialName === 'brushed-steel');
+    const bars = brushed.filter(part => part.width > 2 * part.height);
+    expect(bars).toHaveLength(2);
+    expect(bars.every(part => part.horizontalBrush && part.rotation === 90)).toBe(true);
+    expect(brushed.filter(part => part.horizontalBrush)).toEqual(bars);
+    expect(moduleToBlenderBoxes(base).some(part => part.horizontalBrush)).toBe(false);
+    expect(moduleToBlenderBoxes(unit, { pull: { kind: 'bar', finish: 'polished' } })
+      .some(part => part.horizontalBrush)).toBe(false);
+  });
   it('resolves pinned render materials from panel overrides and inherited inner finishes', () => {
     const cabinet = looseRecordToModule({ ...base,
       materialRule: { inner: { id: 7, name: 'Alimo 8080 SF' }, edgeBandCode: 'IN' },

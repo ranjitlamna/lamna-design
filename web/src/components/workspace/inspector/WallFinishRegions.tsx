@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { closedRoomBoundary, wallLength, worktopBacksplashRegions } from '@lamna/parametric';
+import { closedRoomBoundary, roomWorktopBacksplashRegions, wallLength } from '@lamna/parametric';
 import type { Space, Wall, WallTreatment } from '@lamna/types';
 import { useDesignStore } from '../../../stores/design.store';
 import { normalizeShapeMask, type WallShapeMask } from '../../../lib/wallTreatmentMask';
@@ -17,7 +17,7 @@ export function WallFinishRegions({ room, wall }: { room: Space; wall: Wall }) {
   const mask = normalizeShapeMask(region?.shapeMask);
   const length = wallLength(wall);
   const boundary = closedRoomBoundary(room)?.map(([x, y]) => ({ x, y }));
-  const runs = worktopBacksplashRegions(wall, room.worktops ?? [], boundary, room.modules);
+  const runs = roomWorktopBacksplashRegions(wall, room, boundary);
   const matchesRun = (m: WallShapeMask, run: typeof runs[number]) =>
     Math.abs(m.u0 * length - run.start) < 1 && Math.abs(m.u1 * length - run.end) < 1 &&
     Math.abs((m.v0 - run.shapeMask.v0) * wall.height) < 1;

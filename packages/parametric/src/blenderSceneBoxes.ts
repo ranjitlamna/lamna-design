@@ -40,9 +40,11 @@ export interface BlenderSceneBox {
   clearcoat?: number;
   surfaceRelief?: 'hpl-suede';
   cornerRadiusMm?: number;
+  horizontalBrush?: true;
   materialName?: string;
+  localMaterialId?: string;
   laminateMasterId?: number;
-  innerFace?: { index: number; id?: number; name: string; roughness?: number; metalness?: number; clearcoat?: number; surfaceRelief?: 'hpl-suede'; cabinetRoughnessRange?: [number, number] };
+  innerFace?: { index: number; id?: number; localMaterialId?: string; name: string; roughness?: number; metalness?: number; clearcoat?: number; surfaceRelief?: 'hpl-suede'; cabinetRoughnessRange?: [number, number] };
   edgeBand?: NonNullable<ReturnType<typeof panelEdgeBandSurface>> & { roughness?: number; clearcoat?: number };
   /** Vertical centre in mm. Omit to sit the box on the floor (`height/2`). */
   y?: number;
@@ -100,6 +102,7 @@ function aabbBox(mod: Module): BlenderSceneBox {
     depth: mod.depth,
     ...(rotation ? { rotation } : {}),
     materialName: typeof mod.material === 'string' ? mod.material : undefined,
+    localMaterialId: mod.localMaterialId,
   };
 }
 
@@ -110,7 +113,7 @@ function solidToBox(mod: Module, s: Pick<PanelSolid, 'origin' | 'boxSize' | 'mat
   const inner = s.panelMaterials?.inner;
   const sheen = s.id && s.moduleId ? mod.panelSheen?.[panelFinishKey({ id: s.id, moduleId: s.moduleId })] : undefined;
   const sample = s.id && s.moduleId ? mod.panelSamples?.[panelFinishKey({ id: s.id, moduleId: s.moduleId })] : undefined;
-  const outerId = (s.panelMaterials?.outer ?? inner)?.id;
+  const outerId = s.panelMaterials?.outer?.id ?? (s.localMaterialId ? undefined : inner?.id);
   const surface = stockSurface(s.material, sheen?.outer, outerId);
   const cabinetFront = s.role === 'shutter' || s.role === 'drawer-front';
   const roughnessRange = (cabinetFront || outerId) && sheen?.outer && surface
@@ -138,10 +141,12 @@ function solidToBox(mod: Module, s: Pick<PanelSolid, 'origin' | 'boxSize' | 'mat
     ...(roughnessRange && { cabinetRoughnessRange: roughnessRange }),
     ...(yaw ? { rotation: yaw } : {}),
     materialName: s.material,
+    ...(s.localMaterialId && { localMaterialId: s.localMaterialId }),
     ...(sample && { sample }),
     ...(surface && { roughness: surface.roughness, metallic: surface.metalness, clearcoat: surface.clearcoat, surfaceRelief: surface.surfaceRelief }),
     ...((inner || sheen?.inner || sample?.inner || sample?.outer) && index !== undefined && { innerFace: {
       index, id: innerId, name: innerName,
+      ...(!innerId && s.localMaterialId && { localMaterialId: s.localMaterialId }),
       ...innerSurface,
       ...(innerRoughnessRange && { cabinetRoughnessRange: innerRoughnessRange }),
     } }),
@@ -162,6 +167,7 @@ export interface CabinetPullPart {
   color: string;
   roughness: number;
   metalness: number;
+  horizontalBrush?: true;
 }
 
 const PULL_APPEARANCES = new Map([
@@ -199,7 +205,8 @@ export function cabinetPullParts(solids: PanelSolid[], style?: PullStyle): Map<s
     const parts: CabinetPullPart[] = [];
     const part = (along: number, projection: number, size: CabinetPullPart['size'], radius: number) => {
       parts.push({ offset: [x + (drawer ? along : 0), y + (drawer ? 0 : along), thick / 2 + projection],
-        size, radius, material, ...surface });
+        size, radius, material, ...surface,
+        ...(material === 'brushed-steel' && size[0] > 2 * size[1] && { horizontalBrush: true }) });
     };
     if (pull.kind === 'knob') {
       const neck = Math.min(14, length * .55);
@@ -339,6 +346,7 @@ export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Pa
       boxes.push({ ...box, innerFace: undefined, edgeBand: undefined, rotation: 0, materialName: face.material,
         ...(face.material !== box.materialName && { clearcoat: undefined, roughness: undefined, cabinetRoughnessRange: undefined, metallic: undefined, surfaceRelief: undefined, sample: undefined }),
         laminateMasterId: face.material === box.materialName ? box.laminateMasterId : undefined,
+        localMaterialId: face.material === box.materialName ? box.localMaterialId : undefined,
         ...(oakStockUvOrigin && { oakStockUvOrigin }),
         geometry: { ...face.geometry, positions } });
     }
@@ -349,7 +357,8 @@ export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Pa
       const [x, y, z] = pull.offset;
       const draw = solidToBox(mod, { material: pull.material, boxSize: pull.size,
         origin: [front.origin[0] + x, front.origin[1] + y, front.origin[2] + z] }, center);
-      boxes.push({ ...draw, color: pull.color, metallic: pull.metalness, roughness: pull.roughness, cornerRadiusMm: pull.radius });
+      boxes.push({ ...draw, color: pull.color, metallic: pull.metalness, roughness: pull.roughness,
+        cornerRadiusMm: pull.radius, ...(pull.horizontalBrush && { horizontalBrush: true }) });
     }
   }
   for (const insert of inserts) {

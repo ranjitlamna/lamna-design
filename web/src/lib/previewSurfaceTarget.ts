@@ -63,8 +63,9 @@ export function pickCentreSurface(camera: PerspectiveCamera, room: Group, ndc = 
   camera.updateWorldMatrix(true, false);
   const ray = new Raycaster();
   ray.setFromCamera(ndc, camera);
-  ray.near = camera.near;
-  ray.far = camera.far;
+  const axialComponent = ray.ray.direction.dot(camera.getWorldDirection(new Vector3()));
+  ray.near = camera.near / axialComponent;
+  ray.far = camera.far / axialComponent;
   ray.layers.mask = camera.layers.mask;
   const meshes: Mesh[] = [];
   room.traverseVisible(object => {
@@ -92,7 +93,10 @@ export function pickCentreSurface(camera: PerspectiveCamera, room: Group, ndc = 
   // vertex normals on curved metal and non-uniformly scaled furniture.
   const reflected = ray.ray.direction.clone().reflect(facing);
   let reach = highlightDistanceMm / 1000;
-  if (reflected.y < 0) reach = Math.min(reach, -hit.point.y / reflected.y - .03);
+  if (reflected.y < 0) {
+    const floorClearance = highlightRadiusMm / 1000;
+    reach = Math.min(reach, (hit.point.y - floorClearance) / -reflected.y - .03);
+  }
   if (reflected.y > 0) reach = Math.min(reach, (100 - hit.point.y) / reflected.y - .03);
   // The editor leaves the top open, but the native still closes it for eye-level views.
   if (lid && ray.ray.origin.y < lid.height && reflected.y > 0) {

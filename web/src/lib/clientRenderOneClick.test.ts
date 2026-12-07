@@ -104,14 +104,42 @@ it('meters the first windowed interior presentation and respects saved lighting 
       balanceDaylight: true, meterWhiteBalance: true, autoExposure: true, independentBackdropExposure: true,
     }),
   }));
+  const clearRequest = vi.mocked(designApi.post).mock.lastCall?.[1];
+  const frosted = { ...room, windows: [{ ...room.windows![0]!, glazing: 'frosted' as const }] };
+  await enqueueClientRender({ ...input, captureSnapshot: capture(frosted) });
+  expect(designApi.post).toHaveBeenLastCalledWith('/render', clearRequest);
   await enqueueClientRender({ ...input, captureSnapshot: capture(), cameraBookmark: { id: outside.id } });
   expect(designApi.post).toHaveBeenLastCalledWith('/render', expect.objectContaining({ lighting: CLIENT_PRESENTATION_RENDER.lighting }));
-  for (const patch of [{ walls: room.walls.slice(0, 3) }, { windows: [{ ...room.windows![0]!, glazing: 'frosted' as const }] }]) {
+  await enqueueClientRender({ ...input, captureSnapshot: capture(frosted), cameraBookmark: { id: outside.id } });
+  expect(designApi.post).toHaveBeenLastCalledWith('/render', expect.objectContaining({ lighting: CLIENT_PRESENTATION_RENDER.lighting }));
+  await enqueueClientRender({ ...input, captureSnapshot: capture(frosted), cameraBookmark: { id: outside.id }, nearClipM: .05 });
+  expect(designApi.post).toHaveBeenLastCalledWith('/render', expect.objectContaining({ lighting: CLIENT_PRESENTATION_RENDER.lighting }));
+  const cutaway = { ...input, cameraBookmark: { id: outside.id }, nearClipM: 3.25 };
+  await enqueueClientRender({ ...cutaway, captureSnapshot: capture(frosted) });
+  expect(designApi.post).toHaveBeenLastCalledWith('/render', expect.objectContaining({ nearClipM: 3.25,
+    lighting: { ...CLIENT_PRESENTATION_RENDER.lighting, autoCutawayDaylight: true },
+  }));
+  const framingOnly = { ...frosted, renderSetup: { engine: 'cycles-cpu' as const, sunSource: 'project' as const, lighting: {} } };
+  await enqueueClientRender({ ...input, captureSnapshot: capture(framingOnly) });
+  expect(designApi.post).toHaveBeenLastCalledWith('/render', clearRequest);
+  await enqueueClientRender({ ...input, captureSnapshot: capture(framingOnly), cameraBookmark: { id: outside.id } });
+  expect(designApi.post).toHaveBeenLastCalledWith('/render', expect.objectContaining({ lighting: CLIENT_PRESENTATION_RENDER.lighting }));
+  await enqueueClientRender({ ...cutaway, captureSnapshot: capture(framingOnly) });
+  expect(designApi.post).toHaveBeenLastCalledWith('/render', expect.objectContaining({ nearClipM: 3.25,
+    lighting: { ...CLIENT_PRESENTATION_RENDER.lighting, autoCutawayDaylight: true },
+  }));
+  await enqueueClientRender({ ...cutaway, captureSnapshot: capture(frosted), settings: { lighting: { exposure: 1 } } });
+  expect(designApi.post).toHaveBeenLastCalledWith('/render', expect.objectContaining({ lighting: { cyclesDetail: true, exposure: 1 } }));
+  for (const patch of [
+    { walls: room.walls.slice(0, 3) },
+    { windows: [] },
+    { windows: [{ ...frosted.windows[0]!, hidden: true }] },
+  ]) {
     await enqueueClientRender({ ...input, captureSnapshot: capture({ ...room, ...patch }) });
     expect(designApi.post).toHaveBeenLastCalledWith('/render', expect.objectContaining({ lighting: CLIENT_PRESENTATION_RENDER.lighting }));
   }
   const lighting = { timeOfDay: 'night' as const, exposure: 1.25, whiteBalanceKelvin: 4100 };
-  await enqueueClientRender({ ...input, captureSnapshot: capture({ ...room, renderSetup: { engine: 'cycles-cpu', sunSource: 'project', lighting } }) });
+  await enqueueClientRender({ ...cutaway, captureSnapshot: capture({ ...frosted, renderSetup: { engine: 'cycles-cpu', sunSource: 'project', lighting } }) });
   expect(designApi.post).toHaveBeenLastCalledWith('/render', expect.objectContaining({ lighting: { ...lighting, cyclesDetail: true } }));
 });
 

@@ -216,13 +216,15 @@ class InlineBlenderQueue implements QueueAdapter {
     setImmediate(async () => {
       try {
         await markRunning(params.jobId);
-        const { outputUrl, renderCompute, meteredExposure, softboxMeter, resolvedWhiteBalance, resolvedDaylightBalance } = await renderWithBlender(params);
+        const { outputUrl, renderCompute, meteredExposure, softboxMeter, resolvedWhiteBalance, resolvedDaylightBalance, shotBlend, shotExr } = await renderWithBlender(params);
         const computeMeta = {
           ...(renderCompute && { renderCompute }),
           ...(meteredExposure !== undefined && { meteredExposure }),
           ...(softboxMeter && { softboxMeter }),
           ...(resolvedWhiteBalance && { resolvedWhiteBalance }),
           ...(resolvedDaylightBalance && { resolvedDaylightBalance }),
+          ...(shotBlend && { shotBlend }),
+          ...(shotExr && { shotExr }),
         };
         const row = await prisma.renderJob.findUnique({
           where: { id: params.jobId },

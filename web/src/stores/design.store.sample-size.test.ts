@@ -59,3 +59,29 @@ it('sizes only unscaled cabinet fronts using the matching local finish', () => {
   temporalStore.getState().undo();
   expect(store().state.rooms[0]!.modules[0]!.panelSamples).toBeUndefined();
 });
+
+it('sizes the selected local record across rooms without touching a same-name finish', () => {
+  const name = 'Shared oak finish';
+  const base: Module = { id: 'base', type: 'base', material: name, width: 600, height: 720, depth: 580,
+    thick: 18, drawers: 0, shelves: 0, x: 0, y: 0, localMaterialId: 'local-a' };
+  const key = panelFinishKey(panelsOf(base).find(part => part.role === 'shutter')!);
+  const sample = { widthMm: 600, heightMm: 1200, rotationDeg: 0, offsetXmm: 0, offsetYmm: 0 };
+  const manual = { ...sample, widthMm: 450 };
+  const store = useDesignStore.getState;
+  store().setWorkflowLocked(false);
+  store().setState({ designName: 'Independent rooms', rooms: [
+    { id: 'day', name: 'Day kitchen', walls: [], modules: [base] },
+    { id: 'evening', name: 'Evening kitchen', walls: [], modules: [
+      { ...base, id: 'other', localMaterialId: 'local-b' },
+      { ...base, id: 'manual', panelSamples: { [key]: { outer: manual } } },
+    ] },
+  ] }, { resetHistory: true });
+  expect(store().fillLaminateSampleSizes(name, 'outer', sample)).toBe(0);
+  expect(store().fillLaminateSampleSizes({ kind: 'local', id: 'local-a' }, 'outer', sample)).toBe(1);
+  const [day, evening] = store().state.rooms;
+  expect(day!.modules[0]!.panelSamples?.[key]?.outer).toMatchObject({ widthMm: 600, heightMm: 1200 });
+  expect(evening!.modules[0]!.panelSamples).toBeUndefined();
+  expect(evening!.modules[1]!.panelSamples?.[key]?.outer).toEqual(manual);
+  temporalStore.getState().undo();
+  expect(store().state.rooms[0]!.modules[0]!.panelSamples).toBeUndefined();
+});

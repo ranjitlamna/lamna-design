@@ -61,7 +61,8 @@ export function stillLightingDifferences(before: RenderLightingInput = {}, after
       `aim ${box.aimSideMm ?? 0}, ${box.aimForwardMm ?? 0}, ${box.aimRiseMm ?? 0}`;
     const position = box.roomPosition ? `room position ${box.roomPosition.x}, ${box.roomPosition.y}, ${box.roomPosition.z}` :
       `offsets (right, forward, up) ${box.sideMm}, ${box.forwardMm}, ${box.riseMm}`;
-    return `${box.widthMm} × ${box.heightMm} mm, ${position} mm, ${aim} mm, ${box.kelvin ?? 6500} K, ${box.spreadDeg ?? 180}° beam, ${box.rollDeg ?? 0}° roll, reflections ${box.reflections ? 'on' : 'off'}, ${balance}`;
+    const reflection = box.reflections ? `${box.reflectionPercent ?? 100}%` : 'off';
+    return `${box.widthMm} × ${box.heightMm} mm, ${position} mm, ${aim} mm, ${box.kelvin ?? 6500} K, ${box.spreadDeg ?? 180}° beam, ${box.rollDeg ?? 0}° roll, reflections ${reflection}, ${balance}`;
   };
   if (softboxDescription(before) !== softboxDescription(after)) differences.push({
     label: 'Softbox', before: softboxDescription(before), after: softboxDescription(after),

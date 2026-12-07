@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import { toast } from 'sonner';
 import type { CatalogItem } from '@lamna/types';
@@ -9,6 +9,9 @@ import {
   CATALOG_MODEL_ACCEPT,
   CATALOG_MODEL_MAX_MB,
   CATALOG_MODEL_MAX_TRIANGLES,
+  isGltfBinaryFileName,
+  isObjFileName,
+  isSketchupOrBlendFileName,
 } from '../../../lib/catalogModelUpload';
 
 const MODULE_TYPES: CatalogItem['type'][] = ['base', 'wall', 'corner', 'open', 'custom', 'massing'];
@@ -38,6 +41,8 @@ export function CatalogModelUploadRow({
   const [file, setFile] = useState<File | null>(null);
   const [companionFiles, setCompanionFiles] = useState<File[]>([]);
   const [categorySlug, setCategorySlug] = useState('');
+  const [validateCategory, setValidateCategory] = useState(false);
+  const categoryErrorId = useId();
   const [brandId, setBrandId] = useState('');
   const [skuCode, setSkuCode] = useState('');
   const [catalogGroupSlug, setCatalogGroupSlug] = useState('');
@@ -68,6 +73,8 @@ export function CatalogModelUploadRow({
     }
     return null;
   }, [taxonomyLeaves, categorySlug]);
+  const categoryRequired = Boolean(decorKind) && catalogDomain === 'module';
+  const categoryError = validateCategory && categoryRequired && !selectedLeaf;
 
   const onSubmit = async () => {
     if (!name.trim()) {
@@ -76,6 +83,10 @@ export function CatalogModelUploadRow({
     }
     if (!file) {
       toast.error(`Choose a model file (${CATALOG_MODEL_ACCEPT})`);
+      return;
+    }
+    if (categoryRequired && !selectedLeaf) {
+      setValidateCategory(true);
       return;
     }
     try {
@@ -104,12 +115,15 @@ export function CatalogModelUploadRow({
       setBrandId('');
       setSkuCode('');
       setCatalogGroupSlug('');
+      setValidateCategory(false);
       if (fileRef.current) fileRef.current.value = '';
     } catch (e: unknown) {
       let msg = 'Upload failed';
       if (axios.isAxiosError(e)) {
         const data = e.response?.data as { message?: string; error?: string } | undefined;
         msg = data?.message ?? data?.error ?? e.message ?? msg;
+      } else if (e instanceof Error) {
+        msg = e.message;
       } else if (e instanceof Error) {
         msg = e.message;
       }
@@ -157,6 +171,9 @@ export function CatalogModelUploadRow({
           <span className="text-[9px] text-[color:var(--muted-foreground)]">Category (filter)</span>
           <select
             value={categorySlug}
+            aria-required={categoryRequired}
+            aria-invalid={categoryError}
+            aria-describedby={categoryError ? categoryErrorId : undefined}
             onChange={(e) => {
               setCategorySlug(e.target.value);
               setCatalogGroupSlug('');
@@ -164,13 +181,16 @@ export function CatalogModelUploadRow({
             className="ws-input h-7 text-[11px] w-full"
             title="Leaf category slug — add custom types under Custom catalog structure if missing"
           >
-            <option value="">— Optional —</option>
+            <option value="">{categoryRequired ? 'Choose a category' : '— Optional —'}</option>
             {leafOptions.map((o) => (
               <option key={o.slug} value={o.slug}>
                 {o.label}
               </option>
             ))}
           </select>
+          {categoryError && <span id={categoryErrorId} role="alert" className="text-xs text-[color:var(--destructive)]">
+            Choose a category so designers can find this model in the catalogue.
+          </span>}
         </label>
         {(brandsQ.data?.length ?? 0) > 0 && (
           <label className="flex flex-col gap-0.5 min-w-[100px] max-w-[160px]">
@@ -233,17 +253,18 @@ export function CatalogModelUploadRow({
           <input
             ref={fileRef}
             type="file"
-            accept={CATALOG_MODEL_ACCEPT}
+            accept={`${CATALOG_MODEL_ACCEPT},.png,.jpg,.jpeg,.webp`}
             multiple
             onChange={(e) => {
               const list = Array.from(e.target.files ?? []);
-              const mtl = list.filter((f) => f.name.toLowerCase().endsWith('.mtl'));
-              const main = list.find((f) => !f.name.toLowerCase().endsWith('.mtl')) ?? list[0] ?? null;
+              const main = list.find(f => isObjFileName(f.name) || isGltfBinaryFileName(f.name) || isSketchupOrBlendFileName(f.name))
+                ?? list[0] ?? null;
               setFile(main);
-              setCompanionFiles(mtl);
+              setCompanionFiles(list.filter(f => f !== main));
             }}
             className="text-[10px] max-w-[200px]"
           />
+          <span className="text-[10px] text-[color:var(--muted-foreground)]">For textured OBJ, select the OBJ, MTL and image files together.</span>
         </label>
         <button
           type="button"

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { WorktopSchema, type Module } from '@lamna/types';
-import { buildWorktopFromModules, buildWorktopRun, connectedBaseModules, matchesCutoutTemplate, refreshLinkedWorktops, translateCabinetsWithWorktops, worktopBacksplashRegions } from './worktop.js';
+import { buildWorktopFromModules, buildWorktopRun, connectedBaseModules, matchesCutoutTemplate, refreshLinkedWorktops, roomWorktopBacksplashRegions, translateCabinetsWithWorktops, worktopBacksplashRegions } from './worktop.js';
 import { wallFinishSlices, wallSolidChords } from './wallSolids.js';
 
 it('fits the backsplash to a reversed wall and the slab top, respecting window openings and layer order', () => {
@@ -45,6 +45,20 @@ function base(id: string, x: number, y: number, width = 600, depth = 580): Modul
     catalogItemId: id.startsWith('sink') ? 'ksink-600' : 'kbase-600',
   };
 }
+
+it('joins adjacent automatic tops without replacing an authored top or bridging a cabinet gap', () => {
+  const wall = { id: 'north', start: { x: 0, y: 0 }, end: { x: 4000, y: 0 }, height: 2700, thickness: 150 };
+  const boundary = [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 3000 }, { x: 0, y: 3000 }];
+  const covered = base('covered', 2050, 75);
+  const top = WorktopSchema.parse({ id: 'authored', topZ: 890,
+    polygon: [{ x: 2050, y: 75 }, { x: 2650, y: 75 }, { x: 2650, y: 655 }, { x: 2050, y: 655 }] });
+  const modules = [base('a', 200, 75), base('b', 800, 75), base('gap', 1420, 75),
+    covered, base('island', 1400, 1000)];
+  const runs = roomWorktopBacksplashRegions(wall, { modules, worktops: [top] }, boundary);
+  expect(runs.map(({ start, end }) => [start, end]).sort((a, b) => a[0]! - b[0]!))
+    .toEqual([[200, 1400], [1420, 2020], [2050, 2650]]);
+  expect(runs.find(run => run.worktopId === 'authored')?.shapeMask.v0).toBe(890 / 2700);
+});
 
 function inside(poly: { x: number; y: number }[], x: number, y: number): boolean {
   let hit = false;

@@ -6,6 +6,10 @@ const softbox = { ambientPercent: 12, widthMm: 500, heightMm: 800, sideMm: 100, 
   riseMm: 120, reflections: true, kelvin: 5600 };
 
 describe('final from lighting proof', () => {
+  it('does not reevaluate the Client presentation cutaway preset when finalizing a proof', () => {
+    expect(lightingForProofFinal({ cyclesProof: true, autoCutawayDaylight: true, autoExposure: true }, 1.4))
+      .toEqual({ cyclesDetail: true, exposure: 1.4 });
+  });
   it('keeps the connected room balance recorded in the approved proof', () => {
     const proof = RenderLightingSchema.parse({
       cyclesProof: true, fixtureOutputOverrides: { spot: 25 }, connectedFixtureOutputOverrides: { spot: 8 },
@@ -73,6 +77,14 @@ describe('final from lighting proof', () => {
     const { ambientPercent: _ratio, shadowFloorPercent: _floor, ...placement } = aimed;
     expect(lightingForProofFinal(proof, undefined, 6.14).softbox).toEqual({ ...placement, fixedPowerW: 6.14 });
     expect(lightingForProofFinal(proof).softbox).toEqual(aimed);
+  });
+
+  it('keeps the selected reflection strength when finalizing a metered proof', () => {
+    const placement = { ...softbox, reflections: true, reflectionPercent: 35 };
+    const proof = RenderLightingSchema.parse({ cyclesProof: true, presentationFill: true, softbox: placement });
+    expect(lightingForProofFinal(proof, undefined, 2).softbox).toMatchObject({
+      reflections: true, reflectionPercent: 35, fixedPowerW: 2,
+    });
   });
 
   it('does not change fixed power, manual exposure, or overwrite an unavailable meter reading', () => {

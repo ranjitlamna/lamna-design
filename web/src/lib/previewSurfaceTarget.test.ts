@@ -1,6 +1,19 @@
 import { expect, it } from 'vitest';
 import { BoxGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, SpotLight, Vector2 } from 'three';
 import { currentSurfaceTarget, pickCentreSurface, registerSurfaceTarget, spotBeamImpact, sunReachesSurfaceFront } from './previewSurfaceTarget';
+import { stillFramingCamera } from './viewportBlenderCamera';
+
+it('picks behind the foreground clip plane in an off-axis still preview', () => {
+  const camera = stillFramingCamera({ pos: [0, 0, 1.5], target: [0, -4, 1.5], fovDeg: 65, nearClipM: 3.23 });
+  const room = new Group();
+  const foreground = new Mesh(new BoxGeometry(16, 6, .02), new MeshBasicMaterial());
+  foreground.position.set(0, 1.5, -3);
+  const background = new Mesh(new BoxGeometry(16, 6, .02), new MeshBasicMaterial());
+  background.position.set(0, 1.5, -4);
+  room.add(foreground, background);
+  expect(camera.near).toBe(3.23);
+  expect(pickCentreSurface(camera, room, new Vector2(.8, 0))?.y).toBe(-3990);
+});
 
 it('places a highlight along the reflected viewing ray and stops short of intervening furniture', () => {
   const camera = new PerspectiveCamera(50, 1, .1, 20);
@@ -54,6 +67,20 @@ it('keeps a reflected source below the closed room ceiling in an eye-level still
   camera.position.y = 3;
   camera.lookAt(0, .9, 0);
   expect(pickCentreSurface(camera, room, new Vector2(), false, 5000, false, lid)?.reflectionSource?.z).toBeGreaterThan(2500);
+});
+
+it('keeps a reflected softbox above the floor when aiming at a low front', () => {
+  const camera = new PerspectiveCamera(50, 1, .1, 20);
+  camera.position.set(0, 1.5, 1.2);
+  camera.lookAt(0, .45, 0);
+  const room = new Group();
+  const front = new Mesh(new PlaneGeometry(1, .8), new MeshBasicMaterial({ side: DoubleSide }));
+  front.position.y = .45;
+  room.add(front);
+
+  const small = pickCentreSurface(camera, room, new Vector2(), false, 1000, false, undefined, 200);
+  expect(small?.reflectionSource?.z).toBeGreaterThan(200);
+  expect(pickCentreSurface(camera, room, new Vector2(), false, 1000, false, undefined, 500)?.reflectionSource).toBeUndefined();
 });
 
 it('targets the visible face in plan millimetres, through hidden picking meshes', () => {

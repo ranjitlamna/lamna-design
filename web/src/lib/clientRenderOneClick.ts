@@ -25,18 +25,23 @@ export const CLIENT_PRESENTATION_RENDER = {
   },
 } as const;
 
-function firstPresentationLighting(room: Space | undefined, camera: BlenderCamera | undefined) {
+function firstPresentationLighting(room: Space | undefined, camera: BlenderCamera | undefined,
+  nearClipM?: number): NonNullable<RenderJobPayload['lighting']> {
   const base = CLIENT_PRESENTATION_RENDER.lighting;
   if (!room || !camera) return base;
   const visibleRoom = productionRoom(room);
-  const windows = visibleRoom.windows?.some(window => !window.hidden && window.glazing !== 'frosted' &&
+  // Frosted windows still transmit daylight even though the outside view is obscured.
+  const windows = visibleRoom.windows?.some(window => !window.hidden &&
     visibleRoom.walls.some(wall => wall.id === window.wallId && !wall.hidden));
   if (!windows) return base;
   const boundary = closedRoomBoundary(visibleRoom)?.map(([x, y]) => ({ x, y }));
   const [x, y, z] = camera.pos;
   const height = Math.max(...visibleRoom.walls.filter(wall => !wall.hidden).map(wall => wall.height));
-  if (!boundary || z <= 0 || z * 1000 >= height ||
-    !pointInPolygon({ x: x * 1000, y: y * 1000 }, boundary)) return base;
+  if (!boundary) return base;
+  if (z <= 0 || z * 1000 >= height || !pointInPolygon({ x: x * 1000, y: y * 1000 }, boundary)) {
+    // The native scene can see which receivers actually remain past the saved clip plane.
+    return (nearClipM ?? .05) > .05 ? { ...base, autoCutawayDaylight: true } : base;
+  }
   return {
     ...base, hdri: base.backdropHdri, physicalWindowLight: true, balanceDaylight: true,
     meterWhiteBalance: true, autoExposure: true, independentBackdropExposure: true,
@@ -74,6 +79,7 @@ export async function enqueueClientRender(input: {
   photograph?: boolean;
   fitLighting?: boolean;
   keepVerticals?: boolean;
+  nearClipM?: number;
   cameraBookmark?: RenderCameraBookmark;
   settings?: Pick<RenderJobPayload, 'lighting' | 'engine' | 'stillFormat' | 'stillFocus' | 'useProjectMaterials' | 'stylePrompt' | 'referenceImageDataUrl'>;
   captureSnapshot: ReturnType<typeof useSavedDesignSnapshot>;
@@ -91,6 +97,7 @@ export async function enqueueClientRender(input: {
     if (worktops.length) throw new ClientPresentationWorktopError(worktops.length);
   }
   const framing = input.clientPresentation && !input.cameraBookmark ? room?.renderSetup?.stillFraming : undefined;
+  const nearClipM = input.nearClipM ?? framing?.nearClipM;
   const savedId = framing?.camera.startsWith('saved:') ? framing.camera.slice(6) : undefined;
   const savedView = savedId && state.cameraBookmarks?.find(view => view.id === savedId && (!view.roomId || view.roomId === room?.id));
   const keepVerticals = framing?.keepVerticals ?? input.keepVerticals;
@@ -117,10 +124,11 @@ export async function enqueueClientRender(input: {
   }
   const bookmarkedCamera = cameraBookmark && state.cameraBookmarks?.find(view =>
     view.id === cameraBookmark.id && (!view.roomId || view.roomId === room?.id));
-  const selectedLighting: NonNullable<RenderJobPayload['lighting']> =
-    input.settings?.lighting ?? room?.renderSetup?.lighting ?? (input.clientPresentation ?
-      firstPresentationLighting(room, cameraBookmark ?
-        bookmarkedCamera && viewportPoseToBlenderCamera(bookmarkedCamera) : camera) : CLIENT_PRESENTATION_RENDER.lighting);
+  const savedLighting = room?.renderSetup?.lighting;
+  const suggestedLighting: NonNullable<RenderJobPayload['lighting']> = input.clientPresentation ? firstPresentationLighting(room, cameraBookmark ?
+    bookmarkedCamera && viewportPoseToBlenderCamera(bookmarkedCamera) : camera, nearClipM) : CLIENT_PRESENTATION_RENDER.lighting;
+  const roomLighting = savedLighting && Object.keys(savedLighting).length ? savedLighting : undefined;
+  const selectedLighting = input.settings?.lighting ?? roomLighting ?? suggestedLighting;
   const { cyclesProof: _proof, ...presentationLighting } = selectedLighting;
   const res = await designApi.post<RenderJob>('/render', {
     designId: input.designId,
@@ -133,6 +141,7 @@ export async function enqueueClientRender(input: {
     ...input.settings,
     ...(input.clientPresentation && { lighting: { ...presentationLighting, cyclesDetail: true } }),
     ...(stillFormat && { stillFormat }),
+    ...(nearClipM !== undefined && { nearClipM }),
     roomId: room?.id,
     ...(cameraBookmark ? { cameraBookmark } : camera ? { camera: { ...camera, ...(keepVerticals && { keepVerticals: true }) } } : {}),
   });

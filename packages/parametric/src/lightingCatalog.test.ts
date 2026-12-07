@@ -1,11 +1,56 @@
 import { describe, expect, it } from 'vitest';
-import { LightFixtureSchema } from '@lamna/types';
+import { LightFixtureSchema, SpaceSchema } from '@lamna/types';
 import { LIGHTING_CATALOG } from './lightingCatalog.js';
 import { architecturalLightGeometry, architecturalLightTarget, catalogCandelaRatio, fixtureBeamDegrees, spotBeamOptics, spotConeAtConstantBeam, symmetricFixtureBeam } from './lighting.js';
 import { computeLuxGrid } from './luxGrid.js';
-import { ceilingFixtureHeightAt } from './ceilingLighting.js';
+import { ceilingFixtureHeightAt, planRecessedGrid, resolveCeilingDownlights } from './ceilingLighting.js';
 
 describe('lightingCatalog', () => {
+  it('integrates a large rectangular aperture near the working plane and only from the emitting face', () => {
+    const measure = (height: number, width: number, angle: number, on = true) => {
+      const light = LightFixtureSchema.parse({ id: 'rectangle', kind: 'rectangular-area', x: 0, y: 0, z: height,
+        lumens: 1000, on, rectangularEmitter: { widthMm: width, heightMm: width === 300 ? 300 : 930.09,
+          azimuthDeg: 0, elevationDeg: angle, rollDeg: 0 } });
+      return computeLuxGrid([light], { planeZ: 0, cell: 1,
+        bounds: { minX: -.5, maxX: .5, minY: -.5, maxY: .5 } }).values[0]!;
+    };
+    expect(measure(2000, 4500, -90) / measure(2000, 300, -90)).toBeCloseTo(.583061, 5);
+    expect(measure(450, 4500, -90)).toBeCloseTo(170.91, 1);
+    expect(measure(100, 4500, -90)).toBeCloseTo(233.55, 1);
+    expect(measure(450, 4500, 90)).toBe(0);
+    expect(measure(450, 4500, -90, false)).toBe(0);
+    const vertical = LightFixtureSchema.parse({ id: 'wall-rectangle', kind: 'rectangular-area',
+      x: 0, y: 0, z: 377.437, lumens: 1000, rectangularEmitter: {
+        widthMm: 4500, heightMm: 930.09, azimuthDeg: 0, elevationDeg: 0, rollDeg: 90,
+      } });
+    const side = computeLuxGrid([vertical], { planeZ: 0, cell: 1,
+      bounds: { minX: 1999.5, maxX: 2000.5, minY: -.5, maxY: .5 } });
+    expect(side.values[0]).toBeCloseTo(10.93, 2);
+  });
+
+  it('moves an obstructed grid aperture and keeps clear and individually placed downlights fixed', () => {
+    const polygon = [{ x: 0, y: 0 }, { x: 2000, y: 0 }, { x: 2000, y: 2000 }, { x: 0, y: 2000 }];
+    const room = SpaceSchema.parse({
+      id: 'room', name: 'Kitchen', walls: polygon.map((start, i) => ({
+        id: 'wall-' + i, start, end: polygon[(i + 1) % 4], height: 2800, thickness: 120,
+      })),
+      falseCeiling: { enabled: true, polygon, dropMm: 100, lights: 2 },
+      modules: [{ id: 'high', type: 'base', x: 1300, y: 800, width: 240, depth: 400, height: 2750,
+        thick: 18, shelves: 2, drawers: 0, material: 'BWP' }],
+    });
+    const clear = resolveCeilingDownlights({ ...room, modules: [] });
+    const checked = resolveCeilingDownlights(room);
+    expect(checked.positions[0]).toEqual(clear.positions[0]);
+    expect(checked.positions[1]).toEqual({ x: 1750, y: 1000, fixtureId: 'fc-grid-downlight-1' });
+    expect(resolveCeilingDownlights(room, false).positions[1])
+      .toEqual({ x: 1600, y: 1000, fixtureId: 'fc-grid-downlight-1' });
+    expect(planRecessedGrid(room, polygon, 2, 2700, 38)[1]).toMatchObject({ x: 1700, y: 1000 });
+    expect(checked.generated[1]).toMatchObject({ x: 1750, y: 1000, z: 2700, id: 'fc-grid-downlight-1', lumens: 450 });
+    const authored = LightFixtureSchema.parse({ id: 'authored', kind: 'recessed', x: 1500, y: 1000, z: 2700, lumens: 450 });
+    expect(resolveCeilingDownlights({ ...room, lights: [authored] }).positions[1])
+      .toEqual({ x: 1500, y: 1000, fixtureId: 'authored' });
+  });
+
   it('softens spot optics without changing their half-power width or angular flux', () => {
     const original = spotBeamOptics(42, 36);
     const outer = spotConeAtConstantBeam(42, 36, 85)!;
@@ -23,6 +68,45 @@ describe('lightingCatalog', () => {
     expect(fixtureBeamDegrees({ kind: 'pendant' })).toBeUndefined();
     expect(fixtureBeamDegrees({ kind: 'recessed' })).toBeUndefined();
     expect(fixtureBeamDegrees({ kind: 'recessed', beamDeg: 24 })).toBe(24);
+  });
+  it.each([
+    { iesPreset: 'recessed-wide' },
+    { iesUrl: 'data:application/octet-stream;base64,SUVT' },
+  ])('adds only the contribution of a fixture with $iesPreset$iesUrl', profile => {
+    const pendant = LightFixtureSchema.parse({ id: 'pendant', kind: 'pendant', x: 0, y: 0, z: 2400,
+      lumens: 900, beamDeg: 60 });
+    const downlight = LightFixtureSchema.parse({ id: 'ies', kind: 'recessed', x: 1500, y: 0, z: 2400,
+      lumens: 1100, beamDeg: 38, ...profile });
+    const bounds = { minX: -.5, maxX: 1600, minY: -.5, maxY: .5 };
+    const opts = { bounds, cell: 200, planeZ: 800 };
+    const sampled = new Set<string>();
+    const candelaAt: typeof catalogCandelaRatio = (fixture, angle) => {
+      sampled.add(fixture.id);
+      return catalogCandelaRatio(fixture, angle);
+    };
+    const base = computeLuxGrid([pendant], opts);
+    const alone = computeLuxGrid([downlight], { ...opts, candelaAt });
+    const combined = computeLuxGrid([pendant, downlight], { ...opts, candelaAt });
+    expect(sampled).toEqual(new Set([downlight.id]));
+    for (const [i, lux] of base.values.entries()) {
+      expect(Math.abs(combined.values[i]! - alone.values[i]! - lux)).toBeLessThan(.001);
+    }
+    expect(computeLuxGrid([pendant, { ...downlight, on: false }], { ...opts, candelaAt })).toEqual(base);
+    expect(computeLuxGrid([pendant], { ...opts, candelaAt })).toEqual(base);
+  });
+  it.each([
+    { kind: 'pendant', beamDeg: 60 },
+    { kind: 'recessed' },
+  ])('uses nominal isotropic point output for an unprofiled $kind', optics => {
+    const fixture = LightFixtureSchema.parse({ id: 'point', x: 0, y: 0, z: 2400,
+      lumens: 900, ...optics });
+    for (const x of [0, 900, 1400]) {
+      const distance = Math.hypot(1.6, x / 1000);
+      const expected = 900 / (4 * Math.PI * distance ** 2) * (1.6 / distance);
+      const actual = computeLuxGrid([fixture], { cell: 1, planeZ: 800, candelaAt: catalogCandelaRatio,
+        bounds: { minX: x - .5, maxX: x + .5, minY: -.5, maxY: .5 } }).values[0];
+      expect(actual).toBeCloseTo(expected, 5);
+    }
   });
   it('aims an unprofiled recessed cone and spreads the same lumens across its saved width', () => {
     const fixture = LightFixtureSchema.parse({ id: 'manual', kind: 'recessed', x: 0, y: 0,

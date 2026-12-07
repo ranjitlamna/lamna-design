@@ -8,6 +8,7 @@ export interface BlenderCamera {
   target: [number, number, number];
   fovDeg: number;
   keepVerticals?: boolean;
+  nearClipM?: number;
 }
 
 /** Convert a saved editor camera from Y-up to the native still's plan/depth/height order. */
@@ -81,7 +82,7 @@ export function interiorRoomOverview(room: BlenderSubjectRoom): BlenderCamera | 
       for (const [start, end] of views) {
         const pos = alongX ? point(start, lane, eyeHeight) : point(lane, start, eyeHeight);
         const target = alongX ? point(end, lane, targetHeight) : point(lane, end, targetHeight);
-        if (!roomCameraEyeClear(pos, room) || !roomCameraEyeClear(target, room) || blockedByWall(pos, target, [room])) continue;
+        if (!roomCameraEyeClear(pos, room) || !roomCameraEyeClear(target, room) || blockedByRoomGeometry(pos, target, [room])) continue;
         return { pos, target, fovDeg: 52 };
       }
     }
@@ -106,6 +107,35 @@ export function blockedByWall(eye: number[], target: number[], rooms: BlenderSub
   return false;
 }
 
+/** Check the full eye-to-subject segment against the visible room shell and structural solids. */
+export function blockedByRoomGeometry(eye: number[], target: number[], rooms: BlenderSubjectRoom[]): boolean {
+  if (blockedByWall(eye, target, rooms)) return true;
+  for (const room of rooms) for (const box of room.structures ?? []) {
+    const angle = box.rotation * Math.PI / 180;
+    const cos = Math.cos(angle), sin = Math.sin(angle);
+    const local = (point: number[]) => {
+      const x = point[0]! * 1000 - box.x, y = point[1]! * 1000 - box.z;
+      return [x * cos + y * sin, -x * sin + y * cos, point[2]! * 1000 - box.y];
+    };
+    const from = local(eye), to = local(target);
+    const halves = [box.width / 2, box.depth / 2, box.height / 2];
+    let enter = 0, exit = 1;
+    for (const [axis, half] of halves.entries()) {
+      const start = from[axis]!, delta = to[axis]! - start;
+      if (Math.abs(delta) < 1e-8) {
+        if (Math.abs(start) > half) { exit = -1; break; }
+        continue;
+      }
+      const first = (-half - start) / delta, last = (half - start) / delta;
+      enter = Math.max(enter, Math.min(first, last));
+      exit = Math.min(exit, Math.max(first, last));
+      if (enter > exit) break;
+    }
+    if (enter <= exit && enter < 1) return true;
+  }
+  return false;
+}
+
 function subjectVisible(eye: BlenderCamera['pos'], subject: NonNullable<BlenderSubjectRoom['subjects']>[number], room: BlenderSubjectRoom): boolean {
   const yaw = subject.yaw * Math.PI / 180;
   const cos = Math.cos(yaw), sin = Math.sin(yaw);
@@ -114,10 +144,32 @@ function subjectVisible(eye: BlenderCamera['pos'], subject: NonNullable<BlenderS
   for (const u of [-subject.width / 2, subject.width / 2]) {
     for (const v of [-halfDepth, halfDepth]) {
       const corner = [(subject.x + u * cos - v * sin) / 1000, (subject.z + u * sin + v * cos) / 1000, height];
-      if (blockedByWall(eye, corner, [room])) return false;
+      if (blockedByRoomGeometry(eye, corner, [room])) return false;
     }
   }
   return true;
+}
+
+function frameStructureObstructions(camera: BlenderCamera, aspect: number, room: BlenderSubjectRoom): number {
+  const { pos, target, fovDeg } = camera;
+  const dx = target[0] - pos[0], dy = target[1] - pos[1];
+  const horizontal = Math.hypot(dx, dy);
+  const reach = Math.hypot(horizontal, target[2] - pos[2]);
+  const rightX = dy / horizontal, rightY = -dx / horizontal;
+  const tilt = (target[2] - pos[2]) / reach;
+  const verticalSpan = Math.tan(Math.min(fovDeg, 72) * Math.PI / 360) * reach;
+  const structureRoom = { ...room, walls: [] };
+  let blocked = 0;
+  for (const row of [-.6, 0, .6]) for (const col of [-.8, -.4, 0, .4, .8]) {
+    const side = col * aspect * verticalSpan, rise = row * verticalSpan;
+    const point = [
+      target[0] + side * rightX + rise * tilt * rightY,
+      target[1] + side * rightY - rise * tilt * rightX,
+      target[2] + rise * horizontal / reach,
+    ];
+    if (blockedByRoomGeometry(pos, point, [structureRoom])) blocked++;
+  }
+  return blocked;
 }
 
 /** Fit the eight corners of every cabinet in this elevation, including the nearest front corners. */
@@ -175,7 +227,7 @@ export function sanitaryRoomView(room: BlenderSubjectRoom, aspect: number): Blen
         y + distance * (Math.cos(angle) - side * Math.sin(angle)), 1.19];
       if (eye[0] < minX + .2 || eye[0] > minX + room.width / 1000 - .2 ||
           eye[1] < minY + .2 || eye[1] > minY + room.depth / 1000 - .2 || !roomCameraEyeClear(eye, room)) continue;
-      if (framed.some(s => blockedByWall(eye, [s.x / 1000, s.z / 1000, ((s.bottom ?? 0) + s.top) / 2000], [room]))) continue;
+      if (framed.some(s => blockedByRoomGeometry(eye, [s.x / 1000, s.z / 1000, ((s.bottom ?? 0) + s.top) / 2000], [room]))) continue;
       // Centre the projected vertical extent. A nearby WC foot appears lower in the
       // image than a basin foot at the same height farther from the camera.
       const run = Math.hypot(x - eye[0], y - eye[1]);
@@ -264,7 +316,7 @@ export function furnishedView(room: BlenderSubjectRoom, aspect = 16 / 9, cabinet
         const pos: BlenderCamera['pos'] = [x, y, Math.min(hanging.length ? 1.35 : 1.55, room.height / 1000 * .72)];
         if (!roomCameraEyeClear(pos, room) || !framed.every(subject => subjectVisible(pos, subject, room))) continue;
         // A nearby table foot and a distant ceiling canopy project to different distances from the lens.
-        const candidates = targets.filter(t => !blockedByWall(pos, t, [room]))
+        const candidates = targets.filter(t => !blockedByRoomGeometry(pos, t, [room]))
           .map(target => ({ target, fovDeg: elevationFov(framed, pos, target, aspect) }))
           .sort((a, b) => a.fovDeg - b.fovDeg);
         if (!candidates.length) continue;
@@ -303,21 +355,49 @@ export function furnishedView(room: BlenderSubjectRoom, aspect = 16 / 9, cabinet
     const cy = group.reduce((n,m)=>n+m.z*m.width,0) / weight / 1000;
     const target: BlenderCamera['target'] = [cx, cy, Math.min(1.35, Math.max(0.65, Math.max(...group.map(m=>m.top)) / 2000))];
     const reach = Math.min(5, Math.max(room.width, room.depth) / 1000);
+    const frontSamples: BlenderCamera['target'][] = room.structures?.length ? group.filter(s => s.cabinet).flatMap(s => {
+      const angle = s.yaw * Math.PI / 180;
+      const cos = Math.cos(angle), sin = Math.sin(angle);
+      const depth = (s.depth ?? 0) / 2;
+      const bottom = s.bottom ?? 0;
+      return [-.4, 0, .4].flatMap(u => [.15, .5, .85].map(v => [
+        (s.x + u * s.width * cos - depth * sin) / 1000,
+        (s.z + u * s.width * sin + depth * cos) / 1000,
+        (bottom + v * (s.top - bottom)) / 1000,
+      ] as BlenderCamera['target']));
+    }) : [];
+    let best: BlenderCamera | undefined;
+    let fewestOcclusions = Infinity;
+    const sides = cabinetPhotograph ? [0, .15, -.15, .30, -.30] : [.22, -.22, 0];
+    if (frontSamples.length) sides.push(.44, -.44, .66, -.66);
     // A long, narrow room can have less than a metre in front of an island.
     // Try closer interior positions while enforcing the same corner-fit limit.
     for (let d = reach; d >= 0.25; d *= 0.85) {
-      for (const side of cabinetPhotograph ? [0, .15, -.15, .30, -.30] : [.22, -.22, 0]) {
+      for (const side of sides) {
         const pos: BlenderCamera['pos'] = [cx - Math.sin(angle)*d + Math.cos(angle)*d*side,
           cy + Math.cos(angle)*d + Math.sin(angle)*d*side, Math.min(cabinetPhotograph ? 1.38 : 1.6, room.height / 1000 * .75)];
         if (pos[0] < x0 + 0.25 || pos[0] > x0 + room.width/1000 - 0.25 ||
             pos[1] < y0 + 0.25 || pos[1] > y0 + room.depth/1000 - 0.25) continue;
-        if (!roomCameraEyeClear(pos, room) || blockedByWall(pos, target, [room])) continue;
+        if (!roomCameraEyeClear(pos, room) || blockedByRoomGeometry(pos, target, [room])) continue;
         if (!group.every(s => (!cabinetPhotograph && s.cabinet) || subjectVisible(pos, s, room))) continue;
         // Use a narrower lens for a cabinet elevation seen across an open room.
         const fovDeg = elevationFov(group, pos, target, aspect, group.some(s => s.cabinet) ? 32 : 54, cabinetPhotograph);
-        if (fovDeg <= 120) return { pos, target, fovDeg };
+        if (fovDeg > 120) continue;
+        const camera = { pos, target, fovDeg };
+        if (!frontSamples.length) return camera;
+        // A clear centre can still hide most of a cabinet run behind a column.
+        // Prefer views that fit the run with the usual lens before using a wide fallback.
+        const occlusions = frontSamples.filter(point => blockedByRoomGeometry(pos, point, [room])).length;
+        const obstruction = frameStructureObstructions(camera, aspect, room);
+        if (occlusions === 0 && obstruction === 0 && fovDeg <= 72) return camera;
+        const score = occlusions * 2 + obstruction + (fovDeg > 72 ? frontSamples.length * 2 + 16 : 0);
+        if (score < fewestOcclusions) {
+          best = camera;
+          fewestOcclusions = score;
+        }
       }
     }
+    if (best) return best;
   }
   return undefined;
 }

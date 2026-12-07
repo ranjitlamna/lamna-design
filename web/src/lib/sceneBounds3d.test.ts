@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { applyFurnishedRoomCamera, applyFitPerspectiveCamera, applyInteriorPresentationCamera, applyWalkthroughCamera, bounds3dForModules, bounds3dForRoom, cabinetDetailView, furnishedLightingView, furnishedRoomView, nextCameraFitFrames, PRESENTATION_CAMERA_PADDING } from './sceneBounds3d';
 import type { Space } from '@lamna/types';
-import { bedLinenMesh, blockedByWall, catalogFurnitureOutline, catalogFurnitureParts, furnitureModelFit, furnitureSubject, furnishedView, moduleCarcassCenterYMm, modulePlanCorners, pointInPolygon, wallSolids } from '@lamna/parametric';
+import { bedLinenMesh, blockedByRoomGeometry, blockedByWall, catalogFurnitureOutline, catalogFurnitureParts, furnitureModelFit, furnitureSubject, furnishedView, moduleCarcassCenterYMm, modulePlanCorners, pointInPolygon, wallSolids } from '@lamna/parametric';
 import { stillFramingCamera } from './viewportBlenderCamera';
 
 const boxVertices = [-.5, .5].flatMap(x => [-.5, .5].flatMap(y => [-.5, .5].flatMap(z => [x, y, z])));
@@ -21,6 +21,41 @@ function furnitureVertices(item: NonNullable<Space['decor']>[number]): THREE.Vec
     return vertices;
   });
 }
+
+it.each([0, 90])('keeps the automatic cabinet photograph clear of a structural column at %s degrees', orientation => {
+  const corners = [{ x: 0, y: 0 }, { x: 5200, y: 0 }, { x: 5200, y: 4600 }, { x: 0, y: 4600 }];
+  const unit: Space['modules'][number] = {
+    id: 'unit', type: 'base', x: orientation ? 5125 : 2100, y: orientation ? 1900 : 75, orientation,
+    width: 600, depth: 580, height: 720, thick: 18, shelves: 1, drawers: 0, material: 'BWR',
+  };
+  const room: Space = { id: 'structural', name: 'Kitchen', modules: [unit], walls: corners.map((start, i) => ({
+    id: `wall-${i}`, start, end: corners[(i + 1) % 4]!, thickness: 150, height: 2700,
+  })) };
+  const original = furnishedRoomView(room, 16 / 9, true)!;
+  const scenePoint = ([x, y, z]: typeof original.pos) => new THREE.Vector3(x, z, y);
+  const midpoint = scenePoint(original.pos).lerp(scenePoint(original.target), .5);
+  const column = { id: 'column', x: midpoint.x * 1000 - 150, y: midpoint.z * 1000 - 150,
+    width: 300, depth: 300, height: 2700 };
+  const next = furnishedRoomView({ ...room, columns: [column] }, 16 / 9, true)!;
+  const solid = new THREE.Box3(new THREE.Vector3(column.x / 1000, 0, column.y / 1000),
+    new THREE.Vector3((column.x + column.width) / 1000, 2.7, (column.y + column.depth) / 1000));
+  const eye = scenePoint(next.pos);
+  const direction = scenePoint(next.target).sub(eye);
+  const hit = new THREE.Ray(eye, direction.clone().normalize()).intersectBox(solid, new THREE.Vector3());
+  expect(hit == null || eye.distanceTo(hit) >= direction.length()).toBe(true);
+  expect(next.target.slice(0, 2)).toEqual(original.target.slice(0, 2));
+  expect(furnishedRoomView({ ...room, columns: [{ ...column, hidden: true }] }, 16 / 9, true)).toEqual(original);
+});
+
+it('checks an angled beam at its actual height and only up to the camera target', () => {
+  const room = { width: 5000, depth: 4000, height: 2700, structures: [{
+    id: 'beam', kind: 'beam' as const, x: 2500, y: 2250, z: 1500,
+    width: 1600, depth: 250, height: 500, rotation: 45,
+  }] };
+  expect(blockedByRoomGeometry([2, .5, 2.3], [2, 3, 2.3], [room])).toBe(true);
+  expect(blockedByRoomGeometry([2, .5, 1.3], [2, 3, 1.3], [room])).toBe(false);
+  expect(blockedByRoomGeometry([2, .5, 2.3], [2, .6, 2.3], [room])).toBe(false);
+});
 
 it('frames a rotated cabinet from inside the room without cutting off its corners', () => {
   const corners = [{ x: 0, y: 0 }, { x: 4200, y: 0 }, { x: 4200, y: 3200 }, { x: 0, y: 3200 }];
@@ -261,6 +296,27 @@ it('composes a tighter dining photograph while keeping the pendant canopy in vie
   camera.lookAt(...shot.target);
   camera.updateMatrixWorld();
   expect(new THREE.Vector3(1.8,2,2.7).project(camera).y).toBeLessThan(.91);
+});
+
+it('fills more of a wide-room photograph with an offset dining group while keeping the aim above the floor', () => {
+  const corners = [{ x: 0, y: 0 }, { x: 6500, y: 0 }, { x: 6500, y: 5150 }, { x: 0, y: 5150 }];
+  const room: Space = {
+    id: 'dining', name: 'Dining', modules: [],
+    walls: corners.map((start, index) => ({
+      id: 'wall-' + index, start, end: corners[(index + 1) % 4]!, height: 2950, thickness: 150,
+    })),
+    decor: [
+      { id: 'table', catalogItemId: 'built-in:decor:dining-6', position: { x: 4830, y: 1760 }, orientation: 0, scale: 1, z: 0 },
+      ...[4280, 5290].flatMap(x => [1150, 2400].map(y => ({
+        id: `chair-${x}-${y}`, catalogItemId: 'built-in:decor:chair-dining', position: { x, y },
+        orientation: y < 1760 ? 180 : 0, scale: 1, z: 0,
+      }))),
+    ],
+  };
+  const shot = furnishedRoomView(room, 16 / 9, true)!;
+  const tableDistance = Math.hypot(shot.target[0] - shot.pos[0], shot.target[1] - shot.pos[1]);
+  expect(tableDistance * Math.tan(shot.fovDeg * Math.PI / 360)).toBeLessThan(1.7);
+  expect(shot.target[2]).toBeGreaterThanOrEqual(0);
 });
 
 it('keeps a six-seat dining arrangement and ceiling canopy within the photograph', () => {

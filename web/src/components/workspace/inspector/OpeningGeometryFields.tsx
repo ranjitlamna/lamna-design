@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { doorTypeKey, openingTypeLabel, openingPlacementError, windowTypeKey, wallSetout, wallLength, type OpeningKind, type WallSetout } from '@lamna/parametric';
+import { doorTypeKey, openingTypeLabel, openingPlacementError, windowTypeKey, wallSetout, wallLength, windowPositionWithinWall, type OpeningKind, type WallSetout } from '@lamna/parametric';
 import type { Door, Space, WindowOpening } from '@lamna/types';
 import { NumberField } from './Field';
 
@@ -29,11 +29,15 @@ export function OpeningGeometryFields({ room, opening, kind, update }: OpeningPr
     <NumberField label={label} value={value} min={min} max={max} precision={3} reviewSharedChanges
       validate={n => n < min || n > max ? 'Enter a value between ' + min + ' and ' + max + ' mm.' : validate({ [prop]: n })}
       onChange={n => update({ [prop]: n })} />;
-  const currentIssue = openingPlacementError(room, opening, kind);
+  const currentIssue = openingPlacementError(room, opening, kind, reference);
+  const fittedPosition = kind === 'window' ? windowPositionWithinWall(room, opening as WindowOpening, reference) : undefined;
   const procurementType = openingTypeLabel(room, kind === 'door' ? doorTypeKey(opening, wall) : windowTypeKey(opening, wall));
   return <>
     {procurementType && <p className="text-xs">Procurement type <strong>{procurementType}</strong></p>}
     {currentIssue && <p role="alert" className="py-1 text-xs text-amber-700">{currentIssue}</p>}
+    {fittedPosition !== undefined && <button type="button" className="ws-btn" onClick={() => update({ position: fittedPosition })}>
+      Move window to fit wall
+    </button>}
     {span.datum === 'Inside faces' ? <label className="flex items-center justify-between text-xs">
       Measurement reference
       <select className="ws-input" value={useAxis ? 'axis' : 'face'} onChange={e => setUseAxis(e.target.value === 'axis')}>

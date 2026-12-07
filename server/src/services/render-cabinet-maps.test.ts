@@ -1,6 +1,7 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { PNG } from 'pngjs';
 import { expect, it, vi } from 'vitest';
 import { env } from '../config/env.js';
 import { saveCabinetSurfaceMap, deleteCabinetSurfaceMap, laminateSurfaceMapKey } from '../lib/cabinetSurfaceMap.js';
@@ -12,6 +13,41 @@ import { CabinetMapSnapshotSchema, LaminateMapSnapshotSchema, WorktopMapSnapshot
 
 const { findMany } = vi.hoisted(() => ({ findMany: vi.fn() }));
 vi.mock('../db.js', () => ({ prisma: { material: { findMany } } }));
+
+it('keeps two same-name photos distinct and resolves saved IDs through a rename', async () => {
+  const previous = env.UPLOAD_DIR;
+  env.UPLOAD_DIR = await mkdtemp(path.join(os.tmpdir(), 'lamna-local-finish-id-'));
+  try {
+    const names = [{ name: 'Shared oak', id: 'a' }, { name: 'Shared oak', id: 'b' }];
+    const photos = await Promise.all(names.map(async ({ id }, index) => {
+      const image = new PNG({ width: 1, height: 1 });
+      image.data.set([index ? 30 : 190, index ? 150 : 42, 80, 255]);
+      const bytes = PNG.sync.write(image);
+      const file = materialAlbedoFs('org', id, 'png');
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, bytes);
+      return bytes;
+    }));
+    const part = { cabinetFront: true as const, materialName: 'Shared oak', x: 0, z: 0, width: 600, depth: 18, height: 720 };
+    const parts = names.map(({ id }) => ({ ...part, localMaterialId: id, albedo: undefined as string | undefined }));
+    findMany.mockResolvedValue(names.slice().reverse());
+    const snapshot = await snapshotCabinetMaps('org', parts, 1);
+    expect(Object.keys(snapshot)).toEqual(['id:a', 'id:b']);
+    const scene: BlenderScene = { rooms: [{ width: 3000, depth: 3000, height: 2600, walls: [], lights: [], modules: parts }] };
+    applyPinnedCabinetMaps(scene, snapshot, 1);
+    expect(await Promise.all(parts.map(panel => readFile(panel.albedo!)))).toEqual(photos);
+    await expect(snapshotCabinetMaps('org', [part], 1)).rejects.toThrow('Multiple cabinet finishes');
+    findMany.mockResolvedValue([{ ...names[0], name: 'Renamed oak' }, names[1]]);
+    expect(await snapshotCabinetMaps('org', [parts[0]!], 1)).toEqual({ 'id:a': snapshot['id:a'] });
+    expect(await snapshotCabinetMaps('org', [part], 1)).toEqual({ 'name:Shared oak': snapshot['id:b'] });
+    findMany.mockResolvedValue([names[1]]);
+    await expect(snapshotCabinetMaps('org', [parts[0]!], 1)).rejects.toThrow('selected cabinet finish is unavailable');
+  } finally {
+    const folder = env.UPLOAD_DIR;
+    env.UPLOAD_DIR = previous;
+    await rm(folder, { recursive: true, force: true });
+  }
+});
 
 it('freezes only selected cabinet map bytes, including absence, and checks archive availability', async () => {
   const was = env.UPLOAD_DIR;
@@ -57,7 +93,8 @@ it('freezes only selected cabinet map bytes, including absence, and checks archi
     expect(part.innerFace.cabinetNormal).toBeUndefined();
     await rm(renderSwatchPath(filename));
     await expect(verifyPinnedCabinetMaps(locked)).rejects.toThrow('frozen cabinet texture is missing');
-    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { orgId: 'org', name: { in: ['QA white'] } } }));
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { orgId: 'org',
+      OR: [{ name: { in: ['QA white'] } }, { id: { in: [] } }] } }));
   } finally {
     env.UPLOAD_DIR = was;
     await rm(temp, { recursive: true, force: true });

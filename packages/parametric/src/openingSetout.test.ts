@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Space, Wall } from '@lamna/types';
-import { openingPlacementError, wallPlanBand, wallSetout } from './openingSetout.js';
+import { openingPlacementError, wallPlanBand, wallSetout, windowPositionWithinWall } from './openingSetout.js';
 import { drawingPlanExtents } from './planDrawScale.js';
 import { rectangleLockTargets } from './surveyBasis.js';
 
@@ -35,5 +35,16 @@ describe('opening set-out', () => {
     expect(openingPlacementError(room,{ ...win,sillHeight:2000 },'window')).toBeUndefined();
     expect(openingPlacementError(room,{ ...win,sillHeight:2510 },'window')).toContain('wall height');
     expect(openingPlacementError(room,{ ...win,position:3900 },'window')).toContain('host wall');
+  });
+  it('moves a clipped window inside the return faces while retaining its full width', () => {
+    const window = { id: 'window', wallId: 'A', position: 3300, width: 1200, height: 1100, sillHeight: 1000 };
+    const room: Space = { id: 'r', name: 'Kitchen', walls, modules: [], windows: [window] };
+    const span = wallSetout(walls[0]!, walls);
+    expect(windowPositionWithinWall(room, window, span)).toBe(2650);
+    expect(windowPositionWithinWall(room, { ...window, position: 0 }, span)).toBe(100);
+    expect(windowPositionWithinWall(room, { ...window, position: 2650 }, span)).toBeUndefined();
+    expect(windowPositionWithinWall(room, { ...window, width: 3900 }, span)).toBeUndefined();
+    const door = { id: 'door', wallId: 'A', position: 2100, width: 700, height: 2000 };
+    expect(windowPositionWithinWall({ ...room, doors: [door] }, window, span)).toBeUndefined();
   });
 });

@@ -172,7 +172,7 @@ function distPointToSegment(
 function tryApplyMaterialDrop(
   room: Space,
   world: { x: number; y: number },
-  material: Pick<LamnaDesignMaterialDragPayload, 'name' | 'stockCore' | 'laminateMasterId'>,
+  material: Pick<LamnaDesignMaterialDragPayload, 'name' | 'stockCore' | 'laminateMasterId' | 'localMaterialId'>,
   layerVisible: (layerId?: string) => boolean
 ): boolean {
   const ds = useDesignStore.getState();
@@ -182,10 +182,10 @@ function tryApplyMaterialDrop(
   const sel = ws.selection;
   const applyToPart = () => {
     if (sel.parentId !== room.id || !selectedModuleId) return false;
-    if (sel.kind === 'module-panel') return applyMaterialToPanel(room.id, selectedModuleId, sel.id, materialName, material.stockCore, material.laminateMasterId);
-    if (sel.kind === 'module-door-leaf') return applyMaterialToFront(room.id, selectedModuleId, sel.id, materialName, material.stockCore, material.laminateMasterId);
+    if (sel.kind === 'module-panel') return applyMaterialToPanel(room.id, selectedModuleId, sel.id, materialName, material.stockCore, material.laminateMasterId, material.localMaterialId);
+    if (sel.kind === 'module-door-leaf') return applyMaterialToFront(room.id, selectedModuleId, sel.id, materialName, material.stockCore, material.laminateMasterId, material.localMaterialId);
     if (sel.kind === 'module-face' && isCabinetFaceKey(sel.id)) {
-      applyMaterialToModuleFace(room.id, selectedModuleId, sel.id, materialName, material.laminateMasterId);
+      applyMaterialToModuleFace(room.id, selectedModuleId, sel.id, materialName, material.laminateMasterId, material.localMaterialId);
       return true;
     }
     if (sel.kind === 'wardrobe-internal') return applyMaterialToInsert(room.id, sel.id, materialName, material.stockCore);
@@ -197,7 +197,7 @@ function tryApplyMaterialDrop(
     if (!layerVisible(mod.layerId)) continue;
     if (worldPointInModule(world.x, world.y, mod)) {
       if (mod.id === selectedModuleId && (sel.kind === 'module-panel' || sel.kind === 'module-door-leaf' || sel.kind === 'module-face' || sel.kind === 'wardrobe-internal')) return applyToPart();
-      applyMaterialToModule(room.id, mod.id, materialName, material.stockCore, material.laminateMasterId);
+      applyMaterialToModule(room.id, mod.id, materialName, material.stockCore, material.laminateMasterId, material.localMaterialId);
       return true;
     }
   }
@@ -224,7 +224,7 @@ function tryApplyMaterialDrop(
   }
 
   if (sel.kind === 'module' && sel.parentId === room.id) {
-    applyMaterialToModule(room.id, sel.id, materialName, material.stockCore, material.laminateMasterId);
+    applyMaterialToModule(room.id, sel.id, materialName, material.stockCore, material.laminateMasterId, material.localMaterialId);
     return true;
   }
   if (sel.kind === 'module-panel' || sel.kind === 'module-door-leaf' || sel.kind === 'module-face' || sel.kind === 'wardrobe-internal') return applyToPart();
@@ -755,7 +755,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
       const matRaw = e.dataTransfer.getData(LAMNA_DESIGN_MATERIAL_MIME);
       if (matRaw) {
         try {
-          const parsed = JSON.parse(matRaw) as { name?: string; stockCore?: unknown; laminateMasterId?: number };
+          const parsed = JSON.parse(matRaw) as Partial<LamnaDesignMaterialDragPayload> & { stockCore?: unknown };
           if (parsed.name && typeof parsed.name === 'string') {
             const stage = stageRef.current;
             if (stage) {
@@ -764,7 +764,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
               const world = snap(screenToWorld(screen));
               const core = StockCoreSchema.optional().safeParse(parsed.stockCore);
               if (core.success && tryApplyMaterialDrop(room, world, { name: parsed.name, stockCore: core.data,
-                laminateMasterId: parsed.laminateMasterId }, layerViz.visible)) return;
+                laminateMasterId: parsed.laminateMasterId, localMaterialId: typeof parsed.localMaterialId === 'string' ? parsed.localMaterialId : undefined }, layerViz.visible)) return;
             }
           }
         } catch {

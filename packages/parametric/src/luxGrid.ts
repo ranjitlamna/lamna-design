@@ -1,5 +1,5 @@
 import type { LightFixture, Point2D } from '@lamna/types';
-import { architecturalHeadOutput, architecturalLightGeometry, architecturalLightTarget, fixtureBeamDegrees, recessedConeOptics, symmetricFixtureBeam } from './lighting.js';
+import { architecturalHeadOutput, architecturalLightGeometry, architecturalLightTarget, fixtureBeamDegrees, rectangularLightFrame, recessedConeOptics, symmetricFixtureBeam } from './lighting.js';
 
 /**
  * Cheap floor-plane lux estimator. For each fixture we add an inverse-square
@@ -32,8 +32,8 @@ export interface LuxGridOptions {
   /** Cell size, mm. Defaults to 200 mm. */
   cell?: number;
   /**
-   * Optional IES profile sampler keyed by `iesUrl`/`iesPreset`. Provided by
-   * the caller so this module stays free of fetch/atob plumbing.
+   * Optional sampler for fixtures that have an `iesUrl` or `iesPreset`.
+   * Provided by the caller so this module stays free of fetch/atob plumbing.
    */
   candelaAt?: (fixture: LightFixture, angleDeg: number) => number;
 }
@@ -43,6 +43,38 @@ interface LuxEmitter {
   source: LightFixture;
   area: boolean;
   aim?: Point2D & { z: number };
+}
+
+type Vec3 = readonly [number, number, number];
+
+/** Clip the aperture to the hemisphere seen by the upward-facing work plane. */
+function clipAperture(corners: Vec3[], planeZ: number): Vec3[] {
+  return corners.flatMap((end, i) => {
+    const start = corners[(i + corners.length - 1) % corners.length]!;
+    const crosses = (start[2] > planeZ) !== (end[2] > planeZ);
+    const t = crosses ? (planeZ - start[2]) / (end[2] - start[2]) : 0;
+    const clip: Vec3 = [start[0] + t * (end[0] - start[0]), start[1] + t * (end[1] - start[1]), planeZ];
+    if (end[2] > planeZ) return crosses ? [clip, end] : [end];
+    return crosses ? [clip] : [];
+  });
+}
+
+/** Project the aperture's solid angle onto the receiving plane. */
+function projectedSolidAngle(vertices: Vec3[], x: number, y: number, z: number) {
+  const rays = vertices.map(([px, py, pz]) => {
+    const dx = px - x, dy = py - y, dz = pz - z;
+    const length = Math.hypot(dx, dy, dz) || 1;
+    return [dx / length, dy / length, dz / length] as const;
+  });
+  let integral = 0;
+  for (let i = 0; i < rays.length; i++) {
+    const [ax, ay, az] = rays[i]!;
+    const [bx, by, bz] = rays[(i + 1) % rays.length]!;
+    const crossZ = ax * by - ay * bx;
+    const sine = Math.hypot(ay * bz - az * by, az * bx - ax * bz, crossZ);
+    if (sine > 1e-12) integral += crossZ * Math.atan2(sine, ax * bx + ay * by + az * bz) / sine;
+  }
+  return Math.abs(integral) / 2;
 }
 
 export function computeLuxGrid(
@@ -58,6 +90,26 @@ export function computeLuxGrid(
 
   const emitters = fixtures.flatMap<LuxEmitter>(fixture => {
     if (fixture.on === false || fixture.hidden) return [];
+    const aperture = fixture.rectangularEmitter;
+    if (aperture) {
+      const { widthAxis, heightAxis, normal } = rectangularLightFrame(aperture);
+      const corners = ([[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]] as const).map(([u, v]): Vec3 => [
+        fixture.x + u * aperture.widthMm * widthAxis[0] + v * aperture.heightMm * heightAxis[0],
+        fixture.y + u * aperture.widthMm * widthAxis[1] + v * aperture.heightMm * heightAxis[1],
+        fixture.z + u * aperture.widthMm * widthAxis[2] + v * aperture.heightMm * heightAxis[2],
+      ]);
+      const vertices = clipAperture(corners, planeZ);
+      const luminance = (fixture.lumens ?? 1200) * 1_000_000 / (Math.PI * aperture.widthMm * aperture.heightMm);
+      if (vertices.length >= 3) {
+        for (let row = 0; row < rows; row++) for (let col = 0; col < cols; col++) {
+          const x = bounds.minX + (col + .5) * cell;
+          const y = bounds.minY + (row + .5) * cell;
+          const front = (x - fixture.x) * normal[0] + (y - fixture.y) * normal[1] + (planeZ - fixture.z) * normal[2];
+          if (front > 1e-7) values[row * cols + col]! += luminance * projectedSolidAngle(vertices, x, y, planeZ);
+        }
+      }
+      return [];
+    }
     const geometry = architecturalLightGeometry(fixture);
     if (!geometry) {
       const target = fixture.target;
@@ -90,10 +142,14 @@ export function computeLuxGrid(
     const beamEdge = Math.cos(beam / 2);
     const manualCone = recessedConeOptics(fixture);
     const fade = manualCone ? .25 : (fixture.beamEdgeSoftness ?? 36) / 100;
-    const distribution = !manualCone && (!fixture.style || fixture.iesUrl || fixture.iesPreset) ? opts.candelaAt : undefined;
+    const distribution = fixture.iesUrl || fixture.iesPreset ? opts.candelaAt : undefined;
     const solid = 2 * Math.PI * (1 - beamEdge) * (fixture.style && !distribution ? 1 - fade / 2 : 1);
     const symmetric = symmetricFixtureBeam(fixture);
-    const peakCandela = lumens / (area ? Math.PI : manualCone?.solidAngle ?? symmetric?.solidAngle ?? Math.max(0.05, solid));
+    // Unhoused pendants and unsized recessed bulbs use the native point-light model.
+    const point = !fixture.style && (fixture.kind === 'pendant' || fixture.kind === 'recessed') &&
+      fixtureBeamDegrees(fixture) === undefined;
+    const peakCandela = lumens / (area ? Math.PI : point ? 4 * Math.PI
+      : manualCone?.solidAngle ?? symmetric?.solidAngle ?? Math.max(0.05, solid));
     const aimedLength = aim ? Math.hypot(aim.x, aim.y, aim.z) : 0;
     for (let r = 0; r < rows; r++) {
       const py = bounds.minY + (r + 0.5) * cell;
@@ -110,7 +166,8 @@ export function computeLuxGrid(
         const polar = aim && aimedLength ? (dx * aim.x + dy * aim.y + dz * aim.z) / (dist * aimedLength) : cosTheta;
         const angle = Math.acos(Math.min(1, Math.max(-1, polar))) * (180 / Math.PI);
         const cone = Math.max(0, Math.min(1, (polar - beamEdge) / Math.max(1e-8, (1 - beamEdge) * fade)));
-        const ratio = area ? Math.max(0, polar) : distribution ? distribution(fixture, angle) : symmetric ? Math.max(0, polar) ** symmetric.exponent
+        const ratio = area ? Math.max(0, polar) : point ? 1
+          : distribution ? distribution(fixture, angle) : symmetric ? Math.max(0, polar) ** symmetric.exponent
           : fixture.style || manualCone ? cone * cone * (3 - 2 * cone) : Math.max(0, polar);
         const I = peakCandela * ratio;
         const lux = (I * cosTheta) / (dist2 / 1_000_000); // dist in m

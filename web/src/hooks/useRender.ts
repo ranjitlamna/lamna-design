@@ -35,6 +35,8 @@ export interface RenderJobPayload {
   kind?: 'still_hd' | 'still_fhd' | 'still_4k' | 'panorama_360' | 'ai_viewport';
   engine?: 'eevee' | 'cycles-cpu' | 'cycles-gpu';
   renderCompute?: 'eevee' | 'cycles-cpu' | 'cycles-gpu';
+  shotBlend?: { sha256: string; bytes: number };
+  shotExr?: { sha256: string; bytes: number };
   meteredExposure?: number;
   resolvedWhiteBalance?: { kelvin: number; tint: number };
   resolvedDaylightBalance?: DaylightBalanceLevels;
@@ -57,7 +59,7 @@ export interface RenderJobPayload {
   cabinetMapsRefreshed?: true;
   unavailableSwatches?: Array<{ id: number; name?: string }>;
   edgeBandFinishes?: Record<string, { id: number; name: string }>;
-  camera?: { pos: [number, number, number]; target: [number, number, number]; fovDeg: number; keepVerticals?: boolean };
+  camera?: { pos: [number, number, number]; target: [number, number, number]; fovDeg: number; keepVerticals?: boolean; nearClipM?: number };
   cameraBookmarkName?: string;
   previewFallback?: boolean;
   note?: string;
@@ -166,6 +168,8 @@ export function useEnqueueRender() {
       sourceStillId?: string;
       useSourceRevision?: boolean;
       finalizeLightingProof?: boolean;
+      keepBlend?: boolean;
+      keepSceneLinear?: boolean;
       recoverMissingSwatches?: boolean;
       recoverSwatchId?: number;
       kind: 'still_hd' | 'still_fhd' | 'still_4k' | 'panorama_360';
@@ -174,6 +178,7 @@ export function useEnqueueRender() {
       panoResolution?: '4k' | '6k' | '8k';
       stillFormat?: StillFormat;
       stillFocus?: RenderJobPayload['stillFocus'];
+      nearClipM?: number;
       useProjectMaterials?: boolean;
       stylePrompt?: string;
       referenceImageDataUrl?: string;

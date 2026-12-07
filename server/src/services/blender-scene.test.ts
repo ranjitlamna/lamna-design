@@ -1,6 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import { projectStateToScene, selectRenderRoom } from './blender-renderer.js';
-import { DOWNWARD_GLOBE_IES, kelvinToRgbHex } from '@lamna/parametric';
+import { DOWNWARD_GLOBE_IES, kelvinToRgbHex, makeFixture } from '@lamna/parametric';
+import { LightFixtureSchema } from '@lamna/types';
+
+it('exports the centre, dimensions and rolled frame of an independently aimed area light', () => {
+  const id = 'calibration-area';
+  const fixture = LightFixtureSchema.parse(makeFixture({ id, kind: 'rectangular-area', x: 8100, y: 1200,
+    z: 1177, lumens: 1500, on: false, rectangularEmitter: {
+      widthMm: 4500, heightMm: 930.09, azimuthDeg: 180, elevationDeg: 0, rollDeg: 90,
+    } }));
+  const scene = projectStateToScene(JSON.stringify({ rooms: [{ id: 'light-room', walls: [], modules: [], lights: [fixture] }] }));
+  const room = scene.rooms[0]!;
+  const light = room.lights?.[0];
+  expect(room.lights).toHaveLength(1);
+  expect(light).toMatchObject({ id, x: 8100, y: 1177, z: 1200, power: 5, on: false,
+    rectangularEmitter: { widthMm: 4500, heightMm: 930.09 } });
+  expect(light?.ies).toBeUndefined();
+  expect(light?.housing).toBeUndefined();
+  for (const [axis, expected] of Object.entries({ normal: [-1, 0, 0], widthAxis: [0, 0, -1], heightAxis: [0, -1, 0] })) {
+    const frame = light!.rectangularEmitter!;
+    const actual = frame[axis as 'normal' | 'widthAxis' | 'heightAxis'];
+    actual.forEach((value, index) => expect(value).toBeCloseTo(expected[index]!, 10));
+  }
+  expect(LightFixtureSchema.safeParse({ ...fixture, rectangularEmitter: undefined }).success).toBe(false);
+});
 
 it('owns a rotated shared wall once when opening a saved door into the hall', () => {
   const rotate = ([x, y]: [number, number]) => ({ x: .8 * x - .6 * y, y: .6 * x + .8 * y });
@@ -368,7 +391,7 @@ it('clips a tiled wall mask around the window on the room-facing side of a rever
 it('passes the selected window glazing to the renderer without changing pane geometry', () => {
   const source = JSON.parse(state);
   const opening = { id: 'window', wallId: 'w1', position: 1500, width: 1000, height: 900, sillHeight: 900 };
-  const pane = (window: typeof opening & { glazing?: 'frosted' | 'anti-reflective' }) => {
+  const pane = (window: typeof opening & { glazing?: 'frosted' | 'anti-reflective' | 'rated-clear-t70-v1' }) => {
     source.rooms[0].windows = [window];
     return projectStateToScene(JSON.stringify(source)).rooms[0]!.trim?.find(part => part.kind === 'window');
   };
@@ -377,6 +400,7 @@ it('passes the selected window glazing to the renderer without changing pane geo
   expect(original).not.toHaveProperty('glazing');
   expect(pane({ ...opening, glazing: 'frosted' })).toEqual({ ...original, glazing: 'frosted' });
   expect(pane({ ...opening, glazing: 'anti-reflective' })).toEqual({ ...original, glazing: 'anti-reflective' });
+  expect(pane({ ...opening, glazing: 'rated-clear-t70-v1' })).toEqual({ ...original, glazing: 'rated-clear-t70-v1' });
 });
 
 it('keeps wall paint colour and applies its sheen to both the base wall and a side override', () => {

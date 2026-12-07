@@ -49,6 +49,27 @@ it('keeps the frosted pendant bulb aligned after scaling and honors its switch',
   expect(supplierLampOptics({ ...lamp, lamp: { on: false, lumens: 650, kelvin: 3000 } })?.lumens).toBe(0);
 });
 
+it('keeps the ornate chandelier passive until switched on and fits its two candle rings', () => {
+  const item = { id: 'ornate', catalogItemId: 'built-in:decor:studio-chandelier-03',
+    position: { x: 1600, y: 2000 }, z: 1600, orientation: 90, scale: 1.2 };
+  const lamp = furnitureLampSettings(item)!;
+  expect(lamp).toEqual({ on: false, lumens: 315, kelvin: 2700 });
+  expect(furnitureModelUrl(item)).toBe('/furniture/studio-chandelier-03.glb');
+  expect(supplierLampOptics(item)).toBeUndefined();
+  expect(supplierLampOptics({ ...item, lamp })?.lumens).toBe(0);
+
+  const on = { ...item, lamp: { ...lamp, on: true } };
+  expect(furnitureModelUrl(on)).toBe('/furniture/studio-chandelier-03-candles.glb');
+  const optics = supplierLampOptics(on)!;
+  expect(optics.material).toBe('Chandelier_03_candle_tip');
+  expect(optics.lumens * optics.centers.length).toBe(315);
+  const fit = furnitureModelFit(on)!;
+  expect(optics.centers.filter(([, height]) => height < 1600 + fit.height * .4)).toHaveLength(12);
+  expect(optics.centers.filter(([, height]) => height > 1600 + fit.height * .4)).toHaveLength(6);
+  expect(optics.centers[0]![0]).toBeCloseTo(1600 + .117866 * fit.depth);
+  expect(optics.centers[0]![2]).toBeCloseTo(2000 + .429975 * fit.width);
+});
+
 it.each(['strip', 'linear'])('uses one downward diffuser for a resized catalogue %s', family => {
   const row = DECOR_SEED.find(item => item.id?.startsWith(`built-in:decor:collection-${family}-`))!;
   const item = { id: 'diffuser', catalogItemId: row.id!, position: { x: 900, y: 1350 },

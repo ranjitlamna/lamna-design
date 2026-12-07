@@ -12,6 +12,7 @@ import { toast } from 'sonner';
 import { useDesignStore } from '../../../stores/design.store';
 import { isCabinetFaceKey, useWorkspaceStore, type CabinetFaceKey } from '../../../stores/workspace.store';
 import { lpLaminateSwatchUrl, useLpLaminateCatalogue } from '../../../hooks/useLamnaPlus';
+import { useMaterials } from '../../../hooks/useMaterials';
 import { PanelMaterialsFields } from '../inspector/PanelMaterialsFields';
 import { Field, NumberField, SectionHeader, TextField } from '../inspector/Field';
 
@@ -29,7 +30,8 @@ function PanelSampleSize({ finishId, open, sample, onChange, side, panel, grainM
         { responseType: 'blob', signal, timeout: 8000 });
       const { canvas, sourceWidth, sourceHeight } = await readSwatchPhoto(data);
       return { width: canvas.width, height: canvas.height, sourceWidth, sourceHeight,
-        spanMm: parseSwatchSpanMm(headers['x-lamna-photo-span-mm']) };
+        spanMm: parseSwatchSpanMm(headers['x-lamna-photo-span-mm']),
+        measured: headers['x-lamna-photo-span-source'] === 'measured' };
     },
   });
   const missingPhoto = isAxiosError(photo.error) && photo.error.response?.status === 404;
@@ -54,7 +56,7 @@ function PanelSampleSize({ finishId, open, sample, onChange, side, panel, grainM
           rotationDeg: 0, offsetXmm: 0, offsetYmm: 0 });
       }} />{side} custom sample size</label>
     {photo.data && !sample && <p className="text-xs text-[color:var(--muted-foreground)]">{side} native render scale: {photo.data.spanMm
-      ? `${photo.data.spanMm.join(' × ')} mm (supplier-layout estimate)` : 'estimated'}</p>}
+      ? `${photo.data.spanMm.join(' × ')} mm (${photo.data.measured ? 'measured photo' : 'supplier-layout estimate'})` : 'estimated'}</p>}
     {photo.isError && !photo.data && <p className="text-xs text-amber-800" role="status">
       {missingPhoto ? `${side} catalogue photo unavailable. Finish appearance is approximate.`
         : `${side} photo could not be loaded. Its availability is unverified.`}
@@ -96,6 +98,14 @@ export function CabinetMaterials({ mod, roomId }: { mod: Module; roomId: string 
   const applyLaminateSheen = useDesignStore(s => s.applyLaminateSheen);
   const style = useDesignStore(s => s.state.rooms.find(room => room.id === roomId)?.moduleStyles?.find(item => item.moduleId === moduleId));
   const panels = useMemo(() => panelsOf(mod, undefined, { style }), [mod, style]);
+  const { data: localMaterials } = useMaterials();
+  const unresolved = [...new Set(panels.flatMap(panel => {
+    if (!panel.frontKey && !panel.localMaterialId) return [];
+    if (panel.localMaterialId) return localMaterials && !localMaterials.some(item => item.id === panel.localMaterialId)
+      ? [panel.material] : [];
+    if (panel.panelMaterials?.outer || panel.panelMaterials?.inner) return [];
+    return (localMaterials?.filter(item => item.name === panel.material).length ?? 0) > 1 ? [panel.material] : [];
+  }))];
   const fronts = useMemo(() => panels.filter(panel => panel.frontKey), [panels]);
   const focusedDoorLeaf = fronts.findIndex(panel => panel.frontKey === (selection.kind === 'module-door-leaf' ? selection.id : undefined));
   const focusedFrontKey = fronts[focusedDoorLeaf]?.frontKey;
@@ -178,6 +188,9 @@ export function CabinetMaterials({ mod, roomId }: { mod: Module; roomId: string 
     set({ finishReferences: refs.length ? refs : undefined });
   }
   return <section className="space-y-2 p-2">
+    {unresolved.length > 0 && <p role="alert" className="text-xs">
+      Choose the intended swatch in Project stock and swatches for {unresolved.join(', ')}.
+    </p>}
     <h3 className="text-xs font-semibold">Cabinet materials</h3>
     {mod.type === 'wall' && <label className="flex items-center gap-2 text-xs">
       <input type="checkbox" checked={mod.wallRo ?? false} onChange={event => set({ wallRo: event.target.checked })} />
@@ -365,14 +378,18 @@ export function CabinetMaterials({ mod, roomId }: { mod: Module; roomId: string 
             <TextField
               label={face[0]!.toUpperCase() + face.slice(1)}
               value={mod.faceFinish?.[face] ?? ''}
-              onChange={(value) =>
+              onChange={(value) => {
+                const faceLocalMaterialIds = { ...mod.faceLocalMaterialIds };
+                delete faceLocalMaterialIds[face];
                 set({
+                  faceLocalMaterialIds,
+                  faceLaminate: { ...mod.faceLaminate, [face]: undefined },
                   faceFinish: {
                     ...(mod.faceFinish ?? {}),
                     [face]: value || undefined,
                   },
-                })
-              }
+                });
+              }}
             />
           </div>
         ))}

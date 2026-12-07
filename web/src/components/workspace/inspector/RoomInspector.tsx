@@ -1,8 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDesignMaterials, type DesignMaterial } from '../../../hooks/useMaterials';
 import { useOptionalDesignId } from '../dock/DesignContext';
 import { toast } from 'sonner';
-import { closedRoomBoundary, drawingSetoutDatum, floorFinishFallbackColor, ROOM_CEILING_PAINT_COLOR } from '@lamna/parametric';
+import { closedRoomBoundary, drawingSetoutDatum, floorFinishFallbackColor, isArcWall, ROOM_CEILING_PAINT_COLOR, servicePointPlate, wallLength, wallPointAtDistance } from '@lamna/parametric';
 import { RoomLightingPresetSchema, TileFinishSchema, type Module } from '@lamna/types';
 import { autoDimensionRoom, DEFAULT_STYLEPACKS, getStylepack, rectangleLockTargets, roomSheetDims, stylepackModulePatch } from '@lamna/parametric';
 import { useDesignStore } from '../../../stores/design.store';
@@ -33,6 +33,8 @@ export function RoomInspector() {
   const setRoomStructurePaint = useDesignStore((s) => s.setRoomStructurePaint);
   const setRoomWindowFrameColor = useDesignStore((s) => s.setRoomWindowFrameColor);
   const setRoomServicePoints = useDesignStore((s) => s.setRoomServicePoints);
+  const [serviceWall, setServiceWall] = useState('');
+  useEffect(() => setServiceWall(''), [roomId]);
   const setRoomIbl = useDesignStore((s) => s.setRoomIbl);
   const setWallPaint = useDesignStore((s) => s.setWallPaint);
   const setFalseCeiling = useDesignStore((s) => s.setFalseCeiling);
@@ -427,15 +429,29 @@ export function RoomInspector() {
         event.preventDefault();
         const data = new FormData(event.currentTarget);
         const note = String(data.get('note') ?? '').trim();
-        setRoomServicePoints(roomId, [...(room.servicePoints ?? []), {
+        const wall = room.walls.find(w => w.id === serviceWall);
+        const offset = Number(data.get('offset'));
+        if (wall && (!Number.isFinite(offset) || offset < 0 || offset > wallLength(wall))) {
+          toast.error('Enter a distance along the selected wall.');
+          return;
+        }
+        const position = wall ? wallPointAtDistance(wall, offset) : { x: 0, y: 0 };
+        const point = {
           id: newId('sp'),
           kind: String(data.get('kind') ?? 'socket') as 'socket' | 'switch' | 'data',
-          x: 0,
-          y: 0,
+          x: position.x,
+          y: position.y,
           heightAboveFinishedFloorMm: Number(data.get('height') ?? 300),
+          ...(wall && { wallId: wall.id }),
           ...(note ? { note } : {}),
-        }]);
+        };
+        if (wall && !servicePointPlate(room, wall, point).length) {
+          toast.error('Choose an area of solid wall where the plate fits.');
+          return;
+        }
+        setRoomServicePoints(roomId, [...(room.servicePoints ?? []), point]);
         event.currentTarget.reset();
+        setServiceWall('');
       }}>
         <label className="text-[11px]">Kind
           <select name="kind" className="ws-input w-full" aria-label="Service kind">
@@ -445,15 +461,31 @@ export function RoomInspector() {
           </select>
         </label>
         <label className="text-[11px]">Height above finished floor (mm)
-          <input name="height" type="number" min="0" max="5000" defaultValue={300} className="ws-input w-full" aria-label="Service height" />
+          <input name="height" type="number" min="0" max="5000" step="any" required defaultValue={300} className="ws-input w-full" aria-label="Service height" />
         </label>
+        <label className="text-[11px]">Wall
+          <select className="ws-input w-full" aria-label="Service wall" value={serviceWall} onChange={event => setServiceWall(event.target.value)}>
+            <option value="">Drawing note only</option>
+            {room.walls.map((wall, index) => !wall.hidden && !isArcWall(wall) &&
+              <option key={wall.id} value={wall.id}>Wall {index + 1}</option>)}
+          </select>
+        </label>
+        {serviceWall && <label className="text-[11px]">Distance from wall start (mm)
+          <input name="offset" type="number" min="0" step="any" required className="ws-input w-full" aria-label="Service distance from wall start" />
+        </label>}
         <label className="text-[11px]">Note
           <input name="note" maxLength={240} className="ws-input w-full" aria-label="Service note" />
         </label>
-        <button type="submit" className="ws-button">Add service point</button>
+        <button type="submit" className="ws-button" disabled={(room.servicePoints?.length ?? 0) >= 200}>Add service point</button>
       </form>
       {(room.servicePoints ?? []).map(point => (
-        <p key={point.id} className="text-[11px]">{point.kind} {point.id} at {point.heightAboveFinishedFloorMm} mm{point.note ? `. ${point.note}` : ''}</p>
+        <div key={point.id} className="flex items-start justify-between gap-2 text-[11px]">
+          <span className="min-w-0 break-words">{point.kind} at {point.heightAboveFinishedFloorMm} mm{point.note ? `. ${point.note}` : ''}</span>
+          <button type="button" className="shrink-0" aria-label={`Remove ${point.kind} service point`}
+            onClick={() => setRoomServicePoints(roomId, (room.servicePoints ?? []).filter(current => current.id !== point.id))}>
+            Remove
+          </button>
+        </div>
       ))}
 
       <SectionHeader title="False ceiling" />

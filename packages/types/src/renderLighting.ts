@@ -27,6 +27,7 @@ export const RenderLightingSchema = z
     cyclesProof: z.boolean().optional(),
     physicalWindowLight: z.boolean().optional(),
     balanceDaylight: z.boolean().optional(),
+    autoCutawayDaylight: z.literal(true).optional(),
     meterWhiteBalance: z.boolean().optional(),
     autoExposure: z.boolean().optional(),
     nightHighlightRolloff: z.boolean().optional(),
@@ -36,6 +37,7 @@ export const RenderLightingSchema = z
       widthMm: z.number().min(50).max(10000), heightMm: z.number().min(50).max(10000),
       sideMm: z.number().min(-30000).max(30000), forwardMm: z.number().min(-30000).max(30000),
       riseMm: z.number().min(-30000).max(30000), reflections: z.boolean(),
+      reflectionPercent: z.number().int().min(0).max(100).optional(),
       aimSideMm: z.number().min(-30000).max(30000).optional(), aimForwardMm: z.number().min(-30000).max(30000).optional(),
       aimRiseMm: z.number().min(-30000).max(30000).optional(), kelvin: z.number().int().min(1800).max(12000).optional(),
       ambientPercent: z.number().min(.1).max(100).optional(),
@@ -80,10 +82,13 @@ export const RenderStillFocusSchema = z.object({
 });
 export type RenderStillFocus = z.infer<typeof RenderStillFocusSchema>;
 
+export const RenderNearClipSchema = z.number().min(.05).max(15);
+
 const RoomStillFramingSchema = z.object({
   camera: z.union([z.enum(['viewport', 'photo', 'furniture', 'lighting']), z.string().max(256).regex(/^(saved|detail):.+$/)]),
   format: z.enum(['landscape', 'portrait', 'square']),
   keepVerticals: z.boolean(),
+  nearClipM: RenderNearClipSchema.optional(),
 });
 
 export interface RoomRenderSetup {

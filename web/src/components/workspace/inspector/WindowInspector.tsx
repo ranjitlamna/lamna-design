@@ -45,9 +45,13 @@ export function WindowInspector({ windowId }: { windowId: string }) {
           updateWindow(roomId, windowId, { glazing: WindowGlazingSchema.parse(event.target.value) })}>
           <option value="clear">Clear</option>
           <option value="anti-reflective">Anti-reflective clear</option>
+          <option value="rated-clear-t70-v1">Rated clear · 66% visible transmission</option>
           <option value="frosted">Frosted</option>
         </select>
       </Field>
+      {win.glazing === 'rated-clear-t70-v1' && <p className="text-xs text-[color:var(--muted-foreground)]">
+        IEA Task 70 reference assembly without blinds. Visible transmission is 66% straight on. Use it on the exterior boundary of a closed room and render with Cycles.
+      </p>}
     </div>
   );
 }

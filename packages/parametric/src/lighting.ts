@@ -95,10 +95,29 @@ export const LIGHT_DEFAULTS: Record<
   pendant: { beamDeg: 80, lumens: 700, kelvin: 2700 },
 };
 
+/** Orthonormal aperture axes in plan X, plan depth, height order. */
+export function rectangularLightFrame(emitter: NonNullable<LightFixture['rectangularEmitter']>) {
+  const azimuth = emitter.azimuthDeg * Math.PI / 180;
+  const elevation = emitter.elevationDeg * Math.PI / 180;
+  const roll = emitter.rollDeg * Math.PI / 180;
+  const cosA = Math.cos(azimuth), sinA = Math.sin(azimuth);
+  const cosE = Math.cos(elevation), sinE = Math.sin(elevation);
+  const cosR = Math.cos(roll), sinR = Math.sin(roll);
+  return {
+    normal: [cosE * cosA, cosE * sinA, sinE] as const,
+    widthAxis: [-sinA * cosR + sinE * cosA * sinR, cosA * cosR + sinE * sinA * sinR, -cosE * sinR] as const,
+    heightAxis: [-sinA * sinR - sinE * cosA * cosR, cosA * sinR - sinE * sinA * cosR, cosE * cosR] as const,
+  };
+}
+
 /** Construct a fixture with sensible defaults for its preset. */
 export function makeFixture(
   partial: Partial<LightFixture> & Pick<LightFixture, 'id' | 'kind' | 'x' | 'y'>
 ): LightFixture {
+  if (partial.kind === 'rectangular-area') {
+    return { z: 2400, lumens: 1200, kelvin: 3500, on: true,
+      rectangularEmitter: { widthMm: 600, heightMm: 300, azimuthDeg: 0, elevationDeg: -90, rollDeg: 0 }, ...partial };
+  }
   const preset = inferPreset(partial.kind);
   const def = LIGHT_DEFAULTS[preset] ?? { beamDeg: 60, lumens: 800, kelvin: 3000 };
   return {
@@ -112,7 +131,7 @@ export function makeFixture(
   };
 }
 
-function inferPreset(kind: LightFixture['kind']): NonNullable<LightFixture['iesPreset']> {
+function inferPreset(kind: Exclude<LightFixture['kind'], 'rectangular-area'>): NonNullable<LightFixture['iesPreset']> {
   switch (kind) {
     case 'recessed':
       return 'recessed-wide';

@@ -49,6 +49,7 @@ export interface PanelSolid {
   length: number;
   thick: number;
   material: string;
+  localMaterialId?: string;
   stockCore?: CutlistRow['stockCore'];
   panelMaterials?: CutlistRow['panelMaterials'];
   f: string;
@@ -726,8 +727,11 @@ function attachShutterFaces(
     const override = mod.panelMaterials?.[panelFinishKey(base)];
     const core = isFront(base.role, base.name) ? rule?.shutterCore : rule?.carcassCore;
     const face = finishFace[base.role];
+    const localMaterialId = finish ? finish.localMaterialId
+      : face && mod.faceFinish?.[face] ? mod.faceLocalMaterialIds?.[face]
+      : base.material === mod.material ? mod.localMaterialId : undefined;
     const inheritedLaminate = face && mod.faceFinish?.[face] ? mod.faceLaminate?.[face] : mod.outerLaminate;
-    const outer = inheritedLaminate?.name === legacy.material ? inheritedLaminate : undefined;
+    const outer = !localMaterialId && inheritedLaminate?.name === legacy.material ? inheritedLaminate : undefined;
     const dedicatedSkirting = !legacySkirtingFinish && mod.skirtingSpec?.material?.trim() && base.name.includes('Skirting');
     const inner = dedicatedSkirting ? undefined : rule?.inner;
     const specification = rule || override || outer ? {
@@ -735,10 +739,11 @@ function attachShutterFaces(
     } : undefined;
     const solid = specification ? {
       ...legacy,
-      material: specification.outer?.name ?? specification.inner?.name ?? legacy.material,
+      material: specification.outer?.name ?? (localMaterialId ? legacy.material : specification.inner?.name) ?? legacy.material,
+      localMaterialId: specification.outer ? undefined : localMaterialId,
       stockCore: specification.core ? namedBoardCore(specification.core) : legacy.stockCore,
       panelMaterials: specification,
-    } : legacy;
+    } : localMaterialId ? { ...legacy, localMaterialId } : legacy;
     const shutterFace = pickFaceForSolid(mod, solid, defs);
     if (!shutterFace?.regions.length) return solid;
     const resolved = resolveShutterFace(shutterFace, solid.width, solid.length);

@@ -1,5 +1,6 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { Mesh, MeshPhongMaterial } from 'three';
+import { Mesh, MeshStandardMaterial } from 'three';
 import {
   prepareCatalogModelFile,
   parseObjWithMaterials,
@@ -22,8 +23,7 @@ describe('prepareCatalogModelFile', () => {
     const buf = new Uint8Array([0x67, 0x6c, 0x54, 0x46]).buffer; // not valid glb header but tiny
     const f = new File([buf], 'tiny.glb', { type: 'model/gltf-binary' });
     const out = await prepareCatalogModelFile(f);
-    expect(out.name).toBe('tiny.glb');
-    expect(out.size).toBe(4);
+    expect(out).toBe(f);
   });
 
   it('passes FBX through for server Blender convert', async () => {
@@ -38,25 +38,42 @@ describe('prepareCatalogModelFile', () => {
     await expect(prepareCatalogModelFile(f)).rejects.toThrow(/too large/);
   });
 
-  it('applies Kd from sibling MTL onto OBJ mesh (F2)', () => {
-    const obj = `mtllib cube.mtl
+  const obj = `mtllib exported/cube materials.mtl
 usemtl red
 v 0 0 0
 v 1 0 0
 v 1 1 0
-f 1 2 3
+vt 0 0
+vt 1 0
+vt 1 1
+f 1/1 2/2 3/3
 `;
-    const mtl = `newmtl red
-Kd 1.0 0.0 0.0
-`;
-    const root = parseObjWithMaterials(obj, { 'cube.mtl': mtl });
-    let hex: number | undefined;
-    root.traverse((o) => {
-      if (!(o instanceof Mesh)) return;
-      const mat = Array.isArray(o.material) ? o.material[0] : o.material;
-      hex = (mat as MeshPhongMaterial).color?.getHex();
+  const library = (finish: string) => new File([`newmtl red\nKd 1 0 0\n${finish}\n`], 'Cube Materials.mtl');
+
+  it.each([['Ns 900\nillum 2', 0.217], ['Ns 8\nillum 2', 0.669], ['Ns 900\nillum 1', 1], ['', 1]])(
+    'converts the Phong finish %j to a nonmetallic PBR material', async (finish, expected) => {
+      const root = await parseObjWithMaterials(obj, [library(finish)]);
+      const material = (root.children[0] as Mesh).material as MeshStandardMaterial;
+      expect(material).toBeInstanceOf(MeshStandardMaterial);
+      expect(material.color.getHex()).toBe(0xff0000);
+      expect(material.metalness).toBe(0);
+      expect(material.roughness).toBeCloseTo(expected, 3);
     });
-    expect(hex).toBe(0xff0000);
+
+  it('identifies missing and ambiguous local companions without loading any remote URLs', async () => {
+    await expect(parseObjWithMaterials(obj, [new File(['Kd 1 0 0'], 'other.mtl')])).rejects.toThrow(/Attach.*cube materials\.mtl/);
+    const material = library('map_Kd maps/painted oak.png');
+    await expect(parseObjWithMaterials(obj, [material])).rejects.toThrow(/Attach.*painted oak\.png/);
+    await expect(parseObjWithMaterials(obj, [material, new File(['a'], 'painted oak.png'),
+      new File(['b'], 'Painted Oak.PNG')])).rejects.toThrow(/More than one attachment.*painted oak\.png/);
+    await expect(parseObjWithMaterials(obj, [library('map_Kd https://example.test/oak.png'),
+      new File(['a'], 'oak.png')])).rejects.toThrow(/local texture filenames/);
+  });
+
+  it('rejects missing UVs on a textured face even when another face defines UVs', async () => {
+    const textured = library('map_Kd oak.png');
+    await expect(parseObjWithMaterials(`${obj}f 1 3 2\n`, [textured])).rejects.toThrow(/UV coordinates on every textured face/);
+    await expect(parseObjWithMaterials(`${obj}usemtl plain\nf 1 3 2\n`, [textured])).rejects.toThrow(/Attach.*oak\.png/);
   });
 });
 

@@ -1,4 +1,4 @@
-import { bedLinenMesh, blockedByWall, catalogFurnitureOutline, catalogFurnitureParts, closedRoomBoundary, furnitureModelFit, furnitureModelUrl, furnitureSubject, furnishedView, sanitaryRoomView, interiorRoomOverview, modulePlanCorners, modulePlanCenter, moduleCarcassCenterYMm, placedFurnitureModel, planExtents, pointInPolygon, roomCameraEyeClear, roomPolygon, wallSolids, type BlenderCamera } from '@lamna/parametric';
+import { bedLinenMesh, blockedByRoomGeometry, catalogFurnitureOutline, catalogFurnitureParts, closedRoomBoundary, furnitureModelFit, furnitureModelUrl, furnitureSubject, furnishedView, sanitaryRoomView, interiorRoomOverview, modulePlanCorners, modulePlanCenter, moduleCarcassCenterYMm, placedFurnitureModel, planExtents, pointInPolygon, roomCameraEyeClear, roomPolygon, wallSolids, type BlenderCamera } from '@lamna/parametric';
 import { roomStructureBoxes } from '@lamna/parametric';
 import type { Space } from '@lamna/types';
 import { Box3, Ray, Vector3, PerspectiveCamera } from 'three';
@@ -189,7 +189,7 @@ function bedPhotograph(room: Space, fit: BlenderCamera, shell: ReturnType<typeof
   const tableSide = tableSides.size === 1 ? [...tableSides][0] : 0;
   const visibleEyes = eyes.filter(pos =>
     local(pos[0] / MM, pos[1] / MM).forward >= 0 &&
-    roomCameraEyeClear(pos, shell) && !bedCorners.some(point => blockedByWall(pos, point, [shell])));
+    roomCameraEyeClear(pos, shell) && !bedCorners.some(point => blockedByRoomGeometry(pos, point, [shell])));
   const compose = (pos: BlenderCamera['pos'], corners: BlenderCamera['target'][]): BlenderCamera | undefined => {
     const dx = bed.x * MM - pos[0], dy = bed.z * MM - pos[1];
     const distance = Math.hypot(dx, dy);
@@ -210,14 +210,14 @@ function bedPhotograph(room: Space, fit: BlenderCamera, shell: ReturnType<typeof
     const slope = Math.max((.52 - pos[2]) / distance, (Math.min(...slopes) + Math.max(...slopes)) / 2);
     const fovDeg = photographFov(projected, slope, aspect, .9, 48, .05);
     const target: BlenderCamera['target'] = [pos[0] + distance * cos, pos[1] + distance * sin, pos[2] + slope * distance];
-    if (fovDeg <= 110 && !blockedByWall(pos, target, [shell])) return { pos, target, fovDeg };
+    if (fovDeg <= 110 && !blockedByRoomGeometry(pos, target, [shell])) return { pos, target, fovDeg };
   };
   const best = (details: BlenderCamera['target'][], preferredSide = 0) => {
     const corners = [...bedCorners, ...details];
     let shot: BlenderCamera | undefined;
     for (const pos of visibleEyes) {
       if (preferredSide && local(pos[0] / MM, pos[1] / MM).side * preferredSide < 150) continue;
-      if (details.some(point => blockedByWall(pos, point, [shell]))) continue;
+      if (details.some(point => blockedByRoomGeometry(pos, point, [shell]))) continue;
       const candidate = compose(pos, corners);
       if (candidate && (!shot || candidate.fovDeg < shot.fovDeg)) shot = candidate;
     }
@@ -322,6 +322,7 @@ function diningPhotograph(room: Space, fit: BlenderCamera, shell: ReturnType<typ
   }
   let best: BlenderCamera | undefined;
   let bestVisible = 0;
+  let bestFrameHalfHeight = Infinity;
   const foreground = shell.subjects.filter(subject =>
     subject.cabinet || (!subject.hangingLight && subject.furnitureFrontDeg === undefined && subject.top >= 1000 && subject.width >= 300))
     .map(subject => {
@@ -348,7 +349,7 @@ function diningPhotograph(room: Space, fit: BlenderCamera, shell: ReturnType<typ
     const run = Math.hypot(dx, dy);
     if (run < .3 || !roomCameraEyeClear(pos, shell)) continue;
     const eye = new Vector3(...pos);
-    const visible = tabletop.filter(point => !foreground.some(({ origin, yaw, box }) => {
+    const visible = tabletop.filter(point => !blockedByRoomGeometry(pos, point.toArray(), [shell]) && !foreground.some(({ origin, yaw, box }) => {
       const localEye = eye.clone().sub(origin).applyAxisAngle(up, yaw);
       const path = point.clone().sub(origin).applyAxisAngle(up, yaw).sub(localEye);
       const distance = path.length();
@@ -365,9 +366,15 @@ function diningPhotograph(room: Space, fit: BlenderCamera, shell: ReturnType<typ
     const pitch = (Math.min(...slopes) + Math.max(...slopes)) / 2;
     const fovDeg = photographFov(corners, pitch, aspect, .92, 45, .2);
     const target: BlenderCamera['target'] = [center.x * MM, center.y * MM, pos[2] + run * pitch];
-    if (fovDeg <= 110 && (!best || visible > bestVisible || fovDeg < best.fovDeg) && !blockedByWall(pos, target, [shell])) {
+    // A narrow lens across the room can leave the table small in the frame.
+    // Prefer a closer fit with an aim point at or above the floor.
+    const frameHalfHeight = target[2] >= 0 ? run * Math.tan(fovDeg * Math.PI / 360) : Infinity;
+    const preferred = !best || visible > bestVisible || frameHalfHeight < bestFrameHalfHeight ||
+      (frameHalfHeight === bestFrameHalfHeight && fovDeg < best.fovDeg);
+    if (fovDeg <= 110 && preferred && !blockedByRoomGeometry(pos, target, [shell])) {
       best = { pos, target, fovDeg };
       bestVisible = visible;
+      bestFrameHalfHeight = frameHalfHeight;
     }
   }
   return best;
@@ -417,8 +424,8 @@ export function cabinetDetailView(room: Space, moduleId: string, aspect: number)
     for (const side of [.25, -.25, 0]) {
       const pos: BlenderCamera['pos'] = [target[0] + run * (normalX + side * normalY),
         target[1] + run * (normalY - side * normalX), eyeHeight];
-      if (!roomCameraEyeClear(pos, cameraRoom) || blockedByWall(pos, target, [shell])) continue;
-      if (corners.some(p => blockedByWall(pos, [p.x, p.y, p.z], [shell]))) continue;
+      if (!roomCameraEyeClear(pos, cameraRoom) || blockedByRoomGeometry(pos, target, [shell])) continue;
+      if (corners.some(p => blockedByRoomGeometry(pos, [p.x, p.y, p.z], [shell]))) continue;
       const dx = target[0] - pos[0], dy = target[1] - pos[1];
       const span = Math.hypot(dx, dy);
       const points = corners.map(({ x, y, z }) => ({
@@ -447,9 +454,9 @@ export function furnishedRoomView(room: Space, aspect: number, photograph = fals
     : undefined;
   if (!fit) return cabinetPhoto() ?? interiorRoomOverview(shell);
   const bedroomPhoto = bedPhotograph(room, fit, shell, aspect);
-  if (bedroomPhoto && roomCameraEyeClear(bedroomPhoto.pos, shell) && !blockedByWall(bedroomPhoto.pos, bedroomPhoto.target, [shell])) return bedroomPhoto;
+  if (bedroomPhoto && roomCameraEyeClear(bedroomPhoto.pos, shell) && !blockedByRoomGeometry(bedroomPhoto.pos, bedroomPhoto.target, [shell])) return bedroomPhoto;
   const seatingPhoto = seatingPhotograph(room, fit, aspect);
-  if (seatingPhoto && roomCameraEyeClear(seatingPhoto.pos, shell) && !blockedByWall(seatingPhoto.pos, seatingPhoto.target, [shell])) return seatingPhoto;
+  if (seatingPhoto && roomCameraEyeClear(seatingPhoto.pos, shell) && !blockedByRoomGeometry(seatingPhoto.pos, seatingPhoto.target, [shell])) return seatingPhoto;
   const diningPhoto = diningPhotograph(room, fit, shell, aspect);
   if (diningPhoto) return diningPhoto;
   const cabinet = cabinetPhoto();
@@ -471,7 +478,7 @@ export function furnishedRoomView(room: Space, aspect: number, photograph = fals
     const tilt = Math.atan2(target[2] - pos[2], distance);
     lens = Math.max(lens, 2 * Math.atan(Math.tan(topAngle - tilt) / .89) * 180 / Math.PI);
   }
-  if (!roomCameraEyeClear(pos, shell) || blockedByWall(pos, target, [shell])) return fit;
+  if (!roomCameraEyeClear(pos, shell) || blockedByRoomGeometry(pos, target, [shell])) return fit;
   const photoFov = Math.min(fit.fovDeg, lens);
   if (distance < 0.01) return { pos, target, fovDeg: photoFov };
   const fx = (target[0] - pos[0]) / distance, fz = (target[1] - pos[1]) / distance;

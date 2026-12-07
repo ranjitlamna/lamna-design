@@ -193,7 +193,7 @@ export interface DesignStore {
   ) => void;
   updateModule: (roomId: string, id: string, patch: Partial<Module>) => void;
   applyLaminateSheen: (roomId: string, laminateId: number, side: 'inner' | 'outer', sheen: PanelSheen, moduleId?: string) => number;
-  fillLaminateSampleSizes: (finish: number | string, side: 'inner' | 'outer', sample: LaminateSample) => number;
+  fillLaminateSampleSizes: (finish: number | string | { kind: 'local'; id: string }, side: 'inner' | 'outer', sample: LaminateSample) => number;
   matchRoomFrontGrain: (roomId: string, moduleId: string, panelId: string, automatic?: LaminateSample) => number;
   removeModule: (roomId: string, id: string) => void;
   addWall: (roomId: string, wall: Wall) => void;
@@ -455,15 +455,6 @@ function notifyWorkflowLocked() {
   if (now - workflowLockToastAt < 2500) return;
   workflowLockToastAt = now;
   toast.warning('Unlock the file to edit. It is locked for review or print.', { id: 'workflow-lock' });
-}
-
-function worktopIntroducesRefrigeratorClash(room: Space, next: Worktop, prior?: Worktop): boolean {
-  const candidateRoom = { ...room, worktops: [next] };
-  const priorRoom = { ...room, worktops: prior ? [prior] : [] };
-  return room.decor?.some(item =>
-    refrigeratorWorktopConflicts(candidateRoom, item).length > 0 &&
-    refrigeratorWorktopConflicts(priorRoom, item).length === 0
-  ) ?? false;
 }
 
 function introducesRefrigeratorClash(prior: Space, next: Space): boolean {
@@ -853,7 +844,13 @@ export const useDesignStore = create<DesignStore>()(
       addModule: (roomId, mod) =>
         set((s) => {
           const r = s.state.rooms.find((x) => x.id === roomId);
-          if (r) r.modules.push(applyProjectMaterialRule(r, mod, s.projectSettings));
+          if (!r) return;
+          const next = applyProjectMaterialRule(r, mod, s.projectSettings);
+          if (introducesRefrigeratorClash(r, { ...r, modules: [...r.modules, next] })) {
+            notifyWorktopClash('The cabinet worktop would overlap a refrigerator.');
+            return;
+          }
+          r.modules.push(next);
           s.selectedModuleId = mod.id;
           s.revision += 1;
         }),
@@ -921,10 +918,12 @@ export const useDesignStore = create<DesignStore>()(
             if (unit.type === 'massing' || unit.importMeshGeometry) continue;
             const style = room.moduleStyles?.find(row => row.moduleId === unit.id);
             for (const part of panelsOf(unit, undefined, { style })) {
+              const front = part.role === 'shutter' || part.role === 'drawer-front';
               const matches = typeof finish === 'number'
                 ? part.panelMaterials?.[side]?.id === finish && (side === 'outer' || panelInnerFace(part.role, part.boxSize) !== undefined)
-                : side === 'outer' && (part.role === 'shutter' || part.role === 'drawer-front') && part.material === finish &&
-                  !(part.panelMaterials?.outer?.id || part.panelMaterials?.inner?.id);
+                : side === 'outer' && front && (typeof finish === 'string'
+                  ? !part.localMaterialId && part.material === finish && !(part.panelMaterials?.outer?.id || part.panelMaterials?.inner?.id)
+                  : part.localMaterialId === finish.id);
               if (!matches) continue;
               const key = panelFinishKey(part);
               if (unit.panelSamples?.[key]?.[side]) continue;
@@ -989,23 +988,24 @@ export const useDesignStore = create<DesignStore>()(
             patch.depth != null || patch.orientation != null || patch.type != null ||
             'worktopCutout' in patch || patch.catalogItemId != null;
           const resizeHeight = patch.height != null && patch.height !== m.height;
-          if (r.worktops?.length && (rebuildOutline || resizeHeight)) {
-            const candidate = { ...m, ...patch, ...(profile ? { massingProfile: profile } : {}) };
-            const modules = r.modules.map(module => module.id === id ? candidate : module);
-            const fitted = resizeHeight ? refitLinkedWorktopElevations(r, id, candidate) : r.worktops;
-            const worktops = rebuildOutline ? refreshLinkedWorktops(fitted, modules, id, r) : fitted;
-            if (introducesRefrigeratorClash(r, { ...r, modules, worktops })) {
-              notifyWorktopClash('The cabinet edit would move a worktop into a refrigerator.');
-              return;
-            }
-            if (fitted && fitted !== r.worktops) followWorktopElevation(r, fitted);
-            if (worktops && worktops !== r.worktops) r.worktops = worktops;
+          const candidate = { ...m, ...patch, ...(profile ? { massingProfile: profile } : {}) };
+          const modules = r.modules.map(module => module.id === id ? candidate : module);
+          const fitted = resizeHeight ? refitLinkedWorktopElevations(r, id, candidate) : r.worktops;
+          const worktops = rebuildOutline && fitted?.length ? refreshLinkedWorktops(fitted, modules, id, r) : fitted;
+          if (introducesRefrigeratorClash(r, { ...r, modules, worktops })) {
+            notifyWorktopClash('The cabinet edit would move a worktop into a refrigerator.');
+            return;
           }
+          if (fitted && fitted !== r.worktops) followWorktopElevation(r, fitted);
+          if (worktops && worktops !== r.worktops) r.worktops = worktops;
           if (patch.material !== undefined && patch.material !== m.material && !('stockCore' in patch)) {
             // Older designs can name the substrate in the material field alone.
             m.stockCore = namedBoardCore(patch.material) ? undefined : namedBoardCore(m.material) ?? m.stockCore;
           }
           const roChanged = patch.wallRo !== undefined && patch.wallRo !== m.wallRo && m.type === 'wall';
+          if (patch.material !== undefined && patch.material !== m.material && !Object.hasOwn(patch, 'localMaterialId')) {
+            delete m.localMaterialId;
+          }
           Object.assign(m, patch);
           if (roChanged) Object.assign(m, applyProjectMaterialRule(r, { ...m, materialRule: undefined }, s.projectSettings));
           if (patch.width !== undefined) m.catalogAccessoryRefs = withWidthMatchedBottle(m).catalogAccessoryRefs;
@@ -1866,10 +1866,15 @@ export const useDesignStore = create<DesignStore>()(
         set((s) => {
           const r = s.state.rooms.find((x) => x.id === roomId);
           if (!r) return;
-          r.moduleStyles = r.moduleStyles ?? [];
-          const i = r.moduleStyles.findIndex((m) => m.moduleId === style.moduleId);
-          if (i >= 0) r.moduleStyles[i] = style;
-          else r.moduleStyles.push(style);
+          const moduleStyles = [...(r.moduleStyles ?? [])];
+          const i = moduleStyles.findIndex((m) => m.moduleId === style.moduleId);
+          if (i >= 0) moduleStyles[i] = style;
+          else moduleStyles.push(style);
+          if (introducesRefrigeratorClash(r, { ...r, moduleStyles })) {
+            notifyWorktopClash('The cabinet style would move a worktop into a refrigerator.');
+            return;
+          }
+          r.moduleStyles = moduleStyles;
           r.lights = refreshTaskStripMounts(r, style.moduleId);
           s.revision += 1;
         }),
@@ -1877,7 +1882,12 @@ export const useDesignStore = create<DesignStore>()(
         set((s) => {
           const r = s.state.rooms.find((x) => x.id === roomId);
           if (!r?.moduleStyles) return;
-          r.moduleStyles = r.moduleStyles.filter((m) => m.moduleId !== moduleId);
+          const moduleStyles = r.moduleStyles.filter((m) => m.moduleId !== moduleId);
+          if (introducesRefrigeratorClash(r, { ...r, moduleStyles })) {
+            notifyWorktopClash('Removing this cabinet style would move a worktop into a refrigerator.');
+            return;
+          }
+          r.moduleStyles = moduleStyles;
           r.lights = refreshTaskStripMounts(r, moduleId);
           s.revision += 1;
         }),
@@ -2033,12 +2043,12 @@ export const useDesignStore = create<DesignStore>()(
         set((s) => {
           const r = s.state.rooms.find((x) => x.id === roomId);
           if (!r) return;
-          if (worktopIntroducesRefrigeratorClash(r, w)) {
+          const worktops = [...(r.worktops ?? []), w];
+          if (introducesRefrigeratorClash(r, { ...r, worktops })) {
             notifyWorktopClash('Worktop overlaps a refrigerator. Clear the opening before placing it.');
             return;
           }
-          r.worktops = r.worktops ?? [];
-          r.worktops.push(w);
+          r.worktops = worktops;
           s.revision += 1;
         });
         return get().revision !== revision;
@@ -2057,11 +2067,12 @@ export const useDesignStore = create<DesignStore>()(
             const rebuilt = buildWorktopFromModules(supports, { ...next, room: r, styles: r.moduleStyles });
             if (rebuilt) Object.assign(next, { polygon: rebuilt.polygon, cutouts: rebuilt.cutouts });
           }
-          if (worktopIntroducesRefrigeratorClash(r, next, a)) {
+          const worktops = r.worktops.map(top => top.id === id ? next : top);
+          if (introducesRefrigeratorClash(r, { ...r, worktops })) {
             notifyWorktopClash('Worktop overlaps a refrigerator. Clear the opening before changing it.');
             return;
           }
-          if (next.topZ !== a.topZ) followWorktopElevation(r, r.worktops.map(top => top.id === id ? next : top));
+          if (next.topZ !== a.topZ) followWorktopElevation(r, worktops);
           Object.assign(a, next);
           s.revision += 1;
         }),
@@ -2069,15 +2080,26 @@ export const useDesignStore = create<DesignStore>()(
         set((s) => {
           const r = s.state.rooms.find((x) => x.id === roomId);
           if (!r?.worktops) return;
-          r.worktops = r.worktops.filter((a) => a.id !== id);
+          const worktops = r.worktops.filter((a) => a.id !== id);
+          if (introducesRefrigeratorClash(r, { ...r, worktops })) {
+            notifyWorktopClash('Removing this worktop would expose an automatic top that overlaps a refrigerator.');
+            return;
+          }
+          r.worktops = worktops;
           s.revision += 1;
         }),
 
       hidePlanSelection: (roomId, selectionKeys) =>
         set((s) => {
-          const r = s.state.rooms.find((x) => x.id === roomId);
-          if (!r) return;
-          hidePlanKeysInRoom(r, roomId, new Set(selectionKeys));
+          const index = s.state.rooms.findIndex(room => room.id === roomId);
+          if (index < 0) return;
+          const prior = current(s.state.rooms[index]!);
+          const next = produce(prior, room => hidePlanKeysInRoom(room, roomId, new Set(selectionKeys)));
+          if (introducesRefrigeratorClash(prior, next)) {
+            notifyWorktopClash('Hiding this selection would expose a worktop that overlaps a refrigerator.');
+            return;
+          }
+          s.state.rooms[index] = next;
           s.revision += 1;
         }),
       isolatePlanSelection: (roomId, selectionKeys) =>

@@ -360,6 +360,31 @@ assert not any(o.name.startswith('Frosted window transmitted sun') for o in scen
 bpy.data.objects.remove(obstruction, do_unlink=True)
 bpy.data.objects.remove(sun, do_unlink=True)
 frosted.node_tree.links.remove(direct.links[0])
+hdr_lighting = {'hdri': 'park.hdr', 'physicalWindowLight': True, 'timeOfDay': 'noon', 'hdriStrength': 1}
+hdr = renderer.load_environment_image(hdr_lighting['hdri'])
+beam = renderer.compact_sky_beam(hdr, 0)
+assert beam is not None
+direction, _, flux, _ = beam
+rotated, _, rotated_flux, _ = renderer.compact_sky_beam(hdr, 90)
+assert (rotated - Vector((-direction.y, direction.x, direction.z))).length < 1e-6
+assert list(flux) == list(rotated_flux)
+assert direction.y < 0
+renderer.add_frosted_sky_transfer([diffuser_room], diffuser_camera, {**hdr_lighting, 'timeOfDay': 'night'})
+assert not direct.is_linked
+renderer.add_sun({'azimuthDeg': 0, 'elevationDeg': 30, 'strength': 5, 'color': '#ffffff'})
+renderer.add_frosted_sun_transfer(diffuser_room, diffuser_camera, 3)
+sun_mask = direct.links[0].from_socket
+renderer.add_frosted_sky_transfer([diffuser_room], diffuser_camera, hdr_lighting)
+hdr_emitters = [obj for obj in scene.objects if obj.name.startswith('Window sky frosted beam')]
+assert len(hdr_emitters) == 1 and direct.is_linked
+assert direct.links[0].from_node.inputs[1].links[0].from_socket == sun_mask
+assert bpy.data.objects['Frosted window transmitted sun'].data.energy > 0
+emitter = hdr_emitters[0]
+assert math.isclose(emitter.data.energy, max(flux) * -direction.y * 1.2 * .42, rel_tol=1e-5)
+assert not emitter.visible_camera and not emitter.visible_transmission
+uniform = bpy.data.images.new('Uniform sky control', width=512, height=256, alpha=True, float_buffer=True)
+uniform.pixels.foreach_set([1.] * (512 * 256 * 4))
+assert renderer.compact_sky_beam(uniform, 0) is None
 bpy.context.window.scene = previous_scene
 bpy.data.scenes.remove(scene)
 assert clear.surface_render_method == 'BLENDED' and not clear.use_transparency_overlap

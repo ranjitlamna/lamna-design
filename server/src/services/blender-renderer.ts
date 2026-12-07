@@ -11,6 +11,8 @@
  * placeholder in-memory queue.
  */
 import fs from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { readShotBlendReceipt, shotBlendPath, type ShotBlendReceipt } from './render-shot-blend.js';
 import { ArchitecturalLightStyleSchema, BeamSchema, CatalogAccessoryRefSchema, ColumnSchema, DecorInstanceSchema, FillerSchema, FinishSampleSizeSchema, SpaceSchema, StairSchema, SweepSolidSchema, TileFinishSchema } from '@lamna/types';
 import { architecturalLightGeometry, computeStair, moduleFittingPlacements, moduleRunnerPlacements, ogeeWorktopMesh, panelsOf, stairMonoStringerDropMm, stairTreadFront, wallLength } from '@lamna/parametric';
 import { bedLinenMesh, drapedLinenMesh, builtInFurnitureModelUrl, furnitureModelUrl, furnitureModelFit, catalogFurnitureParts, furnitureLampSettings, supportsPendantPhotometry, supplierLampOptics, supplierUpholstery, furnitureSubject, type FurniturePart } from '@lamna/parametric';
@@ -20,12 +22,13 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 import type { LightFixture, RenderLightingInput, Space, Wall, WallTreatment, WindowOpening, Worktop } from '@lamna/types';
-import { automaticWorktopForDisplay, moduleCarcassCenterYMm, modulePlanCenter, worktopReplacesAutomaticTop, openingInfill, openingTrim, displayWorktopTopZ, stockSurface, edgeBandStockSurface, colorForMaterialName, wallSolidChords, wallFinishSlices, wallPaintRoughness, type WallFinishSlice, blenderSunFromDesignState, looseRecordToModule, moduleToBlenderBoxes } from '@lamna/parametric';
+import { automaticWorktopForDisplay, moduleCarcassCenterYMm, modulePlanCenter, worktopReplacesAutomaticTop, openingInfill, openingTrim, displayWorktopTopZ, stockSurface, edgeBandStockSurface, colorForMaterialName, wallSolidChords, wallFinishSlices, wallPaintRoughness, type WallFinishSlice, blenderSunFromDesignState, looseRecordToModule, moduleToBlenderBoxes, roomServicePointPlates } from '@lamna/parametric';
 import { prisma } from '../db.js';
 import { env } from '../config/env.js';
 import { loadPinnedDesignState, requireDesignVersionId } from './pinned-design-version.js';
-import { ConnectedFloorFinishesSchema, FloorLaminateAppearanceSchema, renderSwatchPath, type FloorLaminateAppearance } from './render-catalogue-swatches.js';
-import { cataloguePhotoSpanMm } from './catalogue-photo-span.js';
+import { ConnectedFloorFinishesSchema, FloorLaminateAppearanceSchema, renderSwatchPath, verifyPinnedCataloguePhotos,
+  type FloorLaminateAppearance } from './render-catalogue-swatches.js';
+import { CataloguePhotoSpanSnapshotSchema, cataloguePhotoSpanMm } from './catalogue-photo-span.js';
 import { floorTileCoverageMesh, isLegacyFullRoomBoardLayout, renderSweepMesh, roomStructureBoxes, sweepFinishAppearance, visibleFloorTileRegions, wallJointChords, type SweepMeshData } from '@lamna/parametric';
 import { buildReleaseManifest } from './release-manifest.js';
 import { logger } from '../logger.js';
@@ -33,20 +36,22 @@ import { renderTimeoutMs, type BlenderStillKind } from './render-kinds.js';
 import { findMaterialAlbedoUrl, fsPathFromUploadUrl } from '../lib/materialAlbedo.js';
 import { findCabinetSurfaceMap } from '../lib/cabinetSurfaceMap.js';
 import { DOWNWARD_GLOBE_IES, supportsPendantGlobeFinish } from '@lamna/parametric';
-import { CabinetMapSnapshotSchema, LaminateMapCoverageSchema, LaminateMapSnapshotSchema, WorktopMapSnapshotSchema, verifyPinnedCabinetMaps,
+import { CabinetMapSnapshotSchema, LaminateMapCoverageSchema, LaminateMapRecoveredIdsSchema, LaminateMapSnapshotSchema, WorktopMapSnapshotSchema, cabinetMaterialMapKey, verifyPinnedCabinetMaps,
   type CabinetMapSnapshot, type LaminateMapCoverage, type LaminateMapSnapshot, type WorktopMapSnapshot } from './render-cabinet-maps.js';
 import { LIGHT_DEFAULTS, productionSelection, tileJointOrigin, patternedFloorTiles, closedRoomBoundary, roomSkirting, kelvinToRgbHex, falseCeilingHeightMm, falseCeilingPolygon, ceilingCoveEdges, resolveCeilingDownlights, COVE_LIGHT_ID_PREFIX, hasManagedCeilingCove, canUseConcealedCove, CONCEALED_COVE_GEOMETRY, floorFinishFallbackColor, floorFinishRoughness, cabinetRoughnessMapRange } from '@lamna/parametric';
-import { doorPresentationParts } from '@lamna/parametric';
+import { doorPresentationParts, rectangularLightFrame } from '@lamna/parametric';
 import { collectFloorRollouts, resolveRenderPassage, type RenderPassage } from '@lamna/parametric';
 import { RenderLightingSchema, type DesignState } from '@lamna/types';
 import { fillerDisplayBox, scribedFillerDisplayMesh } from '@lamna/parametric';
-import { roundedSofaModelUrl } from '@lamna/parametric';
+import { litChandelierModelUrl, roundedSofaModelUrl } from '@lamna/parametric';
 import { cameraForScene, type BlenderSubjectRoom } from './blender-camera.js';
 import type { BlenderCamera } from '@lamna/parametric';
 import { personalModelFile, personalModelPrefix } from '../lib/personal-model.js';
 import { nativeRenderProgressFromLine, nativeRenderProgressReporter, type NativeRenderProgress } from './render-progress.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+const blenderAllocationFailure = /\b(?:EXR_ERR_OUT_OF_MEMORY|out of memory|not enough memory|std::bad_alloc)\b|Malloc returns null/i;
 
 export type RenderEngine = 'eevee' | 'cycles-cpu' | 'cycles-gpu';
 export type CyclesDevice = 'cpu' | 'gpu' | 'unknown';
@@ -64,7 +69,8 @@ interface BlenderModule {
   kind?: 'door' | 'window';
   glazing?: WindowOpening['glazing'];
   laminateMasterId?: number;
-  innerFace?: { index: number; id?: number; name: string; color: string; albedo?: string; roughness?: number; metalness?: number; clearcoat?: number; surfaceRelief?: 'hpl-suede'; cabinetRoughness?: string; cabinetNormal?: string; cabinetRoughnessRange?: [number, number] };
+  innerFace?: { index: number; id?: number; localMaterialId?: string; name: string; color: string; albedo?: string; roughness?: number; metalness?: number; clearcoat?: number; surfaceRelief?: 'hpl-suede'; cabinetRoughness?: string; cabinetNormal?: string; cabinetRoughnessRange?: [number, number] };
+  localMaterialId?: string;
   edgeBand?: { code: string; faces: number[]; roughness?: number; clearcoat?: number; surfaceRelief?: 'hpl-suede'; finish?: { color: string; albedo?: string } };
   geometry?: import('@lamna/parametric').RenderBodyMesh;
   x: number;
@@ -80,6 +86,7 @@ interface BlenderModule {
   surfaceRelief?: 'hpl-suede';
   pressFrameYaw?: number;
   cornerRadiusMm?: number;
+  horizontalBrush?: true;
   /** Design `Module.material` name — used to stamp org albedo maps. */
   materialName?: string;
   /** Absolute filesystem path to a JPEG/PNG albedo (K5). */
@@ -143,6 +150,7 @@ interface BlenderLight {
   beamEdgeSoftness?: LightFixture['beamEdgeSoftness'];
   normalizeBeamFlux?: boolean;
   normalizeLuminousOutput?: boolean;
+  rectangularEmitter?: ReturnType<typeof rectangularLightFrame> & { widthMm: number; heightMm: number };
 }
 
 /**
@@ -255,6 +263,7 @@ export interface BlenderLighting {
   cyclesProof?: boolean;
   interiorProfile?: 'photographic-v1';
   physicalWindowLight?: boolean;
+  autoCutawayDaylight?: true;
   autoExposure?: boolean;
   nightHighlightRolloff?: boolean;
   hdriStrength?: number;
@@ -283,6 +292,7 @@ export interface BlenderLighting {
 }
 
 export interface BlenderScene {
+  frostedSkyVersion?: 1;
   rooms: BlenderRoom[];
   connectedPassage?: true;
   lighting?: BlenderLighting;
@@ -303,6 +313,7 @@ export function projectStateToScene(
   photographicFronts = false,
   useSavedFronts = true,
   legacySkirtingFinish = false,
+  ceilingGridVersion: 0 | 1 | 2 = 2,
 ): BlenderScene {
   let parsed: unknown;
   try {
@@ -439,6 +450,7 @@ export function projectStateToScene(
               rotation: b.rotation ?? Number(m.orientation ?? m.rotation ?? 0),
               materialName: b.materialName ?? (typeof m.material === 'string' ? m.material : undefined),
               laminateMasterId: b.laminateMasterId,
+              ...(b.localMaterialId && { localMaterialId: b.localMaterialId }),
               ...(b.edgeBand && { edgeBand: b.edgeBand }),
               ...(b.innerFace && { innerFace: { ...b.innerFace, color: colorForMaterialName(b.innerFace.name, b.innerFace.id) } }),
             };
@@ -450,6 +462,7 @@ export function projectStateToScene(
             if (b.surfaceRelief) out.surfaceRelief = b.surfaceRelief;
             if (b.geometry && b.surfaceRelief === 'hpl-suede' && mod.orientation) out.pressFrameYaw = mod.orientation;
             if (b.cornerRadiusMm !== undefined) out.cornerRadiusMm = b.cornerRadiusMm;
+            if (b.horizontalBrush) out.horizontalBrush = true;
             if (out.innerFace && out.innerFace.name === out.materialName) out.innerFace.color = out.color;
             if (typeof b.y === 'number') out.y = b.y;
             return out;
@@ -482,9 +495,27 @@ export function projectStateToScene(
     }
     const authoredLights = Array.isArray(r.lights) ? r.lights as LightFixture[] : [];
     const ceilingRoom = { walls: wallSource, falseCeiling: r.falseCeiling as Space['falseCeiling'], lights: authoredLights };
-    const ceilingDownlights = resolveCeilingDownlights(ceilingRoom);
+    const ceilingDownlights = resolveCeilingDownlights({
+      ...ceilingRoom,
+      ...(ceilingGridVersion !== 0 && Array.isArray(r.modules) && {
+        modules: (r.modules as Array<Record<string, unknown>>).map(m =>
+          looseRecordToModule({ ...m, y: Number(m.y ?? m.z ?? 0) })),
+        moduleStyles: Array.isArray(r.moduleStyles) ? r.moduleStyles as Space['moduleStyles'] : undefined,
+      }),
+    }, ceilingGridVersion === 2);
     const lights = ([...authoredLights, ...ceilingDownlights.generated] as Array<Record<string, unknown>>)
-      .filter(l => !l.hidden && (l.on !== false || l.style || l.kind === 'recessed')).map((l) => {
+      .filter(l => !l.hidden && (l.on !== false || l.style || l.kind === 'recessed' || l.kind === 'rectangular-area')).map((l): BlenderLight => {
+          if (l.kind === 'rectangular-area') {
+            const emitter = (l as LightFixture).rectangularEmitter;
+            if (!emitter) throw new Error('Rectangular area light requires dimensions and orientation.');
+            return {
+              id: String(l.id), kind: 'rectangular-area', x: Number(l.x), y: Number(l.z), z: Number(l.y),
+              power: Number(l.lumens ?? 1200) / 300, size: emitter.widthMm / 1000,
+              color: '#' + kelvinToRgbHex(Number(l.kelvin ?? 3500)).toString(16).padStart(6, '0'),
+              on: l.on !== false,
+              rectangularEmitter: { widthMm: emitter.widthMm, heightMm: emitter.heightMm, ...rectangularLightFrame(emitter) },
+            };
+          }
           const iesRaw = typeof l.iesPreset === 'string' ? l.iesPreset : typeof l.ies === 'string' ? l.ies : undefined;
           const ies = iesRaw && (IES_PRESET_KEYS as string[]).includes(iesRaw) ? iesRaw : undefined;
           const preset = typeof l.kind === 'string' && typeof l.iesPreset === 'string' && Object.hasOwn(LIGHT_DEFAULTS, l.iesPreset)
@@ -596,6 +627,10 @@ export function projectStateToScene(
     const ring = ceilingRoom.walls.every(w => w.start && w.end) ? closedRoomBoundary(ceilingRoom) : null;
     if (ring && r.wallSkirting) trim.push(...roomSkirting({ walls: ceilingRoom.walls, wallSkirting: r.wallSkirting as Space['wallSkirting'],
       doors: r.doors as Space['doors'], windows: r.windows as Space['windows'] }));
+    if (ring && Array.isArray(r.servicePoints)) trim.push(...roomServicePointPlates({
+      walls: wallSource, doors: r.doors as Space['doors'], windows: r.windows as Space['windows'],
+      servicePoints: r.servicePoints as Space['servicePoints'],
+    }));
     const floorOutline = ring?.map(([x, y]) => ({ x, y }));
     if (ring) {
       for (const joint of wallJointChords(wallSource, Array.isArray(r.doors) ? r.doors : [],
@@ -751,7 +786,8 @@ export async function stampOrgAlbedoOnScene(scene: BlenderScene, orgId: string):
   const floors = scene.rooms.flatMap(room => room.floorFinish ? [room.floorFinish] : []);
   const innerFaces = parts.flatMap(part => part.innerFace && part.innerFace.id === undefined ? [part.innerFace] : []);
   const names = new Set([...surfaces.flatMap(s => s.materialName ? [s.materialName] : []), ...innerFaces.map(face => face.name)]);
-  const ids = [...new Set([...floors.map(f => f.materialId), ...worktops.flatMap(top => top.materialId ?? [])])];
+  const cabinetIds = new Set([...parts, ...innerFaces].flatMap(part => part.localMaterialId ?? []));
+  const ids = [...new Set([...floors.map(f => f.materialId), ...worktops.flatMap(top => top.materialId ?? []), ...cabinetIds])];
   if (!names.size && !ids.length) return;
   const mats = await prisma.material.findMany({
     where: { orgId, OR: [{ name: { in: [...names] } }, { id: { in: ids } }] },
@@ -763,16 +799,21 @@ export async function stampOrgAlbedoOnScene(scene: BlenderScene, orgId: string):
   const cabinetMaps = new Map<string, Pick<BlenderModule, 'cabinetRoughness' | 'cabinetNormal'>>();
   const floorMaps = new Map<string, Pick<NonNullable<BlenderRoom['floorFinish']>, 'roughnessMap' | 'normalMap'>>();
   const samples = new Map<string, { name: string; albedo?: string }>();
+  const nameCounts = new Map<string, number>();
+  for (const { name } of mats) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
   for (const mat of mats) {
     const url = await findMaterialAlbedoUrl(orgId, mat.id);
     const local = url && fsPathFromUploadUrl(url);
     samples.set(mat.id, { name: mat.name, albedo: local || undefined });
-    if (local) paths.set(mat.name, local);
-    if (frontNames.has(mat.name) || floorIds.has(mat.id)) {
+    const uniqueName = nameCounts.get(mat.name) === 1;
+    if (local && uniqueName) paths.set(mat.name, local);
+    if ((uniqueName && frontNames.has(mat.name)) || floorIds.has(mat.id) || cabinetIds.has(mat.id)) {
       const [roughness, normal] = await Promise.all([findCabinetSurfaceMap(orgId, mat.id, 'roughness'),
         findCabinetSurfaceMap(orgId, mat.id, 'normal')]);
-      if (frontNames.has(mat.name) && (roughness || normal)) {
-        cabinetMaps.set(mat.name, { cabinetRoughness: roughness?.file, cabinetNormal: normal?.file });
+      if (roughness || normal) {
+        const maps = { cabinetRoughness: roughness?.file, cabinetNormal: normal?.file };
+        if (uniqueName && frontNames.has(mat.name)) cabinetMaps.set(cabinetMaterialMapKey(mat.name, undefined, 1)!, maps);
+        if (cabinetIds.has(mat.id)) cabinetMaps.set(cabinetMaterialMapKey(undefined, mat.id, 1)!, maps);
       }
       if (floorIds.has(mat.id)) floorMaps.set(mat.id, { roughnessMap: roughness?.file, normalMap: normal?.file });
     }
@@ -789,7 +830,9 @@ export async function stampOrgAlbedoOnScene(scene: BlenderScene, orgId: string):
     }
   }
   for (const surface of surfaces) {
-    if (surface.materialName) surface.albedo = paths.get(surface.materialName);
+    const localId = 'localMaterialId' in surface ? surface.localMaterialId : undefined;
+    if (localId) surface.albedo = samples.get(localId)?.albedo;
+    else if (surface.materialName) surface.albedo = paths.get(surface.materialName);
   }
   for (const floor of floors) {
     const maps = floorMaps.get(floor.materialId);
@@ -797,63 +840,73 @@ export async function stampOrgAlbedoOnScene(scene: BlenderScene, orgId: string):
     floor.normalMap = maps?.normalMap;
   }
   for (const part of parts) {
-    if (!part.cabinetFront || part.laminateMasterId || !part.materialName) continue;
-    const maps = cabinetMaps.get(part.materialName);
+    if ((!part.cabinetFront && !part.localMaterialId) || part.laminateMasterId || !part.materialName) continue;
+    const maps = cabinetMaps.get(cabinetMaterialMapKey(part.materialName, part.localMaterialId, 1)!);
     if (!maps) continue;
     Object.assign(part, maps);
     if (part.innerFace && cabinetBackSharesOuter(part)) Object.assign(part.innerFace, maps);
   }
-  for (const face of innerFaces) face.albedo = paths.get(face.name);
+  for (const face of innerFaces) face.albedo = face.localMaterialId ? samples.get(face.localMaterialId)?.albedo : paths.get(face.name);
 }
 
 function cabinetBackSharesOuter(part: BlenderModule) {
   const back = part.innerFace;
-  return back && part.laminateMasterId === undefined && back.id === undefined && back.name === part.materialName;
+  return back && part.laminateMasterId === undefined && back.id === undefined &&
+    back.localMaterialId === part.localMaterialId && back.name === part.materialName;
 }
 
 /** Empty snapshot means no uploaded maps, even if the live library now has them. */
-export function applyPinnedCabinetMaps(scene: BlenderScene, snapshot: CabinetMapSnapshot) {
-  const filesFor = (name?: string) => name && Object.hasOwn(snapshot, name) ? snapshot[name] : undefined;
+export function applyPinnedCabinetMaps(scene: BlenderScene, snapshot: CabinetMapSnapshot, version?: 1) {
+  const filesFor = (name?: string, id?: string) => {
+    const key = cabinetMaterialMapKey(name, id, version);
+    return key && Object.hasOwn(snapshot, key) ? snapshot[key] : undefined;
+  };
   const disk = (file?: string) => file ? renderSwatchPath(file) : undefined;
   for (const room of scene.rooms) for (const part of room.modules) {
-    if (!part.cabinetFront) continue;
+    if (!part.cabinetFront && !part.localMaterialId) continue;
     if (part.laminateMasterId === undefined) {
-      const files = filesFor(part.materialName);
+      const files = filesFor(part.materialName, part.localMaterialId);
       part.albedo = disk(files?.albedo);
       part.cabinetRoughness = disk(files?.roughness);
       part.cabinetNormal = disk(files?.normal);
     }
     const back = part.innerFace;
     if (back && back.id === undefined) {
-      back.albedo = disk(filesFor(back.name)?.albedo);
+      back.albedo = disk(filesFor(back.name, back.localMaterialId)?.albedo);
       back.cabinetRoughness = cabinetBackSharesOuter(part) ? part.cabinetRoughness : undefined;
       back.cabinetNormal = cabinetBackSharesOuter(part) ? part.cabinetNormal : undefined;
     }
   }
 }
 
-export function applyPinnedLaminateMaps(scene: BlenderScene, snapshot: LaminateMapSnapshot, coverage?: LaminateMapCoverage) {
+export function applyPinnedLaminateMaps(scene: BlenderScene, snapshot: LaminateMapSnapshot, coverage?: LaminateMapCoverage,
+  recoveredIds: readonly number[] = []) {
+  const recovered = new Set(recoveredIds);
+  const coverageFor = (id: number | undefined) =>
+    id !== undefined && recovered.has(id) ? 'assigned-surfaces-v2' : coverage;
   for (const room of scene.rooms) {
     for (const part of room.modules) {
-      if (!coverage && !part.cabinetFront) continue;
-      const outer = part.laminateMasterId && part.albedo ? snapshot[part.laminateMasterId] : undefined;
+      const outerCoverage = coverageFor(part.laminateMasterId);
+      const outer = part.laminateMasterId && part.albedo && (outerCoverage || part.cabinetFront)
+        ? snapshot[part.laminateMasterId] : undefined;
       if (outer?.roughness) {
         part.cabinetRoughness = renderSwatchPath(outer.roughness);
         // Older proofs used the roughness texture without remapping it to the chosen sheen.
-        if (coverage !== 'assigned-surfaces-v2') delete part.cabinetRoughnessRange;
+        if (outerCoverage !== 'assigned-surfaces-v2') delete part.cabinetRoughnessRange;
       }
       if (outer?.normal) part.cabinetNormal = renderSwatchPath(outer.normal);
       const back = part.innerFace;
-      const inner = back?.id && back.albedo ? snapshot[back.id] : undefined;
+      const innerCoverage = coverageFor(back?.id);
+      const inner = back?.id && back.albedo && (innerCoverage || part.cabinetFront) ? snapshot[back.id] : undefined;
       if (back && inner?.roughness) {
         back.cabinetRoughness = renderSwatchPath(inner.roughness);
-        if (coverage !== 'assigned-surfaces-v2') delete back.cabinetRoughnessRange;
+        if (innerCoverage !== 'assigned-surfaces-v2') delete back.cabinetRoughnessRange;
       }
       if (back && inner?.normal) back.cabinetNormal = renderSwatchPath(inner.normal);
     }
-    if (!coverage) continue;
     for (const wall of room.walls) for (const face of wall.finishes ?? []) {
-      const maps = face.laminate && face.laminateAlbedo ? snapshot[face.laminate.id] : undefined;
+      const maps = face.laminate && face.laminateAlbedo && coverageFor(face.laminate.id)
+        ? snapshot[face.laminate.id] : undefined;
       if (maps?.roughness) face.laminateRoughnessMap = renderSwatchPath(maps.roughness);
       if (maps?.normal) face.laminateNormalMap = renderSwatchPath(maps.normal);
     }
@@ -925,9 +978,12 @@ async function loadLatestDesignState(designId: string): Promise<string | null> {
   return v?.state ?? null;
 }
 
-async function sceneFromState(designId: string, state: string | null, photographicFronts = false, useSavedFronts = true, legacySkirtingFinish = false): Promise<BlenderScene | null> {
+async function sceneFromState(
+  designId: string, state: string | null, photographicFronts = false,
+  useSavedFronts = true, legacySkirtingFinish = false, ceilingGridVersion: 0 | 1 | 2 = 2,
+): Promise<BlenderScene | null> {
   if (!state) return null;
-  const scene = projectStateToScene(state, undefined, photographicFronts, useSavedFronts, legacySkirtingFinish);
+  const scene = projectStateToScene(state, undefined, photographicFronts, useSavedFronts, legacySkirtingFinish, ceilingGridVersion);
   const designRow = await prisma.design.findUnique({
     where: { id: designId },
     select: { orgId: true },
@@ -940,12 +996,19 @@ async function sceneFromState(designId: string, state: string | null, photograph
         OR: [{ orgId: designRow.orgId }, { orgId: null }] }, select: { id: true, modelUrl: true } });
       const allowed = new Map(entries.map(e => [e.id, e.modelUrl]));
       for (const model of models) {
-        if (builtInFurnitureModelUrl(model.catalogId, model.variant) === model.url || roundedSofaModelUrl(model.catalogId) === model.url) {
+        if (builtInFurnitureModelUrl(model.catalogId, model.variant) === model.url ||
+            roundedSofaModelUrl(model.catalogId) === model.url || litChandelierModelUrl(model.catalogId) === model.url) {
           const file = path.basename(model.url);
           const packed = path.resolve(__dirname, '../../scripts/furniture', file);
           model.file = await fs.access(packed).then(() => packed, () => path.resolve(__dirname, '../../../web/public/furniture', file));
         } else if (allowed.get(model.catalogId) === model.url) {
-          model.file = model.url.startsWith(personalModelPrefix) ? personalModelFile(model.url) : path.resolve(env.UPLOAD_DIR, path.basename(model.url));
+          const file = path.basename(model.url);
+          if (model.url.startsWith(personalModelPrefix)) {
+            model.file = personalModelFile(file);
+          } else {
+            const subdir = model.url.toLowerCase().startsWith('/uploads/imports/') ? 'imports' : '';
+            model.file = path.resolve(env.UPLOAD_DIR, subdir, file);
+          }
         }
       }
     }
@@ -959,7 +1022,7 @@ function runBlender(
   extraEnv?: Record<string, string>,
   timeoutMs = env.BLENDER_TIMEOUT_MS,
   reportProgress?: (progress: NativeRenderProgress) => void,
-): Promise<{ code: number; stderr: string; timedOut: boolean }> {
+): Promise<{ code: number; stderr: string; timedOut: boolean; allocationFailed: boolean }> {
   return new Promise((resolve) => {
     const child = spawn(env.BLENDER_PATH || 'blender', args, {
       cwd,
@@ -969,12 +1032,15 @@ function runBlender(
     });
     let stderr = '';
     let killed = false;
+    let allocationFailed = false;
     const timer = setTimeout(() => {
       killed = true;
       child.kill('SIGKILL');
     }, timeoutMs);
     child.stderr?.on('data', (chunk) => {
-      stderr = (stderr + chunk.toString()).slice(-8192);
+      const entry = chunk.toString();
+      allocationFailed ||= blenderAllocationFailure.test(stderr.slice(-64) + entry);
+      stderr = (stderr + entry).slice(-8192);
     });
     if (reportProgress && child.stdout) {
       createInterface({ input: child.stdout }).on('line', line => {
@@ -984,11 +1050,11 @@ function runBlender(
     }
     child.on('close', (code) => {
       clearTimeout(timer);
-      resolve({ code: killed ? -1 : code ?? -1, stderr, timedOut: killed });
+      resolve({ code: killed ? -1 : code ?? -1, stderr, timedOut: killed, allocationFailed });
     });
     child.on('error', (err) => {
       clearTimeout(timer);
-      resolve({ code: -1, stderr: stderr + String(err), timedOut: killed });
+      resolve({ code: -1, stderr: stderr + String(err), timedOut: killed, allocationFailed });
     });
   });
 }
@@ -1111,6 +1177,8 @@ export async function renderWithBlender(params: {
   softboxMeter?: { mode: string; watts: number };
   resolvedWhiteBalance?: { kelvin: number; tint: number };
   resolvedDaylightBalance?: { hdriStrength: number; fixtureOutputPercent: number };
+  shotBlend?: ShotBlendReceipt;
+  shotExr?: ShotBlendReceipt;
 }> {
   const reportProgress = nativeRenderProgressReporter(params.jobId);
   reportProgress({ phase: 'preparing' });
@@ -1118,25 +1186,33 @@ export async function renderWithBlender(params: {
   const job = await prisma.renderJob.findUnique({ where: { id: params.jobId }, select: { payload: true } });
   const payload = job?.payload;
   const settings = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : undefined;
+  const files = settings?.catalogueSwatches;
+  if (files && typeof files === 'object' && !Array.isArray(files)) await verifyPinnedCataloguePhotos(files);
   const scene = await sceneFromState(params.designId, await loadPinnedDesignState(params.designId, designVersionId),
     params.lighting?.interiorProfile === 'photographic-v1', settings?.doorPresentationVersion === 1,
-    settings?.skirtingFinishVersion !== 1);
+    settings?.skirtingFinishVersion !== 1,
+    settings?.ceilingGridVersion === 2 ? 2 : settings?.ceilingGridVersion === 1 ? 1 : 0);
   if (!scene) throw new Error(`No DesignVersion for design ${params.designId}`);
+  if (settings?.cabinetPullBrushVersion !== 1) {
+    // Historical proofs keep the material frame approved in their first still.
+    for (const room of scene.rooms) for (const part of room.modules) delete part.horizontalBrush;
+  }
   const passageVersion = settings?.connectedPassageVersion;
   const usesCyclesStill = params.kind !== 'panorama_360' &&
     (params.engine === 'cycles-cpu' || params.engine === 'cycles-gpu');
+  if (usesCyclesStill && settings?.frostedSkyVersion === 1) scene.frostedSkyVersion = 1;
   selectRenderRoom(scene, params.roomId, usesCyclesStill && (passageVersion === 1 || passageVersion === 2)
     ? passageVersion : undefined);
   if (settings?.cabinetMapSnapshot !== undefined) {
     const snapshot = CabinetMapSnapshotSchema.parse(settings.cabinetMapSnapshot);
     await verifyPinnedCabinetMaps(snapshot);
-    applyPinnedCabinetMaps(scene, snapshot);
+    applyPinnedCabinetMaps(scene, snapshot, settings.cabinetMapIdentityVersion === 1 ? 1 : undefined);
   }
-  const files = settings?.catalogueSwatches;
   if (files && typeof files === 'object' && !Array.isArray(files)) {
+    const spans = CataloguePhotoSpanSnapshotSchema.optional().parse(settings?.cataloguePhotoSpans);
     for (const file of Object.values(files)) {
       if (typeof file !== 'string') continue;
-      const span = cataloguePhotoSpanMm(file);
+      const span = spans ? spans[file] : cataloguePhotoSpanMm(file);
       if (span) for (const room of scene.rooms) (room.cataloguePhotoSpansMm ??= {})[renderSwatchPath(file)] = span;
     }
   }
@@ -1189,7 +1265,8 @@ export async function renderWithBlender(params: {
     const snapshot = LaminateMapSnapshotSchema.parse(settings.laminateMapSnapshot);
     await verifyPinnedCabinetMaps(snapshot);
     const coverage = LaminateMapCoverageSchema.optional().parse(settings.laminateMapCoverage);
-    applyPinnedLaminateMaps(scene, snapshot, coverage);
+    const recoveredIds = LaminateMapRecoveredIdsSchema.optional().parse(settings.laminateMapRecoveredIds);
+    applyPinnedLaminateMaps(scene, snapshot, coverage, recoveredIds);
     applyFloors(snapshot);
   } else {
     applyFloors();
@@ -1231,6 +1308,14 @@ export async function renderWithBlender(params: {
 
   const scenePath = path.join(renderDir, `${params.jobId}.scene.json`);
   const outputPath = path.join(renderDir, `${params.jobId}.png`);
+  const captures = ([
+    { field: 'shotBlend', format: 'blend', requested: settings?.keepBlend === true },
+    { field: 'shotExr', format: 'exr', requested: settings?.keepSceneLinear === true },
+  ] as const).filter(capture => capture.requested).map(capture => {
+    const file = shotBlendPath(params.jobId, capture.format);
+    return { ...capture, file, temp: `${file}.${randomUUID()}.${capture.format}` };
+  });
+  if (captures.length) await fs.mkdir(path.dirname(captures[0]!.file), { recursive: true });
   await fs.writeFile(scenePath, JSON.stringify({
     ...scene, ...(framed && stillSettings?.stillFocus && { stillFocus: stillSettings.stillFocus }),
   }), 'utf8');
@@ -1241,7 +1326,6 @@ export async function renderWithBlender(params: {
   const panoRes = params.kind === 'panorama_360' ? (params.panoResolution ?? '4k') : '4k';
   const blenderArgs = [
     '--background',
-    ...(params.threads ? ['--threads', String(params.threads)] : []),
     '--log', 'render',
     '--log-level', '1',
     '--python-exit-code', '1',
@@ -1260,25 +1344,68 @@ export async function renderWithBlender(params: {
   } else if (stillFormat === 'portrait' || stillFormat === 'square') {
     blenderArgs.push('--still-format', stillFormat);
   }
+  for (const capture of captures) blenderArgs.push(`--capture-shot-${capture.format}`, capture.temp);
 
   const timeoutMs = renderTimeoutMs(params.kind, env.BLENDER_TIMEOUT_MS, env.BLENDER_HQ_TIMEOUT_MS,
     params.engine, scene.lighting?.cyclesDetail);
-  const { code, stderr, timedOut } = await runBlender(
-    blenderArgs,
+  const cycles = params.kind === 'panorama_360' || params.engine === 'cycles-cpu' || params.engine === 'cycles-gpu';
+  const device = params.engine === 'cycles-gpu' ? 'GPU' : 'CPU';
+  const linearPath = path.join(renderDir, `.${params.jobId}.png.linear.exr`);
+  const attempt = (threads: number | undefined, target: 'CPU' | 'GPU', budget: number) => runBlender(
+    threads ? ['--threads', String(threads), ...blenderArgs] : blenderArgs,
     path.dirname(scriptPath),
     {
       ...(env.HDRI_DIR ? { HDRI_DIR: env.HDRI_DIR } : {}),
-      BLENDER_USE_CYCLES: params.engine === 'cycles-cpu' || params.engine === 'cycles-gpu' ? '1' : '0',
-      BLENDER_CYCLES_DEVICE: params.engine === 'cycles-gpu' ? 'GPU' : 'CPU',
+      BLENDER_USE_CYCLES: cycles ? '1' : '0',
+      BLENDER_CYCLES_DEVICE: target,
     },
-    timeoutMs,
-    reportProgress,
+    budget, reportProgress,
   );
-  await fs.unlink(scenePath).catch(() => undefined);
-  if (scene.lighting?.autoExposure) await fs.unlink(path.join(renderDir, `.${params.jobId}.png.linear.exr`)).catch(() => undefined);
+  const started = Date.now();
+  let result: Awaited<ReturnType<typeof runBlender>>;
+  const captured: Partial<Record<'shotBlend' | 'shotExr', ShotBlendReceipt>> = {};
+  try {
+    result = await attempt(params.threads, device, timeoutMs);
+    const retryThreads = Math.min(params.threads ?? 6, 6);
+    const canReduceMemory = device === 'GPU' || params.threads === undefined || params.threads > retryThreads;
+    if (cycles && canReduceMemory && result.code !== 0 && !result.timedOut && result.allocationFailed &&
+        Date.now() - started < timeoutMs) {
+      logger.warn({ jobId: params.jobId, retryThreads }, 'retrying Cycles after an allocation failure');
+      await Promise.all([fs.rm(outputPath, { force: true }), fs.rm(linearPath, { force: true })]);
+      await Promise.all(captures.map(capture => fs.rm(capture.temp, { force: true })));
+      const remaining = timeoutMs - (Date.now() - started);
+      if (remaining > 0) result = await attempt(retryThreads, 'CPU', remaining);
+    }
+    if (result.code === 0 && captures.length) {
+      const image = await fs.stat(outputPath).catch(() => null);
+      if (image?.size) {
+        for (const capture of captures) captured[capture.field] = await readShotBlendReceipt(capture.temp);
+        const published: string[] = [];
+        try {
+          for (const { file, temp } of captures) {
+            await fs.rename(temp, file);
+            published.push(file);
+          }
+        } catch (error) {
+          await Promise.allSettled(published.map(file => fs.rm(file, { force: true })));
+          throw error;
+        }
+      }
+    }
+  } finally {
+    await fs.unlink(scenePath).catch(() => undefined);
+    if (scene.lighting?.autoExposure) await fs.unlink(linearPath).catch(() => undefined);
+    await Promise.allSettled(captures.map(capture => fs.rm(capture.temp, { force: true })));
+  }
+  const { code, stderr, timedOut, allocationFailed } = result;
   if (code !== 0) {
     logger.error({ jobId: params.jobId, code, timedOut, timeoutMs, stderr: stderr.slice(-2000) }, 'blender render failed');
     if (timedOut) throw new Error(`Render timed out after ${Math.ceil(timeoutMs / 1000)} seconds. Retry the saved shot.`);
+    if (allocationFailed) throw new Error('Blender ran out of memory while rendering this shot.');
+    const glazingError = stderr.match(/^\[lamna-rated-glazing\] ([^\r\n]+)$/m)?.[1];
+    if (glazingError) throw new Error(glazingError);
+    const captureError = stderr.match(/^\[lamna-shot-(?:blend|exr)\] ([^\r\n]+)$/m)?.[1];
+    if (captureError) throw new Error(captureError);
     throw new Error(`Blender exited with code ${code}`);
   }
 
@@ -1296,6 +1423,7 @@ export async function renderWithBlender(params: {
   const whiteBalance = stderr.match(/^\[lamna-render-white-balance\] (\d{4,5}) (-?\d{1,2})\r?$/m);
   const daylightBalance = stderr.match(/^\[lamna-daylight-balance\] (\d+\.\d+) (\d{1,3})\r?$/m);
   return { outputUrl: publicUrl, renderCompute: compute as RenderEngine | undefined,
+    ...captured,
     ...(daylightBalance && { resolvedDaylightBalance: { hdriStrength: Number(daylightBalance[1]), fixtureOutputPercent: Number(daylightBalance[2]) } }),
     ...(whiteBalance && { resolvedWhiteBalance: { kelvin: Number(whiteBalance[1]), tint: Number(whiteBalance[2]) } }),
     ...(fill && Number.isFinite(Number(fill[2])) && { softboxMeter: { mode: fill[1]!, watts: Number(fill[2]) } }),
@@ -1359,6 +1487,8 @@ export async function exportDesignBlend(params: {
   await fs.unlink(scenePath).catch(() => undefined);
   if (code !== 0) {
     logger.error({ code, stderr: stderr.slice(-2000) }, 'blender .blend export failed');
+    const glazingError = stderr.match(/^\[lamna-rated-glazing\] ([^\r\n]+)$/m)?.[1];
+    if (glazingError) throw new Error(glazingError);
     throw new Error(`Blender exited with code ${code}`);
   }
   return { outputPath };

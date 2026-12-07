@@ -452,16 +452,19 @@ export const ModuleSchema = z.object({
   material: z.string().min(1).max(120),
   /** Catalogue finish inherited by panels that use the whole-unit material. */
   outerLaminate: ProjectLaminateSchema.optional(),
+  localMaterialId: idString.optional(),
   /** Structural grade when the body material is specified by a finish or trade name. */
   stockCore: StockCoreSchema.optional(),
   /** Finish of one physical shutter or drawer front, keyed within this cabinet. */
   frontFinishes: z.record(z.string().min(1).max(240), z.object({
     material: z.string().min(1).max(120),
+    localMaterialId: idString.optional(),
     stockCore: StockCoreSchema.optional(),
   })).optional(),
   /** Finish overrides for individual compiled panels, keyed within the module. */
   panelFinishes: z.record(z.string().min(1).max(240), z.object({
     material: z.string().min(1).max(120),
+    localMaterialId: idString.optional(),
     stockCore: StockCoreSchema.optional(),
   })).optional(),
   orientation: z.number().min(-360).max(360).optional(),
@@ -549,6 +552,7 @@ export const ModuleSchema = z.object({
     left: ProjectLaminateSchema.optional(), right: ProjectLaminateSchema.optional(),
     top: ProjectLaminateSchema.optional(), bottom: ProjectLaminateSchema.optional(),
   }).optional(),
+  faceLocalMaterialIds: z.record(z.enum(['front', 'back', 'left', 'right', 'top', 'bottom']), idString).optional(),
   /**
    * Per-edge band override for the visible carcass edges. Notation strings
    * follow the same convention as cutlist rows (`'pvc-2mm'` etc). Empty
@@ -787,7 +791,7 @@ export const DoorSchema = z.object({
 });
 export type Door = z.infer<typeof DoorSchema>;
 
-export const WindowGlazingSchema = z.enum(['clear', 'frosted', 'anti-reflective']);
+export const WindowGlazingSchema = z.enum(['clear', 'frosted', 'anti-reflective', 'rated-clear-t70-v1']);
 export const WindowOpeningSchema = z.object({
   id: idString,
   wallId: idString,
@@ -1162,12 +1166,20 @@ export const LightFixtureSchema = z.object({
   }).optional(),
   drawingNumber: z.number().int().positive().safe().optional(),
   id: idString,
-  kind: z.enum(['recessed', 'pendant', 'spot', 'cove', 'wall-wash', 'strip', 'track']),
+  kind: z.enum(['recessed', 'pendant', 'spot', 'cove', 'wall-wash', 'strip', 'track', 'rectangular-area']),
   /** Optional physical housing and emitter for architectural fittings. */
   style: ArchitecturalLightStyleSchema.optional(),
   x: z.number().finite(),
   y: z.number().finite(),
   z: nonNegativeDim,
+  /** Free emitting rectangle centred at x/y/z, with a one-sided aim and roll. */
+  rectangularEmitter: z.object({
+    widthMm: z.number().min(10).max(12_000),
+    heightMm: z.number().min(10).max(12_000),
+    azimuthDeg: z.number().min(-360).max(360),
+    elevationDeg: z.number().min(-90).max(90),
+    rollDeg: z.number().min(-360).max(360),
+  }).optional(),
   /** IES preset slug (recessed-narrow, recessed-wide, wall-wash, …). */
   iesPreset: z
     .enum(['recessed-narrow', 'recessed-wide', 'wall-wash', 'spot-track', 'cove-strip', 'pendant'])
@@ -1214,7 +1226,8 @@ export const LightFixtureSchema = z.object({
   rotationDeg: z.number().finite().min(-360).max(360).optional(),
   on: z.boolean().optional(),
   hidden: z.boolean().optional(),
-});
+}).refine(fixture => (fixture.kind === 'rectangular-area') === !!fixture.rectangularEmitter,
+  { path: ['rectangularEmitter'], message: 'Rectangular area lights require their own dimensions and orientation.' });
 export type LightFixture = z.infer<typeof LightFixtureSchema>;
 
 /**
@@ -1667,7 +1680,9 @@ export type SheetViewport = z.infer<typeof SheetViewportSchema>;
 const supplierVariants = z.array(z.string().min(1).max(120)).max(64).optional();
 const decorKindSchema = z.enum(['sofa', 'bed', 'dining', 'chair', 'rug', 'plant', 'art', 'appliance']);
 export const CurtainFabricSchema = z.enum(['linen', 'sheer', 'dim-out']);
-export const FurnitureModelUrlSchema = z.string().regex(/^\/(?:uploads|api\/v1\/catalog\/personal-models)\/[a-f\d-]{36}\.glb$/i);
+export const FurnitureModelUrlSchema = z.string().regex(
+  /^\/(?:(?:uploads|api\/v1\/catalog\/personal-models)\/[a-f\d-]{36}|uploads\/imports\/[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})\.glb$/i,
+);
 
 const FurnitureLampSchema = z.object({
   on: z.boolean(),

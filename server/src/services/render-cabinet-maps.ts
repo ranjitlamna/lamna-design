@@ -14,10 +14,18 @@ const mapFiles = z.object({
 });
 export const CabinetMapSnapshotSchema = z.record(mapFiles);
 export type CabinetMapSnapshot = z.infer<typeof CabinetMapSnapshotSchema>;
+export class CabinetMaterialBindingError extends Error {}
+
+export function cabinetMaterialMapKey(name: string | undefined, id: string | undefined, version?: 1) {
+  if (!version) return name;
+  if (id) return `id:${id}`;
+  return name && `name:${name}`;
+}
 export const LaminateMapSnapshotSchema = z.record(z.string().regex(/^[1-9]\d*$/), mapFiles.omit({ albedo: true }));
 export type LaminateMapSnapshot = z.infer<typeof LaminateMapSnapshotSchema>;
 export const LaminateMapCoverageSchema = z.enum(['assigned-surfaces-v1', 'assigned-surfaces-v2']);
 export type LaminateMapCoverage = z.infer<typeof LaminateMapCoverageSchema>;
+export const LaminateMapRecoveredIdsSchema = z.array(z.number().int().positive());
 // An empty entry freezes the absence of maps for that worktop material.
 export const WorktopMapSnapshotSchema = z.record(mapFiles.extend({ materialName: z.string().optional() }));
 export type WorktopMapSnapshot = z.infer<typeof WorktopMapSnapshotSchema>;
@@ -71,23 +79,39 @@ export async function snapshotLaminateMaps(orgId: string, parts: BlenderScene['r
   return result;
 }
 
-export async function snapshotCabinetMaps(orgId: string, parts: BlenderScene['rooms'][number]['modules']): Promise<CabinetMapSnapshot> {
+export async function snapshotCabinetMaps(orgId: string, parts: BlenderScene['rooms'][number]['modules'], version?: 1): Promise<CabinetMapSnapshot> {
   const names = new Set<string>();
+  const ids = new Set<string>();
+  const collect = (name: string | undefined, id: string | undefined) => {
+    if (id) ids.add(id);
+    else if (name) names.add(name);
+  };
   for (const part of parts) {
-    if (!part.cabinetFront) continue;
-    if (part.laminateMasterId === undefined && part.materialName) names.add(part.materialName);
-    if (part.innerFace && part.innerFace.id === undefined) names.add(part.innerFace.name);
+    if (!part.cabinetFront && !part.localMaterialId) continue;
+    if (part.laminateMasterId === undefined) collect(part.materialName, part.localMaterialId);
+    if (part.innerFace && part.innerFace.id === undefined) collect(part.innerFace.name, part.innerFace.localMaterialId);
   }
-  if (!names.size) return {};
-  const materials = await prisma.material.findMany({ where: { orgId, name: { in: [...names] } },
+  if (!names.size && !ids.size) return {};
+  const materials = await prisma.material.findMany({ where: { orgId, OR: [{ name: { in: [...names] } }, { id: { in: [...ids] } }] },
     select: { id: true, name: true }, orderBy: { id: 'asc' } });
+  const byId = new Map(materials.map(material => [material.id, material]));
+  const bindings = new Map<string, string>();
+  for (const id of ids) {
+    if (!byId.has(id)) throw new CabinetMaterialBindingError('A selected cabinet finish is unavailable. Choose a finish again.');
+    bindings.set(cabinetMaterialMapKey(undefined, id, 1)!, id);
+  }
+  for (const name of names) {
+    const matches = materials.filter(material => material.name === name);
+    if (matches.length > 1) throw new CabinetMaterialBindingError(`Multiple cabinet finishes are named “${name}”. Select the intended swatch in Materials.`);
+    if (matches[0]) bindings.set(cabinetMaterialMapKey(name, undefined, version)!, matches[0].id);
+  }
   const result = new Map<string, z.infer<typeof mapFiles>>();
-  for (const material of materials) {
-    const [colorUrl, roughnessFile, normalFile] = await Promise.all([findMaterialAlbedoUrl(orgId, material.id),
-      findCabinetSurfaceMap(orgId, material.id, 'roughness'), findCabinetSurfaceMap(orgId, material.id, 'normal')]);
+  for (const [key, id] of bindings) {
+    const [colorUrl, roughnessFile, normalFile] = await Promise.all([findMaterialAlbedoUrl(orgId, id),
+      findCabinetSurfaceMap(orgId, id, 'roughness'), findCabinetSurfaceMap(orgId, id, 'normal')]);
     const [albedo, roughness, normal] = await Promise.all([capture(colorUrl && fsPathFromUploadUrl(colorUrl)),
       capture(roughnessFile?.file), capture(normalFile?.file)]);
-    if (albedo || roughness || normal) result.set(material.name, {
+    if (albedo || roughness || normal) result.set(key, {
       ...(albedo && { albedo }), ...(roughness && { roughness }), ...(normal && { normal }),
     });
   }

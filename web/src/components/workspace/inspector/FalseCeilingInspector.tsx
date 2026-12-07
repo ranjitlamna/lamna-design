@@ -81,7 +81,7 @@ export function FalseCeilingInspector() {
             unit=""
           />
 
-          {fittedLights < lights && <p role="status">This outline fits {fittedLights} of {lights} recessed lights with the required clearance.</p>}
+          {fittedLights < lights && <p role="status">This ceiling fits {fittedLights} of {lights} recessed lights with clearance from edges and cabinets.</p>}
           {recessedGrid.generated.length > 0 && <>
             <SectionHeader title="Automatic downlights" />
             <NumberField label="Output per downlight" value={downlights.lumens} unit="lm" min={0} max={3000} step={25}

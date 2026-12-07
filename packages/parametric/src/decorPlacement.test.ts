@@ -1,16 +1,25 @@
 import { expect, it } from 'vitest';
-import { DecorInstanceSchema, type CatalogItem, type Space } from '@lamna/types';
+import { DecorInstanceSchema, FurnitureModelUrlSchema, type CatalogItem, type Space } from '@lamna/types';
 import { diningChairOrientation, placeCatalogDecor } from './decorPlacement.js';
 import { DECOR_SEED } from './decorCatalog.js';
 
-it('persists a personal model with nullable fields returned by the catalogue', () => {
-  const modelUrl = '/uploads/37653f07-ee02-4ec1-891d-889790ce0b0f.glb';
+it.each(['/uploads/', '/uploads/imports/', '/api/v1/catalog/personal-models/'])(
+  'persists a catalogue model under %s with nullable fields returned by the catalogue', prefix => {
+  const modelUrl = prefix + '37653f07-ee02-4ec1-891d-889790ce0b0f.glb';
   const row = { id:'cabinet-model', name:'Console', decorKind:'art', category:null, skuCode:null,
     supplierVariants:null, modelUrl, defaultWidth:1200, defaultHeight:760, defaultDepth:420 } as unknown as CatalogItem;
   const placed = placeCatalogDecor(row, {id:'studio',name:'Studio',modules:[],walls:[]}, {x:800,y:500}, 'console');
   expect(DecorInstanceSchema.parse(placed).catalogModel).toEqual({
     name:'Console', decorKind:'art', modelUrl, defaultWidth:1200, defaultHeight:760, defaultDepth:420,
   });
+});
+
+it('only accepts converter URLs for a single UUID GLB filename in imports', () => {
+  const file = '37653f07-ee02-4ec1-891d-889790ce0b0f.glb';
+  for (const url of [`/uploads/imports/../${file}`, `/uploads/imports/nested/${file}`,
+    `/uploads/imports/${file}?other=1`, `/uploads/imports/%2e%2e%2f${file}`, '/uploads/imports/chair.glb']) {
+    expect(FurnitureModelUrlSchema.safeParse(url).success, url).toBe(false);
+  }
 });
 
 const shower = DECOR_SEED.find(item=>item.id==='built-in:decor:bath-shower-column')!;

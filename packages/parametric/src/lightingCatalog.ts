@@ -4,7 +4,7 @@ import type { LightFixture } from '@lamna/types';
 export interface LightingCatalogRow {
   id: string;
   label: string;
-  kind: LightFixture['kind'];
+  kind: Exclude<LightFixture['kind'], 'rectangular-area'>;
   iesPreset?: LightFixture['iesPreset'];
   lumens?: number;
   beamDeg?: number;

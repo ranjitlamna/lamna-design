@@ -23,6 +23,25 @@ export function renderSwatchPath(file: string) {
   return path.resolve(env.UPLOAD_DIR, '.render-swatches', file);
 }
 
+export class PinnedCataloguePhotoError extends Error {}
+
+export async function verifyPinnedCataloguePhotos(files: Record<string, unknown>) {
+  for (const file of new Set(Object.values(files))) {
+    if (typeof file !== 'string') {
+      throw new PinnedCataloguePhotoError('A frozen catalogue photo has an invalid identifier. Queue a new render.');
+    }
+    let bytes: Buffer;
+    try {
+      bytes = await fs.readFile(renderSwatchPath(file));
+    } catch {
+      throw new PinnedCataloguePhotoError('A frozen catalogue photo cannot be read. Restore it or queue a new render.');
+    }
+    if (createHash('sha256').update(bytes).digest('hex') !== file.slice(0, 64)) {
+      throw new PinnedCataloguePhotoError('A frozen catalogue photo has changed. Restore it or queue a new render.');
+    }
+  }
+}
+
 export function renderTextureId(bytes: Buffer, ext: 'png' | 'jpg' | 'webp') {
   return createHash('sha256').update(bytes).digest('hex') + '.' + ext;
 }

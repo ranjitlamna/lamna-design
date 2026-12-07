@@ -7,7 +7,7 @@ import { useWorkspaceStore } from '../../../stores/workspace.store';
 import { LUX_LEGEND, LIGHTING_CATALOG, architecturalLightGeometry, architecturalLightTarget, fixtureBeamDegrees, furnitureLampSettings, furnitureModelFit, supportsPendantGlobeFinish, supportsPendantPhotometry, isDirectionalLinearProfile, isHangingFixture, luxRampColor, placedFurnitureModel } from '@lamna/parametric';
 import { newId } from '../../../lib/ids';
 import { readIesPhotometry } from '../../../lib/iesPhotometry';
-import { ceilingDownlights, ceilingFixtureHeightAt, closedRoomBoundary, falseCeilingHeightMm, falseCeilingPolygon, initialFixturePosition, LIGHT_DEFAULTS, makeFixture, spotConeAtConstantBeam } from '@lamna/parametric';
+import { ceilingFixtureHeightAt, closedRoomBoundary, falseCeilingHeightMm, falseCeilingPolygon, initialFixturePosition, LIGHT_DEFAULTS, makeFixture, planRecessedGrid, spotConeAtConstantBeam } from '@lamna/parametric';
 import type { LightFixture } from '@lamna/types';
 import { catalogueLightAt, worktopTaskStrips } from '../../../lib/placeCatalogLight';
 import { currentBeamImpact, currentSurfaceTarget } from '../../../lib/previewSurfaceTarget';
@@ -77,6 +77,7 @@ export function LightingPanel() {
         kind,
         ...initialFixturePosition(room),
         ...(kind === 'recessed' && { z: falseCeilingHeightMm(room) }),
+        ...(kind === 'rectangular-area' && { z: Math.max(0, falseCeilingHeightMm(room) - 100) }),
       })
     );
   };
@@ -84,8 +85,9 @@ export function LightingPanel() {
   const addGrid = async () => {
     const ring = room.falseCeiling?.enabled ? falseCeilingPolygon(room) :
       closedRoomBoundary(room)?.map(([x, y]) => ({ x, y })) ?? [];
-    const positions = ceilingDownlights(ring, gridCount);
-    if (!positions.length) { toast.info('Draw a closed room outline first.'); return; }
+    if (ring.length < 3) { toast.info('Draw a closed room outline first.'); return; }
+    const positions = planRecessedGrid(room, ring, gridCount, falseCeilingHeightMm(room), LIGHT_DEFAULTS['recessed-wide'].beamDeg);
+    if (!positions.length) { toast.info('There is no clear ceiling space for this grid.'); return; }
     const pending = positions.filter(p => !room.lights?.some(l =>
       l.kind === 'recessed' && Math.hypot(l.x - p.x, l.y - p.y) < 100));
     if (!pending.length) { toast.info('Each grid position already has a downlight.'); return; }
@@ -94,7 +96,7 @@ export function LightingPanel() {
     try {
       for (const point of pending) {
         const placed = await addLight(room.id, makeFixture({ kind: 'recessed', id: newId('light'),
-          ...point, z: ceilingFixtureHeightAt(room, point), iesPreset: 'recessed-wide',
+          x: point.x, y: point.y, z: ceilingFixtureHeightAt(room, point), iesPreset: 'recessed-wide',
           ...LIGHT_DEFAULTS['recessed-wide'] }));
         if (!placed) return;
       }
@@ -163,6 +165,9 @@ export function LightingPanel() {
             {k}
           </button>
         ))}
+        <button type="button" className="ws-btn" disabled={workflowLocked} onClick={() => onAdd('rectangular-area')}>
+          Add rectangular area light
+        </button>
       </div>
       <div className="border-b border-[color:var(--border)] p-2 max-h-40 overflow-y-auto space-y-1">
         <p className="text-[10px] text-[color:var(--muted-foreground)]">Click to add at room centre or drag onto the plan. Drop task strips over a cabinet to fit them to its underside.</p>
@@ -277,6 +282,35 @@ export function LightingPanel() {
           </li>
         ) : (
           (room.lights ?? []).map((l) => {
+            const area = l.rectangularEmitter;
+            if (area) {
+              return <li key={l.id} className="p-2 space-y-2" aria-label="Rectangular area light">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium">Rectangular area light{l.drawingNumber ? ` · L-${String(l.drawingNumber).padStart(2, '0')}` : ''}</span>
+                  <label className="inline-flex items-center gap-1 text-xs">
+                    <input type="checkbox" aria-label="Area light on" disabled={workflowLocked} checked={l.on !== false}
+                      onChange={event => updateLight(room.id, l.id, { on: event.target.checked })} /> On
+                  </label>
+                  <button type="button" className="ws-btn" disabled={workflowLocked} aria-label="Remove rectangular area light"
+                    onClick={() => removeLight(room.id, l.id)}><TrashIcon className="size-3" /></button>
+                </div>
+                <NumberField label="Centre X" value={l.x} disabled={workflowLocked} onChange={x => updateLight(room.id, l.id, { x })} />
+                <NumberField label="Centre Y" value={l.y} disabled={workflowLocked} onChange={y => updateLight(room.id, l.id, { y })} />
+                <NumberField label="Centre height" value={l.z} min={0} disabled={workflowLocked} onChange={z => updateLight(room.id, l.id, { z })} />
+                {([
+                  ['widthMm', 'Emitter width', 'mm', 10, 12000], ['heightMm', 'Emitter height', 'mm', 10, 12000],
+                  ['azimuthDeg', 'Aim azimuth', '°', -360, 360], ['elevationDeg', 'Aim elevation', '°', -90, 90],
+                  ['rollDeg', 'Emitter roll', '°', -360, 360],
+                ] as const).map(([key, label, unit, min, max]) => <NumberField key={key} label={label} unit={unit}
+                  value={area[key]} min={min} max={max} disabled={workflowLocked}
+                  onChange={value => updateLight(room.id, l.id, { rectangularEmitter: { ...area, [key]: value } })} />)}
+                <p className="text-[11px] text-[color:var(--muted-foreground)]">At 0° azimuth the light aims along plan +X. Elevation −90° points down and +90° points up. Roll turns the rectangle around its aim.</p>
+                <NumberField label="Light output" unit="lm" value={l.lumens ?? 1200} min={1} max={50000} disabled={workflowLocked}
+                  onChange={lumens => updateLight(room.id, l.id, { lumens })} />
+                <NumberField label="Colour temperature" unit="K" value={l.kelvin ?? 3500} min={1500} max={8000} disabled={workflowLocked}
+                  onChange={kelvin => updateLight(room.id, l.id, { kelvin })} />
+              </li>;
+            }
             const geometry = architecturalLightGeometry(l);
             const keepBeamWidth = beamWidthLocks[l.id] ?? false;
             const canAim = geometry ? !geometry.area : fixtureBeamDegrees(l) !== undefined;

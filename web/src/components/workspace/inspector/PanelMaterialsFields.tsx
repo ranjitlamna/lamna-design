@@ -4,7 +4,7 @@ import { CARCASE_CORE_OPTIONS, SHUTTER_CORE_OPTIONS, type PanelMaterials } from 
 import { FactoryBoardSetup } from '../../projects/FactoryBoardSetup';
 import { FactoryTapeMappings } from '../../projects/FactoryTapeMappings';
 import { LaminatePicker } from '../../projects/ProjectSettingsPage';
-import { projectSettingsUrl, useProjectSettings } from '../../../hooks/useProjectSettings';
+import { projectSettingsUrl, useDesignProjectSettingsId, useProjectSettings } from '../../../hooks/useProjectSettings';
 import { useDesign } from '../../../hooks/useDesigns';
 import { designApi } from '../../../lib/api';
 import { useOptionalDesignId } from '../dock/DesignContext';
@@ -16,7 +16,8 @@ export function PanelMaterialsFields({ value, thickness, isShutter, onChange }: 
   onChange: (patch: PanelMaterials) => void;
 }) {
   const designId = useOptionalDesignId();
-  const projectId = useDesign(designId).data?.projectId;
+  const project = useDesign(designId).data?.projectId;
+  const projectId = useDesignProjectSettingsId(designId, project);
   const settings = useProjectSettings(projectId);
   const cache = useQueryClient();
   const [code, setCode] = useState('');

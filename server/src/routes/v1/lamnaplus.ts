@@ -1,5 +1,6 @@
 import { StockCoreSchema } from '@lamna/types';
-import { servedPhotoSpanMm } from '../../services/catalogue-photo-span.js';
+import { CataloguePhotoIdSchema, CataloguePhotoSpanSchema, cataloguePhotoRegistration,
+  registerCataloguePhotoSpan } from '../../services/catalogue-photo-span.js';
 import { Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
@@ -64,6 +65,7 @@ const LaminateCatalogueQuery = z.object({
 
 const LaminateMapsParams = z.object({ id: z.coerce.number().int().safe().positive() });
 const LaminateMapParams = LaminateMapsParams.extend({ kind: z.enum(CABINET_MAPS) });
+const PhotoSpanBody = z.object({ photo: CataloguePhotoIdSchema, spanMm: CataloguePhotoSpanSchema });
 const mapUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: env.MAX_UPLOAD_MB * 1024 * 1024, files: 1 } });
 
 async function laminateMapStatus(orgId: string, id: number, photo: string) {
@@ -128,14 +130,32 @@ router.get(
     const user = req.user;
     if (!user?.token) throw Unauthorized();
     const swatch = await readLaminateSwatch(user.token, Number(req.params.id), req.query.rendition === 'render' ? 'render' : 'catalogue');
-    const span = req.query.rendition === 'render' && servedPhotoSpanMm(swatch.bytes, swatch.type);
-    if (span) {
-      res.set('X-Lamna-Photo-Span-Mm', span.join(','));
-      res.append('Access-Control-Expose-Headers', 'X-Lamna-Photo-Span-Mm');
+    if (req.query.rendition === 'render') {
+      const photo = renderTextureId(swatch.bytes, swatchExtension(swatch.type));
+      const { spanMm, source } = await cataloguePhotoRegistration(user.orgId, photo);
+      res.set('X-Lamna-Photo-Id', photo);
+      if (spanMm) {
+        res.set('X-Lamna-Photo-Span-Mm', spanMm.join(','));
+        res.set('X-Lamna-Photo-Span-Source', source);
+      }
+      res.append('Access-Control-Expose-Headers', 'X-Lamna-Photo-Id, X-Lamna-Photo-Span-Mm, X-Lamna-Photo-Span-Source');
     }
     res.set('Cache-Control', 'private, no-store').type(swatch.type).send(swatch.bytes);
   })
 );
+
+router.put('/laminate-catalogue/:id/photo-span', requireRole('designer'), validateParams(LaminateMapsParams),
+  validateBody(PhotoSpanBody), asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user?.token) throw Unauthorized();
+    const { id } = LaminateMapsParams.parse(req.params);
+    const { photo, spanMm } = PhotoSpanBody.parse(req.body);
+    if (await currentLaminatePhoto(user.token, id) !== photo) {
+      throw Conflict('The render photo changed. Reload it and measure the current crop.');
+    }
+    await registerCataloguePhotoSpan(user.orgId, photo, spanMm);
+    res.set('Cache-Control', 'private, no-store').json({ photo, spanMm, source: 'measured' });
+  }));
 
 router.get('/laminate-catalogue/:id/surface-maps', requireRole('designer'), validateParams(LaminateMapsParams),
   asyncHandler(async (req, res) => {

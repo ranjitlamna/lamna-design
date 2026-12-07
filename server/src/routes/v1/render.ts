@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { DaylightBalanceLevelsSchema, RenderLightingSchema, RenderStillFocusSchema, CameraBookmarkSchema, ProjectLaminateSchema, ProjectSettingsSchema,
+import { DaylightBalanceLevelsSchema, RenderLightingSchema, RenderNearClipSchema, RenderStillFocusSchema, CameraBookmarkSchema, ProjectLaminateSchema, ProjectSettingsSchema,
   type DaylightBalanceLevels } from '@lamna/types';
 import { savedViewToBlenderCamera, stockSurface } from '@lamna/parametric';
 import { asyncHandler } from '../../middleware/error-handler.js';
@@ -8,15 +8,19 @@ import { validateBody, validateParams } from '../../middleware/validate.js';
 import { prisma } from '../../db.js';
 import { BadRequest, Conflict, NotFound, Unauthorized, UnprocessableEntity } from '../../errors.js';
 import { enqueueRender, assertOrgRenderCapacity, reapStaleRenderJobs } from '../../services/render-queue.service.js';
-import { ConnectedFloorFinishesSchema, FloorLaminateAppearanceSchema, snapshotRenderSwatches } from '../../services/render-catalogue-swatches.js';
+import { ConnectedFloorFinishesSchema, FloorLaminateAppearanceSchema, PinnedCataloguePhotoError, snapshotRenderSwatches,
+  verifyPinnedCataloguePhotos } from '../../services/render-catalogue-swatches.js';
+import { CataloguePhotoSpanSnapshotSchema, legacyCataloguePhotoSpans,
+  snapshotCataloguePhotoSpans } from '../../services/catalogue-photo-span.js';
 import { listMaterialsForProject } from '../../services/lamnaplus-cutlist.service.js';
-import { resolveEffectiveLpProjectId } from '../../lib/lp-project-id.js';
-import { CabinetMapSnapshotSchema, LaminateMapSnapshotSchema, WorktopMapSnapshotSchema,
-  LaminateMapCoverageSchema, snapshotCabinetMaps, snapshotLaminateMaps, snapshotWorktopMaps } from '../../services/render-cabinet-maps.js';
+import { parsePlusProjectId, resolveEffectiveLpProjectId } from '../../lib/lp-project-id.js';
+import { CabinetMapSnapshotSchema, CabinetMaterialBindingError, LaminateMapSnapshotSchema, WorktopMapSnapshotSchema,
+  LaminateMapCoverageSchema, LaminateMapRecoveredIdsSchema, snapshotCabinetMaps, snapshotLaminateMaps, snapshotWorktopMaps } from '../../services/render-cabinet-maps.js';
 import { lightingForProofFinal } from '../../services/render-lighting-proof.js';
 import { loadPinnedDesignState } from '../../services/pinned-design-version.js';
 import { projectStateToScene, selectRenderRoom } from '../../services/blender-renderer.js';
 import { getRenderWorkerHealth } from '../../services/render-worker-health.service.js';
+import { readShotBlendReceipt, shotBlendPath, ShotBlendReceiptSchema } from '../../services/render-shot-blend.js';
 import * as audit from '../../services/audit.service.js';
 import { logOpsEvent } from '../../services/observability.service.js';
 import { env } from '../../config/env.js';
@@ -52,6 +56,8 @@ const CreateSchema = z.object({
   sourceStillId: z.string().min(1).max(128).optional(),
   useSourceRevision: z.boolean().optional(),
   finalizeLightingProof: z.boolean().optional(),
+  keepBlend: z.boolean().optional(),
+  keepSceneLinear: z.boolean().optional(),
   recoverMissingSwatches: z.boolean().optional(),
   recoverSwatchId: z.number().int().positive().optional(),
   kind: z.enum(['still_hd', 'still_fhd', 'still_4k', 'panorama_360']),
@@ -61,6 +67,7 @@ const CreateSchema = z.object({
   panoResolution: z.enum(['4k', '6k', '8k']).optional(),
   stillFormat: StillFormatSchema,
   stillFocus: StillFocusSchema,
+  nearClipM: RenderNearClipSchema.optional(),
   /** T11.3 — inject cutlist/material slugs into AI enhance prompt (default on). */
   useProjectMaterials: z.boolean().optional(),
   /** Optional style direction for AI enhance (SketchUp-style prompt). */
@@ -79,6 +86,7 @@ const CreateSchema = z.object({
       target: z.tuple([z.number(), z.number(), z.number()]),
       fovDeg: z.number().min(10).max(120),
       keepVerticals: z.boolean().optional(),
+      nearClipM: RenderNearClipSchema.optional(),
     })
     .optional(),
 });
@@ -102,19 +110,28 @@ const RenderPayloadSchema = z.object({
       target: z.tuple([z.number(), z.number(), z.number()]),
       fovDeg: z.number().min(10).max(120),
       keepVerticals: z.boolean().optional(),
+      nearClipM: RenderNearClipSchema.optional(),
     })
     .optional(),
   /** DesignVersion frozen at enqueue so a later save cannot change the render. */
   catalogueSwatches: z.record(z.string()).optional(),
+  cataloguePhotoSpans: CataloguePhotoSpanSnapshotSchema.optional(),
   floorLaminateMasterId: z.number().int().positive().optional(),
   floorLaminateAppearance: FloorLaminateAppearanceSchema.optional(),
   doorPresentationVersion: z.literal(1).optional(),
+  cabinetPullBrushVersion: z.literal(1).optional(),
   skirtingFinishVersion: z.literal(1).optional(),
+  ceilingGridVersion: z.union([z.literal(1), z.literal(2)]).optional(),
+  frostedSkyVersion: z.literal(1).optional(),
   connectedPassageVersion: z.union([z.literal(1), z.literal(2)]).optional(),
   connectedFloorFinishes: ConnectedFloorFinishesSchema.optional(),
   cabinetMapSnapshot: CabinetMapSnapshotSchema.optional(),
+  keepBlend: z.boolean().optional(),
+  keepSceneLinear: z.boolean().optional(),
+  cabinetMapIdentityVersion: z.literal(1).optional(),
   laminateMapSnapshot: LaminateMapSnapshotSchema.optional(),
   laminateMapCoverage: LaminateMapCoverageSchema.optional(),
+  laminateMapRecoveredIds: LaminateMapRecoveredIdsSchema.optional(),
   worktopMapSnapshot: WorktopMapSnapshotSchema.optional(),
   cabinetMapsRefreshed: z.literal(true).optional(),
   unavailableSwatches: z.array(z.object({ id: z.number(), name: z.string().optional() })).optional(),
@@ -332,6 +349,12 @@ router.post(
     const user = req.user;
     if (!user) throw Unauthorized();
     const body = CreateSchema.parse(req.body);
+    if (body.lighting?.autoCutawayDaylight && (body.kind !== 'still_hd' ||
+        (body.engine !== 'cycles-cpu' && body.engine !== 'cycles-gpu') || !env.BLENDER_PATH ||
+        !body.lighting.cyclesDetail || body.lighting.cyclesProof || body.sourceStillId ||
+        (body.nearClipM ?? body.camera?.nearClipM ?? .05) <= .05)) {
+      throw BadRequest('Automatic cutaway daylight requires a new native Client presentation still with foreground clipping.');
+    }
     const design = await prisma.design.findFirst({
       where: { id: body.designId, orgId: user.orgId },
       select: { id: true, projectId: true, lamnaPlusProjectId: true, currentVersionId: true, currentVersion: { select: { revision: true } },
@@ -392,8 +415,7 @@ router.post(
     if (stillFormat && stillFormat !== 'landscape' && !env.BLENDER_PATH) {
       throw BadRequest('Portrait and square stills require the native render worker.');
     }
-    const state = env.BLENDER_PATH || sourceSettings || body.cameraBookmark || (user.token && settings.useProjectMaterials !== false)
-      ? await loadPinnedDesignState(design.id, versionId) : null;
+    const state = await loadPinnedDesignState(design.id, versionId);
     let roomId = settings.roomId;
     let camera = settings.camera;
     let cameraBookmarkName = sourceSettings?.cameraBookmarkName;
@@ -419,9 +441,34 @@ router.post(
       cameraBookmarkName = bookmark.data.name;
     }
 
+    const nearClipM = sourceSettings ? camera?.nearClipM : body.nearClipM ?? camera?.nearClipM;
+    if (nearClipM !== undefined) {
+      if (body.kind === 'panorama_360' || !env.BLENDER_PATH || !camera) {
+        throw BadRequest('Foreground clipping requires a camera and a native still render.');
+      }
+      camera = { ...camera, nearClipM };
+    }
+
     const engine: RenderEngine = (body.useSourceRevision ? body.engine : undefined) ?? settings.engine ?? 'eevee';
+    if (body.keepSceneLinear && !body.keepBlend) {
+      throw BadRequest('Enable Keep Blender file to keep a raw EXR from the same shot.');
+    }
+    if (body.keepBlend && ((body.sourceStillId && !body.finalizeLightingProof) || body.kind === 'panorama_360' || !env.BLENDER_PATH ||
+      engine === 'eevee' || !(settings.lighting?.cyclesProof || settings.lighting?.cyclesDetail))) {
+      throw BadRequest('Keep a Blender file on a new native Lighting Proof or High Detail still, or when promoting a finished Lighting Proof.');
+    }
     if (engine === 'eevee' && sourceSettings?.connectedPassageVersion !== undefined) {
       throw Conflict('This saved render includes a connected passage. Use Cycles to replay it.');
+    }
+    let catalogueSwatches = body.useSourceRevision ? sourceSettings?.catalogueSwatches : undefined;
+    let cataloguePhotoSpans = body.useSourceRevision ? sourceSettings?.cataloguePhotoSpans : undefined;
+    if (catalogueSwatches) {
+      try {
+        await verifyPinnedCataloguePhotos(catalogueSwatches);
+      } catch (error) {
+        if (error instanceof PinnedCataloguePhotoError) throw Conflict(error.message);
+        throw error;
+      }
     }
     const panoResolution =
       body.kind === 'panorama_360' ? (body.panoResolution ?? '4k') : undefined;
@@ -434,10 +481,12 @@ router.post(
     await reapStaleRenderJobs(user.orgId);
     await assertOrgRenderCapacity(user.orgId);
 
-    let catalogueSwatches = body.useSourceRevision ? sourceSettings?.catalogueSwatches : undefined;
     let floorLaminateMasterId = body.useSourceRevision ? sourceSettings?.floorLaminateMasterId : undefined;
     let floorLaminateAppearance = body.useSourceRevision ? sourceSettings?.floorLaminateAppearance : undefined;
     let cabinetMapSnapshot = body.useSourceRevision ? sourceSettings?.cabinetMapSnapshot : undefined;
+    let laminateMapSnapshot = body.useSourceRevision ? sourceSettings?.laminateMapSnapshot : undefined;
+    let laminateMapRecoveredIds = body.useSourceRevision ? sourceSettings?.laminateMapRecoveredIds : undefined;
+    let cabinetMapIdentityVersion = body.useSourceRevision ? sourceSettings?.cabinetMapIdentityVersion : undefined;
     let unavailableSwatches = body.useSourceRevision ? sourceSettings?.unavailableSwatches : undefined;
     let edgeBandFinishes = body.useSourceRevision ? sourceSettings?.edgeBandFinishes : undefined;
     if (body.recoverMissingSwatches && unavailableSwatches) {
@@ -452,7 +501,23 @@ router.post(
         throw Conflict(`Catalogue photos still unavailable: ${labels.join(', ')}. No render queued or credits charged.`);
       }
       // Only fill gaps in this shot. Never refresh an already-approved photograph.
+      const existingPhotos = new Set(Object.values(catalogueSwatches ?? {}));
+      cataloguePhotoSpans = {
+        ...await snapshotCataloguePhotoSpans(user.orgId,
+          Object.fromEntries(Object.entries(recovered).filter(([, photo]) => !existingPhotos.has(photo)))),
+        ...(cataloguePhotoSpans ?? legacyCataloguePhotoSpans(catalogueSwatches)),
+      };
       catalogueSwatches = { ...recovered, ...catalogueSwatches };
+      // Preserve existing map pins and bind recovered maps to the recovered photo bytes.
+      const newIds = missing.map(({ id }) => id).filter(id => !Object.hasOwn(laminateMapSnapshot ?? {}, id));
+      const maps = await snapshotLaminateMaps(user.orgId, [], recovered, newIds);
+      const mapIds = Object.keys(maps).map(Number);
+      if (mapIds.length) {
+        laminateMapSnapshot = { ...laminateMapSnapshot, ...maps };
+        if (sourceSettings?.laminateMapCoverage !== 'assigned-surfaces-v2') {
+          laminateMapRecoveredIds = [...new Set([...(laminateMapRecoveredIds ?? []), ...mapIds])];
+        }
+      }
       const remaining = unavailableSwatches.filter(({ id }) => !catalogueSwatches?.[id]);
       unavailableSwatches = remaining.length ? remaining : undefined;
     }
@@ -460,22 +525,38 @@ router.post(
     const captureCabinet = !!env.BLENDER_PATH && cabinetMapSnapshot === undefined;
     // Replay a proof using the same cabinet geometry it was approved with.
     const doorPresentationVersion = body.useSourceRevision ? sourceSettings?.doorPresentationVersion : 1;
+    const cabinetPullBrushVersion = body.useSourceRevision ? sourceSettings?.cabinetPullBrushVersion : 1;
     const skirtingFinishVersion = body.useSourceRevision ? sourceSettings?.skirtingFinishVersion : 1;
+    const ceilingGridVersion = body.useSourceRevision ? sourceSettings?.ceilingGridVersion : 2;
     let connectedPassageVersion = body.useSourceRevision ? sourceSettings?.connectedPassageVersion : undefined;
     let connectedFloorFinishes = body.useSourceRevision ? sourceSettings?.connectedFloorFinishes : undefined;
-    const materialScene = state && (captureCatalogue || captureCabinet) ? projectStateToScene(state, undefined,
-      settings.lighting?.interiorProfile === 'photographic-v1', doorPresentationVersion === 1, skirtingFinishVersion !== 1) : { rooms: [] };
+    const checkRatedGlazing = !env.BLENDER_PATH || (engine === 'eevee' && body.kind !== 'panorama_360');
+    const materialScene = state && (captureCatalogue || captureCabinet || checkRatedGlazing) ? projectStateToScene(state, undefined,
+      settings.lighting?.interiorProfile === 'photographic-v1', doorPresentationVersion === 1,
+      skirtingFinishVersion !== 1, ceilingGridVersion ?? 0) : { rooms: [] };
     if (materialScene.rooms.some(r => !roomId || r.id === roomId)) {
       if (engine !== 'eevee' && body.kind !== 'panorama_360') {
         selectRenderRoom(materialScene, roomId, body.useSourceRevision ? connectedPassageVersion : 2);
       } else selectRenderRoom(materialScene, roomId);
       if (!body.useSourceRevision && materialScene.rooms.length > 1) connectedPassageVersion = 2;
     } else materialScene.rooms = [];
+    if (checkRatedGlazing && materialScene.rooms.some(candidate =>
+      candidate.trim?.some(part => part.glazing === 'rated-clear-t70-v1'))) {
+      throw Conflict('Rated clear glazing requires the native Cycles renderer.');
+    }
     const [room, ...connectedRooms] = materialScene.rooms;
     const modules = materialScene.rooms.flatMap(candidate => candidate.modules);
     const walls = materialScene.rooms.flatMap(candidate => candidate.walls);
     const worktops = materialScene.rooms.flatMap(candidate => candidate.worktops ?? []);
-    if (captureCabinet) cabinetMapSnapshot = await snapshotCabinetMaps(user.orgId, modules);
+    if (captureCabinet) {
+      cabinetMapIdentityVersion = 1;
+      try {
+        cabinetMapSnapshot = await snapshotCabinetMaps(user.orgId, modules, cabinetMapIdentityVersion);
+      } catch (error) {
+        if (error instanceof CabinetMaterialBindingError) throw Conflict(error.message);
+        throw error;
+      }
+    }
     if (captureCatalogue && user.token) {
       const finishes = new Map<number, string | undefined>();
       const floorStockId = room?.floorFinish?.materialId.match(/^lp-([1-9]\d*)$/)?.[1];
@@ -520,15 +601,22 @@ router.post(
         if (finish.laminate) finishes.set(finish.laminate.id, finish.laminate.name);
       }
       const codes = new Set(modules.flatMap(part => part.edgeBand?.code ? [part.edgeBand.code] : []));
-      const projectSettings = ProjectSettingsSchema.safeParse(design.project?.designSettings);
-      if (codes.size && projectSettings.success) {
-        const bands = projectSettings.data.bands.filter(band => codes.has(band.code));
-        if (bands.length) edgeBandFinishes = Object.fromEntries(bands.map(band => [band.code, band.laminate]));
-        for (const { laminate } of bands) finishes.set(laminate.id, laminate.name);
+      if (codes.size) {
+        const directId = design.projectId ? null : parsePlusProjectId(design.lamnaPlusProjectId);
+        const project = design.project ?? (directId == null ? null : await prisma.project.findFirst({
+          where: { id: String(directId), orgId: user.orgId }, select: { designSettings: true },
+        }));
+        const projectSettings = ProjectSettingsSchema.safeParse(project?.designSettings);
+        if (projectSettings.success) {
+          const bands = projectSettings.data.bands.filter(band => codes.has(band.code));
+          if (bands.length) edgeBandFinishes = Object.fromEntries(bands.map(band => [band.code, band.laminate]));
+          for (const { laminate } of bands) finishes.set(laminate.id, laminate.name);
+        }
       }
       if (finishes.size) {
         const files = await snapshotRenderSwatches(user.token, [...finishes.keys()]);
         catalogueSwatches = files;
+        cataloguePhotoSpans = await snapshotCataloguePhotoSpans(user.orgId, files);
         const missing = [...finishes].filter(([id]) => !files[id]).map(([id, name]) => ({ id, name }));
         if (missing.length) unavailableSwatches = missing;
       }
@@ -537,23 +625,31 @@ router.post(
       wall.finishes?.flatMap(face => face.laminate ? [face.laminate.id] : []) ?? []);
     if (floorLaminateMasterId) additionalLaminateIds.push(floorLaminateMasterId);
     additionalLaminateIds.push(...Object.values(connectedFloorFinishes ?? {}).map(floor => floor.id));
-    const laminateMapSnapshot = body.useSourceRevision ? sourceSettings?.laminateMapSnapshot
-      : env.BLENDER_PATH && catalogueSwatches
-        ? await snapshotLaminateMaps(user.orgId, modules, catalogueSwatches, additionalLaminateIds) : undefined;
+    if (!body.useSourceRevision && env.BLENDER_PATH && catalogueSwatches) {
+      laminateMapSnapshot = await snapshotLaminateMaps(user.orgId, modules, catalogueSwatches, additionalLaminateIds);
+    }
     const worktopMaps = body.useSourceRevision ? sourceSettings?.worktopMapSnapshot
       : env.BLENDER_PATH && settings.useProjectMaterials !== false && worktops.length
         ? await snapshotWorktopMaps(user.orgId, worktops) : undefined;
     const payload = RenderPayloadSchema.parse({
       kind: body.kind,
+      keepBlend: body.keepBlend || undefined,
+      keepSceneLinear: body.keepSceneLinear || undefined,
       catalogueSwatches,
+      cataloguePhotoSpans,
       floorLaminateMasterId,
       floorLaminateAppearance,
       doorPresentationVersion,
+      cabinetPullBrushVersion,
       skirtingFinishVersion,
+      ceilingGridVersion,
+      frostedSkyVersion: body.useSourceRevision ? sourceSettings?.frostedSkyVersion : 1,
       connectedPassageVersion,
       connectedFloorFinishes,
       cabinetMapSnapshot,
+      cabinetMapIdentityVersion,
       laminateMapSnapshot,
+      laminateMapRecoveredIds,
       // Keep older approvals on their original map coverage.
       laminateMapCoverage: body.useSourceRevision ? sourceSettings?.laminateMapCoverage
         : laminateMapSnapshot && 'assigned-surfaces-v2',
@@ -628,6 +724,36 @@ router.post(
       cost,
     });
     res.status(202).json(job);
+  })
+);
+
+router.get(
+  ['/:id/export.blend', '/:id/export.exr'],
+  validateParams(IdParam),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const job = await prisma.renderJob.findFirst({
+      where: { id: req.params.id!, orgId: user.orgId },
+      select: { status: true, payload: true },
+    });
+    if (!job) throw NotFound('Render job not found');
+    const exr = req.path.toLowerCase().endsWith('.exr');
+    const format = exr ? 'exr' : 'blend';
+    const payload = z.object({ shotBlend: ShotBlendReceiptSchema.optional(), shotExr: ShotBlendReceiptSchema.optional() })
+      .safeParse(job.payload);
+    const expected = payload.success ? payload.data[exr ? 'shotExr' : 'shotBlend'] : undefined;
+    if (job.status !== 'done' || !expected) {
+      throw Conflict(exr ? 'This shot has no raw EXR. Enable Keep raw EXR on a new still.'
+        : 'This shot has no saved Blender file. Enable Keep Blender file on a new still.');
+    }
+    const file = shotBlendPath(req.params.id!, format);
+    const actual = await readShotBlendReceipt(file).catch(() => null);
+    if (!actual || actual.sha256 !== expected.sha256 || actual.bytes !== expected.bytes) {
+      throw Conflict('The saved shot file is missing or damaged. Start a new still to replace it.');
+    }
+    res.set('Cache-Control', 'private, no-store');
+    res.download(file, `lamna-shot.${format}`, { dotfiles: 'allow' });
   })
 );
 

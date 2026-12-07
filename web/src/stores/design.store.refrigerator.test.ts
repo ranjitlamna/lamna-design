@@ -1,4 +1,4 @@
-import { buildWorktopFromModules, refrigeratorWorktopConflicts } from '@lamna/parametric';
+import { buildWorktopFromModules, modulePlanPoint, refrigeratorWorktopConflicts } from '@lamna/parametric';
 import type { DecorInstance, Module, Space } from '@lamna/types';
 import { expect, it } from 'vitest';
 import { useDesignStore } from './design.store';
@@ -53,6 +53,7 @@ it.each([0, 90])('validates worktop visibility changes at %i degrees', orientati
   const cabinet = { ...base, x: 1000, y: 1000, orientation };
   const overlap = orientation === 0 ? { x: 1300, y: 1290 } : { x: 710, y: 1300 };
   const room = kitchen('Visibility test', cabinet, { ...fridge, position: overlap, orientation });
+  room.modules = [];
   expect(refrigeratorWorktopConflicts(room, room.decor![0]!)).toEqual(['top']);
   room.worktops![0]!.hidden = true;
   room.columns = [{ id: 'column', x: 0, y: 0, width: 250, depth: 250, height: 2600, hidden: true }];
@@ -73,6 +74,42 @@ it.each([0, 90])('validates worktop visibility changes at %i degrees', orientati
   expect(revealed!.columns![0]!.hidden).toBeUndefined();
   expect(refrigeratorWorktopConflicts(revealed!, revealed!.decor![0]!)).toEqual([]);
   expect(untouched).toEqual(before.state.rooms[1]);
+});
+
+it.each([0, 90])('guards automatic-top edits and preserves unrelated authored suppressors at %i degrees', orientation => {
+  const cabinet = { ...base, x: 1000, y: 1000, orientation,
+    ...(orientation === 90 && { countertopSpec: { material: 'Quartz', thickness: 40, edgeProfile: 'bullnose' as const } }) };
+  const crossing = { ...fridge, position: modulePlanPoint(cabinet, 300, 290), orientation };
+  const parked = { ...crossing, position: modulePlanPoint(cabinet, 1100, 290) };
+  const room = { ...kitchen('Automatic top', cabinet, parked), worktops: [], decor: [] };
+  useDesignStore.getState().setState({ designName: 'QA', rooms: [room] }, { resetHistory: true });
+  const store = useDesignStore.getState();
+  store.addDecor(room.id, crossing);
+  expect(useDesignStore.getState().state.rooms).toEqual(store.state.rooms);
+  store.addDecor(room.id, parked);
+  const afterPlacement = useDesignStore.getState();
+  store.updateDecor(room.id, parked.id, { position: crossing.position });
+  store.updateModule(room.id, cabinet.id, { width: 950 });
+  expect(useDesignStore.getState().state.rooms).toEqual(afterPlacement.state.rooms);
+  expect(useDesignStore.getState().revision).toBe(afterPlacement.revision);
+  store.updateModule(room.id, cabinet.id, { width: 650 });
+  expect(useDesignStore.getState().state.rooms[0]!.modules[0]!.width).toBe(650);
+
+  const legacy = { ...kitchen('Covered top', cabinet, { ...crossing, z: 800 }) };
+  legacy.worktops![0]!.topZ = 780;
+  legacy.worktops![0]!.outlineLocked = true;
+  const other = { ...legacy.worktops![0]!, id: 'unrelated', sourceModuleIds: undefined,
+    polygon: legacy.worktops![0]!.polygon.map(p => ({ x: p.x + 5000, y: p.y })) };
+  legacy.worktops!.push(other);
+  useDesignStore.getState().setState({ designName: 'QA', rooms: [legacy] }, { resetHistory: true });
+  expect(refrigeratorWorktopConflicts(legacy, legacy.decor![0]!)).toEqual([]);
+  const beforeReveal = useDesignStore.getState().state;
+  store.removeWorktop(legacy.id, 'top');
+  store.hidePlanSelection(legacy.id, [`worktop|top|${legacy.id}`]);
+  store.updateWorktop(legacy.id, 'top', { hidden: true });
+  expect(useDesignStore.getState().state).toEqual(beforeReveal);
+  store.updateWorktop(legacy.id, other.id, { material: 'Marble' });
+  expect(useDesignStore.getState().state.rooms[0]!.worktops![1]!.material).toBe('Marble');
 });
 
 it.each([0, 90])('does not drop a legacy worktop onto a fridge on cabinet deletion at %i degrees', orientation => {

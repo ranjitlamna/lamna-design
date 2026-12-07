@@ -7,7 +7,7 @@ import { renderFixtureName } from '../../lib/renderStillComparison';
 import { defaultPanelSheenLabel } from '../../lib/panelSheenLabel';
 import { NumberField } from './inspector/Field';
 import { useDesign } from '../../hooks/useDesigns';
-import { useProjectSettings } from '../../hooks/useProjectSettings';
+import { useDesignProjectSettingsId, useProjectSettings } from '../../hooks/useProjectSettings';
 
 function FixtureSpecification({ room }: { room: Space }) {
   const [pick, setPick] = useState('');
@@ -45,7 +45,7 @@ function FixtureSpecification({ room }: { room: Space }) {
 
 function CabinetFinish({ room, designId }: { room: Space; designId: string }) {
   const design = useDesign(designId);
-  const projectId = design.data?.projectId;
+  const projectId = useDesignProjectSettingsId(designId, design.data?.projectId);
   const settings = useProjectSettings(projectId);
   const [unitId, setUnitId] = useState('');
   const [partId, setPartId] = useState('');

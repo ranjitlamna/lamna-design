@@ -1,3 +1,18 @@
+let cataloguePhotoRevision = 0;
+const photoRevisionListeners = new Set<() => void>();
+
+export function getCataloguePhotoRevision() { return cataloguePhotoRevision; }
+
+export function subscribeToCataloguePhotoChanges(listener: () => void) {
+  photoRevisionListeners.add(listener);
+  return () => { photoRevisionListeners.delete(listener); };
+}
+
+export function notifyCataloguePhotoChanged() {
+  cataloguePhotoRevision++;
+  photoRevisionListeners.forEach(listener => listener());
+}
+
 export function parseSwatchSpanMm(value: unknown): readonly [number, number] | undefined {
   if (typeof value !== 'string' || !/^\d+(?:\.\d+)?,\d+(?:\.\d+)?$/.test(value)) return;
   const [w, h] = value.split(',').map(Number);

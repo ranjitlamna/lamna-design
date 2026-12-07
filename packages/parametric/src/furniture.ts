@@ -68,6 +68,10 @@ export function roundedSofaModelUrl(catalogItemId: string): string | undefined {
   if (slug) return `/furniture/${slug}.glb`;
 }
 
+export function litChandelierModelUrl(catalogItemId: string): string | undefined {
+  return catalogItemId === ornateChandelierId ? '/furniture/studio-chandelier-03-candles.glb' : undefined;
+}
+
 export function supportsSupplierUpholstery(item: DecorInstance) {
   return item.catalogItemId === velvetSofaId && !item.catalogModel?.modelUrl;
 }
@@ -97,6 +101,10 @@ export function supplierUpholstery(item: DecorInstance) {
 
 export function furnitureModelUrl(item: DecorInstance) {
   if (item.catalogModel?.modelUrl) return item.catalogModel.modelUrl;
+  if (item.lamp?.on) {
+    const lit = litChandelierModelUrl(item.catalogItemId);
+    if (lit) return lit;
+  }
   if (item.sofaArmShape === 'rounded') {
     const rounded = roundedSofaModelUrl(item.catalogItemId);
     if (rounded) return rounded;
@@ -142,6 +150,21 @@ const traditionalChandelierBulbs = [
 ] as const;
 
 const frostedDomePendantId = 'built-in:decor:studio-frosted-dome-pendant';
+const ornateChandelierId = 'built-in:decor:studio-chandelier-03';
+
+// Candle tip centers measured from the fitted supplier mesh. The lower ring
+// has twelve candles, and the upper ring has six.
+const ornateChandelierCandles = [
+  [-.429975, .340842, .117866], [-.427598, .340842, -.127150],
+  [-.321278, .340842, -.308999], [-.311257, .340842, .314967],
+  [-.107023, .340842, -.430329], [-.093896, .340842, .430708],
+  [.089331, .340842, .430313], [.104348, .340842, -.430692],
+  [.307442, .340842, .315960], [.317815, .340842, -.307999],
+  [.419650, .340842, .137637], [.430029, .340842, -.107175],
+  [-.293844, .414902, -.003274], [-.147392, .414902, -.253134],
+  [-.138762, .414902, .254683], [.135472, .414902, .254505],
+  [.143442, .414902, -.253318], [.290009, .414902, .009509],
+] as const;
 
 function hasFrostedDomeOptics(item: DecorInstance) {
   return item.catalogItemId === frostedDomePendantId && !item.catalogModel?.modelUrl;
@@ -178,6 +201,7 @@ export function isHangingFixture(catalogItemId: string): boolean {
 
 export function furnitureLampSettings(item: DecorInstance): DecorInstance['lamp'] {
   if (item.catalogModel?.modelUrl) return;
+  if (item.catalogItemId === ornateChandelierId) return item.lamp ?? { on: false, lumens: 315, kelvin: 2700 };
   if (hasTraditionalChandelierOptics(item)) return item.lamp ?? { on: false, lumens: 1260, kelvin: 2700 };
   if (hasFrostedDomeOptics(item)) return item.lamp ?? { on: true, lumens: 650, kelvin: 3000 };
   if (collectionById.get(item.catalogItemId)?.group === 'lighting') {
@@ -191,20 +215,27 @@ export function furnitureLampSettings(item: DecorInstance): DecorInstance['lamp'
 /** Photometry for known catalogue meshes. Imported user models remain geometry-only. */
 export function supplierLampOptics(item: DecorInstance) {
   const frostedDome = hasFrostedDomeOptics(item);
-  if (!frostedDome && !hasTraditionalChandelierOptics(item)) return;
+  // Legacy placements were décor only. Until a lamp setting is saved, they
+  // must not disable the room's fallback lighting.
+  const ornateChandelier = item.catalogItemId === ornateChandelierId && !!item.lamp && !item.catalogModel?.modelUrl;
+  if (!frostedDome && !ornateChandelier && !hasTraditionalChandelierOptics(item)) return;
   const lamp = furnitureLampSettings(item)!;
   const fit = furnitureModelFit(item)!;
   const yaw = item.orientation * Math.PI / 180;
   const cos = Math.cos(yaw), sin = Math.sin(yaw);
   // The dome GLB's bulb is centred 198.64 mm above the lowest mesh vertex
   // and measures 71.12 × 71.12 × 85.65 mm before fitting.
-  const centers = frostedDome ? [[0, .20875, 0]] as const : traditionalChandelierBulbs;
-  const radiusMm = frostedDome
+  const centers = ornateChandelier ? ornateChandelierCandles
+    : frostedDome ? [[0, .20875, 0]] as const : traditionalChandelierBulbs;
+  const radiusMm = ornateChandelier
+    ? 14 * Math.min(fit.width / 780, fit.depth / 785, fit.height / 1041)
+    : frostedDome
     ? Math.min(fit.width * .0824, fit.depth * .0824, fit.height * .045) * .8
     : Math.min(fit.width * .028, fit.depth * .025, fit.height * .04) * .67;
   const lumens = lamp.on ? lamp.lumens / centers.length : 0;
   return {
-    material: frostedDome ? 'modern_ceiling_globe' : 'lamps_classic_chandelier_1',
+    material: ornateChandelier ? 'Chandelier_03_candle_tip'
+      : frostedDome ? 'modern_ceiling_globe' : 'lamps_classic_chandelier_1',
     color: '#' + kelvinToRgbHex(lamp.kelvin).toString(16).padStart(6, '0'),
     radiusMm,
     lumens,

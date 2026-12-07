@@ -43,6 +43,7 @@ export function MaterialsPanel() {
   const selection = useWorkspaceStore((s) => s.selection);
   const activeTool = useWorkspaceStore((s) => s.activeTool);
   const paintMaterialName = useWorkspaceStore((s) => s.paintMaterialName);
+  const paintLocalMaterialId = useWorkspaceStore((s) => s.paintLocalMaterialId);
   const setPaintMaterialName = useWorkspaceStore((s) => s.setPaintMaterialName);
   const selectedModuleId = useDesignStore((s) => s.selectedModuleId);
   const cabinetId = selection.kind === 'module' ? selection.id :
@@ -83,18 +84,18 @@ export function MaterialsPanel() {
     (m: DesignMaterial) => {
       const finish = swatchFinish(m);
       if (selection.kind === 'module' && selection.parentId) {
-        applyMaterialToModule(selection.parentId, selection.id, finish, m.stockCore, m.laminateMasterId);
+        applyMaterialToModule(selection.parentId, selection.id, finish, m.stockCore, m.laminateMasterId, m.source === 'local' ? m.id : undefined);
       } else if (
         selection.kind === 'module-face' &&
         selection.parentId &&
         selectedModuleId &&
         isCabinetFaceKey(selection.id)
       ) {
-        applyMaterialToModuleFace(selection.parentId, selectedModuleId, selection.id, finish, m.laminateMasterId);
+        applyMaterialToModuleFace(selection.parentId, selectedModuleId, selection.id, finish, m.laminateMasterId, m.source === 'local' ? m.id : undefined);
       } else if (selection.kind === 'module-panel' && selection.parentId && selectedModuleId) {
-        return applyMaterialToPanel(selection.parentId, selectedModuleId, selection.id, finish, m.stockCore, m.laminateMasterId);
+        return applyMaterialToPanel(selection.parentId, selectedModuleId, selection.id, finish, m.stockCore, m.laminateMasterId, m.source === 'local' ? m.id : undefined);
       } else if (selection.kind === 'module-door-leaf' && selection.parentId && selectedModuleId) {
-        return applyMaterialToFront(selection.parentId, selectedModuleId, selection.id, finish, m.stockCore, m.laminateMasterId);
+        return applyMaterialToFront(selection.parentId, selectedModuleId, selection.id, finish, m.stockCore, m.laminateMasterId, m.source === 'local' ? m.id : undefined);
       } else if (selection.kind === 'wardrobe-internal' && selection.parentId) {
         return applyMaterialToInsert(selection.parentId, selection.id, m.finishName ?? m.name, m.stockCore);
       } else if (selection.kind === 'wall' && selection.parentId) {
@@ -116,7 +117,7 @@ export function MaterialsPanel() {
 
   const onDragStartSwatch = (e: React.DragEvent, m: DesignMaterial) => {
     const payload: LamnaDesignMaterialDragPayload = { name: swatchFinish(m), id: m.id,
-      stockCore: m.stockCore, laminateMasterId: m.laminateMasterId };
+      stockCore: m.stockCore, laminateMasterId: m.laminateMasterId, localMaterialId: m.source === 'local' ? m.id : undefined };
     e.dataTransfer.setData(LAMNA_DESIGN_MATERIAL_MIME, JSON.stringify(payload));
     e.dataTransfer.effectAllowed = 'copy';
   };
@@ -136,7 +137,7 @@ export function MaterialsPanel() {
     setShowCreate(false);
     setFocusMaterial(m);
     if (activeTool === 'tile') {
-      setPaintMaterialName(swatchFinish(m), m.laminateMasterId);
+      setPaintMaterialName(swatchFinish(m), m.laminateMasterId, m.source === 'local' ? m.id : undefined);
       toast.message(`Paint: ${m.name}`, { description: 'Click a cabinet face in 3D to apply.' });
     }
   };
@@ -226,7 +227,8 @@ export function MaterialsPanel() {
               {filtered.map((m) => {
                 const color = colorForMaterialName(m.name);
                 const active = focusMaterial?.id === m.id;
-                const paintActive = activeTool === 'tile' && paintMaterialName === swatchFinish(m);
+                const paintActive = activeTool === 'tile' && (m.source === 'local'
+                  ? paintLocalMaterialId === m.id : paintMaterialName === swatchFinish(m));
                 return (
                   <li key={m.id}>
                     <div
@@ -454,7 +456,7 @@ function MaterialSideEditor({
         <form className="space-y-1" onSubmit={event => {
           event.preventDefault();
           if (!validSample) return;
-          const count = fillSampleSizes(material.name, 'outer', {
+          const count = fillSampleSizes({ kind: 'local', id: material.id }, 'outer', {
             widthMm: Number(sampleWidth), heightMm: Number(sampleHeight), rotationDeg: 0, offsetXmm: 0, offsetYmm: 0,
           });
           toast(count ? `Sample size set on ${count} cabinet fronts.` : 'No matching unscaled cabinet fronts.');

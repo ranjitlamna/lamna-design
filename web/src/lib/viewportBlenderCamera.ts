@@ -37,7 +37,7 @@ export function stillFocusDistance(camera: PerspectiveCamera, point: { x: number
 export function stillFramingCamera(still: BlenderCamera, format?: StillFormat): PerspectiveCamera {
   const { pos, target } = still;
   const fov = Math.min(120, Math.max(10, still.fovDeg));
-  const camera = new PerspectiveCamera(fov, stillAspect(format), .05, 1000);
+  const camera = new PerspectiveCamera(fov, stillAspect(format), still.nearClipM ?? .05, 1000);
   camera.position.set(pos[0], pos[2], pos[1]);
   const run = Math.hypot(target[0] - pos[0], target[1] - pos[1]);
   const shift = run > .01 ? (target[2] - pos[2]) / (2 * run * Math.tan(fov * Math.PI / 360)) : Infinity;

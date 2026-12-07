@@ -49,6 +49,7 @@ export * from './decorCatalog.js';
 export * from './furniture.js';
 export * from './bedLinen.js';
 export * from './roomSkirting.js';
+export * from './servicePointPlates.js';
 export * from './drapedLinen.js';
 export * from './decorPlacement.js';
 export * from './mfgRules.js';

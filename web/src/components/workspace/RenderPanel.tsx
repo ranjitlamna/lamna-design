@@ -4,6 +4,7 @@ import QRCode from 'qrcode';
 import { LockClosedIcon } from '@heroicons/react/24/outline';
 import { Vector2, Vector3 } from 'three';
 import { toast } from 'sonner';
+import { designApi } from '../../lib/api';
 import {
   useEnqueueRender,
   useRenderCredits,
@@ -21,7 +22,7 @@ import { useEnqueueBakeAll } from '../../hooks/useBakeView';
 import { useDesignStore } from '../../stores/design.store';
 import { buildTourShareUrl, useCreateShareToken, type ShareToken } from '../../hooks/useShare';
 import type { CameraBookmark, DesignTour, RoomRenderSetup } from '@lamna/types';
-import { BACKDROP_EXPOSURE_LIMIT_EV } from '@lamna/types';
+import { BACKDROP_EXPOSURE_LIMIT_EV, RenderNearClipSchema } from '@lamna/types';
 import { SaveViewButton } from './SaveViewButton';
 import { runClientRenderFlow } from '../../lib/clientRenderFlow';
 import { CLIENT_PRESENTATION_RENDER, enqueueClientRender, renderSurfaceClearances, renderWorktopClearances } from '../../lib/clientRenderOneClick';
@@ -213,6 +214,7 @@ export function RenderPanel({ designId }: Props) {
   const [stillFormat, setStillFormat] = useState<StillFormat>('landscape');
   const [aperture, setAperture] = useState(0);
   const [focusDistance, setFocusDistance] = useState('');
+  const [foregroundClip, setForegroundClip] = useState('');
   const [framingPreview, setFramingPreview] = useState<{
     url: string; camera: BlenderCamera; room: typeof activeRoom; mode: string; verticals: boolean; format: StillFormat; view?: CameraBookmark;
     backdrop: Backdrop; backdropExposure: number; backdropRotation: number; backdropElevation: number;
@@ -239,6 +241,9 @@ export function RenderPanel({ designId }: Props) {
     ? 'cycles-gpu' : 'cycles-cpu';
   const engine = engineChoice ?? (health?.photorealReady ? preferredCyclesEngine : 'eevee');
   const [cyclesQuality, setCyclesQuality] = useState<'standard' | 'detailed' | 'proof'>('standard');
+  const [keepBlend, setKeepBlend] = useState(false);
+  const [keepSceneLinear, setKeepSceneLinear] = useState(false);
+  const canKeepBlend = engine !== 'eevee' && (cyclesQuality === 'proof' || cyclesQuality === 'detailed');
   const [photographicProfile, setPhotographicProfile] = useState(false);
   const cyclesDetail = cyclesQuality === 'detailed';
   const [eeveeIndirect, setEeveeIndirect] = useState(true);
@@ -369,12 +374,19 @@ export function RenderPanel({ designId }: Props) {
   } : undefined;
   const distanceM = stillFocus?.distanceM;
   const invalidFocus = distanceM != null && (!Number.isFinite(distanceM) || distanceM < .25 || distanceM > 50);
+  const nearClipM = foregroundClip ? Number(foregroundClip) : undefined;
+  const invalidClip = nearClipM !== undefined && !RenderNearClipSchema.safeParse(nearClipM).success;
+  const clipError = 'Enter a foreground clip between 0.05 and 15 m, or leave it blank for the standard view.';
   const buildPayload = (kind: 'still_hd' | 'still_fhd' | 'still_4k' | 'panorama_360') => ({
     designId,
     roomId: useDesignStore.getState().selectedRoomId ?? undefined,
     kind,
     ...renderSettings,
-    ...(kind === 'panorama_360' ? { panoResolution: panoRes } : { stillFormat, stillFocus }),
+    ...(kind !== 'panorama_360' && canKeepBlend && keepBlend && {
+      keepBlend: true,
+      ...(keepSceneLinear && { keepSceneLinear: true }),
+    }),
+    ...(kind === 'panorama_360' ? { panoResolution: panoRes } : { stillFormat, stillFocus, nearClipM }),
     ...(kind !== 'panorama_360'
       ? (() => {
           if (savedView) return { cameraBookmark: { id: savedView.id, keepVerticals } };
@@ -398,6 +410,10 @@ export function RenderPanel({ designId }: Props) {
   });
 
   const onEnqueue = async (kind: 'still_hd' | 'still_fhd' | 'still_4k' | 'panorama_360') => {
+    if (kind !== 'panorama_360' && invalidClip) {
+      toast.error(clipError);
+      return;
+    }
     if (kind !== 'panorama_360' && invalidFocus) {
       toast.error('Enter a focus distance between 0.25 and 50 m, or leave it blank for automatic focus.');
       return;
@@ -413,7 +429,9 @@ export function RenderPanel({ designId }: Props) {
     }
   };
 
-  const renderSavedShot = async (job: RenderJob, options: { engine?: RenderEngineId; recoverMissingSwatches?: boolean; finalizeLightingProof?: boolean } = {}) => {
+  const renderSavedShot = async (job: RenderJob, options: {
+    engine?: RenderEngineId; recoverMissingSwatches?: boolean; finalizeLightingProof?: boolean; captureArtifacts?: boolean;
+  } = {}) => {
     const source = job.payload;
     if (!source?.roomId || !source.camera || job.kind === 'ai_viewport' || job.kind === 'panorama_360') return;
     try {
@@ -422,7 +440,8 @@ export function RenderPanel({ designId }: Props) {
         kind: job.kind,
         sourceStillId: job.id,
         ...(options.engine && { engine: options.engine, useSourceRevision: true }),
-        ...(options.finalizeLightingProof && { finalizeLightingProof: true, useSourceRevision: true }),
+        ...(options.finalizeLightingProof && { finalizeLightingProof: true, useSourceRevision: true,
+          ...(options.captureArtifacts && { keepBlend: true, keepSceneLinear: true }) }),
         ...(options.recoverMissingSwatches && { recoverMissingSwatches: true, recoverSwatchId: recoveryTargets[job.id], useSourceRevision: true }),
       });
       toast.success(options.finalizeLightingProof ? 'High Detail queued from the original proof' :
@@ -487,6 +506,7 @@ export function RenderPanel({ designId }: Props) {
     setStillCamera(setup.stillFraming?.camera ?? 'viewport');
     setStillFormat(setup.stillFraming?.format ?? 'landscape');
     setKeepVerticals(setup.stillFraming?.keepVerticals ?? true);
+    setForegroundClip(setup.stillFraming?.nearClipM?.toString() ?? '');
   }, [applyLighting]);
 
   const loadedRoom = useRef<{ key: string; saved: boolean } | undefined>(undefined);
@@ -515,11 +535,16 @@ export function RenderPanel({ designId }: Props) {
       setStillCamera('viewport');
       setStillFormat('landscape');
       setKeepVerticals(true);
+      setForegroundClip('');
     }
   }, [applyLighting, applyRoomSetup, designId, roomId, savedSetup]);
 
-  const saveRoomSetup = async () => {
+  const saveRoomSetup = async (framingOnly = false) => {
     if (!roomId || workflowLocked || savingRoomLighting) return;
+    if (invalidClip) {
+      toast.error(clipError);
+      return;
+    }
     if (invalidFocus) {
       toast.error('Enter a focus distance between 0.25 and 50 m, or leave it blank for automatic focus.');
       return;
@@ -527,11 +552,13 @@ export function RenderPanel({ designId }: Props) {
     setSavingRoomLighting(true);
     try {
       useDesignStore.getState().setRoomRenderSetup(roomId, {
-        engine, sunSource, lighting: renderSettings.lighting, ...(stillFocus && { stillFocus }),
-        stillFraming: { camera: cameraMode, format: stillFormat, keepVerticals },
+        ...(framingOnly ? { engine: savedSetup?.engine ?? engine, sunSource: savedSetup?.sunSource ?? sunSource,
+          lighting: savedSetup?.lighting ?? {} } : { engine, sunSource, lighting: renderSettings.lighting }),
+        ...(stillFocus && { stillFocus }),
+        stillFraming: { camera: cameraMode, format: stillFormat, keepVerticals, ...(nearClipM !== undefined && { nearClipM }) },
       });
       await captureSnapshot(designId);
-      toast.success('Room render settings saved');
+      toast.success(framingOnly ? 'Room framing saved' : 'Room render settings saved');
     } catch (error) {
       toast.error(formatUserFacingError(error, 'Could not save room render settings'));
     } finally {
@@ -568,6 +595,10 @@ export function RenderPanel({ designId }: Props) {
   };
 
   const onFramingPreview = async () => {
+    if (invalidClip) {
+      toast.error(clipError);
+      return;
+    }
     setFramingBusy(true);
     setFramingPreview(undefined);
     try {
@@ -580,7 +611,8 @@ export function RenderPanel({ designId }: Props) {
       const { state, selectedRoomId } = useDesignStore.getState();
       const room = state.rooms.find(candidate => candidate.id === selectedRoomId) ?? state.rooms[0];
       if (room !== activeRoom) return;
-      const camera = savedView ? { ...viewportPoseToBlenderCamera(savedView), keepVerticals } : buildPayload('still_hd').camera;
+      const pose = savedView ? { ...viewportPoseToBlenderCamera(savedView), keepVerticals } : buildPayload('still_hd').camera;
+      const camera = pose && { ...pose, nearClipM };
       const url = camera && await captureStillFraming(camera, stillFormat, backdrop ? {
         hdri: backdrop, exposure: previewBackdropExposure, rotationDeg: backdropRotation, elevationDeg: backdropElevation,
       } : undefined);
@@ -640,6 +672,10 @@ export function RenderPanel({ designId }: Props) {
   const aimVisible = aimMarker && Math.abs(aimMarker.x) <= 1 && Math.abs(aimMarker.y) <= 1 && Math.abs(aimMarker.z) <= 1;
 
   const onHdStill = () => {
+    if (invalidClip) {
+      toast.error(clipError);
+      return;
+    }
     if (invalidFocus) {
       toast.error('Enter a focus distance between 0.25 and 50 m, or leave it blank for automatic focus.');
       return;
@@ -651,7 +687,7 @@ export function RenderPanel({ designId }: Props) {
     setClientRenderBusy(true);
     void enqueueClientRender({
       designId, captureSnapshot, setViewMode, fitFurniture: !savedView && cameraMode !== 'viewport', photograph: cameraMode === 'photo',
-      fitLighting: cameraMode === 'lighting', keepVerticals,
+      fitLighting: cameraMode === 'lighting', keepVerticals, nearClipM,
       ...(savedView && { cameraBookmark: { id: savedView.id, keepVerticals } }),
       settings: { ...renderSettings, stillFormat, stillFocus },
     })
@@ -880,6 +916,18 @@ export function RenderPanel({ designId }: Props) {
                 <option value="detailed">High detail · Cycles, 256 samples</option>
               </select>
             </label>
+            {canKeepBlend && (
+              <label className="mt-2 flex items-center gap-2" title="Save the exact Cycles scene with its textures. Lamna's PNG-only night highlight roll-off is applied outside Blender.">
+                <input type="checkbox" checked={keepBlend} onChange={event => setKeepBlend(event.target.checked)} />
+                Keep Blender file
+              </label>
+            )}
+            {canKeepBlend && keepBlend && (
+              <label className="ml-5 mt-2 flex items-center gap-2" title="32-bit scene-linear beauty before denoising, compositing or grading. Requires Blender 5.1 or newer.">
+                <input type="checkbox" checked={keepSceneLinear} onChange={event => setKeepSceneLinear(event.target.checked)} />
+                Keep raw EXR
+              </label>
+            )}
             {hasClearExteriorWindow && roomId && (
               <button type="button" className="ws-btn mt-2"
                 aria-pressed={activePresetId === 'metered-daylight'}
@@ -1377,6 +1425,13 @@ export function RenderPanel({ designId }: Props) {
           <input type="checkbox" checked={keepVerticals} onChange={e => setKeepVerticals(e.target.checked)} />
           Keep verticals straight in stills
         </label>
+        <label className="block text-[11px] text-slate-500">
+          Foreground clip (m)
+          <input type="number" min={.05} max={15} step="any" className="ws-input" value={foregroundClip}
+            onChange={event => setForegroundClip(event.target.value)} placeholder="Standard view"
+            aria-invalid={invalidClip} />
+          Hide part of the foreground in this still. Clipped objects still cast shadows and appear in reflections.
+        </label>
         {!showCpuPreviewDefault && (
           <div className="grid grid-cols-2 gap-2">
             <label className="block text-[11px] text-slate-500">
@@ -1403,7 +1458,7 @@ export function RenderPanel({ designId }: Props) {
         <button type="button" className="ws-btn" onClick={onFramingPreview} disabled={framingBusy}>
           {framingBusy ? 'Preparing framing…' : 'Preview still framing'}
         </button>
-        {framingPreview?.room === activeRoom && framingPreview?.mode === cameraMode &&
+        {framingPreview?.room === activeRoom && framingPreview?.mode === cameraMode && framingPreview?.camera.nearClipM === nearClipM &&
           framingPreview?.verticals === keepVerticals && framingPreview?.format === stillFormat && framingPreview?.view === savedView &&
           framingPreview.backdrop === backdrop && framingPreview.backdropExposure === previewBackdropExposure &&
           framingPreview.backdropRotation === backdropRotation && framingPreview.backdropElevation === backdropElevation && (
@@ -1430,7 +1485,7 @@ export function RenderPanel({ designId }: Props) {
         )}
         <label className="block text-[11px] text-slate-500">
           Render environment
-          <select ref={environmentControl} className="ws-input" value={environment} onChange={e => setEnvironment(e.target.value)}>
+          <select ref={environmentControl} aria-label="Render environment" className="ws-input" value={environment} onChange={e => setEnvironment(e.target.value)}>
             {ENVIRONMENTS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             {environment && !ENVIRONMENTS.some(([value]) => value === environment) && <option value={environment}>{environment}</option>}
           </select>
@@ -1438,6 +1493,9 @@ export function RenderPanel({ designId }: Props) {
         <div className="flex flex-wrap gap-2">
           <button type="button" className="ws-btn" disabled={!roomId || workflowLocked || savingRoomLighting}
             onClick={() => void saveRoomSetup()}>{savingRoomLighting ? 'Saving…' : 'Save room render settings'}</button>
+          {(nearClipM !== undefined || savedSetup?.stillFraming?.nearClipM !== undefined) &&
+            <button type="button" className="ws-btn" disabled={!roomId || workflowLocked || savingRoomLighting}
+              onClick={() => void saveRoomSetup(true)}>Save framing only</button>}
           {savedSetup && roomId && <button type="button" className="ws-btn"
             onClick={() => applyRoomSetup(savedSetup, roomId)}>Restore room render settings</button>}
         </div>
@@ -1452,7 +1510,7 @@ export function RenderPanel({ designId }: Props) {
           onChange={v => { setEnvironmentRotation(v); setActivePresetId(null); }} />
         <label className="block text-[11px] text-slate-500">
           Exterior backdrop
-          <select className="ws-input" value={backdrop} onChange={event => {
+          <select aria-label="Exterior backdrop" className="ws-input" value={backdrop} onChange={event => {
             const selected = event.target.value as Backdrop;
             setBackdrop(selected);
             setBackdropExposure(0);
@@ -1494,13 +1552,37 @@ export function RenderPanel({ designId }: Props) {
         {timeOfDay !== 'night' && <div className="space-y-1">
           <label className="block text-[11px] text-slate-500">
             Direct sunlight
-            <select className="ws-input" value={sunSource}
+            <select aria-label="Direct sunlight" className="ws-input" value={sunSource}
               onChange={event => { setPickSunWindow(undefined); setSunSource(event.target.value as typeof sunSource); }}>
               <option value="project">Use project sun</option>
               <option value="custom">Set direction for this render</option>
-              <option value="diffuse">Diffuse daylight only</option>
+              <option value="diffuse">Turn off sun lamp</option>
             </select>
           </label>
+          {sunSource === 'diffuse' && environment && backdrop && (
+            <button type="button" className="ws-btn" onClick={() => {
+              setEnvironment('');
+              setHdriStrength(undefined);
+              setActivePresetId(null);
+            }}>
+              Use diffuse sky with this backdrop
+            </button>
+          )}
+          {sunSource === 'diffuse' && !environment && backdrop && engine !== 'eevee' &&
+            !(autoExposure && meterWhiteBalance) && (
+              <button type="button" className="ws-btn" onClick={() => {
+                if (!autoExposure) {
+                  previousExposure.current.manual = exposure;
+                  setExposure(CLIENT_PRESENTATION_RENDER.lighting.exposure);
+                  setAutoExposure(true);
+                }
+                setWhiteBalanceKelvin(undefined);
+                setMeterWhiteBalance(true);
+                setActivePresetId(null);
+              }}>
+                Meter diffuse exposure and white balance
+              </button>
+          )}
           {sunSource === 'custom' && <>
             {sunWindows.length > 0 && <label className="block text-[11px] text-slate-500">
               Aim sunlight through a window
@@ -1740,6 +1822,10 @@ export function RenderPanel({ designId }: Props) {
             </>}
             <label className="block text-xs"><input type="checkbox" checked={softbox.reflections}
               onChange={event => { setSoftbox({ ...softbox, reflections: event.target.checked }); setActivePresetId(null); }} /> Visible in reflections</label>
+            {softbox.reflections && <NumberField label="Reflection strength" unit="%" min={0} max={100} precision={0}
+              value={softbox.reflectionPercent ?? 100} onChange={reflectionPercent => {
+                setSoftbox({ ...softbox, reflectionPercent }); setActivePresetId(null);
+              }} />}
           </fieldset>}
           </>
         )}
@@ -2174,6 +2260,18 @@ export function RenderPanel({ designId }: Props) {
                       >
                         Download
                       </a>
+                      {j.status === 'done' && j.payload?.shotBlend && (
+                        <a href={designApi.getUri({ url: `/render/${encodeURIComponent(j.id)}/export.blend` })}
+                          className="text-slate-600 hover:underline">
+                          Download Blender file
+                        </a>
+                      )}
+                      {j.status === 'done' && j.payload?.shotExr && (
+                        <a href={designApi.getUri({ url: `/render/${encodeURIComponent(j.id)}/export.exr` })}
+                          className="text-slate-600 hover:underline">
+                          Download raw EXR
+                        </a>
+                      )}
                     </>
                   )}
                   {j.payload?.aiEnhance?.originalOutputUrl && j.payload.aiEnhance.enhanced && (
@@ -2214,13 +2312,22 @@ export function RenderPanel({ designId }: Props) {
                     j.payload.roomId && j.payload.camera && j.payload.engine && j.payload.engine !== 'eevee' &&
                     j.payload.lighting?.cyclesProof && !j.payload.lighting.cyclesDetail &&
                     (j.kind === 'still_hd' || j.kind === 'still_fhd' || j.kind === 'still_4k') && (
-                      <button type="button" className="px-2 py-0.5 rounded border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-                        data-testid="render-proof-final"
-                        disabled={enqueue.isPending || !canAfford(stillPrice(j.kind, j.payload.engine))}
-                        title="Render the same revision and camera in High Detail with the proof's recorded lighting and white balance"
-                        onClick={() => void renderSavedShot(j, { finalizeLightingProof: true })}>
-                        Render High Detail{credits.data && ` · ${fmtCr(stillPrice(j.kind, j.payload.engine))}`}
-                      </button>
+                      <>
+                        <button type="button" className="px-2 py-0.5 rounded border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                          data-testid="render-proof-final"
+                          disabled={enqueue.isPending || !canAfford(stillPrice(j.kind, j.payload.engine))}
+                          title="Render the same revision and camera in High Detail with the proof's recorded lighting and white balance"
+                          onClick={() => void renderSavedShot(j, { finalizeLightingProof: true })}>
+                          Render High Detail{credits.data && ` · ${fmtCr(stillPrice(j.kind, j.payload.engine))}`}
+                        </button>
+                        <button type="button" className="px-2 py-0.5 rounded border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                          data-testid="render-proof-final-capture"
+                          disabled={enqueue.isPending || !canAfford(stillPrice(j.kind, j.payload.engine))}
+                          title="Keep the packed Blender scene and scene-linear EXR from the same High Detail render"
+                          onClick={() => void renderSavedShot(j, { finalizeLightingProof: true, captureArtifacts: true })}>
+                          High Detail + Blender and EXR{credits.data && ` · ${fmtCr(stillPrice(j.kind, j.payload.engine))}`}
+                        </button>
+                      </>
                     )}
                   {j.status === 'done' && !j.payload?.previewFallback && j.payload?.lighting &&
                     (j.kind === 'still_hd' || j.kind === 'still_fhd' || j.kind === 'still_4k') && (

@@ -1,4 +1,4 @@
-import { Box3, Group, LoadingManager, Mesh, Scene, Texture, Vector3, type Object3D } from 'three';
+import { Box3, Group, LoadingManager, Mesh, MeshPhongMaterial, MeshStandardMaterial, Scene, Texture, Vector3, type Material, type Object3D } from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { MTLLoader } from 'three/examples/jsm/loaders/MTLLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
@@ -140,46 +140,133 @@ export function isMtlFileName(name: string): boolean {
   return name.toLowerCase().endsWith('.mtl');
 }
 
-function mtllibName(objText: string): string | null {
-  const m = objText.match(/^\s*mtllib\s+(\S+)/im);
-  return m?.[1] ?? null;
+function localName(reference: string): string {
+  return reference.trim().replace(/^(['"])(.*)\1$/, '$2').replace(/^.*[/\\]/, '').toLowerCase();
 }
 
-/** Parse Wavefront MTL; used by the browser OBJ path (F2). */
-export function parseMtlLibrary(mtlText: string): MTLLoader.MaterialCreator {
-  const creator = new MTLLoader().parse(mtlText, '');
-  creator.preload();
-  return creator;
+function pickCompanion(reference: string, files: File[]): File {
+  const name = localName(reference);
+  const matches = files.filter(file => localName(file.name) === name);
+  if (matches.length > 1) throw new Error(`More than one attachment matches “${name}”. Keep one file with that name.`);
+  if (!matches[0]) throw new Error(`Attach “${name}” along with the OBJ to retain its materials.`);
+  return matches[0];
 }
 
-export function parseObjWithMaterials(objText: string, mtlByFileName: Record<string, string>): Group {
+function checkDiffuseTextureUvs(objText: string, materials: MTLLoader.MaterialCreator['materialsInfo']) {
+  if (!Object.values(materials).some(material => material.map_kd)) return;
+  let diffuseTexture = false;
+  let uvCount = 0;
+  for (const line of objText.replace(/\\\r?\n/g, '').split('\n')) {
+    const match = line.trimStart().match(/^(vt|usemtl|f)\s+(.+)/);
+    if (!match) continue;
+    const [ , kind, value] = match;
+    if (kind === 'vt') uvCount++;
+    else if (kind === 'usemtl') diffuseTexture = Boolean(materials[value!.trim()]?.map_kd);
+    else if (diffuseTexture) {
+      const corners = value!.split('#', 1)[0]!.trim().split(/\s+/);
+      const valid = corners.every(corner => {
+        const index = Number(corner.split('/')[1]);
+        return Number.isInteger(index) && index !== 0 && Math.abs(index) <= uvCount;
+      });
+      if (!valid) throw new Error('Export the OBJ with UV coordinates on every textured face so its image can be placed correctly.');
+    }
+  }
+}
+
+export async function parseObjWithMaterials(objText: string, companions: File[]): Promise<Group> {
   const loader = new OBJLoader();
-  const lib = mtllibName(objText);
-  const mtlText =
-    (lib ? mtlByFileName[lib] ?? mtlByFileName[lib.replace(/^.*[/\\]/, '')] : undefined) ??
-    Object.values(mtlByFileName)[0];
-  if (mtlText) {
-    loader.setMaterials(parseMtlLibrary(mtlText));
+  const libraries = companions.filter(file => isMtlFileName(file.name));
+  const references = [...new Set(Array.from(objText.matchAll(/^[\t ]*mtllib[\t ]+([^\r\n]+)$/gim),
+    match => match[1]!.trim()))];
+  if (references.length > 1 || (!references.length && libraries.length > 1)) {
+    throw new Error('Export the OBJ with a single material library and select that MTL with its textures.');
   }
-  return loader.parse(objText);
-}
-
-async function mtlMapFromFiles(files: File[]): Promise<Record<string, string>> {
-  const out: Record<string, string> = {};
-  for (const f of files) {
-    if (!isMtlFileName(f.name)) continue;
-    const text = await f.text();
-    out[f.name] = text;
-    const base = f.name.replace(/^.*[/\\]/, '');
-    out[base] = text;
+  const library = references[0] ? pickCompanion(references[0], libraries) : libraries[0];
+  if (!library) return loader.parse(objText);
+  assertFileSize(library);
+  const creator = new MTLLoader().parse(await library.text(), '');
+  checkDiffuseTextureUvs(objText, creator.materialsInfo);
+  const pending = new Map<Texture, File>();
+  creator.loadTexture = (url) => {
+    const reference = url.replace(/^(['"])(.*)\1$/, '$2');
+    const drivePath = /^[a-z]:[/\\]/i.test(reference);
+    if (!drivePath && /^(?:[a-z][a-z\d+.-]*:|[/\\]{2})/i.test(reference)) {
+      throw new Error('Export the MTL with local texture filenames and attach the image files.');
+    }
+    const file = pickCompanion(reference, companions);
+    if (!/\.(?:png|jpe?g|webp)$/i.test(file.name)) {
+      throw new Error(`Save “${file.name}” as PNG, JPEG or WebP and update the MTL to use it.`);
+    }
+    assertFileSize(file);
+    const texture = new Texture();
+    pending.set(texture, file);
+    return texture;
+  };
+  loader.setMaterials(creator);
+  let root: Group | undefined;
+  const converted = new Map<MeshPhongMaterial, MeshStandardMaterial>();
+  const images = new Map<File, ImageBitmap>();
+  try {
+    root = loader.parse(objText);
+    const retainedTextures = new Set<Texture>();
+    const toStandard = (material: Material) => {
+      if (!(material instanceof MeshPhongMaterial)) return material;
+      const existing = converted.get(material);
+      if (existing) return existing;
+      const original = creator.materialsInfo[material.name] as { ns?: number | string; illum?: number | string } | undefined;
+      const exponent = Number(original?.ns);
+      // Approximate the width of a lit Phong highlight with GGX perceptual roughness.
+      const roughness = Number.isFinite(exponent) && exponent >= 0 && Number(original?.illum ?? 2) >= 2
+        ? Math.pow(2 / (exponent + 2), .25) : 1;
+      const standard = new MeshStandardMaterial({ name: material.name, color: material.color, roughness, metalness: 0,
+        map: material.map, emissive: material.emissive, emissiveMap: material.emissiveMap,
+        normalMap: material.normalMap, normalScale: material.normalScale, side: material.side,
+        opacity: material.opacity, transparent: material.transparent, alphaMap: material.alphaMap,
+        vertexColors: material.vertexColors, flatShading: material.flatShading,
+      });
+      for (const texture of [standard.map, standard.emissiveMap, standard.normalMap, standard.alphaMap]) {
+        if (texture) retainedTextures.add(texture);
+      }
+      converted.set(material, standard);
+      return standard;
+    };
+    root.traverse(object => {
+      if (!(object instanceof Mesh)) return;
+      const materials = Array.isArray(object.material) ? object.material.map(toStandard) : [toStandard(object.material)];
+      object.material = Array.isArray(object.material) ? materials : materials[0]!;
+    });
+    for (const [texture, file] of pending) {
+      if (!retainedTextures.has(texture)) {
+        texture.dispose();
+        continue;
+      }
+      try {
+        let bitmap = images.get(file);
+        if (!bitmap) {
+          bitmap = await createImageBitmap(file);
+          images.set(file, bitmap);
+        }
+        texture.image = bitmap;
+        texture.needsUpdate = true;
+      } catch {
+        throw new Error(`Could not read “${file.name}”. Check the image or export it again.`);
+      }
+    }
+    return root;
+  } catch (error) {
+    if (root) disposeObject(root);
+    for (const texture of pending.keys()) texture.dispose();
+    for (const image of images.values()) image.close();
+    throw error;
+  } finally {
+    for (const material of Object.values(creator.materials)) material.dispose();
   }
-  return out;
 }
 
 /**
  * Converts a Wavefront OBJ `File` to a binary GLB `File` in the browser.
  * Performs size and triangle-count checks before export.
- * Sibling `.mtl` files supply Kd / map_Kd (F2).
+ * Local MTL and image attachments preserve diffuse colour, maps and highlight width.
  */
 export async function convertObjFileToGlbFile(file: File, extras: File[] = []): Promise<File> {
   assertFileSize(file);
@@ -187,8 +274,7 @@ export async function convertObjFileToGlbFile(file: File, extras: File[] = []): 
   if (text.length > CATALOG_MODEL_MAX_BYTES) {
     throw new Error('OBJ text is unexpectedly large.');
   }
-  const mtlByName = await mtlMapFromFiles(extras);
-  const root = parseObjWithMaterials(text, mtlByName);
+  const root = await parseObjWithMaterials(text, extras);
   if (!root || root.children.length === 0) {
     throw new Error('OBJ contained no geometry.');
   }

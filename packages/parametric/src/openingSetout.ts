@@ -98,6 +98,15 @@ export function openingPlacementError(room: Space, opening: Door | WindowOpening
   return undefined;
 }
 
+/** Fit the full saved width to the selected measurement span, preserving height and sill. */
+export function windowPositionWithinWall(room: Space, window: WindowOpening, span: WallSetout): number | undefined {
+  const latestStart = span.end - window.width;
+  if (latestStart < span.start - EPS) return;
+  const position = Math.max(span.start, Math.min(latestStart, window.position));
+  if (Math.abs(position - window.position) <= EPS) return;
+  if (!openingPlacementError(room, { ...window, position }, 'window', span)) return position;
+}
+
 export function openingTag(kind: OpeningKind, index: number, reserved?: number) {
   return (kind === 'door' ? 'Door ' : 'Window ') + (reserved ?? index + 1);
 }

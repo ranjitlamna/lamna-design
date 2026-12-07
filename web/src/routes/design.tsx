@@ -9,7 +9,7 @@ import { SketchUpLayout } from '../components/workspace/sketchup/SketchUpLayout'
 import { StagedLayout } from '../components/workspace/sketchup/StagedLayout';
 import { registerWorkspacePanels } from '../components/workspace/dock/panels';
 import { DesignIdContext } from '../components/workspace/dock/DesignContext';
-import { useProjectSettings } from '../hooks/useProjectSettings';
+import { useDesignProjectSettingsId, useProjectSettings } from '../hooks/useProjectSettings';
 import { useCreateDesign, useDesign } from '../hooks/useDesigns';
 import { useDesignLock } from '../hooks/useDesignLock';
 import { useDesignStore } from '../stores/design.store';
@@ -39,7 +39,8 @@ export default function DesignRoute() {
   const stageFromUrl = searchParams.get('stage');
 
   const designQ = useDesign(id ?? null);
-  const projectSettings = useProjectSettings(designQ.data?.projectId);
+  const settingsProjectId = useDesignProjectSettingsId(id, designQ.data?.projectId);
+  const projectSettings = useProjectSettings(settingsProjectId);
   useEffect(() => {
     useDesignStore.setState({ projectSettings: projectSettings.data });
     return () => useDesignStore.setState({ projectSettings: undefined });

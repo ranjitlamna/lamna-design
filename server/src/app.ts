@@ -227,6 +227,7 @@ export function createApp() {
   });
   // Static uploads (Phase 5)
   app.use('/uploads', express.static(path.resolve(env.UPLOAD_DIR), {
+    dotfiles: 'ignore',
     maxAge: '7d',
     immutable: false,
     setHeaders: (res) => {

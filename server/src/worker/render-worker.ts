@@ -65,6 +65,8 @@ async function main() {
       let softboxMeter: Awaited<ReturnType<typeof renderWithBlender>>['softboxMeter'];
       let resolvedWhiteBalance: Awaited<ReturnType<typeof renderWithBlender>>['resolvedWhiteBalance'];
       let resolvedDaylightBalance: Awaited<ReturnType<typeof renderWithBlender>>['resolvedDaylightBalance'];
+      let shotBlend: Awaited<ReturnType<typeof renderWithBlender>>['shotBlend'];
+      let shotExr: Awaited<ReturnType<typeof renderWithBlender>>['shotExr'];
       let enhanceMeta: Record<string, unknown> | undefined;
       let priorPayload: unknown;
       if (
@@ -73,7 +75,7 @@ async function main() {
         job.data.kind === 'still_4k' ||
         job.data.kind === 'panorama_360'
       ) {
-        ({ outputUrl, renderCompute, meteredExposure, softboxMeter, resolvedWhiteBalance, resolvedDaylightBalance } = await renderWithBlender({
+        ({ outputUrl, renderCompute, meteredExposure, softboxMeter, resolvedWhiteBalance, resolvedDaylightBalance, shotBlend, shotExr } = await renderWithBlender({
           jobId: job.data.jobId,
           designId: job.data.designId,
           designVersionId: job.data.designVersionId,
@@ -134,6 +136,8 @@ async function main() {
               ...(softboxMeter && { softboxMeter }),
               ...(resolvedWhiteBalance && { resolvedWhiteBalance }),
               ...(resolvedDaylightBalance && { resolvedDaylightBalance }),
+              ...(shotBlend && { shotBlend }),
+              ...(shotExr && { shotExr }),
             }, workerBuildId, workerBuildId) as Prisma.InputJsonValue,
           },
         })
