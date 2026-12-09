@@ -301,7 +301,23 @@ def map_linen_uvs(mesh, vertices, cols, rows, width_mm, curtain, length_mm=None)
                     down[r][c] = down[r-1][c] + math.dist(vertices[i-cols], vertices[i])
             across.append(distances)
         width_mm = max(1, 1000 * sum(row[-1] for row in across) / rows)
-
+    elif length_mm:
+        # Follow the upper skin's material coordinates. The lower skin uses
+        # the same chart so the weave does not drift across the sewn edge.
+        widths = [0.0] * cols
+        fall = [0.0] * skin_size
+        for r in range(rows):
+            for c in range(cols):
+                i = r * cols + c
+                if c:
+                    widths[c] += math.dist(vertices[i-1], vertices[i])
+                if r:
+                    fall[i] = fall[i-cols] + math.dist(vertices[i-cols], vertices[i])
+        # Use common column positions so the chart cannot fold over when
+        # adjacent rows have very different widths at a tightly draped edge.
+        run = [0.0] * cols
+        for c in range(1, cols):
+            run[c] = run[c-1] + widths[c] / rows
     for loop in mesh.loops:
         r, c = divmod(loop.vertex_index % skin_size, cols)
         u = c / (cols - 1)
@@ -311,6 +327,14 @@ def map_linen_uvs(mesh, vertices, cols, rows, width_mm, curtain, length_mm=None)
             travelled, span = across[r][c], across[r][-1]
             u = travelled / span if span > 0 else u
             weave.data[loop.index].uv = (travelled - span/2, down[r][c])
+        elif length_mm:
+            i = r * cols + c
+            # Centre each surface-distance chart on the original fabric.
+            # Keep the separate Fabric UVs for stripes and end details.
+            weave.data[loop.index].uv = (
+                .5 + (run[c] - run[-1]/2) * 1000 / width_mm,
+                .5 + (fall[i] - fall[(rows-1)*cols + c]/2) * 1000 / length_mm,
+            )
         else:
             weave.data[loop.index].uv = (u, r / (rows - 1))
         fabric.data[loop.index].uv = (u, r / (rows - 1))
