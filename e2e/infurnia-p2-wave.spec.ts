@@ -81,6 +81,30 @@ test.describe('Infurnia P2 Design surfaces (D6/K2/K3/K5)', () => {
     await expect(tray.locator('.design-tray-body:visible')).toHaveCount(0);
   });
 
+  test('Room finish labels match other fields and Inspector matches Lighting width', async ({ page }) => {
+    await login(page);
+    await openWalkthroughDesign(page);
+    const inspectorTab = page.getByRole('button', { name: 'Inspector', exact: true });
+    const lightingTab = page.getByTestId('lighting-tray-tab');
+    const inspector = page.getByRole('complementary', { name: 'Inspector panel' });
+    const lighting = page.getByRole('complementary', { name: 'Lighting settings' });
+
+    for (const width of [680, 1024, 1920]) {
+      await page.setViewportSize({ width, height: 768 });
+      await inspectorTab.click();
+      const roomLabel = inspector.getByText('Name', { exact: true });
+      const fontSize = await roomLabel.evaluate(el => getComputedStyle(el).fontSize);
+      for (const name of ['Wall skirting', 'Floor material']) {
+        await expect(inspector.getByRole('combobox', { name })).toBeVisible();
+        await expect(inspector.getByText(name, { exact: true })).toHaveCSS('font-size', fontSize);
+      }
+      const inspectorWidth = (await inspector.boundingBox())!.width;
+      await lightingTab.click();
+      await expect(lighting).toBeVisible();
+      expect((await lighting.boundingBox())!.width).toBe(inspectorWidth);
+    }
+  });
+
   test('D6 false-ceiling toggle in room inspector', async ({ page }) => {
     await login(page);
     await openWalkthroughDesign(page);

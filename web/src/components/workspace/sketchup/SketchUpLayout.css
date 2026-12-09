@@ -159,6 +159,7 @@
 .lamna-inspector,
 .lamna-editor-dock {
   display: flex;
+  width: clamp(270px, 31vw, 380px);
   min-height: 0;
   flex: 0 0 auto;
   flex-direction: column;
@@ -166,7 +167,6 @@
   background: var(--card);
 }
 .lamna-inspector {
-  width: min(var(--lamna-tray-width), 38vw);
   overflow-y: auto;
 }
 .lamna-section-heading {
@@ -207,10 +207,6 @@
 .lamna-inspector .design-tray-body label.tray-wide-field > select.ws-input {
   grid-column: 1;
   grid-row: 2;
-}
-
-.lamna-editor-dock {
-  width: clamp(270px, 31vw, 380px);
 }
 
 .lamna-editor-status {

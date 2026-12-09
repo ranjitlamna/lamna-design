@@ -200,7 +200,6 @@ function SceneMenuItem({
 export function SketchUpTray() {
   const requested = useWorkspace(s => s.trayOpenSections[0]);
   const setSections = useWorkspaceStore(s => s.setTrayOpenSections);
-  const trayWidth = useWorkspace(s => s.trayWidth);
   const trayCollapsed = useWorkspace(s => s.trayCollapsed);
   const selection = useWorkspace(s => s.selection);
   const multiple = useWorkspace(s => s.selectionMulti.length > 1);
@@ -225,7 +224,7 @@ export function SketchUpTray() {
   if (trayCollapsed) return null;
 
   return (
-    <aside id="lamna-inspector-panel" className="lamna-inspector" aria-label="Inspector panel" style={{ '--lamna-tray-width': `${trayWidth}px` } as React.CSSProperties}>
+    <aside id="lamna-inspector-panel" className="lamna-inspector" aria-label="Inspector panel">
       {tabs.map(({ id, label, Icon }) => {
         const isOpen = id === active;
         const panelId = SECTION_PANEL[id];

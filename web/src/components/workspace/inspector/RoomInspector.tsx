@@ -194,15 +194,14 @@ export function RoomInspector() {
           </>
         );
       })()}
-      <label className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-0.5">
-        Wall skirting
+      <Field label="Wall skirting">
         <select aria-label="Wall skirting" className="ws-input" value={room.wallSkirting?.heightMm ?? 0}
           onChange={e => setRoomWallSkirting(roomId, Number(e.target.value) ? { heightMm: Number(e.target.value), color: room.wallSkirting?.color ?? '#d9d2c6' } : undefined)}>
           <option value={0}>None</option>
           {[...new Set([60,75,100,125,150,room.wallSkirting?.heightMm ?? 0])].filter(Boolean).sort((a,b)=>a-b).map(h =>
             <option key={h} value={h}>{h} mm</option>)}
         </select>
-      </label>
+      </Field>
       {!!room.wallSkirting?.heightMm && <ColorField label="Skirting colour" value={room.wallSkirting.color}
         onChange={color => setRoomWallSkirting(roomId, { heightMm: room.wallSkirting!.heightMm, color })} />}
       {room.windows?.some(window => !window.hidden) && <>
@@ -218,8 +217,7 @@ export function RoomInspector() {
       </>}
       {(room.beams?.some(beam => !beam.hidden) || room.columns?.some(column => !column.hidden)) && (
         <>
-          <label className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-0.5">
-            Beam and column finish
+          <Field label="Beam and column finish">
             <select aria-label="Beam and column finish" className="ws-input"
               value={room.structurePaintColor ? 'paint' : 'default'}
               onChange={event => setRoomStructurePaint(roomId,
@@ -227,13 +225,12 @@ export function RoomInspector() {
               <option value="default">Default grey</option>
               <option value="paint">Paint</option>
             </select>
-          </label>
+          </Field>
           {room.structurePaintColor && <ColorField label="Beam and column paint" value={room.structurePaintColor}
             onChange={color => setRoomStructurePaint(roomId, color)} />}
         </>
       )}
-      <label className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-0.5">
-        Floor material
+      <Field label="Floor material">
         <select className="ws-input" aria-label="Floor material" value={room.floorFinishId ?? ''} onChange={event => {
           const material = materials.data?.find(m => m.id === event.target.value);
           floorSampleRequest.current?.abort();
@@ -245,7 +242,7 @@ export function RoomInspector() {
             <option value={room.floorFinishId}>{room.floorFinishName ?? room.floorFinishId}</option>}
           {materials.data?.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
         </select>
-      </label>
+      </Field>
       <TextField
         label="Floor finish id"
         testId="room-floor-finish"
@@ -257,7 +254,7 @@ export function RoomInspector() {
         placeholder="mat-…"
       />
       {oakOutline && oakOutline.length >= 3 && oakOutline.length <= 64 &&
-        <button className="ws-btn" type="button" onClick={() => {
+        <button className="ws-input" type="button" onClick={() => {
           const polygon = oakOutline.map(([x, y]) => ({ x, y }));
           const id = newId('tile');
           addFloorTiling(roomId, {
@@ -276,8 +273,7 @@ export function RoomInspector() {
           select({ kind: 'tiling', id, parentId: roomId });
         }}>Add oak plank layout</button>}
       {room.floorFinishId && <>
-        <label className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-0.5">
-          Continuous floor sheen
+        <Field label="Continuous floor sheen">
           <select className="ws-input" aria-label="Continuous floor sheen" value={room.floorFinishSheen ?? ''} onChange={event =>
             setRoomFloorFinishSheen(roomId, TileFinishSchema.safeParse(event.currentTarget.value).data)}>
             <option value="">Material default</option>
@@ -285,16 +281,16 @@ export function RoomInspector() {
             <option value="satin">Satin</option>
             <option value="polished">Polished</option>
           </select>
-        </label>
+        </Field>
         <NumberField label="Floor sample width" min={50} max={10000}
           value={room.floorFinishRepeat?.widthMm ?? 1000}
           onChange={widthMm => editFloorSample(roomId, { widthMm, heightMm: room.floorFinishRepeat?.heightMm ?? 1000 })} />
         <NumberField label="Floor sample height" min={50} max={10000}
           value={room.floorFinishRepeat?.heightMm ?? 1000}
           onChange={heightMm => editFloorSample(roomId, { widthMm: room.floorFinishRepeat?.widthMm ?? 1000, heightMm })} />
-        {floorMaterial?.laminateMasterId ? <button className="ws-btn" type="button"
+        {floorMaterial?.laminateMasterId ? <button className="ws-input" type="button"
           onClick={() => void readFloorSample(roomId, floorMaterial, true)}>Use catalogue sample size</button>
-          : room.floorFinishRepeat && <button className="ws-btn" type="button"
+          : room.floorFinishRepeat && <button className="ws-input" type="button"
             onClick={() => editFloorSample(roomId, undefined)}>Reset floor sample size</button>}
         {(room.floorFinishMirror || materials.data?.some(m => m.id === room.floorFinishId && (m.pbr?.albedo || m.laminateMasterId))) &&
           <ToggleField label="Mirror floor texture repeats" testId="room-floor-mirror" value={!!room.floorFinishMirror}
