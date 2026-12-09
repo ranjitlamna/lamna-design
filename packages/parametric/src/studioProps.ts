@@ -139,6 +139,7 @@ const collections: Collection[] = [
   ] },
   { category: 'decor-seating', mount: 'floor', kind: 'chair', models: [
     ['studio-bentwood-dining-chair', 'Bentwood oak dining chair', 494, 442, 830],
+    ['studio-oak-linen-dining-chair', 'Oak dining chair with linen seat', 500, 580, 890],
     ['studio-wire-shell-chair', 'Molded shell chair with wire base', 458, 436, 810],
     ['studio-saddle-counter-stool', 'Oak counter stool · saddle seat', 428, 418, 786],
     ["studio-gallinera-chair", "Gallinera chair", 581, 604, 1034],
