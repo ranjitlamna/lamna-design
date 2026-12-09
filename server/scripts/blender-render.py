@@ -1464,26 +1464,41 @@ def light_supplier_bulbs(meshes, optics, output):
     radius = max(.001, optics['radiusMm'] / 1000)
     color = optics['color']
     power = optics['lumens'] / 300
-    strength = architectural_aperture_strength(power, 4 * math.pi * radius**2, output, color)
+    # The point light radius controls shadow softness. The fitted emitting
+    # surface determines visible radiance, including when a model is resized.
+    bpy.context.view_layer.update()
+    emitting_area = 0
     for mesh in meshes:
-        for slot in mesh.material_slots:
+        emitting_indices = set()
+        for index, slot in enumerate(mesh.material_slots):
             original = slot.material
             if original is None or original.name.split('.')[0] != optics['material']:
                 continue
+            emitting_indices.add(index)
             if original not in bulb_materials:
                 material = original.copy()
                 material['lamna_fixture_emission'] = True
                 material.cycles.emission_sampling = 'NONE'
                 bulb = next(node for node in material.node_tree.nodes if node.type == 'BSDF_PRINCIPLED')
                 bulb.inputs['Emission Color'].default_value = hex_to_rgba(color)
-                bulb.inputs['Emission Strength'].default_value = strength
                 allow_light_through_bulb_shadow(material)
-                bulb_materials[original] = material
+                bulb_materials[original] = material, bulb
             # Keep this object's optical state independent of other instances.
             slot.link = 'OBJECT'
-            slot.material = bulb_materials[original]
+            slot.material = bulb_materials[original][0]
+        if emitting_indices:
+            mesh.data.calc_loop_triangles()
+            linear = mesh.matrix_world.to_3x3()
+            for triangle in mesh.data.loop_triangles:
+                if triangle.material_index in emitting_indices:
+                    a, b, c = (mesh.data.vertices[index].co for index in triangle.vertices)
+                    emitting_area += (linear @ (b - a)).cross(linear @ (c - a)).length / 2
     if not bulb_materials:
         return
+    area_per_source = emitting_area / max(1, len(optics['centers']))
+    strength = architectural_aperture_strength(power, area_per_source or 4 * math.pi * radius**2, output, color)
+    for _, bulb in bulb_materials.values():
+        bulb.inputs['Emission Strength'].default_value = strength
     for center in optics['centers']:
         emitter = bpy.data.lights.new('Catalogue lamp bulb', 'POINT')
         set_fixture_output(emitter, color, power * output, True)
