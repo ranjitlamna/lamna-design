@@ -120,7 +120,9 @@ def set_fixture_output(light, color, power, normalize_lumens=False, kelvin=None)
         light.temperature = kelvin
         # Keep the native chromaticity within the light's RGB control range.
         # Lumen normalization below restores the intensity lost by scaling.
+        light.use_temperature = True
         chromaticity = tuple(light.temperature_color)
+        light.use_temperature = False
         peak = max(chromaticity)
         rgb = tuple(channel / peak for channel in chromaticity)
     light.color = rgb
