@@ -589,7 +589,22 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
             links.new(surface_map(mat, 'paint-rough.png', position, True), rough.inputs['Value'])
             links.new(rough.outputs[0], bsdf.inputs['Roughness'])
             if finish == 'fine-plaster':
-                albedo = surface_map(mat, 'plaster-albedo.jpg', position, True, 'sRGB')
+                # Vary the scan's phase in world space so its metre-wide pattern does not
+                # recur at regular intervals or restart at a wall opening.
+                drift = nodes.new('ShaderNodeTexNoise')
+                drift.inputs['Scale'].default_value = .65
+                drift.inputs['Detail'].default_value = 1
+                links.new(position, drift.inputs['Vector'])
+                offset = nodes.new('ShaderNodeVectorMath')
+                offset.operation = 'MULTIPLY_ADD'
+                offset.inputs[1].default_value = (.75, .75, .75)
+                offset.inputs[2].default_value = (-.375, -.375, -.375)
+                links.new(drift.outputs['Color'], offset.inputs[0])
+                scan_position = nodes.new('ShaderNodeVectorMath')
+                scan_position.operation = 'ADD'
+                links.new(position, scan_position.inputs[0])
+                links.new(offset.outputs['Vector'], scan_position.inputs[1])
+                albedo = surface_map(mat, 'plaster-albedo.jpg', scan_position.outputs['Vector'], True, 'sRGB')
                 luminance = nodes.new('ShaderNodeRGBToBW')
                 links.new(albedo, luminance.inputs[0])
                 tint = nodes.new('ShaderNodeMath')
