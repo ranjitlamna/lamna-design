@@ -92,6 +92,11 @@ test.describe('Infurnia P2 Design surfaces (D6/K2/K3/K5)', () => {
     for (const width of [680, 1024, 1920]) {
       await page.setViewportSize({ width, height: 768 });
       await inspectorTab.click();
+      for (const name of ['Inside width', 'Inside depth']) {
+        const dimension = inspector.locator('label').filter({ hasText: name });
+        await expect(dimension.getByText(name, { exact: true })).toBeVisible();
+        await expect(dimension.getByText('mm', { exact: true })).toHaveCount(1);
+      }
       const roomLabel = inspector.getByText('Name', { exact: true });
       const fontSize = await roomLabel.evaluate(el => getComputedStyle(el).fontSize);
       for (const name of ['Wall skirting', 'Floor material']) {
@@ -103,6 +108,17 @@ test.describe('Infurnia P2 Design surfaces (D6/K2/K3/K5)', () => {
       await expect(lighting).toBeVisible();
       expect((await lighting.boundingBox())!.width).toBe(inspectorWidth);
     }
+  });
+
+  test('Add service point submits the Room Inspector form', async ({ page }) => {
+    await login(page);
+    await openWalkthroughDesign(page);
+    await page.getByRole('button', { name: 'Inspector', exact: true }).click();
+    const form = page.getByTestId('service-point-form');
+    await form.getByLabel('Service height').fill('450');
+    await form.getByLabel('Service note').fill('Socket beside desk');
+    await form.getByRole('button', { name: 'Add service point' }).click();
+    await expect(page.getByText('socket at 450 mm. Socket beside desk', { exact: true })).toBeVisible();
   });
 
   test('D6 false-ceiling toggle in room inspector', async ({ page }) => {
@@ -174,6 +190,7 @@ test.describe('Infurnia P2 Design surfaces (D6/K2/K3/K5)', () => {
       route.fulfill({ json: { items: [{ id: 702, name: 'Oak Veneer HDHMR', finishName: 'Oak Veneer', woodType: 'HDHMR', thickness: 18 }] } }));
     await login(page);
     await openWalkthroughDesign(page);
+    await page.getByRole('button', { name: 'Inspector', exact: true }).click();
     const outliner = page.getByTestId('sketchup-tray-outliner');
     if (await outliner.getAttribute('aria-expanded') === 'false') await outliner.click();
     await page.getByTestId('outliner-module-mod-1').click();
@@ -439,6 +456,67 @@ test.describe('Infurnia P2 Design surfaces (D6/K2/K3/K5)', () => {
     });
   });
 
+  test('Whole cabinet uses project cores and purpose-filtered laminates', async ({ page }) => {
+    const state = walkthroughDesignPayload().state;
+    const saved = await mockPersistedDesign(page, WALKTHROUGH_DESIGN_ID, state, '731');
+    const inner = { id: 12, name: 'Internal White', purpose: 'internal' };
+    const outer = { id: 34, name: 'Exterior Oak', purpose: 'external' };
+    await page.route('**/projects/731/design-settings', route => route.fulfill({ json: {
+      rules: [{ roomCategory: 'kitchen', unitType: 'base', carcassCore: 'BWP Plywood',
+        shutterCore: 'HDHMR', inner: null, edgeBandCode: '', hingeSku: '' }],
+      bands: [{ code: 'OAK', laminate: outer }, { code: 'E2', laminate: outer }],
+    } }));
+    await page.route('**/lamnaplus/laminate-catalogue?*', route => route.fulfill({
+      json: { data: [inner, outer], total: 2 },
+    }));
+    await login(page);
+    await openWalkthroughDesign(page);
+    const openCabinet = async () => {
+      const inspector = page.getByRole('button', { name: 'Inspector', exact: true });
+      if (await inspector.getAttribute('aria-expanded') === 'false') await inspector.click();
+      const outliner = page.getByTestId('sketchup-tray-outliner');
+      if (await outliner.getAttribute('aria-expanded') === 'false') await outliner.click();
+      await page.getByTestId('outliner-module-mod-1').click();
+      await openCabinetMaterials(page);
+    };
+    await openCabinet();
+    await expect(page.getByRole('combobox', { name: 'Select panel' })).toHaveCount(0);
+    await expect(page.getByText('Factory board setup', { exact: false })).toHaveCount(0);
+    const carcass = page.getByRole('combobox', { name: 'Carcass core' });
+    await carcass.selectOption({ label: 'BWP Plywood · Project setting' });
+    await page.getByRole('combobox', { name: 'Shutter core' }).selectOption({ label: 'HDHMR · Project setting' });
+
+    for (const [label, purpose, finish, excluded] of [
+      ['Inner laminate', 'internal', inner.name, outer.name],
+      ['Outer laminate', 'external', outer.name, inner.name],
+    ]) {
+      const request = page.waitForRequest(req => {
+        const url = new URL(req.url());
+        return url.pathname.endsWith('/laminate-catalogue') &&
+          url.searchParams.get('purpose') === purpose && url.searchParams.get('search') === finish;
+      });
+      const input = page.getByRole('combobox', { name: label, exact: true });
+      await expect(input).toHaveAttribute('placeholder', 'Search by name or code');
+      await input.fill(finish);
+      await request;
+      await expect(page.getByRole('option', { name: excluded, exact: true })).toHaveCount(0);
+      await page.getByRole('option', { name: finish, exact: true }).click();
+    }
+    await page.getByRole('combobox', { name: 'Edge banding' }).selectOption('E2');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => Object.values(saved.state.rooms[0]?.modules[0]?.panelMaterials ?? {}))
+      .toEqual(expect.arrayContaining([
+        expect.objectContaining({ core: 'BWP Plywood', inner: { id: inner.id, name: inner.name }, outer: { id: outer.id, name: outer.name } }),
+        expect.objectContaining({ core: 'HDHMR', inner: { id: inner.id, name: inner.name }, outer: { id: outer.id, name: outer.name } }),
+      ]));
+    await page.reload();
+    await openCabinet();
+    await expect(carcass).toHaveValue('BWP Plywood');
+    await expect(page.getByRole('combobox', { name: 'Inner laminate', exact: true })).toHaveValue(inner.name);
+    await expect(page.getByRole('combobox', { name: 'Outer laminate', exact: true })).toHaveValue(outer.name);
+    await expect(page.getByRole('combobox', { name: 'Edge banding' })).toHaveValue('E2');
+  });
+
   test('Separate panel materials survive save and reopen', async ({ page }) => {
     const state = walkthroughDesignPayload().state;
     const saved = await mockPersistedDesign(page, WALKTHROUGH_DESIGN_ID, state, '731');
@@ -465,6 +543,7 @@ test.describe('Infurnia P2 Design surfaces (D6/K2/K3/K5)', () => {
       if (await tray.getAttribute('aria-expanded') === 'false') await tray.click();
       await page.getByTestId('outliner-module-mod-1').click();
       await openCabinetMaterials(page);
+      await page.getByRole('button', { name: 'Edit a panel…' }).click();
       const panel = page.getByRole('combobox', { name: 'Select panel', exact: true });
       await panel.selectOption({ index: 1 });
     };
@@ -476,11 +555,13 @@ test.describe('Infurnia P2 Design surfaces (D6/K2/K3/K5)', () => {
     await expect(entityPanel.getByRole('group', { name: 'Panel materials' })).toHaveCount(0);
     await openCabinetMaterials(page);
     const fields = page.getByRole('group', { name: 'Panel materials' });
+    await expect(fields.getByText('Factory board setup', { exact: false })).toHaveCount(0);
     await fields.getByRole('combobox', { name: 'Core material' }).selectOption('BWP Plywood');
     await fields.getByRole('combobox', { name: 'Inner laminate', exact: true }).fill('Internal');
     await page.getByRole('option', { name: 'Internal White', exact: true }).click();
     await fields.getByRole('combobox', { name: 'Outer laminate', exact: true }).fill('14540');
     await page.getByRole('option', { name: 'Merino 14540 SF', exact: true }).click();
+    await fields.getByText('Link a project edge band', { exact: true }).click();
     await fields.getByRole('textbox', { name: 'New project edge-band code' }).fill('c1');
     await fields.getByRole('button', { name: 'Link code', exact: true }).click();
     await expect(fields.getByRole('combobox', { name: 'Edge banding', exact: true })).toHaveValue('C1');
@@ -502,12 +583,15 @@ test.describe('Infurnia P2 Design surfaces (D6/K2/K3/K5)', () => {
     await login(page);
     await openWalkthroughDesign(page);
     const selectCabinet = async () => {
+      const inspector = page.getByRole('button', { name: 'Inspector', exact: true });
+      if (await inspector.getAttribute('aria-expanded') === 'false') await inspector.click();
       const tray = page.getByTestId('sketchup-tray-outliner');
       if (await tray.getAttribute('aria-expanded') === 'false') await tray.click();
       await page.getByTestId('outliner-module-mod-1').click();
     };
     await selectCabinet();
     await openCabinetMaterials(page);
+    await page.getByRole('button', { name: 'Edit a panel…' }).click();
     const panel = page.getByRole('combobox', { name: 'Select panel', exact: true });
     await expect(panel.locator('option').filter({ hasText: 'Drawer Front 3' })).toHaveCount(1);
     await page.getByRole('checkbox', { name: 'Hide shutters and drawer fronts in 3D' }).check();
@@ -526,6 +610,7 @@ test.describe('Infurnia P2 Design surfaces (D6/K2/K3/K5)', () => {
     await page.reload();
     await selectCabinet();
     await openCabinetMaterials(page);
+    await page.getByRole('button', { name: 'Edit a panel…' }).click();
     await panel.selectOption({ label: 'Drawer 2 Left Side' });
     await expect(page.getByText('Material · White Laminate', { exact: true })).toBeVisible();
   });

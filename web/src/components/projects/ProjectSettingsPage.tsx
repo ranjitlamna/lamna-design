@@ -3,7 +3,7 @@ import { drawerSystemFamilies, hingeFamilies, runnerFamilies } from '@lamna/para
 import { Dialog } from '../ui/Dialog';
 import { FactoryTapeMappings } from './FactoryTapeMappings';
 import { useId, useState } from 'react';
-import { ChevronDownIcon } from '@heroicons/react/24/outline';
+import { ChevronDownIcon, MagnifyingGlassIcon } from '@heroicons/react/24/outline';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { CARCASE_CORE_OPTIONS, DEFAULT_SHUTTER_CORE, SHUTTER_CORE_OPTIONS, defaultProjectCarcaseCore, ProjectSettingsSchema, type ProjectSettings } from '@lamna/types';
@@ -12,11 +12,13 @@ import { useLpLaminateCatalogue, type LpLaminateFinish } from '../../hooks/useLa
 import { designApi } from '../../lib/api';
 
 
-export function LaminatePicker({ value, onChange, purpose, label }: {
+export function LaminatePicker({ value, onChange, purpose, label, placeholder = 'None', hideLabel = false }: {
   value?: { id: number; name: string } | null;
   onChange: (value: Pick<LpLaminateFinish, 'id' | 'name'> | null) => void;
   purpose?: 'internal' | 'external';
   label: string;
+  placeholder?: string;
+  hideLabel?: boolean;
 }) {
   const inputId = useId();
   const [search, setSearch] = useState('');
@@ -24,16 +26,17 @@ export function LaminatePicker({ value, onChange, purpose, label }: {
   const choices = catalogue.data?.data?.filter(item => !purpose || item.purpose === purpose) ?? [];
   const noFinish = { id: 0, name: 'None' };
 
-  return <div className="tray-control-row">
-    <label htmlFor={inputId} className="block">{label}</label>
+  return <div className={hideLabel ? undefined : 'tray-control-row'}>
+    <label htmlFor={inputId} className={hideLabel ? 'sr-only' : 'block'}>{label}</label>
     <Combobox value={value ?? noFinish} by="id" onClose={() => setSearch('')}
       onChange={item => {
         if (item) onChange(item.id ? { id: item.id, name: item.name } : null);
       }}>
       <div className="tray-control relative">
-        <ComboboxInput id={inputId} className="ws-input w-full pr-8" autoComplete="off"
+        {hideLabel && <MagnifyingGlassIcon aria-hidden className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-[color:var(--muted-foreground)]" />}
+        <ComboboxInput id={inputId} className="ws-input w-full" style={{ paddingInlineEnd: '2rem', paddingInlineStart: hideLabel ? '1.75rem' : undefined }} autoComplete="off"
           displayValue={(item: { id: number; name: string }) => item?.id ? item.name : ''}
-          placeholder="None" onChange={event => setSearch(event.target.value)} />
+          placeholder={placeholder} onChange={event => setSearch(event.target.value)} />
         <ComboboxButton type="button" aria-label={'Browse ' + label.toLowerCase()}
           className="absolute inset-y-0 right-0 grid w-8 place-items-center">
           <ChevronDownIcon aria-hidden className="size-4" />

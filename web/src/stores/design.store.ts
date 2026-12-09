@@ -2837,12 +2837,16 @@ export function useTemporal<T>(selector: (s: TemporalState<Pick<DesignStore, 'st
   return useStore(temporalStore, selector);
 }
 
+export function projectMaterialUnitType(module: Module): NonNullable<Module['materialRule']>['unitType'] {
+  const sku = module.catalogItemId?.replace(/^built-in:cab:/, '') ?? '';
+  return module.type === 'wall' && module.wallRo ? 'wall-ro' :
+    /^ktall-/.test(sku) ? 'tall' : /^(?:k|w)loft(?:-|$)/.test(sku) ? 'loft' : module.type;
+}
+
 function applyProjectMaterialRule(room: Space, module: Module, settings?: import('@lamna/types').ProjectSettings): Module {
   if (module.materialRule) return module;
   if (module.type === 'massing') return module;
-  const sku = module.catalogItemId?.replace(/^built-in:cab:/, '') ?? '';
-  const unitType: NonNullable<Module['materialRule']>['unitType'] = module.type === 'wall' && module.wallRo ? 'wall-ro' :
-    /^ktall-/.test(sku) ? 'tall' : /^(?:k|w)loft(?:-|$)/.test(sku) ? 'loft' : module.type;
+  const unitType = projectMaterialUnitType(module);
   const explicit = (room.projectMaterialRules ?? settings?.rules)?.find(candidate =>
     candidate.roomCategory === room.category && candidate.unitType === unitType);
   const defaultCore = defaultProjectCarcaseCore(room.category, unitType);

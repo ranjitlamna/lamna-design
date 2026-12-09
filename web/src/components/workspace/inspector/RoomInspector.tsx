@@ -8,7 +8,8 @@ import { autoDimensionRoom, DEFAULT_STYLEPACKS, getStylepack, rectangleLockTarge
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
 import { Field, TextField, SectionHeader, ToggleField, ColorField, NumberField } from './Field';
-import { TrashIcon, HomeIcon, ArrowsPointingOutIcon } from '@heroicons/react/24/outline';
+import { TrashIcon, HomeIcon, ArrowsPointingOutIcon, PlusIcon } from '@heroicons/react/24/outline';
+import { Button } from '../../ui/Button';
 import { newId } from '../../../lib/ids';
 import { buildDecorRowAlongLongestWall } from '../../../lib/decorAutoplace';
 import { mergeFalseCeiling } from '../../../lib/falseCeilingOps';
@@ -157,7 +158,7 @@ export function RoomInspector() {
         return (
           <>
             <NumberField
-              label="Inside width (mm)"
+              label="Inside width"
               value={locks.insideWidth} precision={3}
               min={50}
               max={50000}
@@ -173,7 +174,7 @@ export function RoomInspector() {
               }}
             />
             <NumberField
-              label="Inside depth (mm)"
+              label="Inside depth"
               value={locks.insideDepth} precision={3}
               min={50}
               max={50000}
@@ -452,7 +453,16 @@ export function RoomInspector() {
         <label className="text-[11px]">Note
           <input name="note" maxLength={240} className="ws-input w-full" aria-label="Service note" />
         </label>
-        <button type="submit" className="ws-button" disabled={(room.servicePoints?.length ?? 0) >= 200}>Add service point</button>
+        <Button
+          type="submit"
+          variant="primary"
+          size="sm"
+          className="mt-1 justify-self-start"
+          disabled={(room.servicePoints?.length ?? 0) >= 200}
+          leftIcon={<PlusIcon className="size-3.5" aria-hidden="true" />}
+        >
+          Add service point
+        </Button>
       </form>
       {(room.servicePoints ?? []).map(point => (
         <div key={point.id} className="flex items-start justify-between gap-2 text-[11px]">
