@@ -573,6 +573,8 @@ export function projectStateToScene(
             beamDeg: typeof l.beamDeg === 'number' ? l.beamDeg : undefined,
             color: typeof l.color === 'string' ? l.color : typeof l.kind === 'string'
               ? '#' + kelvinToRgbHex(Number(l.kelvin ?? preset?.kelvin ?? 3000)).toString(16).padStart(6, '0') : undefined,
+            ...(l.kind !== 'cove' && typeof l.color !== 'string' && typeof l.kelvin === 'number' &&
+              Number.isFinite(l.kelvin) && l.kelvin >= 1500 && l.kelvin <= 8000 && { kelvin: l.kelvin }),
             ...(l.kind === 'recessed' && l.on === false && { on: false }),
           };
           if (typeof l.kind === 'string' && l.power == null) {

@@ -51,6 +51,7 @@ import os
 import re
 import sys
 from array import array
+from functools import lru_cache
 from typing import Tuple
 
 import bpy  # type: ignore  (provided by Blender runtime)
@@ -114,17 +115,27 @@ def hex_to_rgba(h: str):
     return (linear(r), linear(g), linear(b), 1.0)
 
 
-def set_fixture_output(light, color, power, normalize_lumens=False, kelvin=None):
-    rgb = hex_to_rgba(color)[:3]
-    if kelvin is not None and hasattr(light, 'temperature_color'):
-        light.temperature = kelvin
-        # Keep the native chromaticity within the light's RGB control range.
-        # Lumen normalization below restores the intensity lost by scaling.
-        light.use_temperature = True
-        chromaticity = tuple(light.temperature_color)
-        light.use_temperature = False
+@lru_cache(maxsize=128)
+def fixture_temperature_rgb(kelvin):
+    probe = bpy.data.lights.new('Fixture temperature sample', 'POINT')
+    try:
+        if not hasattr(probe, 'temperature_color'):
+            return None
+        probe.temperature = kelvin
+        probe.use_temperature = True
+        chromaticity = tuple(probe.temperature_color)
         peak = max(chromaticity)
-        rgb = tuple(channel / peak for channel in chromaticity)
+        return tuple(channel / peak for channel in chromaticity)
+    finally:
+        bpy.data.lights.remove(probe)
+
+
+def fixture_rgb(color, kelvin=None):
+    return (fixture_temperature_rgb(kelvin) if kelvin is not None else None) or hex_to_rgba(color)[:3]
+
+
+def set_fixture_output(light, color, power, normalize_lumens=False, kelvin=None):
+    rgb = fixture_rgb(color, kelvin)
     light.color = rgb
     # Blender power is radiometric. Compensate the luminance of the linear
     # RGB tint when a designer specified photometric output in lumens.
@@ -2423,20 +2434,20 @@ def add_staircase(stair):
                     add_box(name+'-Bar', (.012,.012,height), (x,y,z+height/2), color='#1f2937', roughness=.45, metallic=.6)
 
 
-def ceiling_emission(name, color, strength):
+def ceiling_emission(name, color, strength, rgb=None):
     mat = make_pbr_material(name, color).copy()
     bsdf = mat.node_tree.nodes.get('Principled BSDF')
-    bsdf.inputs['Emission Color'].default_value = hex_to_rgba(color)
+    bsdf.inputs['Emission Color'].default_value = (*rgb, 1) if rgb is not None else hex_to_rgba(color)
     bsdf.inputs['Emission Strength'].default_value = strength
     mat['lamna_fixture_emission'] = True
     return mat
 
 
-def architectural_aperture_strength(power, area, output, color):
+def architectural_aperture_strength(power, area, output, color, rgb=None):
     # An approximate Lambertian aperture, graded separately from the photometric
     # light object. Cap the full-output highlight before dimming so a dimmed
     # narrow optic does not stay clipped at the same brightness as full power.
-    r, g, b, _ = hex_to_rgba(color)
+    r, g, b = rgb if rgb is not None else hex_to_rgba(color)[:3]
     luminance = max(.05, .2126 * r + .7152 * g + .0722 * b)
     return min(24, .12 * max(0, power) / (math.pi * max(area, 1e-6) * luminance)) * output
 
@@ -3139,9 +3150,8 @@ def add_rectangular_area_light(fixture, output):
                        kelvin=fixture.get('kelvin'))
 
 
-def add_emitting_diffuser(location, rotation, width, breadth, color, power, normalize_lumens):
+def add_emitting_diffuser(location, rotation, width, breadth, rgb, power, normalize_lumens):
     """Use one Lambertian surface for the visible aperture and its light transport."""
-    rgb = hex_to_rgba(color)
     luminance = max(.05, .2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2])
     radiance = power / ((luminance if normalize_lumens else 1) * math.pi * width * breadth)
     mesh = bpy.data.meshes.new('LED diffuser')
@@ -3163,7 +3173,7 @@ def add_emitting_diffuser(location, rotation, width, breadth, color, power, norm
     nodes.clear()
     links = material.node_tree.links
     emit = nodes.new('ShaderNodeEmission')
-    emit.inputs['Color'].default_value = rgb
+    emit.inputs['Color'].default_value = (*rgb, 1)
     emit.inputs['Strength'].default_value = radiance
     face = nodes.new('ShaderNodeNewGeometry')
     back = nodes.new('ShaderNodeBsdfDiffuse')
@@ -3192,6 +3202,8 @@ def add_architectural_light(fixture, presets, sequence, fixture_output=1, use_ie
                    and math.hypot(target['x'] / 1000 - x, target['y'] / 1000 - y) > .001)
     on = fixture.get('on') is not False
     color = fixture.get('color') or '#fff8e8'
+    kelvin = fixture.get('kelvin')
+    rgb = fixture_rgb(color, kelvin)
     dark = '#232329'
 
     def cylinder(name, center, radius, length, mat):
@@ -3279,12 +3291,12 @@ def add_architectural_light(fixture, presets, sequence, fixture_output=1, use_ie
         tilt = profile_face['tilt'] if profile_face else 0
         if housing['area'] and output > 0 and bpy.context.scene.render.engine == 'CYCLES':
             add_emitting_diffuser(aperture + axis * .0021, (tilt, 0, -angle), width * .96,
-                                  breadth * .82, color, head_power * output,
+                                  breadth * .82, rgb, head_power * output,
                                   fixture.get('normalizeLuminousOutput'))
             continue
         if output not in diffusers:
             diffusers[output] = (ceiling_emission(style + ' diffuser', color,
-                                 architectural_aperture_strength(head_power, area, output, color)) if output > 0
+                                 architectural_aperture_strength(head_power, area, output, color, rgb), rgb) if output > 0
                                  else make_pbr_material('Unlit diffuser', '#d2d0c9', .5))
         diffuser = diffusers[output]
         if housing['area']:
@@ -3317,7 +3329,7 @@ def add_architectural_light(fixture, presets, sequence, fixture_output=1, use_ie
         emitter = bpy.context.object
         emitter.name = style + ' emitter'
         set_fixture_output(emitter.data, color, head_power * output,
-                           fixture.get('normalizeLuminousOutput'))
+                           fixture.get('normalizeLuminousOutput'), kelvin=kelvin)
         if housing['area']:
             emitter.data.shape = 'RECTANGLE'
             emitter.data.size = width * .96
@@ -4135,7 +4147,8 @@ def build_scene(scene, use_ies=True):
         if (uses_spot or point) and lt.get('emitterDiameterMm') is not None:
             light.data.shadow_soft_size = lt['emitterDiameterMm'] / 2000
         set_fixture_output(light.data, lt.get("color") or "#fff8e8",
-                           float(lt.get("power", 600.0)) * output, lt.get('normalizeLuminousOutput'))
+                           float(lt.get("power", 600.0)) * output,
+                           lt.get('normalizeLuminousOutput'), kelvin=lt.get('kelvin'))
         if uses_spot:
             _, beam_deg = ies_presets.get(ies_key, ('', 35))
             light.data.spot_size = math.radians(lt.get('beamDeg', beam_deg))

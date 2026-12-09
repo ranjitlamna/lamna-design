@@ -17,7 +17,7 @@ it('exports an integrated shelf light using its cabinet transform, length and sa
   const light = scene().lights![0]!;
   const unrotated = scene({ ...cabinet, orientation: 0 }).lights![0]!;
   expect(light).toMatchObject({
-    id: insert.id, kind: 'strip', normalizeLuminousOutput: true,
+    id: insert.id, kind: 'strip', kelvin: 3000, normalizeLuminousOutput: true,
     color: '#' + kelvinToRgbHex(3000).toString(16).padStart(6, '0'),
     housing: { style: 'shelf-strip', width: 650, angle: Math.PI / 2 },
   });
@@ -87,4 +87,17 @@ it('exports embedded pendant photometry once and preserves the default after res
     expect(fixture(slug, 'https://example.com/light.ies').iesText).toBeUndefined();
   }
   expect(fixture('pendant-cluster', uri).iesText).toBeUndefined();
+});
+
+it('preserves saved CCT for strips and spots while respecting RGB overrides', () => {
+  const geometry = { x: 100, y: 100, z: 2400, lumens: 800 };
+  const lights = room({ lights: [
+    { ...geometry, id: 'strip', kind: 'strip', style: 'under-cabinet-strip', length: 1200, kelvin: 4400 },
+    { ...geometry, id: 'spot', kind: 'spot', kelvin: 3200 },
+    { ...geometry, id: 'accent', kind: 'spot', color: '#804080', kelvin: 3200 },
+  ] }).lights!;
+  expect(lights[0]).toMatchObject({ id: 'strip', kelvin: 4400 });
+  expect(lights[1]).toMatchObject({ id: 'spot', kelvin: 3200 });
+  expect(lights[2]).toMatchObject({ id: 'accent', color: '#804080' });
+  expect(lights[2]).not.toHaveProperty('kelvin');
 });
