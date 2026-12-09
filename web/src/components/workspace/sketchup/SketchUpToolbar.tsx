@@ -8,7 +8,6 @@ import {
   ChevronDownIcon,
   Cog6ToothIcon,
   EllipsisHorizontalIcon,
-  ViewColumnsIcon,
   ChatBubbleLeftEllipsisIcon,
   ListBulletIcon,
   MagnifyingGlassIcon,
@@ -127,11 +126,9 @@ type ToolbarMenu = 'tools' | 'draft' | 'edit' | 'build' | 'window' | 'outputs' |
 interface SketchUpToolbarProps {
   renderShell: (controls: ReactNode, rail: ReactNode) => ReactNode;
   sceneControls: ReactNode;
-  inspectorOpen: boolean;
-  onToggleInspector: () => void;
 }
 
-export function SketchUpToolbar({ renderShell, sceneControls, inspectorOpen, onToggleInspector }: SketchUpToolbarProps) {
+export function SketchUpToolbar({ renderShell, sceneControls }: SketchUpToolbarProps) {
   const queryClient = useQueryClient();
   const captureSnapshot = useSavedDesignSnapshot();
   const navigate = useNavigate();
@@ -553,10 +550,6 @@ export function SketchUpToolbar({ renderShell, sceneControls, inspectorOpen, onT
       <button type="button" className="lamna-header-action" title="Search commands (Ctrl+K)"
         aria-label="Search commands" data-tour="command-palette" onClick={() => togglePalette()}>
         <MagnifyingGlassIcon className="size-4" /><span className="lamna-action-label">Commands</span>
-      </button>
-      <button type="button" className="lamna-header-action" aria-label="Inspector"
-        aria-expanded={inspectorOpen} data-tour="inspector" title={inspectorOpen ? 'Collapse tray' : 'Expand tray'} onClick={onToggleInspector}>
-        <ViewColumnsIcon className="size-4" /><span className="lamna-action-label">Inspector</span>
       </button>
       <div className="relative">
         <ToolbarMenuButton label="Scenes" compactIcon={<PhotoIcon className="size-4" />} active={openMenu === 'scenes'}

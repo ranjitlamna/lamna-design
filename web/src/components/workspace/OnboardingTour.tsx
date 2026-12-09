@@ -33,7 +33,7 @@ const STEPS: Step[] = [
   {
     selector: '[data-tour="inspector"]',
     title: 'Selection-aware inspector',
-    body: 'Select a wall, cabinet, door or window, then open Inspector to see the controls for that selection.',
+    body: 'Use the Inspector tab on the right to open or close the tray. Selecting a cabinet in Plan opens it automatically.',
     placement: 'left',
   },
 ];

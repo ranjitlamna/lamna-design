@@ -1166,6 +1166,12 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
             onSelect={(shift) => {
               if (!shift) selectModule(mod.id);
               pick({ kind: 'module', id: mod.id, parentId: room.id }, shift);
+              const workspace = useWorkspaceStore.getState();
+              if (!publicViewerMode && viewerTool === 'select' && !zoomWindowActive &&
+                  workspace.trayCollapsed &&
+                  workspace.selectionMulti.some(item => item.kind === 'module' && item.id === mod.id && item.parentId === room.id)) {
+                workspace.openPanel('inspector', { toggle: false });
+              }
             }}
             onDragEnd={(p) => {
               const world = snap(p);

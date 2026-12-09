@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { ChevronLeftIcon, ChevronRightIcon } from '@heroicons/react/24/outline';
 import { SketchUpToolbar } from './SketchUpToolbar';
 import { MeasurementHUD } from '../overlays/MeasurementHUD';
 import './SketchUpLayout.css';
@@ -76,13 +77,14 @@ export function SketchUpLayout({ topBar, center }: SketchUpLayoutProps) {
   const trayCollapsed = useWorkspace(s => s.trayCollapsed);
   const openPanel = useWorkspaceStore(s => s.openPanel);
   const setTrayCollapsed = useWorkspaceStore(s => s.setTrayCollapsed);
+  const inspectorOpen = !trayCollapsed && !dockPanel;
   const toggleInspector = () => {
-    if (trayCollapsed || dockPanel) openPanel('inspector', { toggle: false });
-    else setTrayCollapsed(true);
+    if (inspectorOpen) setTrayCollapsed(true);
+    else openPanel('inspector', { toggle: false });
   };
 
   return (
-    <SketchUpToolbar sceneControls={<SceneTabs />} inspectorOpen={!trayCollapsed && !dockPanel} onToggleInspector={toggleInspector}
+    <SketchUpToolbar sceneControls={<SceneTabs />}
       renderShell={(controls, rail) => (
         <div inert={presentMode} className="lamna-editor-shell flex w-full min-w-0 flex-col overflow-hidden bg-[color:var(--background)] text-[color:var(--foreground)]">
           {topBar(controls)}
@@ -99,6 +101,20 @@ export function SketchUpLayout({ topBar, center }: SketchUpLayoutProps) {
               <RenderSceneSlideshowHost />
             </main>
             {dockPanel ? <SketchUpDockColumn panelId={dockPanel} /> : <SketchUpTray />}
+            <div className="lamna-inspector-rail">
+              <button
+                type="button"
+                className="lamna-inspector-tab"
+                data-tour="inspector"
+                aria-expanded={inspectorOpen}
+                aria-controls={inspectorOpen ? 'lamna-inspector-panel' : undefined}
+                title={inspectorOpen ? 'Collapse tray' : 'Expand tray'}
+                onClick={toggleInspector}
+              >
+                {inspectorOpen ? <ChevronRightIcon aria-hidden="true" /> : <ChevronLeftIcon aria-hidden="true" />}
+                <span>Inspector</span>
+              </button>
+            </div>
           </div>
           <SketchUpStatusBar />
         </div>

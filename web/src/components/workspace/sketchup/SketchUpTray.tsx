@@ -227,7 +227,7 @@ export function SketchUpTray() {
   if (trayCollapsed) return null;
 
   return (
-    <aside className="lamna-inspector" aria-label="Inspector panel" style={{ '--lamna-tray-width': `${trayWidth}px` } as React.CSSProperties}>
+    <aside id="lamna-inspector-panel" className="lamna-inspector" aria-label="Inspector panel" style={{ '--lamna-tray-width': `${trayWidth}px` } as React.CSSProperties}>
         <div ref={trayScroll} className="flex-1 min-h-0 overflow-y-auto">
           <div className="border-b border-[color:var(--border)] px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--muted-foreground)]">
             Inspector

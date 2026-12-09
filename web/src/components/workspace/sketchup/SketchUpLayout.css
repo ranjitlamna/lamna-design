@@ -107,6 +107,36 @@
   margin: 0;
 }
 
+.lamna-editor-body {
+  --lamna-inspector-rail-width: 32px;
+}
+
+.lamna-inspector-rail {
+  display: flex;
+  flex: 0 0 var(--lamna-inspector-rail-width);
+  align-items: flex-start;
+  border-left: 1px solid var(--border);
+  background: var(--card);
+}
+
+.lamna-inspector-tab {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding-block: 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.lamna-inspector-tab span { writing-mode: vertical-rl; }
+.lamna-inspector-tab svg { width: 13px; height: 13px; }
+.lamna-inspector-tab:hover,
+.lamna-inspector-tab[aria-expanded="true"] { background: var(--muted); }
+.lamna-inspector-tab:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+
 .lamna-inspector,
 .lamna-editor-dock {
   display: flex;
@@ -171,7 +201,7 @@
   .lamna-header-end .lamna-menu-trigger { padding-inline: 4px; }
   .lamna-inspector, .lamna-editor-dock {
     position: absolute;
-    inset: 0 0 0 auto;
+    inset: 0 var(--lamna-inspector-rail-width) 0 auto;
     z-index: 20;
     width: min(80vw, 350px);
     box-shadow: var(--ws-shadow-strong);
