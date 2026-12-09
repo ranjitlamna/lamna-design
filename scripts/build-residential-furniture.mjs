@@ -472,8 +472,10 @@ function withClothTextures(buffer) {
   doc.textures=[{sampler:0,source:0},{sampler:0,source:1}];
   doc.extensionsUsed=[...new Set([...(doc.extensionsUsed??[]),'KHR_texture_transform'])];
   for(const mat of doc.materials)if(isCloth(mat.name)){
-    mat.pbrMetallicRoughness.baseColorTexture={index:0};
-    mat.normalTexture={index:1,scale:.7,extensions:{KHR_texture_transform:{scale:[4,4]}}};
+    // Both maps derive from the same swatch, so keep each yarn's colour and relief aligned.
+    const extensions={KHR_texture_transform:{scale:[4,4]}};
+    mat.pbrMetallicRoughness.baseColorTexture={index:0,extensions};
+    mat.normalTexture={index:1,scale:.7,extensions};
   }
   doc.buffers[0].byteLength=normalOffset+clothNormalTexture.length;
   const body=Buffer.from(JSON.stringify(doc));
