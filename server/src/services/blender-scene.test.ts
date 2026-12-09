@@ -6,14 +6,14 @@ import { LightFixtureSchema } from '@lamna/types';
 it('exports the centre, dimensions and rolled frame of an independently aimed area light', () => {
   const id = 'calibration-area';
   const fixture = LightFixtureSchema.parse(makeFixture({ id, kind: 'rectangular-area', x: 8100, y: 1200,
-    z: 1177, lumens: 1500, on: false, rectangularEmitter: {
+    z: 1177, lumens: 1500, kelvin: 6800, on: false, rectangularEmitter: {
       widthMm: 4500, heightMm: 930.09, azimuthDeg: 180, elevationDeg: 0, rollDeg: 90,
     } }));
   const scene = projectStateToScene(JSON.stringify({ rooms: [{ id: 'light-room', walls: [], modules: [], lights: [fixture] }] }));
   const room = scene.rooms[0]!;
   const light = room.lights?.[0];
   expect(room.lights).toHaveLength(1);
-  expect(light).toMatchObject({ id, x: 8100, y: 1177, z: 1200, power: 5, on: false,
+  expect(light).toMatchObject({ id, x: 8100, y: 1177, z: 1200, power: 5, kelvin: 6800, on: false,
     rectangularEmitter: { widthMm: 4500, heightMm: 930.09 } });
   expect(light?.ies).toBeUndefined();
   expect(light?.housing).toBeUndefined();

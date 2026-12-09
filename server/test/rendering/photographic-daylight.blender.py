@@ -17,6 +17,18 @@ spec = importlib.util.spec_from_file_location('lamna_render', script)
 renderer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(renderer)
 
+# Rectangular fixtures carry CCT through the exporter. Their chromaticity
+# should match Blender's temperature curve without changing photometric output.
+temperature_probe = bpy.data.lights.new('Rectangular CCT regression', 'AREA')
+weights = Vector((.2126, .7152, .0722))
+for kelvin in (2650, 6599, 6600, 6601, 6800):
+    renderer.set_fixture_output(temperature_probe, '#ffffff', 5, True, kelvin=kelvin)
+    native = Vector(temperature_probe.temperature_color)
+    actual = Vector(temperature_probe.color)
+    assert (actual / actual.dot(weights) - native / native.dot(weights)).length < 1e-6
+    assert math.isclose(temperature_probe.energy * actual.dot(weights), 5, rel_tol=1e-6)
+bpy.data.lights.remove(temperature_probe)
+
 # Match the same Night sky panorama at different resolutions without replacing
 # the lighting image. Deployment overrides keep their normal precedence.
 environment_override = os.environ.pop('HDRI_DIR', None)

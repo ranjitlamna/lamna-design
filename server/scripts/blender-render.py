@@ -114,8 +114,15 @@ def hex_to_rgba(h: str):
     return (linear(r), linear(g), linear(b), 1.0)
 
 
-def set_fixture_output(light, color, power, normalize_lumens=False):
+def set_fixture_output(light, color, power, normalize_lumens=False, kelvin=None):
     rgb = hex_to_rgba(color)[:3]
+    if kelvin is not None and hasattr(light, 'temperature_color'):
+        light.temperature = kelvin
+        # Keep the native chromaticity within the light's RGB control range.
+        # Lumen normalization below restores the intensity lost by scaling.
+        chromaticity = tuple(light.temperature_color)
+        peak = max(chromaticity)
+        rgb = tuple(channel / peak for channel in chromaticity)
     light.color = rgb
     # Blender power is radiometric. Compensate the luminance of the linear
     # RGB tint when a designer specified photometric output in lumens.
@@ -3076,7 +3083,8 @@ def add_rectangular_area_light(fixture, output):
     height = Vector(blender_point(aperture['heightAxis']))
     normal = Vector(blender_point(aperture['normal']))
     emitter.rotation_euler = Matrix((width, height, -normal)).transposed().to_euler()
-    set_fixture_output(emitter.data, fixture['color'], fixture['power'] * output, normalize_lumens=True)
+    set_fixture_output(emitter.data, fixture['color'], fixture['power'] * output, normalize_lumens=True,
+                       kelvin=fixture.get('kelvin'))
 
 
 def add_emitting_diffuser(location, rotation, width, breadth, color, power, normalize_lumens):

@@ -138,6 +138,7 @@ interface BlenderLight {
   power: number;
   size: number;
   color?: string;
+  kelvin?: number;
   kind?: string;
   rotationDeg?: number;
   beamDeg?: number;
@@ -544,10 +545,12 @@ export function projectStateToScene(
           if (l.kind === 'rectangular-area') {
             const emitter = (l as LightFixture).rectangularEmitter;
             if (!emitter) throw new Error('Rectangular area light requires dimensions and orientation.');
+            const kelvin = Number(l.kelvin ?? 3500);
             return {
               id: String(l.id), kind: 'rectangular-area', x: Number(l.x), y: Number(l.z), z: Number(l.y),
               power: Number(l.lumens ?? 1200) / 300, size: emitter.widthMm / 1000,
-              color: '#' + kelvinToRgbHex(Number(l.kelvin ?? 3500)).toString(16).padStart(6, '0'),
+              color: '#' + kelvinToRgbHex(kelvin).toString(16).padStart(6, '0'),
+              kelvin,
               on: l.on !== false,
               rectangularEmitter: { widthMm: emitter.widthMm, heightMm: emitter.heightMm, ...rectangularLightFrame(emitter) },
             };
