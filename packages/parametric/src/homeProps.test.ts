@@ -349,6 +349,16 @@ it('seats a bundled cushion on the bedding during catalog placement', () => {
   expect(beddingAccessoryElevation({ ...cushion, position: { x: 10, y: 10 } }, [bed])).toBeUndefined();
 });
 
+it('preserves the Cloud cushion rise beside a seat gap', () => {
+  const sofa = { ...placeCatalogDecor(entry('studio-sofa-cloud'), room, point, 'cloud'),
+    position: { x: 2105, y: 1070 }, orientation: 0, z: 0, scale: 1.04 };
+  const height = sofaSurfaceHeight(sofa, 2460, 1490);
+  // The native mesh measures 383.84 mm here. A coarse map smears the gap
+  // across the cushion and puts the support at about 284 mm.
+  expect(height).toBeGreaterThan(369);
+  expect(height).toBeLessThan(399);
+});
+
 it('keeps the underside of the throw above the curved seat with a thin hem', () => {
   const sofa = placeCatalogDecor(entry('sofa-3seat'), room, point, 'sofa');
   const throwItem = placeCatalogDecor(entry('acc-throw'), { ...room, decor: [sofa] }, point, 'throw');
