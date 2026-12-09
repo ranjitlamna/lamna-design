@@ -52,6 +52,20 @@ it('rests an accessory on the actual top panel of a rotated cabinet without a wo
   expect(surfaceAccessoryElevation(room, { ...item, position: { x: 1020, y: 760 } })).toBeUndefined();
 });
 
+it('places accessories within a rotated and scaled oval tabletop only', () => {
+  const room: Space = { id: 'living', name: 'Living', walls: [], modules: [], decor: [] };
+  const table = placeCatalogDecor(DECOR_SEED.find(item => item.id === 'built-in:decor:studio-coffee-table-round-01')!,
+    room, { x: 2000, y: 2000 }, 'table');
+  table.orientation = 90;
+  table.sizeFactors = { width: 1, depth: .67, height: .69 };
+  room.decor = [table];
+  const vase = DECOR_SEED.find(item => item.id === 'built-in:decor:studio-ceramic-vase-02')!;
+
+  expect(placeCatalogDecor(vase, room, { x: 2200, y: 1580 }, 'inside').z).toBeCloseTo(338.79);
+  expect(placeCatalogDecor(vase, room, { x: 2300, y: 1580 }, 'outside-flat-top').z).toBe(0);
+  expect(placeCatalogDecor(vase, room, { x: 2320, y: 1520 }, 'outside').z).toBe(0);
+});
+
 it('only offers cabinet shelves that contain the footprint and leave clearance above', () => {
   const room: Space = { id: 'display', name: 'Display', walls: [], modules: [{
     id: 'cabinet', type: 'wall', x: 1000, y: 500, orientation: 90, mountBottomMm: 1000,

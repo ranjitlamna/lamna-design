@@ -321,11 +321,18 @@ export function surfaceAccessoryElevation(room: Space, item: DecorInstance): num
     }
     const kind = placedFurnitureModel(support)?.decorKind;
     if (kind !== 'dining' && kind !== 'sofa' && kind !== 'bed' && kind !== 'chair') continue;
+    // The bundled table's catalog bounds include the legs. Its flat top occupies 85% of that span.
+    const topRadius = furnitureModelUrl(support) === '/furniture/studio-coffee-table-round-01.glb' ? .85 : 1;
     for (const part of catalogFurnitureParts(support)) {
       const [x, y, z] = part.center, [w, h, d] = part.size;
       const dx = point.x - x, dz = point.y - z;
       const cos = Math.cos(part.yaw), sin = Math.sin(part.yaw);
-      if (Math.abs(dx * cos - dz * sin) <= w / 2 && Math.abs(dx * sin + dz * cos) <= d / 2) heights.push(y + h / 2);
+      const localX = (dx * cos - dz * sin) / (w / 2);
+      const localZ = (dx * sin + dz * cos) / (d / 2);
+      const supported = part.shape === 'cylinder'
+        ? localX * localX + localZ * localZ <= topRadius * topRadius
+        : Math.abs(localX) <= 1 && Math.abs(localZ) <= 1;
+      if (supported) heights.push(y + h / 2);
     }
   }
   if (!heights.length) return;
