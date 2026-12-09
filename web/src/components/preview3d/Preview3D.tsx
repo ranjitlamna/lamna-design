@@ -4236,7 +4236,7 @@ function buildCabinetFaceMaterials(
     const slug = mod.faceFinish?.[face];
     const color = resolveModuleFaceColor(mod, face, bodyColor);
     const base = mat(color, {
-      roughness: 0.65,
+      roughness: (mod.type === 'massing' ? mod.massingRoughness : undefined) ?? 0.65,
       metalness: 0.05,
       pbr: pbrFor?.(slug ?? mod.material, slug ? mod.faceLocalMaterialIds?.[face] : mod.localMaterialId),
     });
@@ -4984,18 +4984,19 @@ function ModuleMesh({
   const customFinish = isMassing || mod.importMeshGeometry ? mod.outerLaminate : undefined;
   const stockVeneer = customBodyStockVeneer(mod);
   const bodySmoothAngle = customBodySmoothAngle(mod);
+  const massingRoughness = isMassing ? mod.massingRoughness : undefined;
   const bodyMaterial = useMemo(() => {
     const appearance = customFinish && stockSurface(customFinish.name, undefined, customFinish.id);
     const base = customFinish ? mat(colorForMaterial(customFinish.name, customFinish.id), {
       laminateMasterId: customFinish.id, catalogueMetres: true, metalness: appearance?.metalness,
-      roughness: appearance?.roughness, clearcoat: appearance?.clearcoat,
-    }) : stockVeneer === 'oak' ? mat(color, { oakFront: 'sample', roughness: .45, metalness: 0 })
-      : stockVeneer === 'walnut' ? mat(color, { walnutVeneer: 'sample', roughness: stockSurface('Walnut Veneer')?.roughness, metalness: 0 })
-      : mat(color, { roughness: 0.65, metalness: 0.05, pbr: bodyPbr });
+      roughness: massingRoughness ?? appearance?.roughness, clearcoat: appearance?.clearcoat,
+    }) : stockVeneer === 'oak' ? mat(color, { oakFront: 'sample', roughness: massingRoughness ?? .45, metalness: 0 })
+      : stockVeneer === 'walnut' ? mat(color, { walnutVeneer: 'sample', roughness: massingRoughness ?? stockSurface('Walnut Veneer')?.roughness, metalness: 0 })
+      : mat(color, { roughness: massingRoughness ?? 0.65, metalness: 0.05, pbr: bodyPbr });
     if (!(facePickId || faceHover)) return base;
     const match = Boolean(facePickId && faceHover && facePickId === faceHover);
     return withEmissive(base, match ? 0.22 : facePickId ? 0.16 : 0.1);
-  }, [color, bodyPbr, customFinish, stockVeneer, facePickId, faceHover]);
+  }, [color, bodyPbr, customFinish, stockVeneer, massingRoughness, facePickId, faceHover]);
 
   const carcassFaceMaterials = useMemo(
     () => buildCabinetFaceMaterials(mod, color, facePickId, faceHover, pbrFor),

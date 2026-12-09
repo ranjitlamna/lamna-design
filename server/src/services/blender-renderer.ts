@@ -494,7 +494,8 @@ export function projectStateToScene(
             out.color = b.color ?? (color && /^#[0-9a-f]{6}$/i.test(color) ? color : colorForMaterialName(out.materialName ?? 'White Laminate', b.laminateMasterId));
             const surface = stockSurface(out.materialName ?? '');
             out.metallic = b.metallic ?? surface?.metalness;
-            out.roughness = b.roughness ?? surface?.roughness;
+            const massingRoughness = mod.type === 'massing' ? mod.massingRoughness : undefined;
+            out.roughness = massingRoughness ?? b.roughness ?? surface?.roughness;
             out.clearcoat = b.clearcoat ?? surface?.clearcoat;
             if (b.surfaceRelief) out.surfaceRelief = b.surfaceRelief;
             if (b.geometry && b.surfaceRelief === 'hpl-suede' && mod.orientation) out.pressFrameYaw = mod.orientation;

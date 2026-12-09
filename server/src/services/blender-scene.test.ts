@@ -3,6 +3,18 @@ import { projectStateToScene, selectRenderRoom } from './blender-renderer.js';
 import { DOWNWARD_GLOBE_IES, kelvinToRgbHex, makeFixture } from '@lamna/parametric';
 import { LightFixtureSchema } from '@lamna/types';
 
+it('exports massing roughness for plain and pitched bodies and preserves the default', () => {
+  const block = { id: 'paver', type: 'massing', material: '#534d43', x: 0, y: 0, width: 900,
+    depth: 600, height: 42, thick: 18, drawers: 0, shelves: 0 };
+  const finish = (module: typeof block & { massingPitchDeg?: number; massingRoughness?: number }) =>
+    projectStateToScene(JSON.stringify({ rooms: [{ id: 'patio', walls: [], modules: [module] }] })).rooms[0]!.modules[0]!;
+  expect(finish(block).roughness).toBeUndefined();
+  expect(finish({ ...block, massingRoughness: 0 }).roughness).toBe(0);
+  expect(finish({ ...block, massingPitchDeg: 12, massingRoughness: .9 })).toMatchObject({
+    roughness: .9, geometry: expect.any(Object),
+  });
+});
+
 it('exports the centre, dimensions and rolled frame of an independently aimed area light', () => {
   const id = 'calibration-area';
   const fixture = LightFixtureSchema.parse(makeFixture({ id, kind: 'rectangular-area', x: 8100, y: 1200,

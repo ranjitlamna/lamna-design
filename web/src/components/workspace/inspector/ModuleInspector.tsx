@@ -739,6 +739,16 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
       {mod.type === 'massing' ? (
         <>
           <SectionHeader title="Massing (3D)" />
+          <label className="flex items-center gap-2 text-xs">
+            <input type="checkbox" checked={mod.massingRoughness !== undefined}
+              onChange={(event) => set({ massingRoughness: event.target.checked ? 0.45 : undefined })} />
+            Override surface roughness
+          </label>
+          {mod.massingRoughness !== undefined && (
+            <NumberField label="Surface roughness" value={mod.massingRoughness}
+              onChange={(massingRoughness) => set({ massingRoughness })}
+              min={0} max={1} step={0.05} precision={2} unit="" />
+          )}
           <NumberField
             label="Pitch"
             value={mod.massingPitchDeg ?? 0}

@@ -474,6 +474,7 @@ export const ModuleSchema = z.object({
    */
   massingPitchDeg: z.number().min(-89).max(89).optional(),
   massingRollDeg: z.number().min(-89).max(89).optional(),
+  massingRoughness: z.number().min(0).max(1).optional(),
   /**
    * Optional subset of box faces that show push/pull handles in the massing tool.
    * Omitted = all six faces (`right` … `bottom`).
