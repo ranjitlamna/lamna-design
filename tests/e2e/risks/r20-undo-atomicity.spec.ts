@@ -104,6 +104,7 @@ test.describe('R-20 undo atomicity', () => {
     const pre = await settledSummary(page);
     await selectInPlan(page, 'k-base-2');
     const { past } = await qaHistory(page);
+    await page.getByRole('button', { name: 'More tools' }).click();
     await page.getByTestId('sketchup-pattern-array').click();
     const dialog = page.getByRole('dialog').filter({ hasText: 'Pattern array' });
     await expect(dialog).toBeVisible();

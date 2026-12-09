@@ -8,7 +8,7 @@
  */
 import { toast } from 'sonner';
 import type { Module, SweepSolid } from '@lamna/types';
-import { useDesignStore } from '../stores/design.store';
+import { groupDesignHistory, useDesignStore } from '../stores/design.store';
 import { useWorkspaceStore, type Selection } from '../stores/workspace.store';
 import { newId } from './ids';
 
@@ -35,6 +35,12 @@ export interface RadialArrayOpts {
 
 export type ArrayOpts = GridArrayOpts | RadialArrayOpts;
 
+export function invalidGridSpacing({ countX, countY, dxMm, dyMm }: GridArrayOpts) {
+  return !Number.isFinite(countX) || !Number.isFinite(countY) ||
+    !Number.isFinite(dxMm) || !Number.isFinite(dyMm) ||
+    (countX >= 2 && dxMm < 1) || (countY >= 2 && dyMm < 1);
+}
+
 function pickSolid(sel: Selection): { kind: 'module' | 'sweep-solid'; id: string; roomId: string } | null {
   if (!sel.id || !sel.parentId) return null;
   if (sel.kind === 'module' || sel.kind === 'sweep-solid') {
@@ -58,6 +64,7 @@ function rotatePoint(x: number, y: number, cx: number, cy: number, rad: number):
 export function arrayDuplicateSelection(opts: ArrayOpts): number {
   const ws = useWorkspaceStore.getState();
   const ds = useDesignStore.getState();
+  if (ds.workflowLocked) return 0;
   const sel = ws.selectionMulti.length ? ws.selectionMulti[0]! : ws.selection;
   const solid = pickSolid(sel);
   if (!solid) {
@@ -70,7 +77,22 @@ export function arrayDuplicateSelection(opts: ArrayOpts): number {
     return 0;
   }
 
+  const roomId = solid.roomId;
+  const sourceStyle = room.moduleStyles?.find(row => row.moduleId === solid.id);
+  function addCabinetCopies(copies: Module[]) {
+    groupDesignHistory(() => {
+      ds.applyAiModules(copies.map(module => ({ roomId, module })));
+      if (sourceStyle) for (const module of copies) {
+        ds.setModuleStyle(roomId, { ...structuredClone(sourceStyle), moduleId: module.id });
+      }
+    });
+  }
+
   if (opts.mode === 'grid') {
+    if (invalidGridSpacing(opts)) {
+      toast.error('Enter at least 1 mm of spacing on each repeated axis.');
+      return 0;
+    }
     const countX = Math.max(1, Math.floor(opts.countX));
     const countY = Math.max(1, Math.floor(opts.countY));
     if (countX * countY < 2) {
@@ -93,7 +115,7 @@ export function arrayDuplicateSelection(opts: ArrayOpts): number {
           });
         }
       }
-      if (copies.length) ds.applyAiModules(copies.map((module) => ({ roomId: solid.roomId, module })));
+      if (copies.length) addCabinetCopies(copies);
       created = copies.length;
     } else {
       const src = room.sweepSolids?.find((s) => s.id === solid.id);
@@ -141,7 +163,7 @@ export function arrayDuplicateSelection(opts: ArrayOpts): number {
         orientation: ((src.orientation ?? 0) + (rad * 180) / Math.PI) % 360,
       });
     }
-    if (copies.length) ds.applyAiModules(copies.map((module) => ({ roomId: solid.roomId, module })));
+    if (copies.length) addCabinetCopies(copies);
     created = copies.length;
   } else {
     const src = room.sweepSolids?.find((s) => s.id === solid.id);

@@ -46,7 +46,7 @@ import { clippedDaylightWindows } from '../../lib/renderWindowFit';
 import { cabinetDetailView, furnishedLightingView, furnishedRoomView } from '../../lib/sceneBounds3d';
 import { moduleDisplayName } from '../../lib/moduleDisplayName';
 import { architecturalHeadOutput, closedRoomBoundary, drawingUnitNumbers, furnitureLampSettings, placedFurnitureModel, productionRoom, refrigeratorWorktopConflicts, resolveCeilingDownlights, resolveRenderPassage, sunThroughWindow, surfaceAccessoryElevation } from '@lamna/parametric';
-import { NumberField } from './inspector/Field';
+import { ColorField, NumberField } from './inspector/Field';
 import { RenderAppearanceControls } from './RenderAppearanceControls';
 import { RenderLaminateCoverage } from './RenderLaminateCoverage';
 import { RenderLegacyFinishes } from './RenderLegacyFinishes';
@@ -73,14 +73,16 @@ const TIME_OF_DAY_OPTIONS: { id: TimeOfDay; label: string; emoji: string }[] = [
 ];
 const ENVIRONMENTS = [
   ['', 'Project lighting'], ['park.hdr', 'Park daylight'], ['city.hdr', 'City daylight'],
-  ['courtyard.hdr', 'Residential courtyard'],
+  ['courtyard.hdr', 'Residential courtyard'], ['suburban-garden.hdr', 'Suburban garden'],
   ['dawn.hdr', 'Dawn sky'], ['sunset.hdr', 'Sunset sky'], ['night.hdr', 'Night sky'],
 ] as const;
 const NATIVE_EXPOSURE_DEFAULT: Record<TimeOfDay, number> = { dawn: -.5, noon: 0, dusk: -.3, night: -1 };
 const NATIVE_SKY_STRENGTH: Record<TimeOfDay, number> = { dawn: .4, noon: 1, dusk: .5, night: .035 };
+const DEFAULT_CUSTOM_SUN = { azimuthDeg: 180, elevationDeg: 25, strength: 4.6 };
 const NIGHT_BACKDROP_EXPOSURE = -4.83; // Approximately the native night sky's 0.035 strength, in EV.
 const BACKDROPS = [
-  ['', 'Use lighting environment'], ['park.hdr', 'Park'], ['city.hdr', 'City'], ['courtyard.hdr', 'Residential courtyard'], ['night.hdr', 'Night sky'],
+  ['', 'Use lighting environment'], ['park.hdr', 'Park'], ['city.hdr', 'City'], ['courtyard.hdr', 'Residential courtyard'],
+  ['suburban-garden.hdr', 'Suburban garden'], ['night.hdr', 'Night sky'],
 ] as const;
 type Backdrop = (typeof BACKDROPS)[number][0];
 
@@ -139,6 +141,13 @@ const STATUS_TONE: Record<string, string> = {
 const EMPTY_TOURS: DesignTour[] = [];
 const EMPTY_CAMERA_BOOKMARKS: CameraBookmark[] = [];
 
+function sunColorForPicker(color?: string) {
+  const hex = color?.replace(/^#+/, '').slice(0, 6);
+  if (hex && /^[\da-f]{6}$/i.test(hex)) return '#' + hex;
+  if (hex && /^[\da-f]{3}$/i.test(hex)) return '#' + [...hex].map(channel => channel.repeat(2)).join('');
+  return '#ffffff';
+}
+
 export function RenderPanel({ designId }: Props) {
   const isMobile = useMobileLayout();
   const credits = useRenderCredits();
@@ -179,7 +188,8 @@ export function RenderPanel({ designId }: Props) {
   const [whiteBalanceTint, setWhiteBalanceTint] = useState(10);
   const [fixtureWarmthPercent, setFixtureWarmthPercent] = useState(15);
   const [meterWhiteBalance, setMeterWhiteBalance] = useState(false);
-  const [tone, setTone] = useState<'soft' | 'balanced' | 'crisp'>('crisp');
+  const [whiteBalanceCorrectionPercent, setWhiteBalanceCorrectionPercent] = useState(75);
+  const [tone, setTone] = useState<NonNullable<RenderLightingInput['tone']>>('crisp');
   const [dayFixtureOutput, setDayFixtureOutput] = useState(100);
   const [fixtureBalances, setFixtureBalances] = useState<Record<string, Record<string, number>>>({});
   const [nightFixtureOutput, setNightFixtureOutput] = useState(100);
@@ -188,10 +198,14 @@ export function RenderPanel({ designId }: Props) {
   const [environment, setEnvironment] = useState('');
   const [environmentRotation, setEnvironmentRotation] = useState(0);
   const [skyColorPercent, setSkyColorPercent] = useState(100);
+  const [removeSkySun, setRemoveSkySun] = useState(false);
   const [hdriStrength, setHdriStrength] = useState<number>();
   const [backdrop, setBackdrop] = useState<Backdrop>('');
   const [backdropExposure, setBackdropExposure] = useState(0);
+  const [backdropColorPercent, setBackdropColorPercent] = useState(100);
+  const [backdropHighlightMode, setBackdropHighlightMode] = useState<'exposure' | 'rolloff'>('exposure');
   const [independentBackdropExposure, setIndependentBackdropExposure] = useState(false);
+  const [protectBackdropHighlights, setProtectBackdropHighlights] = useState(false);
   const [backdropReflections, setBackdropReflections] = useState(false);
   const [backdropRotation, setBackdropRotation] = useState(0);
   const [backdropElevation, setBackdropElevation] = useState(0);
@@ -202,13 +216,18 @@ export function RenderPanel({ designId }: Props) {
   const [softbox, setSoftbox] = useState<RenderLightingInput['softbox']>();
   const [physicalWindowLight, setPhysicalWindowLight] = useState(false);
   const [balanceDaylight, setBalanceDaylight] = useState(false);
+  const [balanceDaylightPreserveSky, setBalanceDaylightPreserveSky] = useState(false);
+  const [daylightFixtureSharePercent, setDaylightFixtureSharePercent] = useState(45);
   const [autoExposure, setAutoExposure] = useState(false);
   const [nightHighlightRolloff, setNightHighlightRolloff] = useState<boolean>();
+  const [daylightHighlightRolloff, setDaylightHighlightRolloff] = useState(false);
+  const [daylightHighlightRolloffPercent, setDaylightHighlightRolloffPercent] = useState(50);
   const previousExposure = useRef<{ manual?: number; compensation?: number }>({});
   const softboxPowerSource = useRef<SoftboxPowerSource>({});
   const [sunSource, setSunSource] = useState<'project' | 'custom' | 'diffuse'>('project');
   const [sunDiameterDeg, setSunDiameterDeg] = useState(.53);
-  const [customSun, setCustomSun] = useState<NonNullable<RenderLightingInput['sun']>>({ azimuthDeg: 180, elevationDeg: 25, strength: 4.6 });
+  const [projectSunOutputPercent, setProjectSunOutputPercent] = useState(100);
+  const [customSun, setCustomSun] = useState<NonNullable<RenderLightingInput['sun']>>(DEFAULT_CUSTOM_SUN);
   const [stillCamera, setStillCamera] = useState('viewport');
   const [keepVerticals, setKeepVerticals] = useState(true);
   const [stillFormat, setStillFormat] = useState<StillFormat>('landscape');
@@ -334,6 +353,9 @@ export function RenderPanel({ designId }: Props) {
       const aim = sunThroughWindow(activeRoom, window.id);
       return aim ? [{ id: window.id, label: 'Window ' + (index + 1), aim }] : [];
     }) : [];
+  const sunFacesAwayFromWindows = customSun.strength > 0 && customSun.elevationDeg > 0 &&
+    sunWindows.length > 0 && sunWindows.every(({ aim }) =>
+      Math.cos((customSun.azimuthDeg - aim.azimuthDeg) * Math.PI / 180) < -.02);
   const previewBackdropExposure = backdropExposure + (!independentBackdropExposure && !autoExposure ? exposure : 0);
   const renderSettings = {
     engine,
@@ -341,24 +363,42 @@ export function RenderPanel({ designId }: Props) {
       whiteBalanceTint: whiteBalanceKelvin === undefined ? undefined : whiteBalanceTint,
       ...(timeOfDay === 'night' && whiteBalanceKelvin === undefined && !meterWhiteBalance &&
         fixtureWarmthPercent !== 15 && { fixtureWarmthPercent }),
-      ...(meterWhiteBalance && engine !== 'eevee' && whiteBalanceKelvin === undefined && { meterWhiteBalance: true }),
+      ...(meterWhiteBalance && engine !== 'eevee' && whiteBalanceKelvin === undefined && {
+        meterWhiteBalance: true,
+        ...(whiteBalanceCorrectionPercent !== 75 && { whiteBalanceCorrectionPercent }),
+      }),
       fixtureOutputPercent, presentationFill, hdriStrength,
       ...(environmentRotation !== 0 && { environmentRotationDeg: environmentRotation }),
-      ...(environment && backdrop && engine !== 'eevee' && skyColorPercent < 100 && { skyColorPercent }),
+      ...(environment && engine !== 'eevee' && skyColorPercent < 100 && { skyColorPercent }),
+      ...(environment && engine !== 'eevee' && removeSkySun && { removeSkySun }),
       ...(presentationFill && presentationFillPercent !== 100 && { presentationFillPercent }),
       ...(presentationFill && softbox && { softbox }),
       ...(timeOfDay !== 'night' && physicalWindowLight && { physicalWindowLight }),
-      ...(balanceDaylight && timeOfDay !== 'night' && physicalWindowLight && environment && backdrop && engine !== 'eevee' && { balanceDaylight: true }),
+      ...(balanceDaylight && timeOfDay !== 'night' && physicalWindowLight && environment && backdrop && engine !== 'eevee' && {
+        balanceDaylight: true,
+        ...(balanceDaylightPreserveSky && { balanceDaylightPreserveSky: true }),
+        ...(daylightFixtureSharePercent !== 45 && { daylightFixtureSharePercent }),
+      }),
       ...(autoExposure && { autoExposure }),
       ...(timeOfDay === 'night' && nightHighlightRolloff !== undefined && { nightHighlightRolloff }),
+      ...(timeOfDay !== 'night' && daylightHighlightRolloff && {
+        daylightHighlightRolloff,
+        ...(daylightHighlightRolloffPercent !== 50 && { daylightHighlightRolloffPercent }),
+      }),
       ...(hasFixtureBalance && { fixtureOutputOverrides }),
       ...(hasConnectedFixtureBalance && { connectedFixtureOutputOverrides }),
       ...(backdrop && { backdropHdri: backdrop, backdropExposure, ...(backdropRotation && { backdropRotationDeg: backdropRotation }),
+        ...(backdropColorPercent < 100 && { backdropColorPercent }),
         ...(backdropElevation && { backdropElevationDeg: backdropElevation }),
         ...(independentBackdropExposure && { independentBackdropExposure }),
+        ...(protectBackdropHighlights && engine !== 'eevee' && timeOfDay !== 'night' && {
+          protectBackdropHighlights,
+          ...((independentBackdropExposure || backdropHighlightMode === 'rolloff') && { backdropHighlightMode: 'rolloff' as const }),
+        }),
         ...(backdropReflections && { backdropReflections: true }) }),
       ...(highlightGlow > 0 && { highlightGlow }),
       ...(timeOfDay !== 'night' && sunSource !== 'diffuse' && sunDiameterDeg !== .53 && { sunDiameterDeg }),
+      ...(timeOfDay !== 'night' && sunSource === 'project' && projectSunOutputPercent !== 100 && { projectSunOutputPercent }),
       ...(engine !== 'eevee' && cyclesDetail && { cyclesDetail }),
       ...(engine !== 'eevee' && cyclesQuality === 'proof' && { cyclesProof: true }),
       ...(engine !== 'eevee' && photographicProfile && { interiorProfile: 'photographic-v1' as const }),
@@ -463,9 +503,13 @@ export function RenderPanel({ designId }: Props) {
     setHdriStrength(lighting.hdriStrength);
     setEnvironmentRotation(lighting.environmentRotationDeg ?? 0);
     setSkyColorPercent(lighting.skyColorPercent ?? 100);
+    setRemoveSkySun(lighting.removeSkySun ?? false);
     setBackdrop(lighting.backdropHdri ?? '');
     setBackdropExposure(lighting.backdropExposure ?? 0);
+    setBackdropColorPercent(lighting.backdropColorPercent ?? 100);
+    setBackdropHighlightMode(lighting.backdropHighlightMode ?? 'exposure');
     setIndependentBackdropExposure(lighting.independentBackdropExposure ?? false);
+    setProtectBackdropHighlights(lighting.protectBackdropHighlights ?? false);
     setBackdropReflections(lighting.backdropReflections ?? false);
     setBackdropRotation(lighting.backdropRotationDeg ?? 0);
     setBackdropElevation(lighting.backdropElevationDeg ?? 0);
@@ -478,14 +522,19 @@ export function RenderPanel({ designId }: Props) {
     setPickHighlight(false);
     setPhysicalWindowLight(lighting.physicalWindowLight ?? false);
     setBalanceDaylight(lighting.balanceDaylight ?? false);
+    setBalanceDaylightPreserveSky(lighting.balanceDaylightPreserveSky ?? false);
+    setDaylightFixtureSharePercent(lighting.daylightFixtureSharePercent ?? 45);
     previousExposure.current = {};
     setAutoExposure(lighting.autoExposure ?? false);
     setNightHighlightRolloff(lighting.nightHighlightRolloff);
+    setDaylightHighlightRolloff(lighting.daylightHighlightRolloff ?? false);
+    setDaylightHighlightRolloffPercent(lighting.daylightHighlightRolloffPercent ?? 50);
     setExposure(lighting.exposure ?? NATIVE_EXPOSURE_DEFAULT[time]);
     setWhiteBalanceKelvin(lighting.whiteBalanceKelvin);
     setWhiteBalanceTint(lighting.whiteBalanceTint ?? 10);
     setFixtureWarmthPercent(lighting.fixtureWarmthPercent ?? 15);
     setMeterWhiteBalance(lighting.meterWhiteBalance ?? false);
+    setWhiteBalanceCorrectionPercent(lighting.whiteBalanceCorrectionPercent ?? 75);
     setTone(lighting.tone ?? 'crisp');
     setEeveeIndirect(lighting.eeveeIndirect ?? true);
     (time === 'night' ? setNightFixtureOutput : setDayFixtureOutput)(lighting.fixtureOutputPercent ?? 100);
@@ -494,8 +543,12 @@ export function RenderPanel({ designId }: Props) {
       [fixtureKey + ':connected']: lighting.connectedFixtureOutputOverrides ?? {} }));
     const sun = lighting.sun;
     setSunDiameterDeg(lighting.sunDiameterDeg ?? .53);
-    setSunSource(source ?? (sun ? (sun.strength === 0 ? 'diffuse' : 'custom') : 'project'));
-    if (sun) setCustomSun(sun);
+    setProjectSunOutputPercent(lighting.projectSunOutputPercent ?? 100);
+    // An explicit sun reached the native renderer in older saves even when
+    // the editor's source field said project. Keep that light on reopen.
+    const savedSunSource = sun ? (sun.strength === 0 ? 'diffuse' : 'custom') : 'project';
+    setSunSource(source && source !== 'project' ? source : savedSunSource);
+    setCustomSun(sun ?? DEFAULT_CUSTOM_SUN);
   }, []);
 
   const applyRoomSetup = useCallback((setup: RoomRenderSetup, roomId: string) => {
@@ -553,7 +606,12 @@ export function RenderPanel({ designId }: Props) {
     try {
       useDesignStore.getState().setRoomRenderSetup(roomId, {
         ...(framingOnly ? { engine: savedSetup?.engine ?? engine, sunSource: savedSetup?.sunSource ?? sunSource,
-          lighting: savedSetup?.lighting ?? {} } : { engine, sunSource, lighting: renderSettings.lighting }),
+          lighting: savedSetup?.lighting ?? {} } : { engine, sunSource, lighting: {
+          ...renderSettings.lighting,
+          // Store placement and output even when the room's presentation fill is switched off.
+          ...(softbox && { softbox }),
+          ...(presentationFillPercent !== 100 && { presentationFillPercent }),
+        } }),
         ...(stillFocus && { stillFocus }),
         stillFraming: { camera: cameraMode, format: stillFormat, keepVerticals, ...(nearClipM !== undefined && { nearClipM }) },
       });
@@ -714,13 +772,16 @@ export function RenderPanel({ designId }: Props) {
     }
     if (preset.interiorProfile) setPhotographicProfile(true);
     setTone(preset.tone ?? 'crisp');
+    setDaylightHighlightRolloff(false);
     setEeveeIndirect(true);
     setSunSource(preset.sunSource ?? (preset.physicalWindowLight ? 'diffuse' : 'project'));
     setSunDiameterDeg(preset.sunDiameterDeg ?? .53);
+    setProjectSunOutputPercent(100);
     setWhiteBalanceKelvin(preset.whiteBalanceKelvin ?? (preset.physicalWindowLight ? 7000 : undefined));
     setWhiteBalanceTint(preset.whiteBalanceTint ?? 10);
     setFixtureWarmthPercent(15);
     setMeterWhiteBalance(false);
+    setWhiteBalanceCorrectionPercent(75);
     if (preset.daylightPhotograph) {
       if (!savedView && !detailCabinet) {
         setStillCamera('photo');
@@ -734,16 +795,21 @@ export function RenderPanel({ designId }: Props) {
     setSoftbox(undefined);
     setPhysicalWindowLight(!!preset.physicalWindowLight);
     setBalanceDaylight(false);
+    setDaylightFixtureSharePercent(45);
     setAutoExposure(preset.autoExposure ?? !!preset.physicalWindowLight);
     setNightHighlightRolloff(undefined);
     setHdriStrength(preset.hdriStrength);
     setSkyColorPercent(100);
+    setRemoveSkySun(false);
     setEnvironmentRotation(0);
     const fixedNight = preset.id === 'night-interior' && hasClearExteriorWindow;
     const presetBackdrop = preset.backdropHdri ?? (fixedNight ? 'night.hdr' : '');
     setBackdrop(presetBackdrop);
     setBackdropExposure(preset.backdropExposure ?? (fixedNight ? NIGHT_BACKDROP_EXPOSURE : 0));
+    setBackdropColorPercent(100);
+    setBackdropHighlightMode('exposure');
     setIndependentBackdropExposure(presetBackdrop === 'night.hdr');
+    setProtectBackdropHighlights(false);
     setBackdropReflections(false);
     setBackdropRotation(0);
     setBackdropElevation(0);
@@ -917,7 +983,7 @@ export function RenderPanel({ designId }: Props) {
               </select>
             </label>
             {canKeepBlend && (
-              <label className="mt-2 flex items-center gap-2" title="Save the exact Cycles scene with its textures. Lamna's PNG-only night highlight roll-off is applied outside Blender.">
+              <label className="mt-2 flex items-center gap-2" title="Save the Cycles scene with its textures. Lamna applies still highlight roll-off when encoding the PNG.">
                 <input type="checkbox" checked={keepBlend} onChange={event => setKeepBlend(event.target.checked)} />
                 Keep Blender file
               </label>
@@ -1347,6 +1413,7 @@ export function RenderPanel({ designId }: Props) {
                   setHdriStrength(undefined);
                   setEnvironmentRotation(0);
                   setBackdrop(fixedNight ? 'night.hdr' : '');
+                  setBackdropColorPercent(100);
                   if (fixedNight) {
                     setBackdropExposure(NIGHT_BACKDROP_EXPOSURE);
                     setIndependentBackdropExposure(true);
@@ -1508,13 +1575,27 @@ export function RenderPanel({ designId }: Props) {
           min={0} max={20} precision={3} step={.05} onChange={setHdriStrength} />}
         <NumberField label="Sky light rotation" unit="°" value={environmentRotation} min={0} max={360}
           onChange={v => { setEnvironmentRotation(v); setActivePresetId(null); }} />
+        {environment && engine !== 'eevee' && (
+          <>
+            <NumberField label="Sky light colour" unit="%" value={skyColorPercent} min={0} max={100} precision={0}
+              onChange={value => { setSkyColorPercent(value); setActivePresetId(null); }} />
+            <label className="flex items-center gap-2 text-[11px] text-slate-500"
+              title="Removes a detectable sun disk from the HDRI lighting while keeping the visible sky.">
+              <input type="checkbox" checked={removeSkySun}
+                onChange={event => { setRemoveSkySun(event.target.checked); setActivePresetId(null); }} />
+              Remove sun disk from sky light
+            </label>
+          </>
+        )}
         <label className="block text-[11px] text-slate-500">
           Exterior backdrop
           <select aria-label="Exterior backdrop" className="ws-input" value={backdrop} onChange={event => {
             const selected = event.target.value as Backdrop;
             setBackdrop(selected);
             setBackdropExposure(0);
+            setBackdropColorPercent(100);
             setIndependentBackdropExposure(selected === 'night.hdr');
+            setProtectBackdropHighlights(false);
             setBackdropRotation(0);
             setBackdropElevation(0);
             setActivePresetId(null);
@@ -1523,12 +1604,10 @@ export function RenderPanel({ designId }: Props) {
           </select>
         </label>
         {backdrop && <>
-          {environment && engine !== 'eevee' && (
-            <NumberField label="Sky light colour" unit="%" value={skyColorPercent} min={0} max={100} precision={0}
-              onChange={value => { setSkyColorPercent(value); setActivePresetId(null); }} />
-          )}
           <NumberField label="Backdrop exposure" unit="EV" value={backdropExposure} min={-BACKDROP_EXPOSURE_LIMIT_EV} max={BACKDROP_EXPOSURE_LIMIT_EV} step={.25}
             precision={2} onChange={value => { setBackdropExposure(value); setActivePresetId(null); }} />
+          <NumberField label="Backdrop colour in renders" unit="%" value={backdropColorPercent} min={0} max={100} precision={0}
+            onChange={value => { setBackdropColorPercent(value); setActivePresetId(null); }} />
           <label className="flex items-start gap-2 text-[11px] text-slate-600">
             <input type="checkbox" checked={independentBackdropExposure && (!autoExposure || engine !== 'eevee')}
               disabled={autoExposure && engine === 'eevee'} onChange={event => {
@@ -1537,6 +1616,25 @@ export function RenderPanel({ designId }: Props) {
             }} />
             {autoExposure && engine === 'eevee' ? 'Fixed backdrop brightness with auto exposure requires Cycles' : 'Keep backdrop brightness fixed'}
           </label>
+          {engine !== 'eevee' && timeOfDay !== 'night' && <>
+            <label className="flex items-start gap-2 text-[11px] text-slate-600">
+              <input type="checkbox" checked={protectBackdropHighlights} onChange={event => {
+                setProtectBackdropHighlights(event.target.checked);
+                setActivePresetId(null);
+              }} />
+              {independentBackdropExposure ? 'Compress exterior highlights in Cycles stills' : 'Protect bright exterior detail in Cycles stills'}
+            </label>
+            {protectBackdropHighlights && !independentBackdropExposure && <label className="block text-[11px] text-slate-500">
+              Exterior highlight protection method
+              <select className="ws-input" value={backdropHighlightMode} onChange={event => {
+                setBackdropHighlightMode(event.target.value === 'rolloff' ? 'rolloff' : 'exposure');
+                setActivePresetId(null);
+              }}>
+                <option value="exposure">Lower backdrop exposure</option>
+                <option value="rolloff">Compress highlights</option>
+              </select>
+            </label>}
+          </>}
           <NumberField label="Backdrop rotation" unit="°" value={backdropRotation} min={0} max={360} step={1}
             onChange={value => { setBackdropRotation(value); setActivePresetId(null); }} />
           <NumberField label="Backdrop view elevation" unit="°" value={backdropElevation} min={-20} max={20} step={1}
@@ -1620,16 +1718,28 @@ export function RenderPanel({ designId }: Props) {
                 ))}</optgroup>
               </select>
             </label>}
+            {sunFacesAwayFromWindows && <p className="text-[11px] text-slate-500">
+              The sun is on the back side of every window in this room. Use the window selector to aim it through a window.
+            </p>}
             <NumberField label="Sun direction" unit="°" value={customSun.azimuthDeg} min={0} max={360}
               onChange={azimuthDeg => setCustomSun(sun => ({ ...sun, azimuthDeg }))} />
             <NumberField label="Sun height" unit="°" value={customSun.elevationDeg} min={0} max={89}
               onChange={elevationDeg => setCustomSun(sun => ({ ...sun, elevationDeg }))} />
             <NumberField label="Sun intensity" unit="" value={customSun.strength} min={0} max={50} step={0.1}
               onChange={strength => setCustomSun(sun => ({ ...sun, strength }))} />
+            <ColorField label="Sun color" value={sunColorForPicker(customSun.color)}
+              onChange={color => {
+                setCustomSun(sun => ({ ...sun, color }));
+                setActivePresetId(null);
+              }} />
           </>}
           {sunSource !== 'diffuse' && (
             <NumberField label="Sun size" unit="°" value={sunDiameterDeg} min={.53} max={10} step={.1}
               precision={2} onChange={value => { setSunDiameterDeg(value); setActivePresetId(null); }} />
+          )}
+          {sunSource === 'project' && (
+            <NumberField label="Project sun output" unit="%" value={projectSunOutputPercent} min={0} max={100} step={1}
+              onChange={value => { setProjectSunOutputPercent(value); setActivePresetId(null); }} />
           )}
         </div>}
         {timeOfDay !== 'night' && (
@@ -1647,6 +1757,16 @@ export function RenderPanel({ designId }: Props) {
                 setBalanceDaylight(event.target.checked); setActivePresetId(null);
               }} />{' '}Balance daylight and room fixtures
             </label>
+            {balanceDaylight && <label className="block text-[11px] text-slate-500">
+              <input type="checkbox" checked={balanceDaylightPreserveSky} onChange={event => {
+                setBalanceDaylightPreserveSky(event.target.checked); setActivePresetId(null);
+              }} />{' '}Keep sky strength fixed
+            </label>}
+            {balanceDaylight && <NumberField label="Maximum fixture share" unit="%" min={15} max={75} step={1}
+              value={daylightFixtureSharePercent} onChange={value => {
+                setDaylightFixtureSharePercent(Math.round(value));
+                setActivePresetId(null);
+              }} />}
             {!(balanceDaylight && meterWhiteBalance) && (
               <button type="button" className="ws-btn" onClick={() => {
                 setBalanceDaylight(true);
@@ -1788,6 +1908,24 @@ export function RenderPanel({ designId }: Props) {
               }} />
               <button type="button" className="ws-btn" onClick={() => { setSoftbox({ ...softbox, roomTarget: undefined }); setActivePresetId(null); }}>Use camera-relative aim</button>
             </>}
+            {roomSource && roomAim && roomAim.z > roomSource.z && engine !== 'eevee' &&
+              <button type="button" className="ws-btn" title="Use a wide, low-power beam aimed at the selected surface."
+                onClick={() => {
+                  softboxPowerSource.current = {};
+                  setSoftbox({
+                    ...softbox,
+                    widthMm: 1600,
+                    heightMm: 520,
+                    spreadDeg: 120,
+                    fixedPowerW: 3,
+                    ambientPercent: undefined,
+                    meterAtAim: undefined,
+                    shadowFloorPercent: undefined,
+                    reflections: true,
+                    reflectionPercent: undefined,
+                  });
+                  setActivePresetId(null);
+                }}>Use broad bounce fill</button>}
             {engine !== 'eevee' && <>
               <NumberField label="Beam spread" unit="°" min={1} max={180} value={softbox.spreadDeg ?? 180}
                 precision={0} onChange={spreadDeg => { setSoftbox({ ...softbox, spreadDeg }); setActivePresetId(null); }} />
@@ -1813,7 +1951,7 @@ export function RenderPanel({ designId }: Props) {
                 onChange={event => { setSoftbox({ ...softbox, meterAtAim: event.target.checked, shadowFloorPercent: undefined }); setActivePresetId(null); }} /> Meter at the beam target</label>
               <NumberField label="Fill relative to room light" unit="%" value={softbox.ambientPercent} min={.1} max={100} precision={1}
                 onChange={ambientPercent => { setSoftbox({ ...softbox, ambientPercent }); setActivePresetId(null); }} />
-              <p className="text-[11px] text-slate-500">{softbox.meterAtAim ? 'Measures the visible surface around the aim point. Keep the target in the frame.' : 'Measures midtones across the central area of the frame.'} Manual strength applies if the fill cannot be measured.</p>
+              <p className="text-[11px] text-slate-500">{softbox.meterAtAim ? 'Measures the visible surface around the aim point. Keep the target in the frame.' : 'Measures midtones across the central area of the frame.'} Interior stills use visible room surfaces. Manual strength applies if the fill cannot be measured.</p>
               {softbox.meterAtAim && <label className="block text-xs"><input type="checkbox" checked={softbox.shadowFloorPercent != null}
                 onChange={event => { setSoftbox({ ...softbox, shadowFloorPercent: event.target.checked ? 35 : undefined }); setActivePresetId(null); }} /> Lift dark surfaces toward room midtones</label>}
               {softbox.meterAtAim && softbox.shadowFloorPercent != null && <NumberField label="Target brightness relative to room midtones" unit="%"
@@ -1889,6 +2027,26 @@ export function RenderPanel({ designId }: Props) {
             setNightHighlightRolloff(event.target.checked); setActivePresetId(null);
           }} /> Night highlight roll-off for stills
         </label>}
+        {timeOfDay !== 'night' && <label className="block text-[11px] text-slate-500">
+          <input type="checkbox" checked={daylightHighlightRolloff} onChange={event => {
+            setDaylightHighlightRolloff(event.target.checked); setActivePresetId(null);
+          }} /> Daylight highlight roll-off for stills
+        </label>}
+        {timeOfDay !== 'night' && daylightHighlightRolloff && <label className="block text-[11px] text-slate-500">
+          Daylight roll-off strength <span className="font-mono">{daylightHighlightRolloffPercent}%</span>
+          <input
+            aria-label="Daylight roll-off strength"
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={daylightHighlightRolloffPercent}
+            onChange={event => {
+              setDaylightHighlightRolloffPercent(Number(event.target.value)); setActivePresetId(null);
+            }}
+            className="block w-full mt-0.5"
+          />
+        </label>}
         <label className="block text-[11px] text-slate-500">
           {autoExposure ? 'Exposure compensation' : 'Exposure'} <span className="font-mono">{exposure.toFixed(2)} EV</span>
           <input
@@ -1907,6 +2065,7 @@ export function RenderPanel({ designId }: Props) {
             <option value="soft">Soft</option>
             <option value="balanced">Balanced</option>
             <option value="crisp">Crisp</option>
+            <option value="pbr-neutral">Khronos PBR Neutral</option>
           </select>
         </label>
         <NumberField label="Highlight glow" unit="%" value={highlightGlow} min={0} max={100} precision={0}
@@ -1930,6 +2089,10 @@ export function RenderPanel({ designId }: Props) {
           }} />
           Meter white balance from the room
         </label>}
+        {engine !== 'eevee' && meterWhiteBalance && whiteBalanceKelvin === undefined && (
+          <NumberField label="White-balance correction" unit="%" value={whiteBalanceCorrectionPercent}
+            min={0} max={100} precision={0} onChange={setWhiteBalanceCorrectionPercent} />
+        )}
         {timeOfDay === 'night' && whiteBalanceKelvin === undefined && !meterWhiteBalance && (
           <>
             <NumberField label="Keep fixture warmth" unit="%" value={fixtureWarmthPercent}
@@ -2336,6 +2499,19 @@ export function RenderPanel({ designId }: Props) {
                       title="Apply this lighting and engine to the current shot">
                       Use lighting
                     </button>
+                  )}
+                  {j.status === 'done' && j.kind.startsWith('still_') && roomId && j.payload?.roomId === roomId &&
+                    engine !== 'eevee' && !j.payload.previewFallback && backdrop && j.payload.lighting?.backdropHdri === backdrop &&
+                    !j.payload.lighting.independentBackdropExposure && !j.payload.lighting.protectBackdropHighlights &&
+                    j.payload.meteredExposure != null && Number.isFinite(j.payload.meteredExposure) && (
+                    <button type="button" className="ws-btn" data-testid="render-use-fixed-backdrop-exposure"
+                      onClick={() => {
+                        const lighting = j.payload!.lighting!;
+                        const effectiveEv = (lighting.backdropExposure ?? 0) + j.payload!.meteredExposure!;
+                        setBackdropExposure(Math.max(-BACKDROP_EXPOSURE_LIMIT_EV, Math.min(BACKDROP_EXPOSURE_LIMIT_EV, effectiveEv)));
+                        setIndependentBackdropExposure(true);
+                        setActivePresetId(null);
+                      }}>Set fixed backdrop from this still</button>
                   )}
                   {j.status === 'failed' && j.kind !== 'ai_viewport' && (
                     <button

@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
-import { Arc, Arrow, Circle, Group, Line, Rect, Text, Wedge } from 'react-konva';
+import { Arc, Arrow, Circle, Group, Line, Rect, Wedge } from 'react-konva';
+import { PlanText as Text } from './PlanText';
 import { architecturalHeadOutput, architecturalLightGeometry, architecturalLightTarget, leaderNoteLayout, angularDimensionGeometry, arcGeometry, computeStair, isArcWall } from '@lamna/parametric';
 import type {
   AngularDimension,
@@ -433,7 +434,6 @@ export function LeaderNoteShape({
         x={note.textPos.x}
         y={note.textPos.y - 60}
         text={lines.join('\n')}
-        fontFamily="monospace"
         lineHeight={1.2}
         fontSize={110}
         fill="#1e293b"

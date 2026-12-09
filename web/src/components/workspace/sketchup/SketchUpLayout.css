@@ -1,0 +1,216 @@
+.lamna-editor-shell {
+  height: 100dvh;
+  --lamna-header-height: clamp(44px, calc(38px + .55vw), 58px);
+  --lamna-rail-width: clamp(40px, calc(34px + .8vw), 62px);
+  --lamna-status-height: clamp(34px, calc(29px + .35vw), 42px);
+  --lamna-control-gap: clamp(3px, .42vw, 12px);
+}
+
+.lamna-editor-header {
+  display: flex;
+  align-items: center;
+  gap: var(--lamna-control-gap);
+  min-height: var(--lamna-header-height);
+  flex-shrink: 0;
+  padding: 4px clamp(6px, .7vw, 24px);
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+}
+
+.lamna-header-project {
+  flex: 1 1 auto;
+}
+
+.lamna-header-project > div {
+  min-width: 0;
+}
+.lamna-header-project > button {
+  flex-shrink: 0;
+}
+
+.lamna-header-end,
+.lamna-workspace-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--lamna-control-gap);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.lamna-header-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 29px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 11px;
+}
+.lamna-header-action:hover,
+.lamna-header-action[aria-expanded=true] {
+  background: var(--muted);
+}
+.lamna-menu-heading {
+  padding: 5px 8px 2px;
+  color: var(--muted-foreground);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.lamna-tool-rail {
+  display: flex;
+  width: var(--lamna-rail-width);
+  flex: 0 0 var(--lamna-rail-width);
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: clamp(2px, .45vh, 6px);
+  padding-block: clamp(3px, 1vh, 12px);
+  border-right: 1px solid var(--border);
+  background: var(--card);
+}
+
+.lamna-tool-rail > button,
+.lamna-tool-groups > button {
+  width: clamp(27px, 3vw, 42px);
+  height: clamp(27px, 5vh, 42px);
+  flex-shrink: 0;
+  justify-content: center;
+}
+
+.lamna-tool-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: center;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.lamna-tool-groups > button > .lamna-action-label {
+  display: none;
+}
+
+.lamna-toolbar-menu {
+  max-height: min(70dvh, 560px);
+  max-width: min(86vw, 400px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  white-space: normal;
+}
+
+.lamna-tool-groups > .lamna-toolbar-menu {
+  top: 8px;
+  left: calc(var(--lamna-rail-width) + 4px);
+  right: auto;
+  margin: 0;
+}
+
+.lamna-inspector,
+.lamna-editor-dock {
+  display: flex;
+  min-height: 0;
+  flex: 0 0 auto;
+  flex-direction: column;
+  border-left: 1px solid var(--border);
+  background: var(--card);
+}
+.lamna-inspector {
+  width: min(var(--lamna-tray-width), 38vw);
+}
+.lamna-editor-dock {
+  width: clamp(270px, 31vw, 380px);
+}
+
+.lamna-editor-status {
+  display: flex;
+  min-height: var(--lamna-status-height);
+  min-width: 0;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--lamna-control-gap);
+  padding: 3px clamp(6px, .7vw, 18px);
+  font-size: 11px;
+}
+
+.lamna-tool-hint {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.lamna-measurements,
+.lamna-measurement-readout {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: clamp(4px, .65vw, 12px);
+}
+
+.lamna-measurements input {
+  width: clamp(67px, 7vw, 125px);
+}
+.lamna-measurements input[readonly] {
+  color: var(--muted-foreground);
+}
+
+@media (max-width: 1024px) {
+  .lamna-measurement-coordinates, .lamna-orbit-fps {
+    display: none;
+  }
+  .lamna-workspace-controls .lamna-action-label:not(:only-child) {
+    display: none;
+  }
+}
+
+@media (max-width: 730px) {
+  .lamna-project-label, .lamna-header-end > button .lamna-action-label {
+    display: none;
+  }
+  .lamna-editor-header { gap: 3px; }
+  .lamna-header-end .lamna-menu-trigger { padding-inline: 4px; }
+  .lamna-inspector, .lamna-editor-dock {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 20;
+    width: min(80vw, 350px);
+    box-shadow: var(--ws-shadow-strong);
+  }
+}
+
+@media (max-width: 530px) {
+  .lamna-editor-header { flex-wrap: wrap; }
+  .lamna-header-project { flex-basis: 100%; }
+  .lamna-header-end { margin-left: auto; }
+  .lamna-sweep-options select { max-width: 65px; }
+  .lamna-sweep-options { gap: 2px; }
+}
+
+.lamna-inspector .inspector-field > span:last-child > span:last-child {
+  white-space: nowrap;
+  width: auto;
+}
+
+@media (max-height: 480px) {
+  .lamna-tool-rail { gap: 1px; padding-block: 3px; }
+  .lamna-tool-rail > button, .lamna-tool-groups > button { height: 23px; }
+}
+
+.lamna-inspector .inspector-field > span:last-child > input {
+  width: 0;
+  flex: 1 1 0;
+}
+
+@media (max-width: 730px) {
+  .lamna-editor-shell {
+    --lamna-header-height: 42px;
+    --lamna-status-height: 32px;
+  }
+}
+
+@media (max-width: 730px) {
+  .lamna-editor-header [data-testid="top-ribbon-edit"] > span,
+  .lamna-editor-header [data-testid="top-ribbon-build"] > span {
+    display: none;
+  }
+}

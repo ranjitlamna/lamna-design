@@ -657,7 +657,7 @@ export const WardrobeInternalSchema = z.object({
     'shelf',
     'drawer',
     'divisional-shutter',
-    /** LED strip — cosmetic 3D + BOQ + lux stub when doors open (T-W5c). */
+    /** Integrated LED strip with specified output per metre and colour temperature. */
     'led-strip',
   ]),
   /** Anchor inside the carcass: which face the insert mounts to. */
@@ -684,6 +684,10 @@ export const WardrobeInternalSchema = z.object({
   ledKelvin: z.number().int().min(2000).max(8000).optional(),
   /** LED output per metre (lm/m). T-W5c. */
   ledLumensPerM: z.number().positive().max(50_000).optional(),
+  /** Additional recess from the shelf front for a shutter-anchored LED strip. */
+  ledInsetFromFrontMm: nonNegativeDim.optional(),
+  /** Aim a front-mounted shelf strip toward the cabinet back instead of down. */
+  ledAim: z.literal('cabinet-back').optional(),
   /** Constant-current driver SKU for BOQ (T-W5c). */
   ledDriverSku: z.string().max(120).optional(),
 });
@@ -890,7 +894,7 @@ export type SweepSolid = z.infer<typeof SweepSolidSchema>;
 
 // Wall treatments (Phase 5)
 export const TileFinishSchema = z.enum(['matte', 'satin', 'polished']);
-export const WallTileMaterialSchema = z.enum(['ceramic', 'grey-marble', 'white-marble']);
+export const WallTileMaterialSchema = z.enum(['ceramic', 'grey-marble', 'white-marble', 'beige-travertine']);
 const TileSurfaceSchema = z.object({
   surfaceMaterial: WallTileMaterialSchema.optional(),
   stoneRepeatMm: z.number().min(50).max(10000).optional(),
@@ -914,7 +918,7 @@ const WallSideTreatmentSchema = z.object({
 });
 export type WallSideTreatment = z.infer<typeof WallSideTreatmentSchema>;
 
-export const WallPaintSheenSchema = z.enum(['matte', 'eggshell', 'satin']);
+export const WallPaintSheenSchema = z.enum(['matte', 'eggshell', 'satin', 'limewash', 'fine-plaster']);
 export type WallPaintSheen = z.infer<typeof WallPaintSheenSchema>;
 
 export const WallLaminateSchema = ProjectLaminateSchema.extend({
@@ -957,6 +961,7 @@ export interface FalseCeiling {
   enabled: boolean;
   dropMm: number;
   color?: string;
+  finish?: 'paint' | 'cast-concrete' | 'panel-formed-concrete';
   lights?: number;
   downlights?: { lumens: number; kelvin: number; beamDeg: number };
   coveHeightMm?: number;
@@ -971,6 +976,7 @@ export const FalseCeilingSchema: z.ZodType<FalseCeiling> = z.object({
   enabled: z.boolean(),
   dropMm: nonNegativeDim,
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  finish: z.enum(['paint', 'cast-concrete', 'panel-formed-concrete']).optional(),
   lights: z.number().int().min(0).max(64).optional(),
   downlights: z.object({
     lumens: z.number().min(0).max(3000),
@@ -1025,7 +1031,7 @@ export const TilingPatternSchema = z.enum([
   'hexagon',
 ]);
 export type TilingPattern = z.infer<typeof TilingPatternSchema>;
-export const FloorSurfaceMaterialSchema = z.enum([...WallTileMaterialSchema.options, 'natural-oak', 'room-finish']);
+export const FloorSurfaceMaterialSchema = z.enum([...WallTileMaterialSchema.options, 'natural-oak', 'concrete-paver', 'room-finish']);
 
 export const FinishSampleSizeSchema = z.object({
   widthMm: z.number().min(50).max(10000),
@@ -1044,6 +1050,7 @@ export const FloorTilingSchema = TileSurfaceSchema.extend({
   pattern: TilingPatternSchema.optional(),
   surfaceMaterial: FloorSurfaceMaterialSchema.optional(),
   woodRepeatMm: z.number().min(50).max(10000).optional(),
+  woodSheenPercent: z.number().int().min(0).max(100).optional(),
   /** Physical repeat of the selected room photo, independently of tile size. */
   roomFinishRepeat: FinishSampleSizeSchema.optional(),
   hidden: z.boolean().optional(),
@@ -1326,6 +1333,15 @@ export const ModuleStyleSchema = z.object({
   doorStyle: DoorStyleSchema,
   /** Optional visible surround for simple glass fronts in presentation views. */
   glassFrameWidthMm: z.number().min(12).max(60).optional(),
+  glassThicknessMm: z.number().min(3).max(12).optional(),
+  glassRoughness: z.number().min(.005).max(.15).optional(),
+  glassFrameFinish: z.enum(['powder-coated-black', 'satin-brass']).optional(),
+  /** Optional optical tint for presentation glass fronts. Omission preserves clear glass. */
+  glassTint: z.enum(['smoke', 'bronze']).optional(),
+  glassTexture: z.literal('reeded').optional(),
+  glassReedDepthMm: z.number().min(.25).max(1.5).optional(),
+  /** Direction of the bundled natural oak scan on unsampled cabinet fronts. */
+  oakGrainDirection: z.enum(['horizontal', 'vertical']).optional(),
   /** Per-module-face door style; wins over `doorStyle` for that face. */
   doorStyleBySide: z
     .object({
@@ -1495,6 +1511,8 @@ export const WorktopSchema = z.object({
   renderBaseColor: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
   /** Reflective roughness of the finished worktop surface in the editor and native stills. */
   renderRoughness: z.number().min(0).max(1).optional(),
+  /** Relative microrelief of a stock stone worktop. */
+  stoneReliefPercent: z.number().min(0).max(250).optional(),
   /** Clockwise rotation of the supplier sample from its original orientation in plan. */
   finishRotationDeg: z.number().min(-180).max(180).optional(),
   /** Physical size of one complete sample image, before rotation in plan. */
@@ -1695,6 +1713,8 @@ const FurnitureLampSchema = z.object({
 });
 type FurnitureLamp = z.infer<typeof FurnitureLampSchema>;
 
+export const RugPileSchema = z.enum(['uniform', 'heathered', 'chevron']);
+
 export const DecorInstanceSchema = z.object({
   id: idString,
   finishReference: z.string().max(160).optional(),
@@ -1708,6 +1728,11 @@ export const DecorInstanceSchema = z.object({
   }).optional(),
   sizeFactors: z.object({ width: z.number().positive().max(10), depth: z.number().positive().max(10), height: z.number().positive().max(10) }).optional(),
   upholstery: z.enum(['woven', 'leather', 'velvet']).optional(),
+  fabricSheenPercent: z.number().min(0).max(100).optional(),
+  rugPile: RugPileSchema.optional(),
+  duvetStyle: z.literal('relaxed').optional(),
+  beddingDrape: z.literal('hanging').optional(),
+  bedFrameFabricColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   sofaArmShape: z.literal('rounded').optional(),
   curtainFabric: CurtainFabricSchema.optional(),
   curtainOpeningPercent: z.number().min(0).max(100).optional(),

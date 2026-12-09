@@ -5,10 +5,64 @@ import { placeCatalogDecor, refitCurtainToWindow } from './decorPlacement.js';
 import { catalogFurnitureParts } from './furniture.js';
 import { bedLinenMesh } from './bedLinen.js';
 import { beddingAccessoryElevation, drapedLinenMesh, sofaSurfaceHeight } from './drapedLinen.js';
+import { residentialSupportHeight } from './residentialSupport.js';
 
 const entry = (slug: string) => DECOR_SEED.find(x => x.id === 'built-in:decor:' + slug)!;
 const room = { walls: [{ height: 2800 }], modules: [], decor: [], falseCeiling: { enabled: true, dropMm: 120 } } as unknown as Space;
 const point = { x: 4200, y: 2300 };
+
+it('places a timber slat panel against a solid wall and keeps its physical gaps and adjustable finish', () => {
+  const wall = { id: 'back', start: { x: 0, y: 0 }, end: { x: 4000, y: 0 }, height: 2700, thickness: 120 };
+  const testRoom = { ...room, walls: [wall,
+    { ...wall, id: 'right', start: wall.end, end: { x: 4000, y: 4000 } },
+    { ...wall, id: 'front', start: { x: 4000, y: 4000 }, end: { x: 0, y: 4000 } },
+    { ...wall, id: 'left', start: { x: 0, y: 4000 }, end: wall.start },
+  ] } as Space;
+  const panel = entry('art-timber-slat-panel');
+  const drop = { x: 1400, y: 250 };
+  const instance = placeCatalogDecor(panel, testRoom, drop, 'panel');
+  expect(instance.position).toEqual({ x: 1400, y: 78 });
+  expect(instance.z).toBe(0);
+  const [backing, ...slats] = catalogFurnitureParts({ ...instance, tint: '#856a55' });
+  expect(slats).toHaveLength(24);
+  expect(backing?.size).toEqual([960, 2480, 34 * .32]);
+  expect(slats[1]!.center[0] - slats[0]!.center[0]).toBeGreaterThan(slats[0]!.size[0]);
+  expect(slats.every(slat => slat.finish === 'stained-teak-veneer' && slat.color === '#856a55')).toBe(true);
+
+  const withWindow = { ...testRoom, windows: [{ id: 'window', wallId: 'back', position: 950, width: 850,
+    sillHeight: 900, height: 1100 }] } as Space;
+  expect(placeCatalogDecor(panel, withWindow, drop, 'panel').position).toEqual(drop);
+});
+
+it('keeps the neat bedding default and gives relaxed duvets a lower hem clear of the frame', () => {
+  const bed = placeCatalogDecor(entry('bed-king'), room, point, 'bed');
+  const original = catalogFurnitureParts(bed);
+  const styled = catalogFurnitureParts(DecorInstanceSchema.parse({ ...bed, duvetStyle: 'relaxed' }));
+  const index = original.findIndex(part => part.linen === 'duvet');
+  expect(index).toBeGreaterThanOrEqual(0);
+  expect(styled).toEqual(original.map((part, i) => i === index ? { ...part, linen: 'relaxed-duvet' } : part));
+
+  const mesh = bedLinenMesh('relaxed-duvet');
+  const tidy = bedLinenMesh('duvet');
+  const relaxedY = mesh.positions.filter((_, i) => i % 3 === 1);
+  const neatY = tidy.positions.filter((_, i) => i % 3 === 1);
+  expect(Math.min(...relaxedY)).toBeLessThan(Math.min(...neatY) - .4);
+  for (let i = 0; i < mesh.positions.length; i += 3) {
+    const [x, y, z] = mesh.positions.slice(i, i + 3);
+    if (y! < -.28) expect(Math.abs(x!) > .488 || z! > .499).toBe(true);
+  }
+});
+
+it('upholsters the headboard and apron without changing the bedding or bed footprint', () => {
+  const bed = placeCatalogDecor(entry('bed-king'), room, point, 'bed');
+  const original = catalogFurnitureParts(bed);
+  const styled = catalogFurnitureParts(DecorInstanceSchema.parse({ ...bed, bedFrameFabricColor: '#756052' }));
+  const changes = styled.filter((part, i) => part.color !== original[i]?.color);
+  expect(changes).toHaveLength(2);
+  expect(changes.every(part => part.color === '#756052' && part.upholstery === 'woven' && !part.linen)).toBe(true);
+  expect(styled.map(part => part.size)).toEqual(original.map(part => part.size));
+  expect(styled.filter(part => part.linen)).toEqual(original.filter(part => part.linen));
+});
 
 it.each(['app-dw-built', 'app-dw-slim', 'app-dw-counter'])('keeps the solid dishwasher face and inset grip inside the installed envelope for %s', slug => {
   const model = entry(slug);
@@ -82,7 +136,7 @@ it.each(['lt-pendant-small', 'lt-pendant-large', 'lt-pendant-cluster', 'lt-chand
 );
 
 it.each([
-  ['lt-pendant-small', 1], ['lt-pendant-large', 1], ['lt-pendant-bell', 1],
+  ['lt-pendant-small', 1], ['lt-pendant-large', 1], ['lt-pendant-bell', 1], ['lt-pendant-tube', 1],
   ['lt-pendant-cluster', 3], ['lt-chandelier', 6], ['lt-chandelier-linear', 5],
 ] as const)('distributes total lumens and preserves the sockets of %s when dimmed or switched off', (slug, count) => {
   const placed = placeCatalogDecor(entry(slug), room, point, 'light');
@@ -101,6 +155,36 @@ it.each([
     expect(off[i]!.emission).toBeUndefined();
     expect(off[i]!.lightBulb).toBeUndefined();
   });
+});
+
+it('seats the tube pendant lens above the metal lip in both lamp states', () => {
+  const placed = placeCatalogDecor(entry('lt-pendant-tube'), room, point, 'light');
+  for (const on of [false, true]) {
+    const parts = catalogFurnitureParts({ ...placed, lamp: { on, lumens: 320, kelvin: 3000 } });
+    const tube = parts.find(p => p.shape === 'cylinder' && p.profile)!;
+    const lens = parts.find(p => p.shape === 'sphere')!;
+    const lip = tube.center[1] - tube.size[1] / 2;
+    const recessTop = tube.center[1] + tube.profile![6]![1] * tube.size[1];
+    expect(lens.center[1] - lens.size[1] / 2).toBeGreaterThan(lip + tube.size[0] * .2);
+    expect(lens.center[1] + lens.size[1] / 2).toBeCloseTo(recessTop);
+  }
+});
+
+it('closes the neck of the metal bell pendant with an opaque socket fitting', () => {
+  const lamp = placeCatalogDecor(entry('lt-pendant-bell'), room, point, 'bell');
+  const parts = catalogFurnitureParts({ ...lamp, orientation: 28, sizeFactors: { width: 1.2, depth: .9, height: 1.1 } });
+  const shadeIndex = parts.findIndex(part => part.profile);
+  expect(shadeIndex).toBeGreaterThanOrEqual(0);
+  const shade = parts[shadeIndex]!;
+  const socket = parts[shadeIndex + 1]!;
+  const shadeTop = shade.center[1] + shade.size[1] / 2;
+  expect(socket.shape).toBe('cylinder');
+  expect(socket.size[0]).toBeGreaterThan(.26 * shade.size[0]);
+  expect(socket.size[2]).toBeGreaterThan(.26 * shade.size[2]);
+  expect(socket.center[1] - socket.size[1] / 2).toBeLessThan(shadeTop);
+  expect(socket.center[1] + socket.size[1] / 2).toBeGreaterThan(shadeTop);
+  expect(socket.emission).toBeUndefined();
+  expect(socket.lightBulb).toBeUndefined();
 });
 
 it('switches off the lamp without removing its shade or moving the optical centre', () => {
@@ -190,6 +274,38 @@ it('fits curtains to the window and keeps both panels on the inside of a reverse
       const overlap = (leftPanel ? localX : -localX) * panel.size[0] - Math.abs(panel.center[0] - curtains.position.x);
       expect(overlap).toBeGreaterThan(0);
     }
+  }
+
+  for (const [index, closedPanel] of closed.filter(part => part.linen === 'curtain').entries()) {
+    const openPanel = panels[index]!;
+    expect(openPanel.curtainGather).toBeGreaterThan(1);
+    const openMesh = bedLinenMesh('curtain', openPanel.curtainPanel, openPanel.curtainGather);
+    const closedMesh = bedLinenMesh('curtain', closedPanel.curtainPanel);
+    for (let row = 0; row < openMesh.rows; row++) {
+      for (const side of [0, 1]) {
+        const openEdge = (row * openMesh.columns + side * (openMesh.columns - 1)) * 3;
+        const closedEdge = (row * closedMesh.columns + side * (closedMesh.columns - 1)) * 3;
+        expect(openMesh.positions.slice(openEdge, openEdge + 3)).toEqual(
+          closedMesh.positions.slice(closedEdge, closedEdge + 3),
+        );
+      }
+    }
+    const developedWidth = (part: typeof closedPanel) => {
+      const mesh = bedLinenMesh('curtain', part.curtainPanel, part.curtainGather);
+      const drops = [.25, .5, .75];
+      const lengths = drops.map(drop => {
+        const start = 3 * Math.round(drop * (mesh.rows - 1)) * mesh.columns;
+        let length = 0;
+        for (let index = start + 3; index < start + 3 * mesh.columns; index += 3) {
+          length += Math.hypot((mesh.positions[index]! - mesh.positions[index - 3]!) * part.size[0],
+            (mesh.positions[index + 2]! - mesh.positions[index - 1]!) * part.size[2]);
+          expect(Math.abs(mesh.positions[index + 2]!)).toBeLessThan(.5);
+        }
+        return length;
+      });
+      return lengths.reduce((sum, length) => sum + length, 0) / drops.length;
+    };
+    expect(developedWidth(openPanel) / developedWidth(closedPanel)).toBeCloseTo(1, 2);
   }
 });
 
@@ -339,6 +455,89 @@ it('fits a throw over a bed and the quilt resting on it', () => {
   expect(drapedLinenMesh(part, [quilt])).toBeUndefined();
 });
 
+it('eases the unsupported edge of a rotated throw over a relaxed duvet', () => {
+  const bed = {
+    ...placeCatalogDecor(entry('bed-king'), room, point, 'bed'),
+    sizeFactors: { width: 1.07, depth: 1, height: .99 },
+    duvetStyle: 'relaxed' as const,
+  };
+  const drop = { x: point.x + 470, y: point.y + 690 };
+  const item = {
+    ...placeCatalogDecor(entry('acc-throw'), room, drop, 'throw'),
+    orientation: 15, scale: 1.04, z: bed.z + 588.24,
+  };
+  const part = catalogFurnitureParts(item)[0]!;
+  const fitted = drapedLinenMesh(part, [bed])!;
+  const [width, height, depth] = part.size;
+  const { indices, positions } = fitted;
+  let steepestEdge = 0;
+  for (let i = 0; i < indices.length; i += 3) {
+    const vertices = indices.slice(i, i + 3).map(vertex => vertex * 3);
+    if (vertices.some(vertex => vertex >= positions.length / 2)) continue;
+    for (let j = 0; j < 3; j++) {
+      const a = vertices[j]!, b = vertices[(j + 1) % 3]!;
+      const run = Math.hypot((positions[a]! - positions[b]!) * width,
+        (positions[a + 2]! - positions[b + 2]!) * depth);
+      if (run < 1) continue;
+      const rise = Math.abs(positions[a + 1]! - positions[b + 1]!) * height;
+      steepestEdge = Math.max(steepestEdge, rise / run);
+    }
+  }
+  expect(steepestEdge).toBeLessThan(1.4);
+});
+
+it('fits a quilt to bundled bed geometry without modifying the stock linen mesh', () => {
+  const bed = { ...placeCatalogDecor(entry('studio-bed-channel'), room, point, 'scanned-bed'), orientation: 17 };
+  const support = residentialSupportHeight(bed, point.x, point.y);
+  expect(support).toBeGreaterThan(400);
+  const quilt = { ...placeCatalogDecor(entry('acc-quilt'), room, point, 'quilt'), z: support! - 124 };
+  const part = catalogFurnitureParts(quilt)[0]!;
+  const source = bedLinenMesh('quilt');
+  const fitted = drapedLinenMesh(part, [bed]);
+  expect(fitted?.positions).toHaveLength(source.positions.length);
+  expect(fitted!.positions.some((value, i) => i % 3 === 1 && value > source.positions[i]! + .03)).toBe(true);
+  const customBed = { ...bed, catalogModel: {
+    name: 'Custom bed', decorKind: 'bed' as const, modelUrl: '/furniture/custom.glb',
+    defaultWidth: 1800, defaultDepth: 2050, defaultHeight: 1000,
+  } };
+  expect(drapedLinenMesh(part, [customBed])).toBeUndefined();
+});
+
+it('lets an extended hem hang below the supported fabric on a bundled bed', () => {
+  const bed = placeCatalogDecor(entry('studio-bed-channel'), room, point, 'bed');
+  const drop = { x: point.x + 520, y: point.y + 680 };
+  const item = placeCatalogDecor(entry('acc-throw'), { ...room, decor: [bed] }, drop, 'throw');
+  const part = catalogFurnitureParts(DecorInstanceSchema.parse({
+    ...item, beddingDrape: 'hanging', sizeFactors: { width: 1.35, depth: 1.6, height: 1 },
+  }))[0]!;
+  const fitted = drapedLinenMesh(part, [bed])!;
+  const source = bedLinenMesh('throw');
+  const half = source.positions.length / 2;
+  const sample = { count: 0, largestDrop: 0, largestContraction: 0, largestRadialThickness: 0 };
+  for (let i = 0; i < half; i += 3) {
+    const x = part.center[0] + fitted.positions[i]! * part.size[0];
+    const z = part.center[2] + fitted.positions[i + 2]! * part.size[2];
+    if (residentialSupportHeight(bed, x, z, true) !== undefined) continue;
+    const y = i + 1;
+    sample.count++;
+    sample.largestDrop = Math.max(sample.largestDrop, (source.positions[y]! - fitted.positions[y]!) * part.size[1]);
+    const sourceDistance = Math.hypot(source.positions[i]! * part.size[0], source.positions[i + 2]! * part.size[2]);
+    const fittedDistance = Math.hypot(fitted.positions[i]! * part.size[0], fitted.positions[i + 2]! * part.size[2]);
+    sample.largestContraction = Math.max(sample.largestContraction, sourceDistance - fittedDistance);
+    const radialThickness = Math.hypot((fitted.positions[i]! - fitted.positions[i + half]!) * part.size[0],
+      (fitted.positions[i + 2]! - fitted.positions[i + half + 2]!) * part.size[2]);
+    const verticalThickness = (fitted.positions[y]! - fitted.positions[y + half]!) * part.size[1];
+    const undeformedThickness = (source.positions[y]! - source.positions[y + half]!) * part.size[1];
+    expect(Math.hypot(radialThickness, verticalThickness)).toBeCloseTo(undeformedThickness);
+    expect(part.center[1] + fitted.positions[y + half]! * part.size[1]).toBeGreaterThanOrEqual(1.999);
+    sample.largestRadialThickness = Math.max(sample.largestRadialThickness, radialThickness);
+  }
+  expect(sample.count).toBeGreaterThan(0);
+  expect(sample.largestDrop).toBeGreaterThan(25);
+  expect(sample.largestContraction).toBeGreaterThan(40);
+  expect(sample.largestRadialThickness).toBeGreaterThan(1);
+});
+
 it('seats a bundled cushion on the bedding during catalog placement', () => {
   const bed = { ...placeCatalogDecor(entry('bed-queen'), room, point, 'bed'), orientation: 38 };
   const furnished = { ...room, decor: [bed] };
@@ -347,6 +546,17 @@ it('seats a bundled cushion on the bedding during catalog placement', () => {
   expect(cushion.z).toBeLessThan(736);
   expect(beddingAccessoryElevation({ ...cushion, z: 1600 }, [bed])).toBe(cushion.z);
   expect(beddingAccessoryElevation({ ...cushion, position: { x: 10, y: 10 } }, [bed])).toBeUndefined();
+});
+
+it('places a leaning pillow within one millimetre of the measured bed contact height', () => {
+  const bed = { ...placeCatalogDecor(entry('studio-bed-channel'), room, point, 'bed'),
+    position: { x: 1200, y: 1400 }, z: 0, orientation: 0 };
+  const pillow = { ...placeCatalogDecor(entry('studio-leaning-linen-pillow'), room, point, 'pillow'),
+    position: { x: 810, y: 624 }, z: 0, orientation: -8, scale: .96 };
+  const elevation = beddingAccessoryElevation(pillow, [bed]);
+  // The native triangle ray cast reaches first contact at approximately 707.7 mm.
+  expect(elevation).toBeGreaterThan(706.7);
+  expect(elevation).toBeLessThan(708.7);
 });
 
 it('preserves the Cloud cushion rise beside a seat gap', () => {
@@ -383,6 +593,12 @@ it('keeps both rug layers inside the requested size, dye and elevation', () => {
   const [binding, pile] = catalogFurnitureParts(rug);
   expect(binding!.finish).toBe('rug-binding');
   expect(pile!.finish).toBe('rug-pile');
+  expect(catalogFurnitureParts({ ...rug, rugPile: 'heathered' })).toEqual([
+    binding, { ...pile, finish: 'rug-heathered-pile' },
+  ]);
+  expect(catalogFurnitureParts({ ...rug, rugPile: 'chevron' })).toEqual([
+    binding, { ...pile, finish: 'rug-chevron-weave' },
+  ]);
   expect(binding!.size[0] - pile!.size[0]).toBe(28);
   expect(binding!.center[1] - binding!.size[1]/2).toBeCloseTo(25);
   expect(pile!.center[1] + pile!.size[1]/2).toBeCloseTo(35);

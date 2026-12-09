@@ -681,17 +681,15 @@ router.get(
       select: { hiddenBuiltIns: true },
     });
     const hidden = adminAll ? new Set<string>() : new Set(parseHiddenBuiltIns(settingsRow?.hiddenBuiltIns));
-    const includeBuiltins = !domainFilter || domainFilter === 'module';
-    const builtins = includeBuiltins
-      ? BUILTIN_CATALOG.filter((b) => !haveIds.has(b.id ?? ''))
-          .filter((b) => !hidden.has(b.id ?? ''))
-          .map((b) => ({
-            ...b,
-            builtIn: true as const,
-            domain: 'module' as const,
-            scope: 'default' as const,
-          }))
-      : [];
+    const builtins = BUILTIN_CATALOG
+      .filter((item) => !domainFilter || (item.domain ?? 'module') === domainFilter)
+      .filter((item) => !haveIds.has(item.id ?? '') && !hidden.has(item.id ?? ''))
+      .map((item) => ({
+        ...item,
+        builtIn: true as const,
+        domain: item.domain ?? 'module',
+        scope: 'default' as const,
+      }));
     const merged = filterCatalogItemsByScopes([...orgPayload, ...builtins], scopeSet);
     res.json({
       items: merged,

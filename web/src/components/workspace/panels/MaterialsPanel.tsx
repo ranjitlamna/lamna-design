@@ -297,7 +297,16 @@ export function MaterialsPanel() {
               projectId={matsQ.lamnaPlusProjectId}
               hasSelection={hasSelection}
               onApply={() => {
-                if (apply(focusMaterial)) toast.success(`Applied “${focusMaterial.name}”`);
+                if (!apply(focusMaterial)) return;
+                const updated = selection.kind === "module" && selection.parentId
+                  ? useDesignStore.getState().state.rooms.find(room => room.id === selection.parentId)
+                    ?.modules.find(mod => mod.id === selection.id) : undefined;
+                if (updated) {
+                  const core = updated.stockCore ?? updated.materialRule?.carcassCore;
+                  toast.success("Applied finish “" + swatchFinish(focusMaterial) + "”", {
+                    description: core ? "Cabinet stock core: " + core + "." : "Check the board stock in Cabinet materials.",
+                  });
+                } else toast.success("Applied “" + focusMaterial.name + "”");
               }}
               onClose={() => setFocusMaterial(null)}
               onUpdated={updated => setFocusMaterial(current =>

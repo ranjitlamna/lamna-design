@@ -1,0 +1,83 @@
+"""Check native clear and tinted cabinet panes against optical transmission."""
+import runpy
+import tempfile
+from pathlib import Path
+
+import bpy
+import numpy as np
+
+native = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/blender-render.py'))
+weight = native['parallel_pane_shadow_weight']
+reflectance = native['dielectric_interface_reflectance']
+assert weight(0, 1.5) == 0
+for cosine in (.1, .5, 1):
+    expected = sum((1-r) / (1+r) for r in reflectance(cosine, 1.5)) / 2
+    assert np.isclose(weight(cosine, 1.5)**2, expected)
+    assert weight(cosine, 1.5, .5) <= weight(cosine, 1.5)
+# For 50% one-way bulk transmission, count reflected trips through the glass.
+assert np.isclose(weight(1, 1.5, .5)**2, (.96**2 * .5) / (1 - (.04 * .5)**2))
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+scene.render.engine = 'CYCLES'
+scene.cycles.samples = 96
+scene.cycles.max_bounces = 12
+scene.render.resolution_x = 192
+scene.render.resolution_y = 48
+scene.render.resolution_percentage = 100
+scene.render.image_settings.file_format = 'OPEN_EXR'
+scene.render.image_settings.color_mode = 'RGB'
+scene.render.image_settings.color_depth = '32'
+
+bpy.ops.object.camera_add(location=(0, 0, 4))
+scene.camera = bpy.context.object
+scene.camera.data.type = 'ORTHO'
+scene.camera.data.ortho_scale = 4
+
+bpy.ops.mesh.primitive_plane_add(size=8, location=(0, 0, -1))
+target = bpy.data.materials.new('White test target')
+target.use_nodes = True
+emission = target.node_tree.nodes.new('ShaderNodeEmission')
+target.node_tree.links.new(emission.outputs[0], target.node_tree.nodes.get('Material Output').inputs['Surface'])
+bpy.context.object.data.materials.append(target)
+
+glass = native['cabinet_glazing']
+clear = glass()
+clear_surface = clear.node_tree.nodes.get('Principled BSDF')
+polished = glass(roughness=.005)
+assert polished != clear
+assert glass(roughness=.005) == polished
+assert np.isclose(polished.node_tree.nodes.get('Principled BSDF').inputs['Roughness'].default_value, .005)
+assert np.isclose(clear_surface.inputs['Roughness'].default_value, .055)
+clear_color = np.array(clear_surface.inputs['Base Color'].default_value[:3])
+assert not clear.node_tree.nodes.get('Material Output').inputs['Volume'].is_linked
+slabs = []
+for x, thickness in ((-1.35, .005), (-.45, .005), (.45, .010), (1.35, .015)):
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(x, 0, 0))
+    slab = bpy.context.object
+    slab.dimensions = (.78, .8, thickness)
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    slab.data.materials.append(clear)
+    slabs.append(slab)
+
+with tempfile.TemporaryDirectory() as folder:
+    for color in ('#ecdec7', '#dbdee2'):
+        for slab in slabs[1:]:
+            slab.data.materials[0] = glass(tint=color)
+        scene.render.filepath = str(Path(folder) / (color[1:] + '.exr'))
+        bpy.ops.render.render(write_still=True)
+        image = bpy.data.images.load(scene.render.filepath, check_existing=False)
+        pixels = np.empty(len(image.pixels), dtype=np.float32)
+        image.pixels.foreach_get(pixels)
+        frame = pixels.reshape(48, 192, -1)
+        bpy.data.images.remove(image)
+        samples = [np.mean(frame[17:31, x - 6:x + 6, :3], axis=(0, 1)) for x in (31, 74, 117, 161)]
+        uncovered = np.mean(frame[17:31, 2:8, :3], axis=(0, 1))
+        # Both interfaces reflect four percent at normal incidence. Include
+        # repeated reflections inside the clear slab in the transmission.
+        expected_clear = (1 - .04) / (1 + .04)
+        assert np.allclose(samples[0] / uncovered, expected_clear, atol=.025)
+        transmission = np.array(native['hex_to_rgba'](color)[:3])
+        for length, sample in enumerate(samples[1:], start=1):
+            measured = sample / samples[0]
+            expected = transmission ** length / clear_color
+            assert np.allclose(measured, expected, atol=.03), (color, length, measured, expected)

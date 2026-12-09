@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { useWorkspace } from '../../stores/workspace.store';
+import { toolKeysForProfile } from '../../lib/keymaps';
 
 interface Step {
   selector: string;
@@ -14,13 +15,13 @@ const STEPS: Step[] = [
   {
     selector: '[data-tour="tool-rail"]',
     title: 'Tools live here',
-    body: 'Click an icon — or press its letter — to switch tools. Try W (wall), D (door), N (window), M (measure), F (furnish). Press ? any time for the full list.',
+    body: '',
     placement: 'right',
   },
   {
     selector: '[data-tour="view-mode"]',
     title: 'Switch your view',
-    body: 'Press 1-9 (or click) to flip between Plan, 3D, Split, Elevation, Section, Quad and Walk-through. View changes never touch your design state.',
+    body: 'Press a view shortcut (or click) to flip between Plan, 3D, Split, Elevation, Section, Quad and Walk-through. View changes never touch your design state.',
     placement: 'bottom',
   },
   {
@@ -32,7 +33,7 @@ const STEPS: Step[] = [
   {
     selector: '[data-tour="inspector"]',
     title: 'Selection-aware inspector',
-    body: 'Click anything on the canvas — wall, module, door, window — and the inspector reshapes itself to match.',
+    body: 'Select a wall, cabinet, door or window, then open Inspector to see the controls for that selection.',
     placement: 'left',
   },
 ];
@@ -44,6 +45,7 @@ const STEPS: Step[] = [
  */
 export function OnboardingTour() {
   const presentMode = useWorkspace((s) => s.presentMode);
+  const keymap = useWorkspace((s) => s.keymap);
   const [active, setActive] = useState(false);
   const [step, setStep] = useState(0);
   const [rect, setRect] = useState<DOMRect | null>(null);
@@ -56,6 +58,15 @@ export function OnboardingTour() {
   }, [presentMode]);
 
   const current = STEPS[step];
+  const toolExamples = Object.entries(toolKeysForProfile(keymap));
+  const exampleKeys = (['wall', 'door', 'window', 'measure', 'furnish'] as const)
+    .map(tool => {
+      const key = tool === "furnish" && keymap === "sketchup" ? "Shift+R"
+        : toolExamples.find(([, binding]) => binding === tool)?.[0]?.toUpperCase();
+      return key && `${key} (${tool})`;
+    })
+    .filter(Boolean)
+    .join(', ');
 
   useLayoutEffect(() => {
     if (!active || !current) return;
@@ -138,7 +149,11 @@ export function OnboardingTour() {
             {step + 1} / {STEPS.length}
           </span>
         </div>
-        <p className="text-xs text-[color:var(--muted-foreground)] leading-relaxed">{current.body}</p>
+        <p className="text-xs text-[color:var(--muted-foreground)] leading-relaxed">
+          {step === 0
+            ? `Click an icon or press its key to switch tools. Try ${exampleKeys}. Press ? for the full list.`
+            : current.body}
+        </p>
         <div className="flex items-center justify-between pt-1">
           <button
             type="button"

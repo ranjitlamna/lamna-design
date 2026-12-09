@@ -89,6 +89,7 @@ Rubber Duck Toy — Plat251 — https://polyhaven.com/a/rubber_duck_toy
 Wicker Basket 01 — Kuutti Siitonen — https://polyhaven.com/a/wicker_basket_01
 Wicker Basket 02 — Kuutti Siitonen — https://polyhaven.com/a/wicker_basket_02
 Vintage Suitcase — Maximilian Schuster — https://polyhaven.com/a/vintage_suitcase
+Upright vintage suitcase uses the first case from the same CC0 model, centered and grounded for shelf placement.
 Industrial Storage Cart — Jule Bielitz — https://polyhaven.com/a/industrial_storage_cart
 Coffee Cart 01 — Joe Seabuhr — https://polyhaven.com/a/CoffeeCart_01
 Standing Chalkboard 01 — ParzivalCG — https://polyhaven.com/a/standing_chalkboard_01

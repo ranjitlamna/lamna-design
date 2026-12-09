@@ -5,6 +5,7 @@ import type { ToolContext } from './types';
 import { snap as snapEngine } from '@lamna/parametric';
 import {
   commitMoveDistanceMm,
+  commitMovePlanCoordinates,
   moveDeltaForDistanceMm,
   moveTool,
   resetMoveTool,
@@ -80,6 +81,16 @@ describe('MoveTool', () => {
     });
   });
 
+  it('leaves the document and its revision outside the pointer preview', () => {
+    const before = useDesignStore.getState();
+    moveTool.onPointerDown!({ x: 100, y: 200 }, toolCtx);
+    moveTool.onPointerMove!({ x: 200, y: 450 }, toolCtx);
+    expect(useDesignStore.getState().state).toBe(before.state);
+    expect(useDesignStore.getState().revision).toBe(before.revision);
+    resetMoveTool();
+    expect(useDesignStore.getState().state).toBe(before.state);
+  });
+
   it('undo restores pre-move positions after commit', () => {
     moveTool.onPointerDown!({ x: 100, y: 200 }, toolCtx);
     moveTool.onPointerMove!({ x: 100, y: 450 }, toolCtx);
@@ -101,6 +112,31 @@ describe('MoveTool', () => {
     expect(m1.y).toBe(250);
     expect(m2.y).toBe(250);
     expect(m2.x - m1.x).toBe(300);
+  });
+
+  it('corrects the distance after dropping a SketchUp cabinet and undoes the move in one step', () => {
+    useWorkspaceStore.setState({
+      keymap: 'sketchup',
+      selectionMulti: [{ kind: 'module', id: 'm1', parentId: 'room-1' }],
+    });
+    moveTool.onPointerDown!({ x: 100, y: 200 }, toolCtx);
+    moveTool.onPointerDown!({ x: 200, y: 200 }, toolCtx);
+    expect(commitMoveDistanceMm('room-1', 225)).toBe(true);
+    expect(useDesignStore.getState().state.rooms[0].modules[0].x).toBe(325);
+    temporalStore.getState().undo();
+    expect(useDesignStore.getState().state.rooms[0].modules[0].x).toBe(100);
+  });
+
+  it('uses relative and absolute plan coordinates for the point picked', () => {
+    useWorkspaceStore.setState({
+      selectionMulti: [{ kind: 'module', id: 'm1', parentId: 'room-1' }],
+    });
+    moveTool.onPointerDown!({ x: 120, y: 220 }, toolCtx);
+    expect(commitMovePlanCoordinates('room-1', 150, 50, true)).toBe(true);
+    expect(useDesignStore.getState().state.rooms[0].modules[0]).toMatchObject({ x: 250, y: 250 });
+    moveTool.onPointerDown!({ x: 270, y: 270 }, toolCtx);
+    expect(commitMovePlanCoordinates('room-1', 200, 140, false)).toBe(true);
+    expect(useDesignStore.getState().state.rooms[0].modules[0]).toMatchObject({ x: 180, y: 120 });
   });
 
   it('axis lock: right-arrow lock moves only on X', () => {

@@ -222,6 +222,7 @@ export function pushQuoteAcceptanceToPlus(input: {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
           'X-Lamna-Webhook-Secret': secret,
         },
         body: JSON.stringify(input),

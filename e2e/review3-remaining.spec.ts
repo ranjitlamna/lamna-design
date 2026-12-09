@@ -222,6 +222,7 @@ test('@live openings, catalogue array, sink fields, and billing text', async ({ 
       const moduleAt = at({ x: firstModule.x + firstModule.width / 2, y: firstModule.y + firstModule.depth / 2 });
       await page.mouse.click(moduleAt.x, moduleAt.y);
     }
+    await page.getByRole('button', { name: 'More tools' }).click();
     await page.getByTestId('sketchup-pattern-array').click();
     const arrayDialog = page.getByRole('dialog');
     await arrayDialog.getByRole('spinbutton', { name: 'Columns (total)' }).fill('2');

@@ -40,4 +40,15 @@ for swapped in [False,True]:
     assert abs(uv[1].uv.x-uv[0].uv.x-.8)<1e-5 and abs(uv[1].uv.y-uv[0].uv.y)<1e-5
     maps={n.image.name for n in mesh.materials[0].node_tree.nodes if n.type=='TEX_IMAGE'}
     assert {'oak-color.jpg','oak-roughness.jpg','oak-normal.jpg'} <= maps
+
+board = {**base, 'color': '#998877', 'grout': 0, 'surfaceMaterial': 'natural-oak'}
+surface = ns['tile_surface_material']
+for finish, expected in [('matte', 0), ('satin', .24), ('polished', .55)]:
+    bsdf = surface({**board, 'finish': finish}).node_tree.nodes['Principled BSDF']
+    assert abs(bsdf.inputs['Coat Weight'].default_value - expected) < 1e-6
+joint = surface({**board, 'grout': 1, 'finish': 'satin'}).node_tree.nodes['Principled BSDF']
+assert joint.inputs['Coat Weight'].is_linked
+for overrides in [{'surfaceMaterial': 'ceramic'}, {'roomFinish': {'color': '#cccccc'}}]:
+    bsdf = surface({**board, **overrides, 'finish': 'satin'}).node_tree.nodes['Principled BSDF']
+    assert bsdf.inputs['Coat Weight'].default_value == 0
 print('PASS: legacy oak, explicit material priority, ambiguous tiles, custom maps and both parquet UV conventions')

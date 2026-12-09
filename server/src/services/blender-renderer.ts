@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url';
 
 import type { LightFixture, RenderLightingInput, Space, Wall, WallTreatment, WindowOpening, Worktop } from '@lamna/types';
 import { automaticWorktopForDisplay, moduleCarcassCenterYMm, modulePlanCenter, worktopReplacesAutomaticTop, openingInfill, openingTrim, displayWorktopTopZ, stockSurface, edgeBandStockSurface, colorForMaterialName, wallSolidChords, wallFinishSlices, wallPaintRoughness, type WallFinishSlice, blenderSunFromDesignState, looseRecordToModule, moduleToBlenderBoxes, roomServicePointPlates } from '@lamna/parametric';
+import { wardrobeLedStrip } from '@lamna/parametric';
 import { prisma } from '../db.js';
 import { env } from '../config/env.js';
 import { loadPinnedDesignState, requireDesignVersionId } from './pinned-design-version.js';
@@ -43,7 +44,7 @@ import { doorPresentationParts, rectangularLightFrame } from '@lamna/parametric'
 import { collectFloorRollouts, resolveRenderPassage, type RenderPassage } from '@lamna/parametric';
 import { RenderLightingSchema, type DesignState } from '@lamna/types';
 import { fillerDisplayBox, scribedFillerDisplayMesh } from '@lamna/parametric';
-import { litChandelierModelUrl, roundedSofaModelUrl } from '@lamna/parametric';
+import { litChandelierModelUrl, relaxedBedModelUrl, roundedSofaModelUrl } from '@lamna/parametric';
 import { cameraForScene, type BlenderSubjectRoom } from './blender-camera.js';
 import type { BlenderCamera } from '@lamna/parametric';
 import { personalModelFile, personalModelPrefix } from '../lib/personal-model.js';
@@ -61,10 +62,14 @@ interface BlenderModule {
   shutterRoutes?: import('@lamna/parametric').ShutterRouterBit[];
   photoAnchor?: [number, number];
   oakStockUvOrigin?: [number, number];
+  verticalOakGrain?: true;
   routedCore?: { name: string; color: string };
   sample?: import('@lamna/types').PanelSample;
   cabinetFront?: true;
   cabinetGlass?: true;
+  wardrobeRail?: true;
+  cabinetGlassTint?: string;
+  cabinetGlassRoughness?: number;
   automaticCountertop?: true;
   kind?: 'door' | 'window';
   glazing?: WindowOpening['glazing'];
@@ -110,6 +115,7 @@ interface BlenderWall {
   angleDeg: number;
   thickness: number;
   paintRoughness?: number;
+  paintSheen?: WallTreatment['paintSheen'];
   finishes?: BlenderWallFinish[];
 }
 
@@ -193,6 +199,7 @@ interface BlenderRoom {
   trim?: BlenderModule[];
   ceiling?: {
     polygon: ReturnType<typeof falseCeilingPolygon>; height: number; color: string;
+    finish?: NonNullable<Space['falseCeiling']>['finish'];
     fixtures: ReturnType<typeof resolveCeilingDownlights>['positions'];
     cove: Array<ReturnType<typeof ceilingCoveEdges>[number] & { fixtureId?: string }>;
     coveHeight: number; coveColor: string;
@@ -207,7 +214,7 @@ interface BlenderRoom {
     coverageMesh?: ReturnType<typeof floorTileCoverageMesh>;
     faces?: Pick<ReturnType<typeof patternedFloorTiles>, 'positions' | 'uv' | 'indices'>;
   })[];
-  worktops?: Array<Pick<NonNullable<Space['worktops']>[number], 'id' | 'polygon' | 'cutouts' | 'topZ' | 'thickness' | 'material' | 'materialId' | 'edgeProfile' | 'finishRotationDeg' | 'finishRepeat' | 'renderRoughness' | 'renderBaseColor'> & { color: string; materialName?: string; albedo?: string; roughnessMap?: string; normalMap?: string; metallic?: number; clearcoat?: number; profileMesh?: ReturnType<typeof ogeeWorktopMesh> }>;
+  worktops?: Array<Pick<NonNullable<Space['worktops']>[number], 'id' | 'polygon' | 'cutouts' | 'topZ' | 'thickness' | 'material' | 'materialId' | 'edgeProfile' | 'finishRotationDeg' | 'finishRepeat' | 'renderRoughness' | 'renderBaseColor' | 'stoneReliefPercent'> & { color: string; materialName?: string; albedo?: string; roughnessMap?: string; normalMap?: string; metallic?: number; clearcoat?: number; profileMesh?: ReturnType<typeof ogeeWorktopMesh> }>;
   lights: BlenderLight[];
   /** Phase 11 (q6) — reflection probes for EEVEE/Cycles glossy fidelity. */
   reflectionProbes?: BlenderReflectionProbe[];
@@ -250,14 +257,18 @@ export const IES_PRESET_KEYS = Object.keys(IES_PRESETS) as IesPresetKey[];
 
 export interface BlenderLighting {
   hdri?: string;
-  backdropHdri?: 'park.hdr' | 'city.hdr' | 'courtyard.hdr' | 'night.hdr';
+  backdropHdri?: RenderLightingInput['backdropHdri'];
   backdropExposure?: number;
   independentBackdropExposure?: boolean;
+  protectBackdropHighlights?: boolean;
   backdropReflections?: boolean;
+  backdropColorPercent?: number;
+  backdropHighlightMode?: 'exposure' | 'rolloff';
   backdropRotationDeg?: number;
   backdropElevationDeg?: number;
   environmentRotationDeg?: number;
   skyColorPercent?: number;
+  removeSkySun?: boolean;
   highlightGlow?: number;
   cyclesDetail?: boolean;
   cyclesProof?: boolean;
@@ -266,6 +277,8 @@ export interface BlenderLighting {
   autoCutawayDaylight?: true;
   autoExposure?: boolean;
   nightHighlightRolloff?: boolean;
+  daylightHighlightRolloff?: boolean;
+  daylightHighlightRolloffPercent?: number;
   hdriStrength?: number;
   presentationFill?: boolean;
   presentationFillPercent?: number;
@@ -275,11 +288,15 @@ export interface BlenderLighting {
   whiteBalanceTint?: number;
   fixtureWarmthPercent?: number;
   meterWhiteBalance?: boolean;
-  tone?: 'soft' | 'balanced' | 'crisp';
+  whiteBalanceCorrectionPercent?: number;
+  tone?: RenderLightingInput['tone'];
   eeveeIndirect?: boolean;
   fixtureOutputPercent?: number;
   balanceDaylight?: boolean;
+  balanceDaylightPreserveSky?: boolean;
+  daylightFixtureSharePercent?: number;
   sunDiameterDeg?: number;
+  projectSunOutputPercent?: number;
   fixtureOutputOverrides?: Record<string, number>;
   connectedFixtureOutputOverrides?: Record<string, number>;
   timeOfDay?: 'dawn' | 'noon' | 'dusk' | 'night';
@@ -381,7 +398,7 @@ export function projectStateToScene(
             const finishes = wallFinishSlices(part, wall, treatments, finishBoundary).map(face => face.paintSheen
               ? { ...face, paintRoughness: wallPaintRoughness(face.paintSheen) } : face);
             return { ...part.chord, color: treatment?.paintColor,
-              ...(treatment?.paintSheen && { paintRoughness: wallPaintRoughness(treatment.paintSheen) }),
+              ...(treatment?.paintSheen && { paintSheen: treatment.paintSheen, paintRoughness: wallPaintRoughness(treatment.paintSheen) }),
               ...(finishes.length && { finishes }) };
           });
 
@@ -395,6 +412,7 @@ export function projectStateToScene(
     const automaticWorktops: Worktop[] = [];
     const subjects: NonNullable<BlenderSubjectRoom['subjects']> = [];
     const fittings: NonNullable<BlenderRoom['fittings']> = [];
+    const integratedLights: LightFixture[] = [];
     const modules = Array.isArray(r.modules)
       ? (r.modules as Array<Record<string, unknown>>).flatMap((m) => {
           if (m.hidden || m.excludedFromProduction) return [];
@@ -428,12 +446,29 @@ export function projectStateToScene(
           const automatic = covered ? undefined : automaticWorktopForDisplay(mod, style);
           if (automatic) automaticWorktops.push(automatic);
           const inserts = Array.isArray(r.wardrobeInternals) ? r.wardrobeInternals.filter(insert => insert.moduleId === mod.id) : [];
+          for (const insert of inserts) {
+            const strip = wardrobeLedStrip(mod, insert, style);
+            if (!strip) continue;
+            const yaw = mod.orientation ?? 0;
+            const angle = yaw * Math.PI / 180;
+            integratedLights.push({
+              id: insert.id, kind: 'strip', style: 'shelf-strip',
+              x: center.x + strip.x * Math.cos(angle) - strip.z * Math.sin(angle),
+              y: center.y + strip.x * Math.sin(angle) + strip.z * Math.cos(angle),
+              z: moduleCarcassCenterYMm(mod, style) + strip.y,
+              rotationDeg: yaw + strip.rotationDeg, length: strip.length,
+              kelvin: strip.kelvin, lumens: strip.lumens, profileDirection: strip.profileDirection,
+            });
+          }
           const compiled = moduleToBlenderBoxes(mod, style, !covered && !automatic, inserts, photographicFronts, useSavedFronts, legacySkirtingFinish);
           const color = typeof m.color === 'string' ? m.color : undefined;
           return compiled.map((b) => {
             const out: BlenderModule = {
               ...(b.cabinetFront && { cabinetFront: true }),
               ...(b.cabinetGlass && { cabinetGlass: true }),
+              ...(b.wardrobeRail && { wardrobeRail: true }),
+              ...(b.cabinetGlassTint && { cabinetGlassTint: b.cabinetGlassTint }),
+              ...(b.cabinetGlassRoughness !== undefined && { cabinetGlassRoughness: b.cabinetGlassRoughness }),
               ...(b.automaticCountertop && { automaticCountertop: true }),
               ...(b.cabinetRoughnessRange && { cabinetRoughnessRange: b.cabinetRoughnessRange }),
               ...(b.shutterRoutes && { shutterRoutes: b.shutterRoutes }),
@@ -441,6 +476,7 @@ export function projectStateToScene(
               ...(b.sample && { sample: b.sample }),
               ...(b.photoAnchor && { photoAnchor: b.photoAnchor }),
               ...(b.oakStockUvOrigin && { oakStockUvOrigin: b.oakStockUvOrigin }),
+              ...(b.verticalOakGrain && { verticalOakGrain: true }),
               ...(b.geometry ? { geometry: b.geometry } : {}),
               x: b.x,
               z: b.z,
@@ -503,7 +539,7 @@ export function projectStateToScene(
         moduleStyles: Array.isArray(r.moduleStyles) ? r.moduleStyles as Space['moduleStyles'] : undefined,
       }),
     }, ceilingGridVersion === 2);
-    const lights = ([...authoredLights, ...ceilingDownlights.generated] as Array<Record<string, unknown>>)
+    const lights = ([...authoredLights, ...ceilingDownlights.generated, ...integratedLights] as Array<Record<string, unknown>>)
       .filter(l => !l.hidden && (l.on !== false || l.style || l.kind === 'recessed' || l.kind === 'rectangular-area')).map((l): BlenderLight => {
           if (l.kind === 'rectangular-area') {
             const emitter = (l as LightFixture).rectangularEmitter;
@@ -637,7 +673,7 @@ export function projectStateToScene(
         Array.isArray(r.windows) ? r.windows : [])) {
         const paint = wallTreatments.find(t => t.wallId === joint.wallId && !t.shapeMask);
         walls.push({ ...joint, ...(paint?.paintColor && { color: paint.paintColor }),
-          ...(paint?.paintSheen && { paintRoughness: wallPaintRoughness(paint.paintSheen) }) });
+          ...(paint?.paintSheen && { paintSheen: paint.paintSheen, paintRoughness: wallPaintRoughness(paint.paintSheen) }) });
       }
     }
     const stairs = exportStairs(r.stairs);
@@ -716,12 +752,14 @@ export function projectStateToScene(
           ? DOWNWARD_GLOBE_IES : supportsPendantPhotometry(d) ? embeddedIesText(d.lamp?.iesUrl) : undefined;
         const lampOptics = supplier && supplierLampOptics(d);
         return parts.length ? [{ id: d.id, supplier, ...(iesText && { iesText }), ...(lampOptics?.lumens && { lampOptics }), parts: parts.map(part =>
-          part.linen ? { ...part, mesh: drapedLinenMesh(part, decor) ?? bedLinenMesh(part.linen, part.curtainPanel) } : part) }] : [];
+          part.linen ? { ...part, linen: part.linen === 'relaxed-duvet' ? 'duvet' : part.linen,
+            mesh: drapedLinenMesh(part, decor) ?? bedLinenMesh(part.linen, part.curtainPanel, part.curtainGather) } : part) }] : [];
       }) }),
       subjects,
       trim,
       ceiling: fc && outline.length >= 3 ? {
         polygon: outline, height: ceilingZ, color: fc.color ?? '#f8fafc',
+        ...(fc.finish && { finish: fc.finish }),
         fixtures: ceilingDownlights.positions,
         cove: fc.coveHeightMm ? ceilingCoveEdges(outline, fc.coveInsetMm ?? 80).map((edge, i) =>
           hasCoveBank ? { ...edge, fixtureId: COVE_LIGHT_ID_PREFIX + i } : edge) : [],
@@ -754,6 +792,7 @@ export function projectStateToScene(
           ...(top.edgeProfile === 'ogee' && { profileMesh: ogeeWorktopMesh(top.polygon, top.cutouts ?? [], top.thickness) }),
           finishRotationDeg: top.finishRotationDeg, finishRepeat: top.finishRepeat,
           renderRoughness: top.renderRoughness ?? stock?.roughness,
+          stoneReliefPercent: top.stoneReliefPercent,
           ...(stock && { metallic: stock.metalness, clearcoat: stock.clearcoat }),
           ...(top.renderBaseColor && { renderBaseColor: top.renderBaseColor }),
           color: top.renderBaseColor ?? colorForMaterialName(top.material ?? 'countertop'),
@@ -997,7 +1036,8 @@ async function sceneFromState(
       const allowed = new Map(entries.map(e => [e.id, e.modelUrl]));
       for (const model of models) {
         if (builtInFurnitureModelUrl(model.catalogId, model.variant) === model.url ||
-            roundedSofaModelUrl(model.catalogId) === model.url || litChandelierModelUrl(model.catalogId) === model.url) {
+            roundedSofaModelUrl(model.catalogId) === model.url || litChandelierModelUrl(model.catalogId) === model.url ||
+            relaxedBedModelUrl(model.catalogId) === model.url) {
           const file = path.basename(model.url);
           const packed = path.resolve(__dirname, '../../scripts/furniture', file);
           model.file = await fs.access(packed).then(() => packed, () => path.resolve(__dirname, '../../../web/public/furniture', file));
@@ -1028,9 +1068,10 @@ function runBlender(
       cwd,
       env: { ...process.env, ...(extraEnv || {}) },
       // A verbose background render can fill an unread stdout pipe and stall.
-      stdio: ['ignore', reportProgress ? 'pipe' : 'ignore', 'pipe'],
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stderr = '';
+    let stdoutTail = '';
     let killed = false;
     let allocationFailed = false;
     const timer = setTimeout(() => {
@@ -1041,6 +1082,11 @@ function runBlender(
       const entry = chunk.toString();
       allocationFailed ||= blenderAllocationFailure.test(stderr.slice(-64) + entry);
       stderr = (stderr + entry).slice(-8192);
+    });
+    child.stdout?.on('data', (chunk) => {
+      const entry = stdoutTail + chunk.toString();
+      allocationFailed ||= blenderAllocationFailure.test(entry);
+      stdoutTail = entry.slice(-64);
     });
     if (reportProgress && child.stdout) {
       createInterface({ input: child.stdout }).on('line', line => {
@@ -1141,12 +1187,15 @@ function rebaseWallFinishes(source: BlenderWall, target: BlenderWall, faces: Ble
 }
 
 function mergeSharedWallFinishes(owner: BlenderWall, adjacent: BlenderWall[], link: RenderPassage, roomHeight: number) {
+  const texturedFinish = (sheen: BlenderWall['paintSheen']) =>
+    sheen === 'limewash' || sheen === 'fine-plaster' ? sheen : undefined;
   const retained = owner.finishes?.filter(face => face.side === link.ownerSide) ?? [];
   const back = adjacent.flatMap(wall => {
     const bottom = wall.bottom ?? 0;
     const paintColor = wall.color ?? '#e9e3d8', paintRoughness = wall.paintRoughness ?? .85;
-    const base: BlenderWallFinish[] = paintColor !== (owner.color ?? '#e9e3d8') || paintRoughness !== (owner.paintRoughness ?? .85)
-      ? [{ paintColor, paintRoughness, side: link.adjacentSide, from: 0, to: 1, width: wall.length,
+    const base: BlenderWallFinish[] = paintColor !== (owner.color ?? '#e9e3d8') || paintRoughness !== (owner.paintRoughness ?? .85) ||
+      texturedFinish(wall.paintSheen) !== texturedFinish(owner.paintSheen)
+      ? [{ paintColor, paintRoughness, paintSheen: wall.paintSheen, side: link.adjacentSide, from: 0, to: 1, width: wall.length,
           bottom, top: bottom + (wall.height ?? roomHeight), u: 0, v: 0, layer: -1 }]
       : [];
     const inside = wall.finishes?.filter(face => face.side === link.adjacentSide) ?? [];
@@ -1368,7 +1417,7 @@ export async function renderWithBlender(params: {
     result = await attempt(params.threads, device, timeoutMs);
     const retryThreads = Math.min(params.threads ?? 6, 6);
     const canReduceMemory = device === 'GPU' || params.threads === undefined || params.threads > retryThreads;
-    if (cycles && canReduceMemory && result.code !== 0 && !result.timedOut && result.allocationFailed &&
+    if (cycles && canReduceMemory && !result.timedOut && result.allocationFailed &&
         Date.now() - started < timeoutMs) {
       logger.warn({ jobId: params.jobId, retryThreads }, 'retrying Cycles after an allocation failure');
       await Promise.all([fs.rm(outputPath, { force: true }), fs.rm(linearPath, { force: true })]);
@@ -1376,7 +1425,7 @@ export async function renderWithBlender(params: {
       const remaining = timeoutMs - (Date.now() - started);
       if (remaining > 0) result = await attempt(retryThreads, 'CPU', remaining);
     }
-    if (result.code === 0 && captures.length) {
+    if (result.code === 0 && !result.allocationFailed && captures.length) {
       const image = await fs.stat(outputPath).catch(() => null);
       if (image?.size) {
         for (const capture of captures) captured[capture.field] = await readShotBlendReceipt(capture.temp);
@@ -1398,7 +1447,10 @@ export async function renderWithBlender(params: {
     await Promise.allSettled(captures.map(capture => fs.rm(capture.temp, { force: true })));
   }
   const { code, stderr, timedOut, allocationFailed } = result;
-  if (code !== 0) {
+  if (code !== 0 || allocationFailed) {
+    if (allocationFailed) {
+      await Promise.allSettled([fs.rm(outputPath, { force: true }), fs.rm(linearPath, { force: true })]);
+    }
     logger.error({ jobId: params.jobId, code, timedOut, timeoutMs, stderr: stderr.slice(-2000) }, 'blender render failed');
     if (timedOut) throw new Error(`Render timed out after ${Math.ceil(timeoutMs / 1000)} seconds. Retry the saved shot.`);
     if (allocationFailed) throw new Error('Blender ran out of memory while rendering this shot.');

@@ -1,15 +1,17 @@
 import { FurnitureModelUrlSchema, type CatalogItem, type DecorInstance, type Point2D, type Space, type Worktop } from '@lamna/types';
-import { displayWorktopTopZ, resolveCabinetStack } from './cabinetStack.js';
+import { displayWorktopTopZ, moduleCarcassCenterYMm, resolveCabinetStack } from './cabinetStack.js';
 import { pointInPolygon } from './placementWarnings.js';
 import { modulePlanOutline } from './planDrawScale.js';
 import { automaticWorktopForDisplay, automaticWorktopWithCutout, modulePlanCenter, worktopReplacesAutomaticTop } from './worktop.js';
-import { catalogFurnitureParts, furnitureModelFit, furnitureModelUrl, placedFurnitureModel, roundedSofaModelUrl } from './furniture.js';
+import { catalogFurnitureOutline, catalogFurnitureParts, furnitureModelFit, furnitureModelUrl, placedFurnitureModel, roundedSofaModelUrl } from './furniture.js';
 import { beddingAccessoryElevation, sofaSurfaceHeight } from './drapedLinen.js';
 import { wallChord } from './wallSolids.js';
 import { roomPolygon } from './roomPolygon.js';
 import { studioPropById } from './studioProps.js';
 import { collectionById } from './kitchenCollections.js';
 import { residentialSupportHeight } from './residentialSupport.js';
+import { panelsOf } from './panelsOf.js';
+import polygonClipping, { type Polygon } from 'polygon-clipping';
 
 const countertopAppliance = /^built-in:decor:app-(?:hob-|induction-|cooktop-|mw-counter$|otg$)/;
 const insetSinkId = 'built-in:decor:acc-inset-sink';
@@ -102,6 +104,30 @@ function plumbingMountsOnTop(id: string, points: Point2D[], top: Worktop) {
     (top.cutouts ?? []).some(hole => pointInPolygon(point, hole)) === (id === insetSinkId));
 }
 
+/** Use the bundled basin's under-rim profile to lay out an opening in an authored slab. */
+export function insetBasinWorktopOpening(room: Space, item: DecorInstance) {
+  if (item.catalogItemId !== insetSinkId || item.catalogModel?.modelUrl) return;
+  const fit = furnitureModelFit(item);
+  if (!fit) return;
+  const yaw = item.orientation * Math.PI / 180;
+  const cos = Math.cos(yaw), sin = Math.sin(yaw);
+  const ellipse = (radius: number) => Array.from({ length: 72 }, (_, index) => {
+    const angle = index * Math.PI / 36;
+    const x = Math.cos(angle) * fit.width * radius;
+    const y = Math.sin(angle) * fit.depth * radius;
+    return { x: item.position.x + x * cos + y * sin, y: item.position.y - x * sin + y * cos };
+  });
+  const opening = ellipse(.475);
+  const polygon = (points: Point2D[]): Polygon => [points.map(({x, y}) => [x, y])];
+  const rim = polygon(ellipse(.5));
+  const candidates = (room.worktops ?? []).filter(top => !top.hidden && top.polygon.length >= 3 &&
+    polygonClipping.difference(rim, polygon(top.polygon)).length === 0);
+  const [top] = candidates;
+  if (!top || candidates.length !== 1 || (top.cutouts ?? []).some(hole =>
+    hole.length >= 3 && polygonClipping.intersection(rim, polygon(hole)).length > 0)) return;
+  return { worktopId: top.id, cutouts: [...(top.cutouts ?? []), opening] };
+}
+
 /** The sink needs an opening; the mixer needs solid countertop at its base. */
 export function worktopPlumbingElevation(room: Space, item: DecorInstance) {
   const id = item.catalogItemId;
@@ -167,6 +193,69 @@ export function canRestOnSurface(item: DecorInstance): boolean {
   return mount ? mount === 'surface' : /^built-in:decor:(acc-|plant-tabletop|lt-table)/.test(id);
 }
 
+/** Return actual cabinet shelf elevations that can contain this item at its current plan position. */
+export function cabinetShelfSupports(room: Space, item: DecorInstance) {
+  const fit = canRestOnSurface(item) && furnitureModelFit(item);
+  if (!fit) return [];
+  return room.modules.flatMap(module => {
+    if (module.hidden || module.excludedFromProduction || !pointInPolygon(item.position, modulePlanOutline(module))) return [];
+    const style = room.moduleStyles?.find(value => value.moduleId === module.id);
+    const center = modulePlanCenter(module);
+    const angle = (module.orientation ?? 0) * Math.PI / 180;
+    // Furniture yaw turns in the opposite direction to cabinet plan rotation.
+    const relative = item.orientation * Math.PI / 180 + angle;
+    const dx = item.position.x - center.x, dz = item.position.y - center.y;
+    const localX = dx * Math.cos(angle) + dz * Math.sin(angle);
+    const localZ = -dx * Math.sin(angle) + dz * Math.cos(angle);
+    const footprintWidth = Math.abs(Math.cos(relative)) * fit.width + Math.abs(Math.sin(relative)) * fit.depth;
+    const footprintDepth = Math.abs(Math.sin(relative)) * fit.width + Math.abs(Math.cos(relative)) * fit.depth;
+    const centerY = moduleCarcassCenterYMm(module, style);
+    const panels = panelsOf(module, undefined, { style });
+    return panels.flatMap(shelf => {
+      const [x, y, z] = shelf.origin;
+      const [width, height, depth] = shelf.boxSize;
+      if (shelf.role !== 'shelf' || Math.abs(localX - x) + footprintWidth / 2 > width / 2 ||
+          Math.abs(localZ - z) + footprintDepth / 2 > depth / 2) return [];
+      const shelfTop = y + height / 2;
+      const intersects = panels.some(board => {
+        const [bx, by, bz] = board.origin;
+        const [bw, bh, bd] = board.boxSize;
+        return Math.abs(localX - bx) < (footprintWidth + bw) / 2 &&
+          Math.abs(localZ - bz) < (footprintDepth + bd) / 2 &&
+          by + bh / 2 > shelfTop + .001 && by - bh / 2 < shelfTop + fit.height - .001;
+      });
+      return intersects ? [] : [{ id: shelf.id, moduleId: module.id, name: shelf.name, z: centerY + shelfTop }];
+    });
+  }).sort((a, b) => a.z - b.z);
+}
+
+export function rugSupportElevation(room: Space, item: DecorInstance): number | undefined {
+  const kind = placedFurnitureModel(item)?.decorKind;
+  if (kind !== 'sofa' && kind !== 'chair' && kind !== 'dining' && kind !== 'bed') return;
+  const outline = catalogFurnitureOutline(item);
+  if (outline.length < 3) return;
+
+  const elevations = (room.decor ?? []).flatMap(rug => {
+    if (!rug.catalogItemId.startsWith('built-in:decor:rug-') || rug.catalogModel?.modelUrl) return [];
+    const pile = catalogFurnitureParts(rug).find(part => part.finish?.startsWith('rug-') && part.finish !== 'rug-binding');
+    if (!pile) return [];
+    const [cx, cy, cz] = pile.center;
+    const [width, height, depth] = pile.size;
+    const halfWidth = width / 2 - (pile.cornerRadiusMm ?? 0);
+    const halfDepth = depth / 2 - (pile.cornerRadiusMm ?? 0);
+    if (halfWidth <= 0 || halfDepth <= 0) return [];
+    const cos = Math.cos(pile.yaw), sin = Math.sin(pile.yaw);
+    const supported = outline.every(point => {
+      const dx = point.x - cx, dz = point.y - cz;
+      const x = (dx * cos - dz * sin) / halfWidth;
+      const z = (dx * sin + dz * cos) / halfDepth;
+      return pile.shape === 'cylinder' ? x * x + z * z <= 1 : Math.abs(x) <= 1 && Math.abs(z) <= 1;
+    });
+    return supported ? [cy + height / 2] : [];
+  });
+  return elevations.length ? Math.max(...elevations) : undefined;
+}
+
 export function surfaceAccessoryElevation(room: Space, item: DecorInstance): number | undefined {
   if (!canRestOnSurface(item)) return;
   const point = item.position;
@@ -187,6 +276,22 @@ export function surfaceAccessoryElevation(room: Space, item: DecorInstance): num
     } else {
       const stack = resolveCabinetStack(module, style);
       if (stack.countertopMm > 0) heights.push(stack.carcassTopMm + stack.countertopMm);
+      else if (module.type === 'base' || module.type === 'open' || module.type === 'corner') {
+        const center = modulePlanCenter(module);
+        const angle = (module.orientation ?? 0) * Math.PI / 180;
+        const dx = point.x - center.x, dz = point.y - center.y;
+        const localX = dx * Math.cos(angle) + dz * Math.sin(angle);
+        const localZ = -dx * Math.sin(angle) + dz * Math.cos(angle);
+        const centerY = moduleCarcassCenterYMm(module, style);
+        for (const panel of panelsOf(module, undefined, { style })) {
+          if (panel.role !== 'top') continue;
+          const [x, y, z] = panel.origin;
+          const [width, height, depth] = panel.boxSize;
+          if (Math.abs(localX - x) <= width / 2 && Math.abs(localZ - z) <= depth / 2) {
+            heights.push(centerY + y + height / 2);
+          }
+        }
+      }
     }
   }
 
@@ -255,9 +360,11 @@ export function placeCatalogDecor(item: CatalogItem, room: Space, point: Point2D
   }
   const isVanityMirror = catalogItemId === 'built-in:decor:art-vanity-mirror';
   const isShowerColumn = catalogItemId === 'built-in:decor:bath-shower-column';
-  if (isVanityMirror || isShowerColumn || mount === 'wall') {
+  const isSlatPanel = catalogItemId === 'built-in:decor:art-timber-slat-panel';
+  if (isVanityMirror || isShowerColumn || isSlatPanel || mount === 'wall') {
     // The column's catalogue height already includes the clearance under its valve.
-    const base = isShowerColumn ? 0 : isVanityMirror ? 1100 : Math.max(0, 1500 - item.defaultHeight / 2);
+    const base = isShowerColumn || isSlatPanel ? 0 : isVanityMirror ? 1100 : Math.max(0, 1500 - item.defaultHeight / 2);
+    const ceilingDrop = isSlatPanel && room.falseCeiling?.enabled ? room.falseCeiling.dropMm : 0;
     if (isVanityMirror) instance.z = base;
     const ring = roomPolygon(room);
     let nearest = isShowerColumn ? Infinity : 900;
@@ -265,7 +372,7 @@ export function placeCatalogDecor(item: CatalogItem, room: Space, point: Point2D
       if (wall.hidden || wall.shape === 'arc' || !wall.start || !wall.end) continue;
       const dx = wall.end.x - wall.start.x, dy = wall.end.y - wall.start.y;
       const length = Math.hypot(dx, dy), half = item.defaultWidth / 2;
-      if (length < item.defaultWidth || wall.height < base + item.defaultHeight) continue;
+      if (length < item.defaultWidth || wall.height - ceilingDrop < base + item.defaultHeight) continue;
       const ux = dx / length, uy = dy / length;
       const along = Math.max(half, Math.min(length - half, (point.x - wall.start.x) * ux + (point.y - wall.start.y) * uy));
       const cx = wall.start.x + ux * along, cy = wall.start.y + uy * along;

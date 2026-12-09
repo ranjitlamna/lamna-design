@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Arc, Stage, Layer, Line, Rect, Group, Text, Circle, Image as KonvaImage } from 'react-konva';
+import { Arc, Stage, Layer, Line, Rect, Group, Circle, Image as KonvaImage } from 'react-konva';
+import { PlanText as Text } from './PlanText';
 import type Konva from 'konva';
 import { Grid } from './Grid';
 import { useFloorPlanCamera } from './hooks';
@@ -29,12 +30,14 @@ import { formatLengthMmCompact } from '../../lib/lengthDisplay';
 import { catalogPlacementRefusal } from '../../lib/catalogPlacement';
 import { toast } from 'sonner';
 import { roomFaceAreas, roomPolygon } from '../../lib/geometry';
+import { resetRotateTool } from './tools/RotateTool';
 import { TOOL_HANDLERS, resetAllTools } from './tools';
 import type { ToolContext } from './tools/types';
 import { usePlaceDecor, usePlaceLight } from '../../hooks/usePlaceLight';
 import { catalogueLightAt } from '../../lib/placeCatalogLight';
 import { catalogFurnitureOutline, furnishingMark } from '@lamna/parametric';
 import { useFurnishQueue } from './tools/FurnishTool';
+import { isMoveToolPlacing, resetMoveTool } from './tools/MoveTool';
 import { SnapGuides } from './overlays/SnapGuides';
 import { PlanSnapChip } from './SnapBadge';
 import { AutoDimensions } from './overlays/AutoDimensions';
@@ -295,6 +298,8 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
   const userFramedRef = useRef(false);
   const framedRoomIdRef = useRef<string | null>(null);
   const zoomWindowActive = useWorkspace((s) => s.zoomWindowActive);
+  const zoomDragActive = useWorkspace(s => s.zoomDragActive);
+  const zoomDragPointer = useRef<{ x: number; y: number; previousY: number } | null>(null);
   const setZoomWindowActive = useWorkspaceStore((s) => s.setZoomWindowActive);
   const middlePanRef = useRef<{ x: number; y: number } | null>(null);
   const zoomWindowDrag = useRef<{ start: { x: number; y: number }; end: { x: number; y: number } } | null>(null);
@@ -369,7 +374,9 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
     const SNAP_CYCLE_TOOLS = new Set(['wall', 'beam', 'section', 'angular']);
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (t?.closest('input,textarea,select,[contenteditable="true"]')) return;
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey ||
+          t?.closest('input,textarea,select,[contenteditable="true"]') ||
+          document.querySelector('[role="dialog"][aria-modal="true"]:not([hidden])')) return;
       const wt = useWorkspaceStore.getState().activeTool;
       if (!SNAP_CYCLE_TOOLS.has(wt)) return;
       if (e.key === 's' || e.key === 'S') {
@@ -441,7 +448,8 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
   // ESC clears any tool's in-flight buffer
   useEffect(() => {
     const onEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') resetAllTools();
+      if (e.key === 'Escape' && !e.defaultPrevented &&
+          !document.querySelector('[role="dialog"][aria-modal="true"]:not([hidden])')) resetAllTools();
     };
     window.addEventListener('keydown', onEsc);
     return () => window.removeEventListener('keydown', onEsc);
@@ -451,6 +459,11 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
   useEffect(() => {
     resetAllTools({ keepPendingFurnish: activeTool === 'furnish' });
   }, [activeTool, room?.id]);
+
+  useEffect(() => () => {
+    resetMoveTool();
+    resetRotateTool();
+  }, []);
 
   const onWheel = useCallback(
     (e: Konva.KonvaEventObject<WheelEvent>) => {
@@ -654,7 +667,13 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
         if (pos) middlePanRef.current = { x: pos.x, y: pos.y };
         return;
       }
+      if (e.evt instanceof MouseEvent && e.evt.button !== 0) return;
       if (zoomWindowActive && e.evt instanceof MouseEvent && e.evt.button === 0) {
+        if (zoomDragActive) {
+          const point = stageRef.current?.getPointerPosition();
+          if (point) zoomDragPointer.current = { ...point, previousY: point.y };
+          return;
+        }
         const w = getWorld();
         if (w) {
           zoomWindowDrag.current = { start: { ...w }, end: { ...w } };
@@ -678,7 +697,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
       }
       handlePointerDown(e);
     },
-    [activeTool, room, getWorld, handlePointerDown, zoomWindowActive]
+    [activeTool, room, getWorld, handlePointerDown, zoomWindowActive, zoomDragActive]
   );
 
   const onStageMouseMove = useCallback(
@@ -690,6 +709,16 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
           userFramedRef.current = true;
           pan(pos.x - middlePanRef.current.x, pos.y - middlePanRef.current.y);
           middlePanRef.current = { x: pos.x, y: pos.y };
+        }
+        return;
+      }
+      if (zoomDragActive) {
+        const drag = zoomDragPointer.current;
+        const point = stageRef.current?.getPointerPosition();
+        if (drag && point && e.evt instanceof MouseEvent && (e.evt.buttons & 1)) {
+          userFramedRef.current = true;
+          zoomAt(drag, Math.exp((drag.previousY - point.y) / 140));
+          drag.previousY = point.y;
         }
         return;
       }
@@ -714,7 +743,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
         });
       }
     },
-    [activeTool, handlePointerMove, getWorld, sendCursor, pan, zoomWindowActive]
+    [activeTool, handlePointerMove, getWorld, sendCursor, pan, zoomWindowActive, zoomDragActive, zoomAt]
   );
 
   const onStageMouseUp = useCallback(
@@ -723,6 +752,11 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
         middlePanRef.current = null;
         return;
       }
+      if (zoomDragActive) {
+        zoomDragPointer.current = null;
+        return;
+      }
+      if (e.evt instanceof MouseEvent && e.evt.button !== 0) return;
       handlePointerUp();
       if (zoomWindowActive && zoomWindowDrag.current) {
         finishZoomWindow();
@@ -730,12 +764,13 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
       }
       finishMarquee();
     },
-    [handlePointerUp, finishMarquee, finishZoomWindow, zoomWindowActive]
+    [handlePointerUp, finishMarquee, finishZoomWindow, zoomWindowActive, zoomDragActive]
   );
 
   useEffect(() => {
     if (!zoomWindowActive) {
       zoomWindowDrag.current = null;
+      zoomDragPointer.current = null;
       setZoomWindowWorld(null);
     }
   }, [zoomWindowActive]);
@@ -920,7 +955,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
       onTouchEnd={handlePointerUp}
       style={{ background: 'var(--ws-canvas)', cursor }}
       onClick={(e) => {
-        if (e.target === e.target.getStage() && activeTool === 'select') {
+        if (!zoomWindowActive && e.target === e.target.getStage() && activeTool === 'select') {
           if (skipStageClearRef.current) {
             skipStageClearRef.current = false;
             return;
@@ -968,7 +1003,6 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
 
       <Layer>
         <RoomFill polygon={polygon} />
-        <RoomAreaLabel room={room} polygon={polygon} />
         {room.walls
           .filter((w) => !w.hidden && layerViz.visible(w.layerId))
           .map((wall) => {
@@ -1154,14 +1188,25 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
                 ...placementWarningsField(placed),
               });
             }}
-            disabled={publicViewerMode}
+            disabled={publicViewerMode || viewerTool !== 'select' || zoomWindowActive}
+            moveActive={!publicViewerMode && viewerTool === 'move'}
           />
         ))}
         {(room.decor ?? []).map(item => {
           const outline = catalogFurnitureOutline(item);
-          const movable = !publicViewerMode && activeTool === 'select';
+          const movable = !publicViewerMode && activeTool === 'select' && !zoomWindowActive;
           return <Group key={item.id} name="catalog-furniture" x={item.position.x} y={item.position.y}
-            listening={movable} draggable={movable} onDragEnd={event => {
+            listening={movable} draggable={movable}
+            onClick={event => {
+              event.cancelBubble = true;
+              if (event.evt.button === 0) pick({ kind: 'decor', id: item.id, parentId: room.id }, event.evt.shiftKey);
+            }}
+            onTap={event => {
+              event.cancelBubble = true;
+              pick({ kind: 'decor', id: item.id, parentId: room.id });
+            }}
+            onDragStart={() => pick({ kind: 'decor', id: item.id, parentId: room.id })}
+            onDragEnd={event => {
               const position = snap(event.target.position());
               updateDecor(room.id, item.id, { position });
               const saved = useDesignStore.getState().state.rooms.find(r => r.id === room.id)?.decor?.find(d => d.id === item.id);
@@ -1290,7 +1335,7 @@ export function FloorPlan({ width, height }: FloorPlanProps) {
         {totalJaaliHolesInRoom(room)} jaali holes
       </div>
     ) : null}
-    <PlanChrome scale={camera.scale} width={width} height={height} />
+    <PlanChrome scale={camera.scale} room={room} />
     </div>
   );
 }
@@ -1553,7 +1598,7 @@ function CommentPinsLayer({ roomId }: { roomId: string }) {
  * design store so it follows whatever the user picked in the daylight
  * controls — keeping the plan badge in lockstep with the 3D sun study.
  */
-function PlanChrome({ scale, width, height }: { scale: number; width: number; height: number }) {
+function PlanChrome({ scale, room }: { scale: number; room: Space }) {
   const northDeg = useDesignStore((s) => s.state.sun?.northRotationDeg ?? 0);
   const displayUnit = useWorkspace((s) => s.displayLengthUnit);
   const activeTool = useWorkspace((s) => s.activeTool);
@@ -1566,16 +1611,21 @@ function PlanChrome({ scale, width, height }: { scale: number; width: number; he
   const label = formatLengthMmCompact(niceMm, displayUnit);
   return (
     <div
+      data-testid="plan-chrome"
       style={{
         position: 'absolute',
         right: 16,
-        bottom: 16,
+        top: 16,
         pointerEvents: 'none',
         display: 'flex',
         gap: 12,
-        alignItems: 'flex-end',
+        alignItems: 'flex-start',
+        flexWrap: 'wrap',
+        justifyContent: 'flex-end',
+        maxWidth: 'calc(100% - 32px)',
       }}
     >
+      <RoomAreaLabel room={room} />
       {/* Scale bar */}
       <div
         style={{
@@ -1584,7 +1634,6 @@ function PlanChrome({ scale, width, height }: { scale: number; width: number; he
           padding: '6px 10px 4px',
           borderRadius: 6,
           fontSize: 11,
-          fontFamily: 'ui-monospace, SFMono-Regular, monospace',
           textAlign: 'center',
           minWidth: px + 20,
         }}
@@ -1625,7 +1674,6 @@ function PlanChrome({ scale, width, height }: { scale: number; width: number; he
           Quick measure: first click anchor · second click completes (or pick near anchor to cancel)
         </div>
       )}
-      <div style={{ width: 0, height: 0, opacity: 0 }}>{width}/{height}</div>
     </div>
   );
 }
@@ -1648,31 +1696,15 @@ function formatAreaM2(value: number): string {
   return `${whole}.${trimmed.padEnd(2, '0')}`;
 }
 
-function RoomAreaLabel({
-  room,
-  polygon,
-}: {
-  room: Space;
-  polygon: { x: number; y: number }[];
-}) {
-  if (polygon.length < 3) return null;
+function RoomAreaLabel({ room }: { room: Space }) {
   const areas = roomFaceAreas(room);
   if (!areas) return null;
-  const cx = polygon.reduce((sum, p) => sum + p.x, 0) / polygon.length;
-  const cy = polygon.reduce((sum, p) => sum + p.y, 0) / polygon.length;
   return (
-    <Text
-      x={cx}
-      y={cy}
-      width={1400}
-      offsetX={700}
-      offsetY={80}
-      align="center"
-      listening={false}
-      fontSize={120}
-      fill="#334155"
-      text={`${room.name}\nCentreline ${formatAreaM2(areas.centrelineM2)} m²\nInside ${formatAreaM2(areas.insideM2)} m²`}
-    />
+    <div className="max-w-full rounded-md border border-[color:var(--ws-overlay-border)] bg-[color:var(--card)] px-2 py-1 text-[11px] leading-tight shadow-sm">
+      <div className="break-words font-semibold">{room.name}</div>
+      <div>Centreline {formatAreaM2(areas.centrelineM2)} m²</div>
+      <div>Inside {formatAreaM2(areas.insideM2)} m²</div>
+    </div>
   );
 }
 
@@ -1959,6 +1991,7 @@ function ModuleShape({
   onSelect,
   onDragEnd,
   disabled,
+  moveActive,
 }: {
   mod: Module;
   unitNumber?: number;
@@ -1968,25 +2001,33 @@ function ModuleShape({
   onSelect: (shiftKey: boolean) => void;
   onDragEnd: (p: { x: number; y: number }) => void;
   disabled?: boolean;
+  moveActive: boolean;
 }) {
   const upperBand = planElevationBand(mod.type) === 'upper';
   const inset = upperBand ? UPPER_BAND_PLAN_INSET_MM : 0;
   const lExt = lCornerExtents(mod);
   const outlinePoints = localModuleOutline(mod);
+  const selectMoveTarget = () => {
+    if (moveActive && !isMoveToolPlacing() &&
+      (!isSelected || useWorkspaceStore.getState().selectionMulti.length === 0)) onSelect(false);
+  };
+
   return (
     <Group
       name={qaPlanNodeName('module', mod.id)}
       x={mod.x}
       y={mod.y}
       rotation={mod.orientation ?? 0}
-      draggable={!disabled}
+      draggable={!disabled && !moveActive}
+      onMouseDown={(e) => { if (e.evt.button === 0) selectMoveTarget(); }}
+      onTouchStart={selectMoveTarget}
       onClick={(e) => {
         e.cancelBubble = true;
-        onSelect(Boolean(e.evt.shiftKey));
+        if (!moveActive) onSelect(Boolean(e.evt.shiftKey));
       }}
       onTap={(e) => {
         e.cancelBubble = true;
-        onSelect(false);
+        if (!moveActive) onSelect(false);
       }}
       onDragEnd={(e) => {
         const node = e.target as Konva.Group;

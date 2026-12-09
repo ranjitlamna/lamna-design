@@ -1,7 +1,10 @@
 White Plaster 02 and Interior Tiles, Poly Haven, CC0.
 https://polyhaven.com/a/white_plaster_02
+Fine plaster uses the 1K diffuse scan with the existing roughness and displacement data.
 https://polyhaven.com/a/interior_tiles
 https://polyhaven.com/license
+
+Chevron flatweave (chevron-weave.png) is an original procedural texture for Lamna.
 
 Fabric Pattern 05, Poly Haven, CC0. Yarn contrast extracted from the colour scan
 and combined with the scanned roughness so the selected fabric controls the dye.
@@ -37,3 +40,13 @@ Oak Veneer 01 floorboards and veneer panels use the artist's OpenGL normal map a
 
 Suede HPL uses Lamna's synthetic press-plate approximation (32 mm repeat).
 The red channel stores height and the green channel modulates roughness. Catalogue photos supply the printed colour separately.
+
+Cast concrete ceiling uses an original Lamna procedural texture with a four-metre square repeat.
+
+Walnut Veneer by Jenelle van Heerden, Poly Haven (CC0). The 2K colour,
+roughness and OpenGL normal maps use the published 1.8 metre square repeat.
+https://polyhaven.com/a/walnut_veneer
+
+Beige Travertine uses the CC0 ambientCG Travertine 001 procedural colour,
+roughness and displacement maps at the published approximate 1.2 m repeat.
+https://ambientcg.com/view?id=Travertine001

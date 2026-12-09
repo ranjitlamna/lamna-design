@@ -20,7 +20,7 @@ const SectionView = lazy(() =>
  * quad) and hosts the modeling stage. Each pane is responsible for its own
  * size measurement.
  */
-export function CenterStage() {
+export function CenterStage({ floatingMeasurements = true }: { floatingMeasurements?: boolean }) {
   const view = useWorkspace((s) => s.viewMode);
 
   return (
@@ -121,7 +121,7 @@ export function CenterStage() {
           }
         />
       )}
-      <MeasurementHUD />
+      {floatingMeasurements && <MeasurementHUD />}
     </div>
   );
 }

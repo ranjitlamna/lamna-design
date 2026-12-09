@@ -19,7 +19,7 @@ import { kitchenCollection } from './kitchenCollections.js';
  *  - `decor-bedding`     beds (single/queen/king), bunk, divan, headboards
  *  - `decor-rugs`        rugs in standard sizes
  *  - `decor-plants`      planters small/medium/large
- *  - `decor-art`         frames, mirrors, wall murals
+ *  - `decor-art`         frames, mirrors, wall murals, slat panels
  *  - `decor-lighting`    pendants, floor lamps, table lamps, wall lamps
  *  - `decor-accessories` vases, books, cushions, throws, sculptures
  *  - `decor-outdoor`     patio chairs, swings, parasols, BBQ
@@ -190,6 +190,7 @@ const PLANTS: CatalogItem[] = [
 // ---------------------------------------------------------------------------
 
 const ART: CatalogItem[] = [
+  make('art-timber-slat-panel', 'Timber slat wall panel', 'art', 'decor-art', 960, 34, 2480),
   make('art-frame-a4', 'Art frame · A4 portrait', 'art', 'decor-art', 250, 30, 350),
   make('art-frame-a3', 'Art frame · A3 portrait', 'art', 'decor-art', 350, 30, 500),
   make('art-frame-small', 'Art frame · small (60×40)', 'art', 'decor-art', 600, 50, 400),
@@ -215,6 +216,7 @@ const LIGHTING: CatalogItem[] = [
   make('lt-pendant-small', 'Pendant · small Ø250', 'art', 'decor-lighting', 250, 250, 350),
   make('lt-pendant-large', 'Pendant · large Ø450', 'art', 'decor-lighting', 450, 450, 500),
   make('lt-pendant-bell', 'Bell pendant · spun metal', 'art', 'decor-lighting', 255, 255, 870),
+  make('lt-pendant-tube', 'Tube pendant · matte metal', 'art', 'decor-lighting', 54, 54, 720),
   make('lt-pendant-cluster', 'Pendant · cluster (3-arm)', 'art', 'decor-lighting', 600, 600, 800),
   make('lt-chandelier', 'Chandelier · medium', 'art', 'decor-lighting', 800, 800, 800),
   make('lt-chandelier-linear', 'Chandelier · linear opal globes', 'art', 'decor-lighting', 1100, 170, 600),

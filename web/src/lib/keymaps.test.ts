@@ -22,8 +22,9 @@ describe('keymaps', () => {
     expect(shortcutsForProfile('lamna')).toEqual(LAMNA_SHORTCUTS);
   });
 
-  it('sketchup shortcuts include zoom window', () => {
+  it('sketchup shortcuts include drag zoom', () => {
     const list = shortcutsForProfile('sketchup');
-    expect(list.some((s) => s.combo.includes('Shift+Z'))).toBe(true);
+    expect(list).toContainEqual({ combo: 'Z', description: 'Zoom (drag up or down)', scope: 'tool' });
+    expect(list).toContainEqual({ combo: 'Shift+Z', description: 'Zoom extents', scope: 'tool' });
   });
 });

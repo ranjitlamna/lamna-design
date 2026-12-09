@@ -61,6 +61,13 @@ describe('same-view lighting comparison', () => {
       { label: 'Window daylight', before: 'Window fill', after: 'Sky through glazing' },
     ]);
   });
+  it('reports fixed sky strength only when daylight balancing uses it', () => {
+    const before = { balanceDaylight: true };
+    expect(stillLightingDifferences(before, { ...before, balanceDaylightPreserveSky: true })).toEqual([
+      { label: 'Keep sky strength fixed', before: 'Off', after: 'On' },
+    ]);
+    expect(stillLightingDifferences({}, { balanceDaylightPreserveSky: true })).toEqual([]);
+  });
   it('reports fixed backdrop brightness only when it affects the still', () => {
     const manual = { backdropHdri: 'night.hdr' as const };
     expect(stillLightingDifferences(manual, { ...manual, independentBackdropExposure: true })).toEqual([

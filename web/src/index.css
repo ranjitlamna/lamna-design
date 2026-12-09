@@ -1,5 +1,6 @@
-@import url('https://fonts.googleapis.com/css2?family=Manrope:ital,wght@0,300..800;1,300..800&family=Outfit:wght@300..800&display=swap');
 @import 'tailwindcss';
+@import './fonts/montserrat/index.css';
+@import './fonts/montserrat/wght-italic.css';
 
 /* Match LamnaPlus theming: CSS variables drive colors so light/dark and any
    future theme overrides stay in one place. Class names like `bg-[var(--card)]`
@@ -19,8 +20,8 @@
   --primary-dim: #006a7a;
   --ring: rgba(0, 143, 163, 0.35);
   --surface-elevated: #ffffff;
-  --font-display: 'Outfit', 'Manrope', system-ui, sans-serif;
-  --font-sans: 'Manrope', system-ui, sans-serif;
+  /* Shared by DOM text and plan canvas labels. */
+  --app-font: 'Montserrat Variable', system-ui, sans-serif;
 
   /* Workspace shell tokens (used by DockManager / ToolRail / Inspector) */
   --ws-rail: #f3f4f5;
@@ -74,7 +75,8 @@
 }
 
 @theme {
-  --font-sans: var(--font-sans);
+  --font-sans: var(--app-font);
+  --font-mono: var(--app-font);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-muted: var(--muted);
@@ -91,8 +93,22 @@ body,
   overflow-x: hidden;
 }
 
+html {
+  font-family: var(--app-font);
+  font-weight: 500;
+}
+
+[data-sonner-toaster] {
+  font-family: inherit;
+}
+
+@layer utilities {
+  .font-mono {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
 body {
-  font-family: var(--font-sans);
   background: var(--background);
   color: var(--foreground);
 }
@@ -221,7 +237,7 @@ body {
   font-variant-numeric: tabular-nums;
   color: var(--foreground);
   box-shadow: var(--ws-shadow-soft);
-  font-family: var(--font-sans);
+  font-family: var(--app-font);
   white-space: nowrap;
   z-index: 30;
 }

@@ -2,6 +2,7 @@
 import base64
 from pathlib import Path
 import runpy
+from struct import pack
 
 import bpy
 from mathutils import Vector
@@ -10,7 +11,7 @@ root = Path(__file__).resolve().parents[1]
 worker = runpy.run_path(str(root / 'server/scripts/blender-render.py'))
 slugs = (
     'studio-channel-lumbar', 'studio-quilted-euro', 'studio-linen-bolster',
-    'studio-round-tufted-cushion', 'studio-layered-bed-pillows', 'studio-quilt-stack',
+    'studio-round-tufted-cushion', 'studio-layered-bed-pillows', 'studio-quilt-stack', 'studio-leaning-linen-pillow',
 )
 side = 29
 rows = []
@@ -34,14 +35,15 @@ for slug in slugs:
                 hit, point, _, _ = obj.ray_cast(inverse @ start, direction)
                 if hit:
                     heights.append((obj.matrix_world @ point).z)
-            samples.append(1 + min(254, max(0, round(min(heights) * 254))) if heights else 0)
+            value = 1 + min(65534, max(0, round(min(heights) * 65534))) if heights else 0
+            samples.extend(pack('<H', value))
     assert any(samples), asset
     rows.append(f"  ['{slug}', '{base64.b64encode(samples).decode()}'],")
 
 output = root / 'packages/parametric/src/beddingAccessoryFeet.ts'
 output.write_text(
     '// Underside heights sampled upward from the bundled GLBs using the native importer.\n'
-    '// Bytes 1 through 255 encode 0 through 1 of model height. Zero denotes a missed ray.\n'
+    '// Little-endian values 1 through 65535 encode 0 through 1 of model height. Zero denotes a missed ray.\n'
     f'export const beddingFootprintSize = {side};\n'
     'export const beddingAccessoryFeet = new Map<string, string>([\n'
     + '\n'.join(rows) + '\n]);\n',

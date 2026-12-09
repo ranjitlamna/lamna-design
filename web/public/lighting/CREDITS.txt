@@ -14,3 +14,5 @@ studio            studio_small_03_1k.hdr
 sunset            venice_sunset_1k.hdr
 warehouse         empty_warehouse_01_1k.hdr
 courtyard         residential_garden_1k.hdr (Poly Haven, CC0)
+suburban-garden   suburban_garden_1k.hdr (Dimitrios Savva and Jarod Guest, Poly Haven, CC0)
+                  https://polyhaven.com/a/suburban_garden

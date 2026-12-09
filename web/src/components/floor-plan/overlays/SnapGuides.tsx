@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
-import { Circle, Group, Line, Rect, Text } from 'react-konva';
+import { Circle, Group, Line, Rect } from 'react-konva';
+import { PlanText as Text } from '../PlanText';
 import { useDesignStore } from '../../../stores/design.store';
 import { useFloorPlanCamera } from '../hooks';
 import { useWorkspace } from '../../../stores/workspace.store';

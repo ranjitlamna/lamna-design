@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 
-import { Circle, Line, Text } from 'react-konva';
+import { Circle, Group, Line, Rect } from 'react-konva';
+import { PlanText as Text } from '../PlanText';
 
-import { temporalStore, useDesignStore } from '../../../stores/design.store';
+import { useDesignStore } from '../../../stores/design.store';
 
 import { useWorkspaceStore } from '../../../stores/workspace.store';
 
@@ -28,7 +29,6 @@ let targetRoomId: string | null = null;
 
 let startModules = new Map<string, { x: number; y: number; orientation: number }>();
 
-let temporalPaused = false;
 
 
 
@@ -37,34 +37,6 @@ const listeners = new Set<() => void>();
 function emit() {
 
   listeners.forEach((l) => l());
-
-}
-
-
-
-function pauseTemporal() {
-
-  if (!temporalPaused) {
-
-    temporalStore.getState().pause();
-
-    temporalPaused = true;
-
-  }
-
-}
-
-
-
-function resumeTemporal() {
-
-  if (temporalPaused) {
-
-    temporalStore.getState().resume();
-
-    temporalPaused = false;
-
-  }
 
 }
 
@@ -108,71 +80,11 @@ function captureStartModules(roomId: string) {
 
 
 
-function restoreRotations() {
-
-  if (!targetRoomId) return;
-
-  const ds = useDesignStore.getState();
-
-  for (const id of targetModuleIds) {
-
-    const start = startModules.get(id);
-
-    if (!start) continue;
-
-    ds.updateModule(targetRoomId, id, {
-
-      x: start.x,
-
-      y: start.y,
-
-      orientation: start.orientation,
-
-    });
-
-  }
-
-}
-
-
-
-function applyRotateDeltaLive(delta: number) {
-
-  if (!center || !targetRoomId) return;
-
-  const ds = useDesignStore.getState();
-
-  for (const id of targetModuleIds) {
-
-    const start = startModules.get(id);
-
-    if (!start) continue;
-
-    const pos = rotatePoint({ x: start.x, y: start.y }, center, delta);
-
-    ds.updateModule(targetRoomId, id, {
-
-      x: Math.round(pos.x),
-
-      y: Math.round(pos.y),
-
-      orientation: ((start.orientation + delta) % 360 + 360) % 360,
-
-    });
-
-  }
-
-}
-
-
-
 function commitRotateDelta(delta: number) {
 
   if (!center || !targetRoomId || !targetModuleIds.length) return;
 
-  restoreRotations();
 
-  resumeTemporal();
 
   useDesignStore.setState((s) => {
 
@@ -296,7 +208,6 @@ export const rotateTool: ToolHandler = {
 
       phase = 'sweep';
 
-      pauseTemporal();
 
       emit();
 
@@ -338,7 +249,6 @@ export const rotateTool: ToolHandler = {
 
       ctx.setHud({ length: null, angle: delta, snap: null, snapBadge: null });
 
-      applyRotateDeltaLive(delta);
 
     } else if (phase === 'ref' && center) {
 
@@ -350,7 +260,7 @@ export const rotateTool: ToolHandler = {
 
   },
 
-  renderOverlay: () => <RotateOverlay />,
+  renderOverlay: ctx => <RotateOverlay scale={ctx.camera.scale} />,
 
 };
 
@@ -380,15 +290,15 @@ function clearRotateState() {
 
 export function resetRotateTool() {
 
-  if (phase === 'sweep') restoreRotations();
 
-  resumeTemporal();
 
   clearRotateState();
 
 }
 
 
+
+export function isRotateToolSweeping() { return phase === "sweep" && targetModuleIds.length > 0; }
 
 export function applyRotateDegrees(deg: number) {
 
@@ -422,7 +332,7 @@ export function rotatePointAround(p: WorldPoint, pivot: WorldPoint, deltaDeg: nu
 
 
 
-function RotateOverlay() {
+function RotateOverlay({ scale }: { scale: number }) {
 
   const [, tick] = useState(0);
 
@@ -440,12 +350,22 @@ function RotateOverlay() {
 
   }, []);
 
+  const room = useDesignStore(s => s.state.rooms.find(room => room.id === targetRoomId));
   if (!center) return null;
+  const pivot = center;
+  const raw = ref && cursor ? angleDeg(pivot, cursor) - angleDeg(pivot, ref) : 0;
+  const delta = useWorkspaceStore.getState().infer3dAxisLock ? raw : snapAngle(raw);
 
   return (
 
     <>
 
+      {phase === "sweep" && room?.modules.filter(mod => startModules.has(mod.id)).map(mod => {
+        const pos = rotatePoint(mod, pivot, delta);
+        return <Group key={mod.id} x={pos.x} y={pos.y} rotation={(mod.orientation ?? 0) + delta} listening={false}>
+          <Rect width={mod.width} height={mod.depth} stroke="#ea580c" strokeWidth={2 / scale} fill="#f59e0b33" />
+        </Group>;
+      })}
       <Circle x={center.x} y={center.y} radius={50} fill="#f59e0b" opacity={0.5} listening={false} />
 
       {ref && (
@@ -466,9 +386,9 @@ function RotateOverlay() {
 
             y={cursor.y}
 
-            text={`${Math.round(angleDeg(center, ref) - angleDeg(center, cursor))}°`}
+            text={`${Math.round(delta)}°`}
 
-            fontSize={140}
+            fontSize={12 / scale}
 
             fill="#c2410c"
 

@@ -35,10 +35,6 @@ export function BrandingProvider({ children }: { children: ReactNode }) {
     set('--muted-foreground', data.mutedForegroundColor);
     set('--border', data.borderColor);
     set('--destructive', data.dangerColor);
-    if (data.fontFamily) {
-      root.style.setProperty('font-family', data.fontFamily);
-      written.push('font-family');
-    }
     if (data.productName) {
       const prev = document.title;
       document.title = data.productName;

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { Group, Rect, Text } from 'react-konva';
+import { Group, Rect } from 'react-konva';
+import { PlanText as Text } from './PlanText';
 import { useDesignStore } from '../../stores/design.store';
 import { useWorkspace } from '../../stores/workspace.store';
 

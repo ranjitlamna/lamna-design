@@ -1,16 +1,84 @@
 /** Shared cloth surface in local unit coordinates, with Y up. */
-export type BedLinen = 'duvet' | 'pillow' | 'cushion' | 'throw' | 'quilt' | 'fold' | 'curtain';
+export type BedLinen = 'duvet' | 'relaxed-duvet' | 'pillow' | 'cushion' | 'throw' | 'quilt' | 'fold' | 'curtain';
 export type CurtainPanel = 'left' | 'right';
 export type LinenMesh = { positions: number[]; indices: number[]; columns: number; rows: number };
 
 const surfaces = new Map<string, LinenMesh>();
+const curtainSurfaces = new Map<string, LinenMesh>();
+const curtainGatherFits = new Map<string, number>();
+const curtainFitDrops = [.25, .5, .75];
+const maximumCurtainGather = 4;
 
-export function bedLinenMesh(kind: BedLinen, panel: CurtainPanel = 'left'): LinenMesh {
-  const key = kind === 'curtain' ? kind + '-' + panel : kind;
-  const cached = surfaces.get(key);
+export function curtainPanelWidth(railWidth: number, openingPercent: number): number {
+  return railWidth * (.25 + .31 * (1 - openingPercent / 100));
+}
+
+function curtainSection(u: number, drop: number, hand: number, gather: number) {
+  const innerEdge = ((1 + hand * u) / 2) ** 5;
+  const fan = Math.sin(Math.PI * drop * .84);
+  // The heading stays at the ring positions as folds collect below the tape.
+  const phaseScale = 1 + (gather - 1) * (1 - Math.exp(-15 * drop));
+  const basePhase = Math.PI * (3.55 * u + .23 * Math.sin(4.65 * u + hand * .9)
+    + .55 * fan * Math.sin(3.3 * u + 1.8 * drop + hand) + .19 * hand * drop);
+  const phase = basePhase + Math.PI * 3.55 * (phaseScale - 1) * u;
+  const tape = 1 - Math.exp(-16 * drop);
+  const hem = Math.exp(-(((1 - drop) / .033) ** 2));
+  const pocket = Math.exp(-(((drop - .17) / .10) ** 2));
+  const fullness = .27 + .078 * Math.sin(6.1 * u + 4.7 * drop + hand) + .045 * drop;
+  const x = u * (.425 + .052 * drop) + .025 * fan * Math.sin(3.4 * u + hand) - hand * .027 * innerEdge * fan;
+  const fold = (angle: number) => (.065 + tape * fullness) * Math.sin(angle)
+    + .025 * pocket * Math.sin(2.3 * angle - hand);
+  // Keep the side hems on their drape as more pleats collect inside the panel.
+  const edgeDistance = Math.min(1, (1 - Math.abs(u)) / .18);
+  const interior = edgeDistance * edgeDistance * (3 - 2 * edgeDistance);
+  const baseline = fold(basePhase);
+  const z = baseline + interior * (fold(phase) - baseline) + .075 * innerEdge * fan + .022 * hem;
+  return { x, z };
+}
+
+function averageCurtainWidth(width: number, depth: number, hand: number, gather: number): number {
+  const steps = 144;
+  let length = 0;
+  for (const drop of curtainFitDrops) {
+    let previous = curtainSection(-1, drop, hand, gather);
+    for (let i = 1; i <= steps; i++) {
+      const point = curtainSection(2 * i / steps - 1, drop, hand, gather);
+      length += Math.hypot((point.x - previous.x) * width, (point.z - previous.z) * depth);
+      previous = point;
+    }
+  }
+  return length / curtainFitDrops.length;
+}
+
+/** Retain the developed fabric width across the panel body as it opens. */
+export function curtainGatherForWidth(width: number, depth: number, closedWidth: number, panel: CurtainPanel): number {
+  if (!(width > 0 && depth > 0 && closedWidth > width)) return 1;
+  const key = [width, depth, closedWidth, panel].join(':');
+  const cached = curtainGatherFits.get(key);
+  if (cached !== undefined) return cached;
+  const hand = panel === 'left' ? 1 : -1;
+  const target = averageCurtainWidth(closedWidth, depth, hand, 1);
+  let low = 1, high = maximumCurtainGather;
+  for (let i = 0; i < 13; i++) {
+    const middle = (low + high) / 2;
+    if (averageCurtainWidth(width, depth, hand, middle) < target) low = middle;
+    else high = middle;
+  }
+  const gather = Math.round((low + high) * 50) / 100;
+  if (curtainGatherFits.size >= 128) curtainGatherFits.delete(curtainGatherFits.keys().next().value!);
+  curtainGatherFits.set(key, gather);
+  return gather;
+}
+
+export function bedLinenMesh(kind: BedLinen, panel: CurtainPanel = 'left', gather = 1): LinenMesh {
+  const isCurtain = kind === 'curtain';
+  const key = isCurtain ? `${panel}:${gather}` : kind;
+  const cache = isCurtain ? curtainSurfaces : surfaces;
+  const cached = cache.get(key);
   if (cached) return cached;
   const positions: number[] = [], indices: number[] = [];
-  const nx = 48, nz = kind === 'curtain' ? 60 : 36;
+  const nx = isCurtain ? Math.max(48, Math.min(144, Math.ceil(48 * gather))) : 48;
+  const nz = isCurtain ? 60 : 36;
   // Two skins share their perimeter strip. The turned hem remains visible in low views.
   for (const lower of [false, true]) {
     for (let row = 0; row <= nz; row++) {
@@ -48,22 +116,10 @@ export function bedLinenMesh(kind: BedLinen, panel: CurtainPanel = 'left'): Line
         } else if (kind === 'curtain') {
           const drop = (1 + v) / 2;
           const hand = panel === 'left' ? 1 : -1;
-          const innerEdge = Math.pow((1 + hand * u) / 2, 5);
-          const fan = Math.sin(Math.PI * drop * .84);
-          // The tape holds the gathers in place. Each panel hangs on its own
-          // vertical grain, with some folds merging before reaching the hem.
-          const phase = Math.PI * (3.55 * u + .23 * Math.sin(4.65 * u + hand * .9)
-            + .55 * fan * Math.sin(3.3 * u + 1.8 * drop + hand) + .19 * hand * drop);
-          const wave = Math.sin(phase);
-          const tape = 1 - Math.exp(-16 * drop);
-          const hem = Math.exp(-Math.pow((1 - drop) / .033, 2));
-          const pocket = Math.exp(-Math.pow((drop - .17) / .10, 2));
-          const fullness = .27 + .078 * Math.sin(6.1 * u + 4.7 * drop + hand) + .045 * drop;
-          x = u * (.425 + .052 * drop) + .025 * fan * Math.sin(3.4 * u + hand)
-            - hand * .027 * innerEdge * fan;
+          const section = curtainSection(u, drop, hand, gather);
+          x = section.x;
           y = -.496 * v + .004 * Math.pow(drop, 4) * (1 + .75 * Math.sin(6.3 * u + hand));
-          z = (.065 + tape * fullness) * wave + .025 * pocket * Math.sin(2.3 * phase - hand)
-            + .075 * innerEdge * fan + .022 * hem - (lower ? .014 : 0);
+          z = section.z - (lower ? .014 : 0);
         } else if (kind === 'fold') {
           x = u * (.495 - .012 * Math.pow(v, 8));
           z = v * (.493 - .012 * Math.pow(u, 8));
@@ -81,7 +137,7 @@ export function bedLinenMesh(kind: BedLinen, panel: CurtainPanel = 'left'): Line
           x += 0.004 * side * Math.sin(v * 20);
           z += 0.005 * (foot * Math.cos(17 * u) + Math.pow(Math.max(0,-v), 5) * Math.sin(8 * u));
           y = 0.29 + 0.11 * (1 - u * u) + 0.045 * pleat - 0.69 * hang - (lower ? 0.06 : 0);
-          if (kind === 'duvet') {
+          if (kind === 'duvet' || kind === 'relaxed-duvet') {
             // The fabric gathers towards one corner. The folds fade across the
             // supported top, then continue down the side and under the hem.
             const turn = v - .24 + .37 * u + .17 * u * u;
@@ -99,9 +155,28 @@ export function bedLinenMesh(kind: BedLinen, panel: CurtainPanel = 'left'): Line
             const hangVariation = .13 * foot * foot * footFlute + .075 * side * side * sideFlute;
             y = .235 + .065 * (1 - u * u) + (broadFold - crease + gather) * (1 - hang)
               - .73 * hang + hangVariation;
-            // Hold up the end of the fold where it still rests on the mattress.
-            const overhang = Math.max(Math.abs(x) - .464, z - .467, 0);
-            y = Math.max(y, .19 - 46 * overhang) - (lower ? .06 : 0);
+            if (kind === 'relaxed-duvet') {
+              // Push past the bed frame before the unsupported hem drops.
+              x += Math.sign(u) * .034 * roll(side);
+              z += .052 * roll(foot);
+              // Folds spread from the tucked corners and decay across the top.
+              // Both skins receive the same displacement to keep the hem closed.
+              const rightFold = u - .69 + .23 * (1 - v) - .13 * v * v;
+              const leftFold = u + .71 - .25 * (1 - v) + .12 * v * v;
+              const rightBunch = .21 * Math.exp(-((rightFold / .095) ** 2) - (((v - .22) / .57) ** 2));
+              const leftBunch = .16 * Math.exp(-((leftFold / .09) ** 2) - (((v + .33) / .54) ** 2));
+              const crossing = v + .36 - .26 * u + .19 * u * u;
+              const crossFold = .14 * Math.exp(-((crossing / .07) ** 2) - (((u - .3) / .61) ** 2));
+              const folds = (rightBunch + leftBunch + crossFold) * (1 - hang);
+              y += .40 * broadFold * (1 - hang) - .68 * hang
+                + folds + .15 * foot * foot * footFlute + .10 * side * side * sideFlute;
+              const overhang = Math.max(Math.abs(x) - .488, z - .499, 0);
+              y = Math.max(y, .19 - 76 * overhang) - (lower ? .06 : 0);
+            } else {
+              // Hold up the end of the fold where it still rests on the mattress.
+              const overhang = Math.max(Math.abs(x) - .464, z - .467, 0);
+              y = Math.max(y, .19 - 46 * overhang) - (lower ? .06 : 0);
+            }
           } else if (kind === 'quilt') {
             // Let folds bunch along a curved diagonal and taper into the
             // supported fabric. The side and foot still drop over the mattress.
@@ -143,6 +218,7 @@ export function bedLinenMesh(kind: BedLinen, panel: CurtainPanel = 'left'): Line
     edge(row*stride+nx,(row+1)*stride+nx);
   }
   const mesh = { positions, indices, columns: nx + 1, rows: nz + 1 };
-  surfaces.set(key, mesh);
+  if (isCurtain && cache.size >= 24) cache.delete(cache.keys().next().value!);
+  cache.set(key, mesh);
   return mesh;
 }

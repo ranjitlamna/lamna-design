@@ -1,6 +1,7 @@
+import { activateEditorTool } from '../lib/activateEditorTool';
 import { useEffect } from 'react';
 import { toast } from 'sonner';
-import { temporalStore, useDesignStore } from '../stores/design.store';
+import { groupDesignHistory, temporalStore, useDesignStore } from '../stores/design.store';
 import {
   useWorkspaceStore,
   selectionKey,
@@ -18,12 +19,13 @@ import {
   shortcutsForProfile,
   toolKeysForProfile,
 } from '../lib/keymaps';
-import { commitMoveDistanceMm } from '../components/floor-plan/tools/MoveTool';
-import { applyRotateDegrees } from '../components/floor-plan/tools/RotateTool';
-import { setMoveToolAxis } from '../components/floor-plan/tools/MoveTool';
-import { commitWallLengthMm } from '../components/floor-plan/tools/WallTool';
-import { commitArcWallRadiusMm } from '../components/floor-plan/tools/ArcWallTool';
+import { commitMoveDistanceMm, isMoveToolPlacing, moveNeedsDirection, toggleMoveCopy } from '../components/floor-plan/tools/MoveTool';
+import { applyRotateDegrees, isRotateToolSweeping } from '../components/floor-plan/tools/RotateTool';
+import { canCorrectCabinetMove, clearMoveCorrection, commitMovePlanCoordinates, setMoveToolAxis, setMoveInferenceLock } from '../components/floor-plan/tools/MoveTool';
+import { commitWallLengthMm, isWallToolDrawing } from '../components/floor-plan/tools/WallTool';
+import { commitArcWallRadiusMm, isArcWallToolDrawing } from '../components/floor-plan/tools/ArcWallTool';
 import { commitSplineVcbPoint } from '../components/floor-plan/tools/DraftTools';
+import { parseMeasurementLengthMm } from '../lib/lengthDisplay';
 import { runCsgBooleanFromSelection } from '../lib/csgSelection';
 
 export type { ShortcutEntry } from '../lib/keymaps';
@@ -41,6 +43,12 @@ function removeDesignItem(
       if (room.modules.some((m) => m.id === id)) ds.removeModule(roomId, id);
       else if (room.sectionPlanes?.some((p) => p.id === id)) ds.removeSectionPlane(roomId, id);
       else if (room.lights?.some((l) => l.id === id)) ds.removeLight(roomId, id);
+      break;
+    case 'decor':
+      ds.removeDecor(roomId, id);
+      break;
+    case 'comment':
+      ds.removeLeader(roomId, id);
       break;
     case 'stair':
       if (room.stairs?.some((s) => s.id === id)) ds.removeStair(roomId, id);
@@ -109,9 +117,7 @@ export const VCB_TOOLS: ReadonlySet<Tool> = new Set([
   'arc-wall',
   'move',
   'rotate',
-  'measure',
   'draft-spline',
-  'sweep',
 ]);
 
 /**
@@ -121,36 +127,70 @@ export const VCB_TOOLS: ReadonlySet<Tool> = new Set([
  */
 export function applyVcbEnter(ws = useWorkspaceStore.getState()) {
   const raw = ws.vcbDraft.trim();
-  if (!raw) return;
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n <= 0) return;
+  if (!raw) return false;
   const tool = ws.activeTool;
+  if (ws.viewMode === "3d" && (tool === "move" || tool === "rotate")) return false;
   const roomId = useDesignStore.getState().selectedRoomId;
-  if (tool === 'wall' && roomId) {
-    if (commitWallLengthMm(roomId, n)) ws.setVcbDraft('');
-    return;
+  const finish = () => {
+    ws.setVcbDraft("");
+    ws.setHud({ length: null, angle: null, snap: null, snapBadge: null });
+    return true;
+  };
+  if (tool === "draft-spline" && roomId) return commitSplineVcbPoint(raw, roomId) && finish();
+  if (tool === "rotate") {
+    const degrees = Number(raw.replace(/\s*(?:°|deg)$/i, ""));
+    if (Number.isFinite(degrees) && degrees !== 0 && applyRotateDegrees(degrees)) return finish();
+    toast.error("Pick a pivot and a reference point, then enter a nonzero angle.");
+    return false;
   }
-  if (tool === 'arc-wall' && roomId) {
-    if (commitArcWallRadiusMm(roomId, n)) ws.setVcbDraft('');
-    return;
+  if (!roomId || !["wall", "arc-wall", "move"].includes(tool)) return false;
+  if (tool === "move" && ws.keymap === 'sketchup' && /^[<\[]/.test(raw)) {
+    const relative = raw.startsWith('<');
+    const components = raw.slice(1, -1).split(',').map(value => value.trim());
+    const readCoordinate = (value: string) => {
+      if (/^[+-]?0+(?:\.0+)?(?:\s*(?:mm|cm|m|ft|in|'|"))?$/.test(value)) return 0;
+      const mm = parseMeasurementLengthMm(value.replace(/^[+-]/, ''));
+      return mm === null ? NaN : value.startsWith('-') ? -mm : mm;
+    };
+    const [x, y, z = 0] = components.map(readCoordinate);
+    if (!raw.endsWith(relative ? '>' : ']') || components.length < 2 || components.length > 3 ||
+        !Number.isFinite(x) || !Number.isFinite(y) || z !== 0) {
+      toast.error('Use [x, y] for a Plan point or <dx, dy> for a Plan offset. Z must be zero.');
+      return false;
+    }
+    if (commitMovePlanCoordinates(roomId, x, y, relative)) return finish();
+    toast.error('Start a Move in Plan before entering coordinates.');
+    return false;
   }
-  if (tool === 'move' && roomId) {
-    if (commitMoveDistanceMm(roomId, n)) ws.setVcbDraft('');
-    return;
+  if (tool === "move" && moveNeedsDirection()) {
+    toast.message("Aim the pointer in the move direction on the plan, then press Enter.");
+    return false;
   }
-  if (tool === 'rotate') {
-    if (applyRotateDegrees(n)) ws.setVcbDraft('');
-    return;
+  const sign = tool === "move" && raw.startsWith("-") ? -1 : 1;
+  const mm = parseMeasurementLengthMm(sign < 0 ? raw.slice(1) : raw);
+  if (mm === null) {
+    toast.error(tool === "move" ? "Enter a positive length, such as 305 mm or 1 ft." : "Enter a positive length, such as 305 mm or 1 ft.");
+    return false;
   }
-  if (tool === 'draft-spline' && roomId && raw.includes(',')) {
-    if (commitSplineVcbPoint(raw, roomId)) ws.setVcbDraft('');
-    return;
-  }
+  const commit = tool === "wall" ? commitWallLengthMm
+    : tool === "arc-wall" ? commitArcWallRadiusMm : commitMoveDistanceMm;
+  if (commit(roomId, sign * mm)) return finish();
+  toast.error("Start the tool on the plan and check that the requested distance is valid.");
+  return false;
 }
 
+function isEnteringMeasurement(tool: Tool) {
+  return (tool === "move" && isMoveToolPlacing()) ||
+    (tool === "move" && useWorkspaceStore.getState().keymap === "sketchup" &&
+      canCorrectCabinetMove(useDesignStore.getState().selectedRoomId ?? '')) ||
+    (tool === "rotate" && isRotateToolSweeping()) ||
+    (tool === "wall" && isWallToolDrawing()) ||
+    (tool === "arc-wall" && isArcWallToolDrawing());
+}
 export function useKeyboardShortcuts() {
   useEffect(() => {
     let spaceDown = false;
+    let moveCopyModifier = false;
 
     function isTypingTarget(target: EventTarget | null): boolean {
       const el = target as HTMLElement | null;
@@ -164,9 +204,12 @@ export function useKeyboardShortcuts() {
     }
 
     function onKey(e: KeyboardEvent) {
-      if (isTypingTarget(e.target)) return;
+      if (e.key !== "Control") moveCopyModifier = false;
+      if (e.defaultPrevented || isTypingTarget(e.target) ||
+        document.querySelector('[role="dialog"][aria-modal="true"]:not([hidden])')) return;
       const meta = e.ctrlKey || e.metaKey;
       const ws = useWorkspaceStore.getState();
+      if (ws.presentMode) return;
       const profile = ws.keymap;
       const toolKeys = toolKeysForProfile(profile);
 
@@ -175,19 +218,35 @@ export function useKeyboardShortcuts() {
         return;
       }
 
+      if (!meta && !e.altKey && !(ws.viewMode === "3d" && (ws.activeTool === "move" || ws.activeTool === "rotate")) &&
+          isEnteringMeasurement(ws.activeTool) && (/^[0-9.+-]$/.test(e.key) ||
+            (profile === 'sketchup' && ws.activeTool === 'move' && (e.key === '[' || e.key === '<')))) {
+        e.preventDefault();
+        ws.setVcbDraft(ws.vcbDraft + e.key);
+        document.querySelector<HTMLInputElement>('[data-testid="measurements-hud"] input:not([readonly])')?.focus();
+        return;
+      }
+
+      if (profile === "sketchup" && e.key === "Control" && !e.repeat && !e.altKey && !e.shiftKey) {
+        moveCopyModifier = ws.activeTool === "move" && isMoveToolPlacing();
+      }
+
       // Edit
       if (meta && e.key.toLowerCase() === 'z' && !e.shiftKey) {
         e.preventDefault();
+        clearMoveCorrection();
         temporalStore.getState().undo();
         return;
       }
       if (meta && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) {
         e.preventDefault();
+        clearMoveCorrection();
         temporalStore.getState().redo();
         return;
       }
       if (e.key === 'Delete' || e.key === 'Backspace') {
         const ds = useDesignStore.getState();
+        if (ds.workflowLocked) return;
         const sel = ws.selection;
         if (sel.kind === 'wardrobe-internal' && sel.parentId && sel.id) {
           const room = ds.state.rooms.find((r) => r.id === sel.parentId);
@@ -207,14 +266,16 @@ export function useKeyboardShortcuts() {
             (a, b) => (DELETE_KIND_ORDER[a.kind] ?? 99) - (DELETE_KIND_ORDER[b.kind] ?? 99)
           );
           let removed = false;
-          for (const item of sorted) {
-            const roomId = item.parentId ?? ds.selectedRoomId;
-            if (!item.id || !roomId) continue;
-            const room = ds.state.rooms.find((r) => r.id === roomId);
-            if (!room) continue;
-            removeDesignItem(ds, item, roomId, room);
-            removed = true;
-          }
+          groupDesignHistory(() => {
+            for (const item of sorted) {
+              const roomId = item.parentId ?? ds.selectedRoomId;
+              if (!item.id || !roomId) continue;
+              const room = ds.state.rooms.find((r) => r.id === roomId);
+              if (!room) continue;
+              removeDesignItem(ds, item, roomId, room);
+              removed = true;
+            }
+          });
           if (removed) {
             e.preventDefault();
             ws.clearSelection();
@@ -237,6 +298,8 @@ export function useKeyboardShortcuts() {
 
         const removers: Partial<Record<typeof sel.kind, (rid: string, x: string) => void>> = {
           module: ds.removeModule,
+          decor: ds.removeDecor,
+          comment: ds.removeLeader,
           stair: ds.removeStair,
           wall: ds.removeWall,
           door: ds.removeDoor,
@@ -303,7 +366,19 @@ export function useKeyboardShortcuts() {
         }
       }
 
+      if (profile === 'sketchup' && ws.activeTool === 'move' && e.key === 'Shift' && !e.repeat) {
+        setMoveInferenceLock(true);
+      }
       if (ws.activeTool === 'move' && !meta && !e.shiftKey && !e.altKey) {
+        if (profile === 'sketchup') {
+          if (e.code === 'ArrowRight' || e.code === 'ArrowLeft' || e.code === 'ArrowDown') {
+            e.preventDefault();
+            setMoveToolAxis(e.code === 'ArrowRight' ? 'x' : e.code === 'ArrowLeft' ? 'y' : null);
+            return;
+          }
+          // The vertical axis is unavailable in Plan.
+          if (e.code === 'ArrowUp') { e.preventDefault(); return; }
+        }
         if (e.code === 'ArrowRight' || e.code === 'ArrowLeft') {
           e.preventDefault();
           setMoveToolAxis('x');
@@ -333,7 +408,7 @@ export function useKeyboardShortcuts() {
       // SketchUp: Space selects
       if (profile === 'sketchup' && e.code === 'Space' && !meta) {
         e.preventDefault();
-        ws.setTool('select');
+        activateEditorTool('select');
         return;
       }
 
@@ -390,16 +465,21 @@ export function useKeyboardShortcuts() {
       }
 
       if (!meta && !e.altKey) {
-        if (e.key.toLowerCase() === 'z' && e.shiftKey) {
+        if (e.key.toLowerCase() === 'z' && e.shiftKey === (profile !== 'sketchup')) {
           e.preventDefault();
-          ws.setZoomWindowActive(true);
+          ws.setZoomWindowActive(true, profile === "sketchup");
           return;
         }
-        if (e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        if (e.key.toLowerCase() === 'z') {
           e.preventDefault();
           ws.requestZoomExtents();
           return;
         }
+      }
+
+      if (profile === "sketchup" && !meta && !e.altKey && e.shiftKey) {
+        if (e.code === "KeyR") { e.preventDefault(); activateEditorTool("furnish"); return; }
+        if (e.code === "KeyS") { e.preventDefault(); ws.togglePalette(); return; }
       }
 
       if (!meta && !e.shiftKey && !e.altKey) {
@@ -423,8 +503,10 @@ export function useKeyboardShortcuts() {
             ws.setViewMode('3d');
             ws.setOrbitNavActive(true);
           } else {
-            ws.setTool(tool);
-            if (tool !== 'pan') ws.setOrbitNavActive(false);
+            if (profile === "sketchup" && (key === "r" || key === "c")) {
+              ws.setSketch3dShape(key === "r" ? "rect" : "circle");
+            }
+            activateEditorTool(tool);
           }
           return;
         }
@@ -438,6 +520,13 @@ export function useKeyboardShortcuts() {
     }
 
     function onUp(e: KeyboardEvent) {
+      if (e.key === 'Shift' && profile === 'sketchup' && useWorkspaceStore.getState().activeTool === 'move') {
+        setMoveInferenceLock(false);
+      }
+      if (e.key === "Control") {
+        if (moveCopyModifier && !isTypingTarget(e.target)) toggleMoveCopy();
+        moveCopyModifier = false;
+      }
       if (profile === 'lamna' && e.code === 'Space' && spaceDown) {
         spaceDown = false;
         useWorkspaceStore.getState().popTool();

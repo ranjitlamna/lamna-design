@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 import { SketchUpToolbar } from './SketchUpToolbar';
-import { SketchUpToolPalette } from './SketchUpToolPalette';
-import { SceneTabs } from './SketchUpTray';
-import { SketchUpTray } from './SketchUpTray';
+import { MeasurementHUD } from '../overlays/MeasurementHUD';
+import './SketchUpLayout.css';
+import { SceneTabs, SketchUpTray } from './SketchUpTray';
 import { RenderCompareOverlay } from '../RenderCompareOverlay';
 import { RenderSceneSlideshowHost } from '../RenderSceneSlideshow';
 import {
@@ -29,9 +29,10 @@ const TRAY_HOSTED_PANELS: ReadonlySet<PanelId> = new Set(Object.keys(FIXED_TRAY_
  * rest of the registry) actually reachable in the SketchUp shell — the staged
  * DockManager that used to render these was retired without a replacement.
  */
-function SketchUpDockColumn() {
+function useOpenDockPanel() {
   const widePanel = useWorkspace((s) => s.widePanel);
-  const activeDockPanel = useWorkspace((s) => {
+  const panel = useWorkspace((s) => {
+    if (!s.compactDockActive) return null;
     const slots = s.layout.slots;
     let best: { id: PanelId; order: number } | null = null;
     for (const key of Object.keys(slots) as PanelId[]) {
@@ -46,26 +47,21 @@ function SketchUpDockColumn() {
     return best?.id ?? null;
   });
 
-  if (!activeDockPanel) return null;
-  // Wide panels in dialog presentation are rendered by WidePanelDialog.
-  if (widePanel === activeDockPanel && WIDE_PANEL_IDS.has(activeDockPanel)) return null;
+  return panel && widePanel === panel && WIDE_PANEL_IDS.has(panel) ? null : panel;
+}
 
+function SketchUpDockColumn({ panelId }: { panelId: PanelId }) {
   return (
-    <aside
-      className="flex min-h-0 flex-col border-l border-[color:var(--border)] bg-[color:var(--card)]"
-      style={{ width: 380 }}
-      aria-label="Open panel dock"
-      data-testid="sketchup-dock-column"
-    >
-      <div className="flex-1 min-h-0 overflow-y-auto">
-        <PanelHost panelId={activeDockPanel} />
+    <aside className="lamna-editor-dock" aria-label="Open panel dock" data-testid="sketchup-dock-column">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <PanelHost panelId={panelId} />
       </div>
     </aside>
   );
 }
 
 interface SketchUpLayoutProps {
-  topBar: ReactNode;
+  topBar: (controls: ReactNode) => ReactNode;
   center: ReactNode;
 }
 
@@ -75,36 +71,46 @@ interface SketchUpLayoutProps {
  */
 export function SketchUpLayout({ topBar, center }: SketchUpLayoutProps) {
   const salesOn = useSalesModeOn();
+  const dockPanel = useOpenDockPanel();
+  const presentMode = useWorkspace(s => s.presentMode);
+  const trayCollapsed = useWorkspace(s => s.trayCollapsed);
+  const openPanel = useWorkspaceStore(s => s.openPanel);
+  const setTrayCollapsed = useWorkspaceStore(s => s.setTrayCollapsed);
+  const toggleInspector = () => {
+    if (trayCollapsed || dockPanel) openPanel('inspector', { toggle: false });
+    else setTrayCollapsed(true);
+  };
+
   return (
-    <div className="flex h-screen w-full min-w-0 flex-col overflow-hidden bg-[color:var(--background)] text-[color:var(--foreground)]">
-      {topBar}
-      <SketchUpToolbar />
-      {salesOn ? (
-        <div className="border-b border-[color:var(--border)] bg-[color:var(--card)] px-2 py-1">
-          <SalesFunnelStrip />
+    <SketchUpToolbar sceneControls={<SceneTabs />} inspectorOpen={!trayCollapsed && !dockPanel} onToggleInspector={toggleInspector}
+      renderShell={(controls, rail) => (
+        <div inert={presentMode} className="lamna-editor-shell flex w-full min-w-0 flex-col overflow-hidden bg-[color:var(--background)] text-[color:var(--foreground)]">
+          {topBar(controls)}
+          {salesOn ? (
+            <div className="border-b border-[color:var(--border)] bg-[color:var(--card)] px-2 py-1">
+              <SalesFunnelStrip />
+            </div>
+          ) : null}
+          <div className="lamna-editor-body relative flex min-h-0 min-w-0 flex-1">
+            {rail}
+            <main className="relative min-w-0 flex-1 overflow-hidden" data-testid="editor-canvas">
+              {center}
+              <RenderCompareOverlay />
+              <RenderSceneSlideshowHost />
+            </main>
+            {dockPanel ? <SketchUpDockColumn panelId={dockPanel} /> : <SketchUpTray />}
+          </div>
+          <SketchUpStatusBar />
         </div>
-      ) : null}
-      <SceneTabs />
-      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-        <SketchUpToolPalette />
-        <main className="relative flex-1 min-w-0">
-          {center}
-          <RenderCompareOverlay />
-          <RenderSceneSlideshowHost />
-        </main>
-        <SketchUpDockColumn />
-        <SketchUpTray />
-      </div>
-      <SketchUpStatusBar />
-    </div>
+      )} />
   );
 }
 
 const TOOL_STATUS_HINTS: Record<string, string> = {
   select: 'Select objects. Drag for marquee. Esc to deselect.',
   wall: 'Click to start a wall, click again to end. Type a length + Enter for an exact wall.',
-  move: 'Pick an object, move it, click to drop. Type a distance + Enter for an exact move.',
-  rotate: 'Drag the protractor to rotate. Type an angle + Enter for an exact rotation.',
+  move: 'Pick a point and aim. Type a distance + Enter for precision. Use the view buttons to change views after a move.',
+  rotate: 'Select a cabinet. Click the pivot, a reference point and the final angle, or type an angle and press Enter.',
   scale: 'Drag a handle to scale. Parametric cabinets resize via Entity Info.',
   massing: 'Click a face in 3D and drag to push/pull.',
   measure: 'Click two points to measure. In 3D, hover near a corner to snap.',
@@ -112,38 +118,37 @@ const TOOL_STATUS_HINTS: Record<string, string> = {
   furnish: 'Pick a component from the tray and place it on the plan.',
   sweep: 'Click points for a moulding path; click start to close. Turn mode: center then radius.',
   pan: 'Drag to pan the view (or hold middle mouse + Shift).',
+  'sketch-3d': 'Sketch on face. Select a 3D face and draw the chosen shape.',
+  angular: 'Angular dimension. Pick the two directions to measure.',
+  'draft-polyline': 'Polyline. Click to add vertices.',
+  'draft-arc': 'Arc. Pick the start and end, then set the curve.',
+  column: 'Column. Click the plan to place a column.',
+  offset: 'Offset. Choose the draft geometry and the offset side.',
 };
 
 function SketchUpStatusBar() {
   const activeTool = useWorkspace((s) => s.activeTool);
   const orbitNav = useWorkspace((s) => s.orbitNavActive);
+  const zoomDrag = useWorkspace(s => s.zoomDragActive);
   const orbitFpsHud = useWorkspace((s) => s.orbitFpsHud);
   const viewMode = useWorkspace((s) => s.viewMode);
-  const inferHint = useWorkspace((s) => s.hudSnapTarget);
-  const keymap = useWorkspace((s) => s.keymap);
   const sweepMode = useWorkspace((s) => s.sweepMode);
   const sweepProfileId = useWorkspace((s) => s.sweepProfileId);
   const sweepProfileSizeMm = useWorkspace((s) => s.sweepProfileSizeMm);
   const setSweepMode = useWorkspaceStore((s) => s.setSweepMode);
   const setSweepProfileId = useWorkspaceStore((s) => s.setSweepProfileId);
   const setSweepProfileSizeMm = useWorkspaceStore((s) => s.setSweepProfileSizeMm);
-  const hint = orbitNav
+  const hint = zoomDrag ? 'Drag up or down to zoom. Esc exits Zoom.' : orbitNav
     ? 'Drag to orbit. Middle mouse always orbits; Shift+middle pans.'
-    : TOOL_STATUS_HINTS[activeTool] ?? 'Pick a tool from the palette to start.';
+    : viewMode === "3d" && (activeTool === "move" || activeTool === "rotate")
+      ? "Drag the 3D handles. Switch to Plan for typed distances or angles."
+      : TOOL_STATUS_HINTS[activeTool] ?? activeTool.replaceAll('-', ' ') + ' active. Esc cancels the tool.';
 
   return (
-    <div className="flex h-7 min-w-0 shrink-0 items-center gap-3 overflow-hidden border-t border-[color:var(--border)] bg-[color:var(--card)] px-3 text-[11px] text-[color:var(--muted-foreground)]">
-      <span className="truncate">{hint}</span>
-      {inferHint && !orbitNav ? (
-        <span
-          className="shrink-0 font-medium text-[color:var(--primary)]"
-          data-testid="sketchup-status-inference"
-        >
-          ⌖ {inferHint}
-        </span>
-      ) : null}
+    <div className="lamna-editor-status border-t border-[color:var(--border)] bg-[color:var(--card)] text-[color:var(--muted-foreground)]" data-testid="editor-status">
+      <span className="lamna-tool-hint truncate" title={hint}>{hint}</span>
       {activeTool === 'sweep' && !orbitNav ? (
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="lamna-sweep-options flex shrink-0 items-center gap-2">
           <div className="flex rounded border border-[color:var(--border)] overflow-hidden">
             <button
               type="button"
@@ -188,7 +193,7 @@ function SketchUpStatusBar() {
       ) : null}
       {viewMode !== 'plan' && orbitFpsHud ? (
         <span
-          className={`shrink-0 rounded border px-2 py-0.5 font-mono text-[10px] ${
+          className={`lamna-orbit-fps shrink-0 rounded border px-2 py-0.5 font-mono text-[10px] ${
             orbitFpsHud.tier === 'ok'
               ? 'border-emerald-400/60 text-emerald-800 dark:text-emerald-200'
               : orbitFpsHud.tier === 'warn'
@@ -201,12 +206,7 @@ function SketchUpStatusBar() {
           Orbit {orbitFpsHud.fps} FPS
         </span>
       ) : null}
-      <span className="ml-auto shrink-0 font-medium uppercase tracking-wide">
-        {keymap === 'sketchup' ? 'SketchUp keys' : 'Lamna keys'}
-      </span>
-      <span className="shrink-0 rounded border border-[color:var(--border)] bg-[color:var(--background)] px-2 py-0.5 font-mono text-[10px]">
-        Measurements ⌨
-      </span>
+      <MeasurementHUD inline />
     </div>
   );
 }

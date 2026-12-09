@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { matchFrontGrain, panelEdgeBandSurface, panelFinishKey, panelInnerFace, panelsOf, panelSolidToCutlistRow } from './panelsOf.js';
 import { cabinetRoughnessMapRange, laminateSampleUv } from './materialAppearance.js';
 import { roomFrontGrain } from './roomFrontGrain.js';
-import type { Module } from '@lamna/types';
+import type { Module, WardrobeInternal } from '@lamna/types';
 import { cabinetPullParts, looseRecordToModule, moduleToBlenderBoxes } from './blenderSceneBoxes.js';
-import { meshCornerNormals } from './customBodyMesh.js';
+import { customBodyCornerUvMetres, meshCornerNormals } from './customBodyMesh.js';
 
 const base: Module = {
   id: 'm1',
@@ -21,6 +21,19 @@ const base: Module = {
 };
 
 describe('moduleToBlenderBoxes', () => {
+  it('places saved hanging hardware inside a rotated wardrobe opening', () => {
+    const unit = { ...base, width: 740, height: 2280, depth: 620, orientation: 90 };
+    const rod: WardrobeInternal = { id: 'rail-1', moduleId: unit.id, kind: 'hanger-rod', anchor: 'shutter',
+      u: 0, v: 0, width: 740, height: 2000, rodHeightFromBottomMm: 1400, rodDiameterMm: 30 };
+    const rails = (inserts: WardrobeInternal[]) =>
+      moduleToBlenderBoxes(unit, { doorStyle: 'open' }, true, inserts).filter(box => box.wardrobeRail);
+    expect(rails([])).toHaveLength(0);
+    const [box] = rails([rod]);
+    expect(box).toMatchObject({ width: 703, height: 30, depth: 30, rotation: 90, metallic: .72 });
+    expect(box!.y).toBeGreaterThan(1400);
+    expect(box!.y).toBeLessThan(1600);
+    expect(rails([{ ...rod, kind: 'clothing-rail' }])).toEqual([box]);
+  });
   it('honours dedicated skirting stock with an inherited cabinet liner', () => {
     const inner = { id: 7, name: 'Alimo 8080 SF' };
     const unit: Module = {
@@ -139,17 +152,87 @@ describe('moduleToBlenderBoxes', () => {
     const glazingAndHardware = (boxes: typeof rendered) => boxes.filter(box =>
       box.cabinetGlass || ['Charcoal cabinet glazing frame', 'brushed-steel'].includes(box.materialName ?? ''));
     expect(glazingAndHardware(moduleToBlenderBoxes(unit, style))).toEqual(glazingAndHardware(rendered));
+    const thicker = moduleToBlenderBoxes(unit, { ...style, glassThicknessMm: 8 }, true, [], true);
+    expect(thicker.find(box => box.cabinetGlass)).toEqual({ ...pane, z: pane.z - 1.5, depth: 8 });
+    expect(thicker.filter(box => !box.cabinetGlass)).toEqual(rendered.filter(box => !box.cabinetGlass));
+    for (const glassStyle of [style, framelessStyle]) {
+      const baseline = moduleToBlenderBoxes(unit, glassStyle);
+      const polished = moduleToBlenderBoxes(unit, { ...glassStyle, glassRoughness: .005 });
+      expect(polished).toEqual(baseline.map(part => part.cabinetGlass
+        ? { ...part, cabinetGlassRoughness: .005 }
+        : part));
+    }
   });
 
-  it('omits hinged shutters from opt-in open units and keeps drawer fronts', () => {
+  it('exports curved reeded glass within the same rotated frame without changing cutlist panels', () => {
+    const unit = { ...base, orientation: 90 };
+    const smooth = { doorStyle: 'glass' as const, glassFrameWidthMm: 24, revealMm: 2 };
+    const reeded = { ...smooth, glassTexture: 'reeded' as const };
+    const plainBoxes = moduleToBlenderBoxes(unit, smooth);
+    const reededBoxes = moduleToBlenderBoxes(unit, reeded);
+    const [plainPane] = plainBoxes.filter(part => part.cabinetGlass);
+    const [reededPane] = reededBoxes.filter(part => part.cabinetGlass);
+    const { geometry, ...framePlacement } = reededPane!;
+    expect(framePlacement).toEqual(plainPane);
+    expect(geometry!.cornerNormals).toHaveLength(geometry!.positions.length);
+    const depths = geometry!.positions.filter((_, i) => i % 3 === 2);
+    expect(Math.min(...depths)).toBeCloseTo(-.0025);
+    expect(Math.max(...depths)).toBeCloseTo(.0025);
+    expect(new Set(depths).size).toBeGreaterThan(3);
+    const shallower = moduleToBlenderBoxes(unit, { ...reeded, glassReedDepthMm: .25 });
+    const shallowPane = shallower.find(part => part.cabinetGlass)!;
+    const shallowDepths = shallowPane.geometry!.positions.filter((z, i) => i % 3 === 2 && z > 0);
+    expect(Math.max(...shallowDepths) - Math.min(...shallowDepths)).toBeCloseTo(.00025, 8);
+    expect({ ...shallowPane, geometry }).toEqual(reededPane);
+    expect(shallower.filter(part => !part.cabinetGlass)).toEqual(reededBoxes.filter(part => !part.cabinetGlass));
+    expect(reededBoxes.filter(part => !part.cabinetGlass)).toEqual(plainBoxes.filter(part => !part.cabinetGlass));
+    expect(panelsOf(unit, undefined, { style: reeded })).toEqual(panelsOf(unit, undefined, { style: smooth }));
+  });
+
+  it.each(['smooth', 'reeded'] as const)('honours the thickness of a rotated frameless %s pane', (glassTexture) => {
+    const unit = { ...base, orientation: 90 };
+    const style = { doorStyle: 'glass' as const, glassTexture: glassTexture === 'reeded' ? glassTexture : undefined,
+      glassTint: 'bronze' as const };
+    const previous = moduleToBlenderBoxes(unit, style);
+    const current = moduleToBlenderBoxes(unit, { ...style, glassThicknessMm: 9 });
+    expect(current.filter(part => !part.cabinetGlass)).toEqual(previous.filter(part => !part.cabinetGlass));
+    const before = previous.find(part => part.cabinetGlass)!;
+    const after = current.find(part => part.cabinetGlass)!;
+    expect(after.depth).toBe(9);
+    expect(after.z + after.depth / 2).toBeCloseTo(before.z + before.depth / 2);
+    expect(after.x).toBe(before.x);
+    expect(after.rotation).toBe(before.rotation);
+  });
+
+  it.each([
+    ['powder-coated-black', '#303234', .48, 0],
+    ['satin-brass', '#d9b77a', .32, 1],
+  ] as const)('exports %s on the surround without changing the pane or frame placement', (glassFrameFinish, color, roughness, metallic) => {
+    const originalStyle = { doorStyle: 'glass' as const, glassFrameWidthMm: 24, glassTint: 'bronze' as const, revealMm: 2 };
+    const style = { ...originalStyle, glassFrameFinish };
+    const original = moduleToBlenderBoxes(base, originalStyle);
+    const candidate = moduleToBlenderBoxes(base, style);
+    const expected = original.map(box => box.materialName === 'Charcoal cabinet glazing frame'
+      ? { ...box, materialName: glassFrameFinish, color, roughness, metallic } : box);
+    expect(candidate.filter(box => box.materialName === glassFrameFinish)).toHaveLength(4);
+    expect(candidate).toEqual(expected);
+    expect(panelsOf(base, undefined, { style })).toEqual(panelsOf(base, undefined, { style: originalStyle }));
+  });
+
+  it('omits open shutters in both current render profiles and keeps drawer fronts', () => {
     const unit = base;
     const style = { doorStyle: 'open' as const, toeKick: { enabled: false } };
-    const legacy = moduleToBlenderBoxes(unit, style);
+    const legacy = moduleToBlenderBoxes(unit, style, true, [], false, false);
+    const standard = moduleToBlenderBoxes(unit, style);
     const candidate = moduleToBlenderBoxes(unit, style, true, [], true);
     expect(legacy.filter(box => box.cabinetFront)).toHaveLength(1);
     expect(candidate.some(box => box.cabinetFront)).toBe(false);
     expect(candidate).toHaveLength(legacy.length - 1);
+    expect(standard).toEqual(candidate);
     const drawer = { ...base, drawers: 1 };
+    const closedDrawer = moduleToBlenderBoxes(drawer, { ...style, doorStyle: 'slab' });
+    expect(moduleToBlenderBoxes(drawer, style).filter(box => box.cabinetFront))
+      .toEqual(closedDrawer.filter(box => box.cabinetFront));
     expect(moduleToBlenderBoxes(drawer, style, true, [], true)).toEqual(moduleToBlenderBoxes(drawer, style));
   });
   it.each([
@@ -187,6 +270,17 @@ describe('moduleToBlenderBoxes', () => {
       .find(box => box.cabinetFront);
     expect(back).toMatchObject({ cabinetRoughnessRange: [0, .72],
       innerFace: { roughness: .14, cabinetRoughnessRange: [0, .28] } });
+  });
+
+  it('uses the stock dielectric finish for colour-only fronts and honours explicit sheen', () => {
+    const unit = { ...base, material: '#70756a' };
+    const front = panelsOf(unit).find(panel => panel.role === 'shutter')!;
+    const key = panelFinishKey(front);
+    const stock = moduleToBlenderBoxes(unit);
+    expect(stock.find(part => part.cabinetFront)).toMatchObject({ roughness: .58, metallic: 0 });
+    expect(stock.find(part => !part.cabinetFront && part.materialName === unit.material)?.roughness).toBeUndefined();
+    const gloss = moduleToBlenderBoxes({ ...unit, panelSheen: { [key]: { outer: 'gloss' } } });
+    expect(gloss.find(part => part.cabinetFront)).toMatchObject({ roughness: .14, metallic: 0, clearcoat: 1 });
   });
 
   it.each([.14, .36, .57, .76])('remaps roughness with bounds and no clipping at nominal %s', roughness => {
@@ -536,6 +630,14 @@ describe('moduleToBlenderBoxes', () => {
     expect(boxes[0]!.y).toBeUndefined();
   });
 
+  it('places an elevated mass at its saved bottom without moving the local mesh', () => {
+    const mass = { ...base, type: 'massing' as const, height: 120 };
+    const [floor] = moduleToBlenderBoxes(mass);
+    const [raised] = moduleToBlenderBoxes({ ...mass, mountBottomMm: 2300 });
+    expect(raised).toMatchObject({ height: 120, y: 2360, geometry: floor!.geometry });
+    expect(floor!.y).toBeUndefined();
+  });
+
   it('preserves the exact applied finish and body-local metre UVs on rotated custom geometry', () => {
     const outerLaminate = { id: 150, name: 'Fine Touch 701 SF' };
     const mass = { ...base, type: 'massing' as const, outerLaminate, orientation: 35,
@@ -546,6 +648,30 @@ describe('moduleToBlenderBoxes', () => {
     expect(box!.geometry!.positions).not.toEqual(mass.importMeshGeometry.positions);
     expect(box!.geometry!.index).toEqual(mass.importMeshGeometry.index);
     expect(moduleToBlenderBoxes({ ...mass, outerLaminate: undefined })[0]!.geometry!.cornerUvMetres).toBeUndefined();
+  });
+
+  it('keeps stock veneer coordinates and smooth side normals on a rotated curved massing body', () => {
+    const uvPoints = Array.from({ length: 36 }, (_, segment) => ({
+      u: 200 * Math.cos(segment * Math.PI / 18), v: 200 * Math.sin(segment * Math.PI / 18),
+    }));
+    const mass = { ...base, type: 'massing' as const, width: 400, depth: 400, material: 'Natural Oak',
+      massingProfile: { kind: 'polygon' as const, uvPoints } };
+    const [unrotated] = moduleToBlenderBoxes(mass);
+    const [rotated] = moduleToBlenderBoxes({ ...mass, orientation: 35 });
+    expect(rotated!.geometry!.index).toEqual(unrotated!.geometry!.index);
+    expect(rotated!.geometry!.positions).not.toEqual(unrotated!.geometry!.positions);
+    expect(rotated!.geometry!.cornerUvMetres).toEqual(unrotated!.geometry!.cornerUvMetres);
+    expect(rotated!.geometry!.cornerNormals).toHaveLength(rotated!.geometry!.index!.length * 3);
+    expect(rotated!.geometry!.cornerUvMetres).toHaveLength(rotated!.geometry!.index!.length * 2);
+    const [painted] = moduleToBlenderBoxes({ ...mass, material: '#a09080' });
+    expect(painted!.geometry!.cornerUvMetres).toBeUndefined();
+    const [header] = moduleToBlenderBoxes({ ...mass, width: 2200, height: 240, depth: 200, massingProfile: undefined });
+    const [linked] = moduleToBlenderBoxes({ ...mass, width: 2200, height: 240, depth: 200, massingProfile: undefined,
+      localMaterialId: 'other-finish' });
+    const originalUv = customBodyCornerUvMetres(linked!.geometry!);
+    const rotatedUv = header!.geometry!.cornerUvMetres!;
+    expect(linked!.geometry!.cornerUvMetres).toBeUndefined();
+    expect(rotatedUv).toEqual(originalUv.map((_, i) => i % 2 ? originalUv[i - 1] : -originalUv[i + 1]!));
   });
 
   it('wraps curved bodies in physical perimeter metres with a single rear join', () => {

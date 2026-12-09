@@ -6,3 +6,5 @@ Oak Veneer 01 by Jenelle van Heerden, Poly Haven, CC0. Colour, OpenGL normal and
 
 Suede HPL uses Lamna's synthetic press-plate approximation (32 mm repeat).
 The red channel stores height and the green channel modulates roughness. Catalogue photos supply the printed colour separately.
+
+Cast concrete ceiling uses the same original Lamna four-metre texture as the native renderer.

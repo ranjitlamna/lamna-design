@@ -58,6 +58,8 @@ export function NumberField({
   const needsReview = reviewSharedChanges && draftBase !== null && draftBase !== value
     && draft.trim() !== '' && Number.isFinite(Number(draft)) && Number(draft) !== value;
   const focused = useRef(false);
+  const scrubCleanup = useRef<(() => void) | null>(null);
+  useEffect(() => () => scrubCleanup.current?.(), []);
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
@@ -105,12 +107,16 @@ export function NumberField({
 
   const onScrubStart = useCallback(
     (e: React.PointerEvent) => {
-      if (disabled) return;
+      if (disabled || e.button !== 0) return;
       e.preventDefault();
+      scrubCleanup.current?.();
       const startX = e.clientX;
       const startValue = value;
       const sens = scrubSensitivity ?? Math.max(1, step) / 2;
+      let pendingValue: number | undefined;
+      const pointerId = e.pointerId;
       const handleMove = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return;
         const dx = ev.clientX - startX;
         const next = startValue + dx * sens;
         const clamped = Math.min(max, Math.max(min, next));
@@ -118,16 +124,33 @@ export function NumberField({
         const result = Math.min(max, Math.max(min, snapped));
         const message = validate?.(result);
         setError(message ?? '');
-        if (!message) onChange(result);
+        pendingValue = message ? undefined : result;
+        if (!message) setDraft(format(result));
       };
-      const handleUp = () => {
+      const cleanup = () => {
         window.removeEventListener('pointermove', handleMove);
         window.removeEventListener('pointerup', handleUp);
+        window.removeEventListener('pointercancel', cancel);
+        window.removeEventListener('blur', cancel);
+        scrubCleanup.current = null;
       };
+      const cancel = () => {
+        cleanup();
+        setDraft(format(startValue));
+      };
+      const handleUp = (event: PointerEvent) => {
+        if (event.pointerId !== pointerId) return;
+        cleanup();
+        if (pendingValue !== undefined && pendingValue !== startValue) onChange(pendingValue);
+        setDraft(format(pendingValue ?? startValue));
+      };
+      scrubCleanup.current = cleanup;
       window.addEventListener('pointermove', handleMove);
       window.addEventListener('pointerup', handleUp);
+      window.addEventListener('pointercancel', cancel);
+      window.addEventListener('blur', cancel);
     },
-    [disabled, max, min, onChange, scrubSensitivity, step, validate, value]
+    [disabled, format, max, min, onChange, scrubSensitivity, step, validate, value]
   );
 
   const input = (
@@ -190,7 +213,12 @@ interface FieldProps {
 
 export function Field({ label, unit, children, onScrubStart }: FieldProps) {
   return (
-    <label className="inspector-field grid grid-cols-[minmax(0,1fr)_minmax(0,min(50%,112px))] items-center gap-2 py-1">
+    <label className="inspector-field grid grid-cols-[minmax(0,1fr)_minmax(0,min(50%,112px))] items-center gap-2 py-1"
+      onClick={onScrubStart ? event => {
+        if (!(event.target instanceof Element) || !event.target.closest('input, select, textarea, button')) {
+          event.preventDefault();
+        }
+      } : undefined}>
       <span
         className={`text-[11px] text-[color:var(--muted-foreground)] break-words leading-snug ${
           onScrubStart ? 'cursor-ew-resize select-none' : ''

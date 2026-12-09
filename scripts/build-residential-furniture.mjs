@@ -6,7 +6,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PNG } from 'pngjs';
-import { residentialCollections, roundedSofaAssetSlug } from '../packages/parametric/src/residentialFurniture.ts';
+import { relaxedBedAssetSlug, residentialCollections, residentialFiberSheenWhiteShare, roundedSofaAssetSlug } from '../packages/parametric/src/residentialFurniture.ts';
 import { bedLinenMesh } from '../packages/parametric/src/bedLinen.ts';
 
 const output = process.env.LAMNA_RESIDENTIAL_FURNITURE_OUTPUT ?? 'web/public/furniture';
@@ -19,7 +19,26 @@ for (let y=0; y<128; y++) for (let x=0; x<128; x++) {
   swatch.data[i+3] = 255;
 }
 const clothTexture = PNG.sync.write(swatch);
+const relief = new PNG({width:swatch.width,height:swatch.height});
+const yarnHeight = (x,y) => {
+  const u = (x+swatch.width)%swatch.width;
+  const v = (y+swatch.height)%swatch.height;
+  return swatch.data[4*(v*swatch.width+u)]/255;
+};
+for (let y=0; y<relief.height; y++) for (let x=0; x<relief.width; x++) {
+  // Use only local gradients so the scan's broad colour variation stays in albedo.
+  const dx = 1.8*(yarnHeight(x-1,y)-yarnHeight(x+1,y));
+  const dy = 1.8*(yarnHeight(x,y-1)-yarnHeight(x,y+1));
+  const length = Math.hypot(dx,dy,1);
+  const i = 4*(y*relief.width+x);
+  relief.data[i] = Math.round(127.5*(1+dx/length));
+  relief.data[i+1] = Math.round(127.5*(1+dy/length));
+  relief.data[i+2] = Math.round(127.5*(1+1/length));
+  relief.data[i+3] = 255;
+}
+const clothNormalTexture = PNG.sync.write(relief);
 const isCloth = (name) => /linen|weave|quilt|cotton/i.test(name);
+const hasFiberSheen = (name) => isCloth(name) && name !== 'Woven cane';
 globalThis.FileReader = class {
   readAsArrayBuffer(blob) {
     blob.arrayBuffer().then(result => { this.result=result; this.onloadend?.(); });
@@ -31,7 +50,16 @@ const cloth = ['#ba9a79','#7d8f82','#a8826b','#9a9d90','#c4b8a4','#847d88','#baa
 let group, materials;
 const geometry = new Map();
 function material(name, color, roughness=.78, metalness=0) {
-  const m = new T.MeshStandardMaterial({name,color,roughness,metalness});
+  const finish = {name,color,roughness,metalness};
+  const m = hasFiberSheen(name)
+    ? new T.MeshPhysicalMaterial({
+      ...finish,
+      // glTF carries the strength in its sheen colour factor.
+      sheen: 1,
+      sheenColor: new T.Color(color).lerp(new T.Color('#ffffff'), residentialFiberSheenWhiteShare),
+      sheenRoughness: .68,
+    })
+    : new T.MeshStandardMaterial(finish);
   materials.set(name,m);
   return m;
 }
@@ -108,7 +136,7 @@ function linen(kind,x,y,z,w,h,d,mat,rot=0,tilt=0) {
   mesh.scale.set(w,h,d);
 }
 const interval = (count,half) => Array.from({length:count},(_,i)=>count===1?0:-half+2*half*i/(count-1));
-function bed(style,w,d,h,m) {
+function bed(style,w,d,h,m,relaxedDuvet) {
   const shelf = style==='shelf';
   const frame = shelf ? w*.67 : w;
   const deck=style==='tatami'?.21:style==='floating'?.32:style==='trundle'?.4:.31;
@@ -127,6 +155,20 @@ function bed(style,w,d,h,m) {
   box(0,deck*.8,0,frame,deck*.4,d,up,soft?.045:.016);
   box(0,deck+matt/2,centerZ,mattressWidth,matt,mattressDepth,m.white,.055);
   linen('duvet',0,surface+.028,centerZ+mattressDepth*.16,mattressWidth*1.065,.145,mattressDepth*.755,m.cover);
+  if (relaxedDuvet) {
+    const neat = group.children.at(-1);
+    const neatBounds = new T.Box3().setFromObject(neat, true);
+    group.remove(neat);
+    linen('relaxed-duvet',0,surface+.028,centerZ+mattressDepth*.16,mattressWidth*1.065,.25,mattressDepth*.755,m.cover);
+    const relaxed = group.children.at(-1);
+    const relaxedBounds = new T.Box3().setFromObject(relaxed, true);
+    // Preserve the footprint used to fit the frame, mattress and bedding accessories.
+    for (const axis of ['x', 'z']) {
+      const fit = (neatBounds.max[axis] - neatBounds.min[axis]) / (relaxedBounds.max[axis] - relaxedBounds.min[axis]);
+      relaxed.scale[axis] *= fit;
+      relaxed.position[axis] = neatBounds.min[axis] + (relaxed.position[axis] - relaxedBounds.min[axis]) * fit;
+    }
+  }
   linen('quilt',0,surface+.099,centerZ+mattressDepth*.265,mattressWidth*1.074,.068,mattressDepth*.18,m.accent,.006);
   const pillows=mattressWidth>1.2?2:1;
   for (const x of interval(pillows,mattressWidth*.235))
@@ -415,44 +457,52 @@ function compactModel(origin, dims) {
   }
   return result;
 }
-function withClothTexture(buffer) {
+function withClothTextures(buffer) {
   const b=Buffer.from(buffer), jsonLength=b.readUInt32LE(12);
   const doc=JSON.parse(b.toString('utf8',20,20+jsonLength));
   const bin=b.subarray(28+jsonLength);
   const imageOffset=bin.length;
   doc.bufferViews.push({buffer:0,byteOffset:imageOffset,byteLength:clothTexture.length});
-  doc.images=[{bufferView:doc.bufferViews.length-1,mimeType:'image/png'}];
-  doc.samplers=[{wrapS:10497,wrapT:10497,minFilter:9987,magFilter:9729}];
-  doc.textures=[{sampler:0,source:0}];
-  for(const mat of doc.materials)if(isCloth(mat.name))
-    mat.pbrMetallicRoughness.baseColorTexture={index:0};
-  doc.buffers[0].byteLength=imageOffset+clothTexture.length;
-  const body=Buffer.from(JSON.stringify(doc));
+  const colorView=doc.bufferViews.length-1;
   const padded=(n)=>Math.ceil(n/4)*4;
+  const normalOffset=padded(imageOffset+clothTexture.length);
+  doc.bufferViews.push({buffer:0,byteOffset:normalOffset,byteLength:clothNormalTexture.length});
+  doc.images=[colorView,doc.bufferViews.length-1].map(bufferView=>({bufferView,mimeType:'image/png'}));
+  doc.samplers=[{wrapS:10497,wrapT:10497,minFilter:9987,magFilter:9729}];
+  doc.textures=[{sampler:0,source:0},{sampler:0,source:1}];
+  doc.extensionsUsed=[...new Set([...(doc.extensionsUsed??[]),'KHR_texture_transform'])];
+  for(const mat of doc.materials)if(isCloth(mat.name)){
+    mat.pbrMetallicRoughness.baseColorTexture={index:0};
+    mat.normalTexture={index:1,scale:.7,extensions:{KHR_texture_transform:{scale:[4,4]}}};
+  }
+  doc.buffers[0].byteLength=normalOffset+clothNormalTexture.length;
+  const body=Buffer.from(JSON.stringify(doc));
   const j=padded(body.length), n=padded(doc.buffers[0].byteLength);
   const out=Buffer.alloc(28+j+n);
   out.write('glTF');out.writeUInt32LE(2,4);out.writeUInt32LE(out.length,8);
   out.writeUInt32LE(j,12);out.write('JSON',16);out.fill(32,20,20+j);body.copy(out,20);
   out.writeUInt32LE(n,20+j);out.writeUInt32LE(0x004e4942,24+j);bin.copy(out,28+j);clothTexture.copy(out,28+j+imageOffset);
+  clothNormalTexture.copy(out,28+j+normalOffset);
   return out;
 }
-async function buildModel(collection, model, i, roundedArms = false) {
+async function buildModel(collection, model, i, { roundedArms = false, relaxedDuvet = false } = {}) {
     const [slug,name,width,depth,height]=model;
-    const assetSlug=roundedArms ? roundedSofaAssetSlug(slug) : slug;
+    const assetSlug=roundedArms ? roundedSofaAssetSlug(slug) : relaxedDuvet ? relaxedBedAssetSlug(slug) : slug;
     const style=slug.split('-').slice(2).join('-');
     group=new T.Group(); materials=new Map();
     const m={wood:material('Oiled timber',timber[i%timber.length],.57),fabric:material('Upholstery weave',cloth[i%cloth.length],.89),
       dark:material('Recessed base','#504940',.67),white:material('Cotton pillowcase','#e8e0d1',.84),
       cover:material('Washed linen',cloth[(i+4)%cloth.length],.92),accent:material('Quilted linen',cloth[(i+2)%cloth.length],.86),
       trim:material('Upholstery piping','#8b7860',.7),cane:material('Woven cane','#c19a68',.69),metal:material('Blackened steel','#4c4c45',.41,.67)};
-    (collection.kind==='bed'?bed:sofa)(style,width/1000,depth/1000,height/1000,m,roundedArms);
+    if (collection.kind === 'bed') bed(style,width/1000,depth/1000,height/1000,m,relaxedDuvet);
+    else sofa(style,width/1000,depth/1000,height/1000,m,roundedArms);
     const fitted=compactModel(group,[width/1000,height/1000,depth/1000]);
     fitted.name=name;
     const bounds=new T.Box3().setFromObject(fitted,true);
     const surface=surfaces(fitted.children,bounds);
     supportRows.push([assetSlug,surface]);
     const data=await new GLTFExporter().parseAsync(fitted,{binary:true,onlyVisible:true});
-    const glb=withClothTexture(data);
+    const glb=withClothTextures(data);
     fs.writeFileSync(join(output,assetSlug+'.glb'),glb);
     console.log(assetSlug,glb.length);
     for(const child of fitted.children)child.geometry.dispose();
@@ -463,7 +513,8 @@ async function buildModel(collection, model, i, roundedArms = false) {
 for(const collection of residentialCollections){
   for(const [i,model] of collection.models.entries()){
     await buildModel(collection,model,i);
-    if(roundedSofaAssetSlug(model[0])) await buildModel(collection,model,i,true);
+    if(roundedSofaAssetSlug(model[0])) await buildModel(collection,model,i,{ roundedArms: true });
+    if(relaxedBedAssetSlug(model[0])) await buildModel(collection,model,i,{ relaxedDuvet: true });
   }
 }
 const header='// Generated from the bundled meshes by scripts/build-residential-furniture.mjs.\n';

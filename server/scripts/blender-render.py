@@ -140,12 +140,13 @@ def apply_render_white_balance(view, lighting, is_night):
     illuminant = Vector((0, 0, 0))
     total_weight = 0.0
     for obj in bpy.context.scene.objects:
-        if obj.type != 'LIGHT' or obj.hide_render:
+        if obj.hide_render:
             continue
-        weight = obj.data.get('lamna_white_balance_weight', 0)
+        source = obj.data if obj.type == 'LIGHT' else obj
+        weight = source.get('lamna_white_balance_weight', 0)
         if weight <= 0:
             continue
-        radiance = Vector(obj.data.color)
+        radiance = Vector(source.color if obj.type == 'LIGHT' else source['lamna_fixture_rgb'])
         luminance = radiance.dot(Vector((.2126, .7152, .0722)))
         illuminant += radiance * (weight / max(.05, luminance))
         total_weight += weight
@@ -169,7 +170,9 @@ cabinet_data_images = {}
 catalogue_photo_bounds_cache = {}
 SHEER_FABRIC_PASS = 'Sheer fabric'
 CURTAIN_WEAVE_UV = 'Curtain weave metres'
+LINEN_WEAVE_UV = 'Linen weave'
 MARBLE_MAPS = {
+    'beige travertine': 'travertine-beige',
     'white marble': 'marble-white',
     'black marble': 'marble-black',
     'grey marble': 'marble-grey',
@@ -237,7 +240,7 @@ def stone_coordinates(mat, panel_uv, rotation, repeat, slab_top=None, photo_plan
     return position
 
 
-def apply_marble_maps(mat, shader, prefix, roughness, position, box_projection):
+def apply_marble_maps(mat, shader, prefix, roughness, position, box_projection, tint=None, relief_percent=100):
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
     # One repeat represents one metre. World coordinates align the veins on
     # adjoining pieces and avoid stretching a slab photo across a narrow edge.
@@ -249,22 +252,33 @@ def apply_marble_maps(mat, shader, prefix, roughness, position, box_projection):
         shade.inputs[1].default_value = hex_to_rgba('#1b1b1c')
         links.new(albedo, shade.inputs[2])
         albedo = shade.outputs[0]
+    if tint and tint.lower() != '#ffffff':
+        color_filter = nodes.new('ShaderNodeVectorMath')
+        color_filter.operation = 'MULTIPLY'
+        color_filter.inputs[1].default_value = hex_to_rgba(tint)[:3]
+        links.new(albedo, color_filter.inputs[0])
+        albedo = color_filter.outputs[0]
     links.new(albedo, shader.inputs['Base Color'])
     polish = nodes.new('ShaderNodeMapRange')
-    polish.inputs['To Min'].default_value = roughness * .49
-    polish.inputs['To Max'].default_value = min(1, roughness * 1.22)
+    # The stock scans have different average roughness values. Centre each
+    # around the selected finish so a honed white stone does not read polished.
+    scan_mean = {'marble-white': .116, 'marble-grey': .066, 'marble-black': .366, 'travertine-beige': .026}[prefix]
+    spread = .65 * min(roughness, 1 - roughness)
+    polish.inputs['To Min'].default_value = roughness - scan_mean * spread
+    polish.inputs['To Max'].default_value = roughness + (1 - scan_mean) * spread
     links.new(surface_map(mat, prefix + '-roughness.jpg', position, box_projection), polish.inputs['Value'])
     links.new(polish.outputs[0], shader.inputs['Roughness'])
     relief = nodes.new('ShaderNodeBump')
-    relief.inputs['Distance'].default_value = .00024
+    relief.inputs['Distance'].default_value = .00024 * relief_percent / 100
     relief.inputs['Strength'].default_value = .3
     links.new(surface_map(mat, prefix + '-height.jpg', position, box_projection), relief.inputs['Height'])
     links.new(relief.outputs['Normal'], shader.inputs['Normal'])
 
 
-def map_linen_uvs(mesh, vertices, cols, rows, width_mm, curtain):
+def map_linen_uvs(mesh, vertices, cols, rows, width_mm, curtain, length_mm=None):
     fabric = mesh.uv_layers.new(name='Fabric')
-    weave = mesh.uv_layers.new(name=CURTAIN_WEAVE_UV) if curtain else None
+    weave = mesh.uv_layers.new(name=CURTAIN_WEAVE_UV if curtain else LINEN_WEAVE_UV)
+    skin_size = rows * cols
     if curtain:
         across = []
         down = [[0.0] * cols for _ in range(rows)]
@@ -280,15 +294,45 @@ def map_linen_uvs(mesh, vertices, cols, rows, width_mm, curtain):
         width_mm = max(1, 1000 * sum(row[-1] for row in across) / rows)
 
     for loop in mesh.loops:
-        r, c = divmod(loop.vertex_index % (rows*cols), cols)
+        r, c = divmod(loop.vertex_index % skin_size, cols)
         u = c / (cols - 1)
-        if weave is not None:
+        if curtain:
             # Preserve physical texel density through folds. Keep the original
             # normalized chart for the hem, which owns different boundaries.
             travelled, span = across[r][c], across[r][-1]
             u = travelled / span if span > 0 else u
             weave.data[loop.index].uv = (travelled - span/2, down[r][c])
+        else:
+            weave.data[loop.index].uv = (u, r / (rows - 1))
         fabric.data[loop.index].uv = (u, r / (rows - 1))
+    if not curtain and length_mm and len(vertices) == 2 * skin_size:
+        # Sewn strips need two texture axes. Preserve the original fabric
+        # layout for sewn bands and unwrap only the hem's weave separately.
+        borders = (
+            list(range(cols)),
+            [r * cols + cols - 1 for r in range(rows)],
+            [(rows - 1) * cols + c for c in range(cols - 1, -1, -1)],
+            [r * cols for r in range(rows - 1, -1, -1)],
+        )
+        along = {}
+        distance = 0
+        for border in borders:
+            for a, b in zip(border, border[1:]):
+                step = math.dist(vertices[a], vertices[b])
+                along[frozenset((a,b))] = {a: distance, b: distance + step}
+                distance += step
+        for face in mesh.polygons:
+            indices = list(face.vertices)
+            if max(indices) < skin_size or min(indices) >= skin_size:
+                continue
+            segment = along.get(frozenset(index % skin_size for index in indices))
+            if segment is None:
+                continue
+            for i in face.loop_indices:
+                index = mesh.loops[i].vertex_index
+                top = index % skin_size
+                drop = math.dist(vertices[index], vertices[top])
+                weave.data[i].uv = (segment[top] * 1000 / width_mm, drop * 1000 / length_mm)
     mesh.uv_layers.active = fabric
     fabric.active_render = True
     return width_mm
@@ -312,6 +356,23 @@ def add_linen_edges(obj, geometry, kind, color):
             point.co = (*coord, 1)
         spline.use_cyclic_u = closed
         return spline
+
+    # The throw mesh already bends along the room floor. Curve control points
+    # still need contact of their own because the tassels extend past that mesh.
+    floor = -obj.location.z + yarn.bevel_depth
+
+    def lay_segment(start, span, fallback):
+        end = start + span
+        if end.z >= floor:
+            return end
+        rise = floor - start.z
+        along = math.sqrt(max(0, span.length_squared - rise * rise))
+        direction = Vector((span.x, span.y, 0))
+        if direction.length_squared < 1e-12:
+            direction = fallback
+        end = start + direction.normalized() * along
+        end.z = floor
+        return end
 
     if kind != 'throw':
         border = (list(range(cols)) + [i*cols+cols-1 for i in range(1, rows)]
@@ -358,6 +419,11 @@ def add_linen_edges(obj, geometry, kind, color):
                     tip = root + outward*reach + across*.003*wave
                     # A tassel climbing over a ridge falls back under gravity.
                     tip.z = min(tip.z, mid.z+.001) - .0025
+                    if root.z >= floor and min(mid.z, tip.z) < floor:
+                        ival = tip - mid
+                        edge = Vector((b.y - a.y, a.x - b.x, 0))
+                        mid = lay_segment(root, mid - root, edge)
+                        tip = lay_segment(mid, ival, edge)
                     spline = strand([root, mid, tip])
                     spline.points[-1].radius = .48
     detail = bpy.data.objects.new(yarn.name, yarn)
@@ -403,9 +469,37 @@ def add_rug_stitches(name, part, w, d, h, location):
     thread.materials.append(make_pbr_material(thread.name, part['color'], .89, sheen=.3))
 
 
-def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metallic: float = 0.0, albedo_path=None, finish='', plan_mapping=False, plan_rotation=0, plan_repeat=(1000, 1000), sheen=0, emission=0, curtain_fabric='linen', clearcoat=0, repeat_bounds=None, panel_uv=False, slab_top=None, surface_relief=None, mirror_photo=False, smooth_slab_return=False, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, photo_uv_map=None, brush_yaw=None):
+def sheer_pore_visibility(nodes, links):
+    """Overlap of circular pore openings as an oblique ray crosses the weave."""
+    geometry = nodes.new('ShaderNodeNewGeometry')
+    incidence = nodes.new('ShaderNodeVectorMath')
+    incidence.operation = 'DOT_PRODUCT'
+    links.new(geometry.outputs['Normal'], incidence.inputs[0])
+    links.new(geometry.outputs['Incoming'], incidence.inputs[1])
+
+    def scalar(operation, first, second=None):
+        node = nodes.new('ShaderNodeMath')
+        node.operation = operation
+        links.new(first, node.inputs[0])
+        if isinstance(second, (int, float)):
+            node.inputs[1].default_value = second
+        elif second is not None:
+            links.new(second, node.inputs[1])
+        return node.outputs[0]
+
+    cosine = scalar('MINIMUM', scalar('ABSOLUTE', incidence.outputs['Value']), 1)
+    angle = scalar('ARCCOSINE', scalar('MAXIMUM', cosine, .001))
+    # Representative optical thickness relative to pore diameter for the
+    # built-in sheer. Bound the offset to the point where overlap reaches zero.
+    shift = scalar('MINIMUM', scalar('MULTIPLY', scalar('TANGENT', angle), .28), 1)
+    arc = scalar('ARCCOSINE', shift)
+    chord = scalar('MULTIPLY', shift, scalar('SINE', arc))
+    return scalar('MULTIPLY', scalar('SUBTRACT', arc, chord), 2 / math.pi)
+
+
+def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metallic: float = 0.0, albedo_path=None, finish='', plan_mapping=False, plan_rotation=0, plan_repeat=(1000, 1000), sheen=0, emission=0, curtain_fabric='linen', clearcoat=0, repeat_bounds=None, panel_uv=False, slab_top=None, surface_relief=None, mirror_photo=False, smooth_slab_return=False, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, photo_uv_map=None, brush_yaw=None, stone_tint=None, stone_relief_percent=100):
     cabinet_roughness_range = tuple(cabinet_roughness_range) if cabinet_roughness and cabinet_roughness_range else None
-    key = (color_hex, roughness, metallic, albedo_path, finish, plan_mapping, plan_rotation, plan_repeat, sheen, emission, curtain_fabric, clearcoat, repeat_bounds, panel_uv, slab_top, surface_relief, mirror_photo, smooth_slab_return, cabinet_roughness, cabinet_normal, cabinet_roughness_range, photo_uv_map, brush_yaw)
+    key = (color_hex, roughness, metallic, albedo_path, finish, plan_mapping, plan_rotation, plan_repeat, sheen, emission, curtain_fabric, clearcoat, repeat_bounds, panel_uv, slab_top, surface_relief, mirror_photo, smooth_slab_return, cabinet_roughness, cabinet_normal, cabinet_roughness_range, photo_uv_map, brush_yaw, stone_tint, stone_relief_percent)
     if key in material_cache:
         return material_cache[key]
     mat = bpy.data.materials.new(name=name)
@@ -471,7 +565,7 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                 links.new(nodes.new('ShaderNodeNewGeometry').outputs['Normal'], across.inputs[0])
                 links.new(across.outputs['Vector'], bsdf.inputs['Tangent'])
                 bsdf.inputs['Anisotropic Rotation'].default_value = .25
-        if finish == 'interior-paint':
+        if finish in ('interior-paint', 'limewash', 'fine-plaster'):
             # The scan covers a metre. World positions keep its scale continuous over wall openings.
             sheen_scale = roughness / .85
             nodes, links = mat.node_tree.nodes, mat.node_tree.links
@@ -487,10 +581,108 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
             rough.inputs['To Max'].default_value = .86 * sheen_scale
             links.new(surface_map(mat, 'paint-rough.png', position, True), rough.inputs['Value'])
             links.new(rough.outputs[0], bsdf.inputs['Roughness'])
+            if finish == 'fine-plaster':
+                albedo = surface_map(mat, 'plaster-albedo.jpg', position, True, 'sRGB')
+                luminance = nodes.new('ShaderNodeRGBToBW')
+                links.new(albedo, luminance.inputs[0])
+                tint = nodes.new('ShaderNodeMath')
+                tint.operation = 'MULTIPLY_ADD'
+                tint.inputs[1].default_value = .55 / .248
+                tint.inputs[2].default_value = .45
+                links.new(luminance.outputs[0], tint.inputs[0])
+                color = nodes.new('ShaderNodeVectorMath')
+                color.operation = 'SCALE'
+                color.inputs[0].default_value = hex_to_rgba(color_hex)[:3]
+                links.new(tint.outputs[0], color.inputs['Scale'])
+                clamp = nodes.new('ShaderNodeVectorMath')
+                clamp.operation = 'MINIMUM'
+                clamp.inputs[1].default_value = (1, 1, 1)
+                links.new(color.outputs[0], clamp.inputs[0])
+                links.new(clamp.outputs[0], bsdf.inputs['Base Color'])
+            if finish == 'limewash':
+                # Uneven pigment in overlapping brush passes, in metres so
+                # the finish is continuous at wall joints and cut openings.
+                spread = nodes.new('ShaderNodeVectorMath')
+                spread.operation = 'MULTIPLY'
+                spread.inputs[1].default_value = (3.5, 3.5, 2.4)
+                links.new(position, spread.inputs[0])
+                pigment = nodes.new('ShaderNodeTexNoise')
+                pigment.inputs['Scale'].default_value = 1
+                pigment.inputs['Detail'].default_value = 2
+                links.new(spread.outputs[0], pigment.inputs['Vector'])
+                tone = nodes.new('ShaderNodeMapRange')
+                tone.inputs['To Min'].default_value = .78
+                tone.inputs['To Max'].default_value = 1.18
+                links.new(pigment.outputs['Fac'], tone.inputs['Value'])
+                tinted = nodes.new('ShaderNodeVectorMath')
+                tinted.operation = 'SCALE'
+                tinted.inputs[0].default_value = hex_to_rgba(color_hex)[:3]
+                links.new(tone.outputs[0], tinted.inputs['Scale'])
+                links.new(tinted.outputs[0], bsdf.inputs['Base Color'])
+        if finish in ('ceiling-cast-concrete', 'ceiling-panel-formed-concrete'):
+            nodes, links = mat.node_tree.nodes, mat.node_tree.links
+            plan_uv = nodes.new('ShaderNodeVectorMath')
+            plan_uv.operation = 'MULTIPLY'
+            # Blender's negative Y corresponds to positive plan depth.
+            plan_uv.inputs[1].default_value = (.25, -.25, 0)
+            links.new(nodes.new('ShaderNodeNewGeometry').outputs['Position'], plan_uv.inputs[0])
+            surface = surface_map(mat, 'ceiling-concrete-continuous.png', plan_uv.outputs['Vector'], color_space='sRGB')
+            tint = nodes.new('ShaderNodeVectorMath')
+            tint.operation = 'MULTIPLY'
+            tint.inputs[1].default_value = hex_to_rgba(color_hex)[:3]
+            links.new(surface, tint.inputs[0])
+            links.new(tint.outputs['Vector'], bsdf.inputs['Base Color'])
+            bump = nodes.new('ShaderNodeBump')
+            bump.inputs['Strength'].default_value = .26
+            bump.inputs['Distance'].default_value = .0014
+            links.new(surface, bump.inputs['Height'])
+            links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
+            if finish == 'ceiling-panel-formed-concrete':
+                # Plan-space seams retain their dimensions on clipped ceiling panels.
+                plan = nodes.new('ShaderNodeSeparateXYZ')
+                links.new(plan_uv.outputs['Vector'], plan.inputs[0])
+                distance = nodes.new('ShaderNodeMath')
+                distance.operation = 'MINIMUM'
+                for index, (axis, pitch) in enumerate((('X', 1.2), ('Y', .6))):
+                    repeat = nodes.new('ShaderNodeMath')
+                    repeat.operation = 'MULTIPLY'
+                    repeat.inputs[1].default_value = 4 / pitch
+                    links.new(plan.outputs[axis], repeat.inputs[0])
+                    nearest = nodes.new('ShaderNodeMath')
+                    nearest.operation = 'PINGPONG'
+                    nearest.inputs[1].default_value = .5
+                    links.new(repeat.outputs[0], nearest.inputs[0])
+                    metres = nodes.new('ShaderNodeMath')
+                    metres.operation = 'MULTIPLY'
+                    metres.inputs[1].default_value = pitch
+                    links.new(nearest.outputs[0], metres.inputs[0])
+                    links.new(metres.outputs[0], distance.inputs[index])
+                seam = nodes.new('ShaderNodeMapRange')
+                seam.interpolation_type = 'SMOOTHSTEP'
+                seam.inputs['From Min'].default_value = .002
+                seam.inputs['From Max'].default_value = .006
+                links.new(distance.outputs[0], seam.inputs['Value'])
+                grade = nodes.new('ShaderNodeMixRGB')
+                grade.blend_type = 'MULTIPLY'
+                grade.inputs[2].default_value = (.73, .73, .73, 1)
+                inverse = nodes.new('ShaderNodeMath')
+                inverse.operation = 'SUBTRACT'
+                inverse.inputs[0].default_value = 1
+                links.new(seam.outputs[0], inverse.inputs[1])
+                links.new(inverse.outputs[0], grade.inputs[0])
+                links.new(tint.outputs[0], grade.inputs[1])
+                links.new(grade.outputs[0], bsdf.inputs['Base Color'])
+                recess = nodes.new('ShaderNodeBump')
+                recess.inputs['Distance'].default_value = .001
+                links.new(seam.outputs[0], recess.inputs['Height'])
+                links.new(bump.outputs['Normal'], recess.inputs['Normal'])
+                links.new(recess.outputs['Normal'], bsdf.inputs['Normal'])
         marble = MARBLE_MAPS.get(re.sub(r'[\s_-]+', ' ', finish.strip().lower()))
+        if marble == 'travertine-beige' and not plan_mapping:
+            marble = None
         if marble and (not albedo_path or not os.path.isfile(albedo_path)):
             position = stone_coordinates(mat, panel_uv, plan_rotation, plan_repeat, slab_top, smooth_return=smooth_slab_return)
-            apply_marble_maps(mat, bsdf, marble, roughness, position, not panel_uv and slab_top is None)
+            apply_marble_maps(mat, bsdf, marble, roughness, position, not panel_uv and slab_top is None, stone_tint, stone_relief_percent)
         if finish == 'engineered-quartz':
             nodes, links = mat.node_tree.nodes, mat.node_tree.links
             if plan_mapping and panel_uv and slab_top is not None and (plan_rotation or plan_repeat != (1000, 1000)):
@@ -529,7 +721,30 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                 ramp[1].color = base
                 links.new(crystals.outputs['Fac'], aggregate.inputs['Fac'])
                 links.new(aggregate.outputs['Color'], bsdf.inputs['Base Color'])
-        if finish in ('woven', 'curtain-linen', 'curtain-sheet', 'lamp-shade', 'rug-binding', 'rug-pile', 'throw-weave', 'cushion-weave', 'duvet-weave', 'pillow-weave', 'mattress-ticking'):
+        if finish == 'rug-chevron-weave':
+            nodes, links = mat.node_tree.nodes, mat.node_tree.links
+            coordinates = nodes.new('ShaderNodeTexCoord')
+            repeat = nodes.new('ShaderNodeVectorMath')
+            repeat.operation = 'SCALE'
+            repeat.inputs['Scale'].default_value = 1 / .112
+            links.new(coordinates.outputs['Object'], repeat.inputs[0])
+            textile = surface_map(mat, 'chevron-weave.png', repeat.outputs[0])
+            tone = nodes.new('ShaderNodeMapRange')
+            tone.inputs['To Min'].default_value = .58
+            tone.inputs['To Max'].default_value = 1.04
+            links.new(textile, tone.inputs['Value'])
+            dyed = nodes.new('ShaderNodeVectorMath')
+            dyed.operation = 'SCALE'
+            dyed.inputs[0].default_value = hex_to_rgba(color_hex)[:3]
+            links.new(tone.outputs[0], dyed.inputs['Scale'])
+            links.new(dyed.outputs[0], bsdf.inputs['Base Color'])
+            weave = nodes.new('ShaderNodeBump')
+            weave.inputs['Distance'].default_value = .00065
+            weave.inputs['Strength'].default_value = .45
+            links.new(textile, weave.inputs['Height'])
+            links.new(weave.outputs['Normal'], bsdf.inputs['Normal'])
+            bsdf.inputs['Sheen Roughness'].default_value = .82
+        if finish in ('woven', 'curtain-linen', 'curtain-sheet', 'lamp-shade', 'rug-binding', 'rug-pile', 'rug-heathered-pile', 'throw-weave', 'cushion-weave', 'duvet-weave', 'pillow-weave', 'mattress-ticking'):
             nodes, links = mat.node_tree.nodes, mat.node_tree.links
             coords = nodes.new('ShaderNodeTexCoord')
             mapping = nodes.new('ShaderNodeVectorMath')
@@ -544,7 +759,9 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                 # Follow the warp and weft even around the deepest folds.
                 mapping.operation = 'MULTIPLY'
                 mapping.inputs[1].default_value = (plan_repeat[0]/500, plan_repeat[1]/500, 1)
-                links.new(coords.outputs['UV'], mapping.inputs[0])
+                weave_uv = nodes.new('ShaderNodeUVMap')
+                weave_uv.uv_map = LINEN_WEAVE_UV
+                links.new(weave_uv.outputs['UV'], mapping.inputs[0])
             else:
                 links.new(coords.outputs['Object'], mapping.inputs[0])
             # UVs already describe the fabric in two dimensions. Box projection
@@ -611,7 +828,7 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                 # Physical coordinates keep yarn sized consistently on stretched and round rugs.
                 position = nodes.new('ShaderNodeNewGeometry').outputs['Position']
                 links.new(position, mapping.inputs[0])
-                if finish == 'rug-pile':
+                if finish in ('rug-pile', 'rug-heathered-pile'):
                     tufts = nodes.new('ShaderNodeTexVoronoi')
                     tufts.inputs['Scale'].default_value = 310
                     links.new(position, tufts.inputs['Vector'])
@@ -623,6 +840,22 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                     links.new(pile.outputs['Normal'], bsdf.inputs['Normal'])
                     if 'Sheen Roughness' in bsdf.inputs:
                         bsdf.inputs['Sheen Roughness'].default_value = .82
+                    if finish == 'rug-heathered-pile':
+                        # The 30 mm yarn clusters remain visible when the
+                        # individual 3 mm tufts are smaller than a pixel.
+                        clusters = nodes.new('ShaderNodeTexNoise')
+                        clusters.inputs['Scale'].default_value = 34
+                        clusters.inputs['Detail'].default_value = 2
+                        links.new(position, clusters.inputs['Vector'])
+                        yarn_mix = nodes.new('ShaderNodeMapRange')
+                        yarn_mix.inputs['To Min'].default_value = .68
+                        yarn_mix.inputs['To Max'].default_value = 1.25
+                        links.new(clusters.outputs['Fac'], yarn_mix.inputs['Value'])
+                        heather = nodes.new('ShaderNodeVectorMath')
+                        heather.operation = 'SCALE'
+                        links.new(dye.outputs[0], heather.inputs[0])
+                        links.new(yarn_mix.outputs[0], heather.inputs['Scale'])
+                        links.new(heather.outputs[0], bsdf.inputs['Base Color'])
             if finish in ('curtain-linen', 'curtain-sheet'):
                 # Apertures transmit a small direct component, while the yarn scatters incident light.
                 scatter, openness = {
@@ -688,6 +921,12 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                     opening.operation = 'MULTIPLY'
                     links.new(gaps.outputs[0], opening.inputs[0])
                     links.new(hem_factor, opening.inputs[1])
+                    if curtain_fabric == 'sheer' and bpy.context.scene.render.engine == 'CYCLES':
+                        angular_opening = nodes.new('ShaderNodeMath')
+                        angular_opening.operation = 'MULTIPLY'
+                        links.new(opening.outputs[0], angular_opening.inputs[0])
+                        links.new(sheer_pore_visibility(nodes, links), angular_opening.inputs[1])
+                        opening = angular_opening
                     transparent = nodes.new('ShaderNodeBsdfTransparent')
                 outputs = [(nodes.get('Material Output'), scatter)]
                 if finish == 'curtain-sheet' and curtain_fabric == 'sheer':
@@ -852,21 +1091,22 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                 photo_texture = tex
             except Exception:
                 pass
-        elif finish == 'horizontal-oak-front':
+        elif finish in ('horizontal-oak-front', 'walnut-veneer-scan'):
             nodes, links = mat.node_tree.nodes, mat.node_tree.links
             uv = nodes.new('ShaderNodeTexCoord').outputs['UV']
-            links.new(surface_map(mat, 'oak-front-color.jpg', uv, color_space='sRGB'), bsdf.inputs['Base Color'])
-            # Shift the measured roughness median (123/255) to the selected
-            # sheen while retaining the pore-to-pore spread of the scan.
+            walnut = finish == 'walnut-veneer-scan'
+            scan = 'walnut-veneer' if walnut else 'oak-front'
+            links.new(surface_map(mat, scan + '-color.jpg', uv, color_space='sRGB'), bsdf.inputs['Base Color'])
+            # Shift the scan's measured median to the selected sheen.
             satin = nodes.new('ShaderNodeMath')
             satin.operation = 'ADD'
             satin.use_clamp = True
-            satin.inputs[1].default_value = roughness - 123/255
-            links.new(surface_map(mat, 'oak-front-roughness.jpg', uv), satin.inputs[0])
+            satin.inputs[1].default_value = roughness - (147 if walnut else 123)/255
+            links.new(surface_map(mat, scan + '-roughness.jpg', uv), satin.inputs[0])
             links.new(satin.outputs[0], bsdf.inputs['Roughness'])
             pores = nodes.new('ShaderNodeNormalMap')
             pores.inputs['Strength'].default_value = 1.0
-            links.new(surface_map(mat, 'oak-front-normal.jpg', uv), pores.inputs['Color'])
+            links.new(surface_map(mat, scan + '-normal.jpg', uv), pores.inputs['Color'])
             links.new(pores.outputs['Normal'], bsdf.inputs['Normal'])
         elif finish in ('teak-veneer', 'oak-veneer', 'stained-teak-veneer'):
             nodes, links = mat.node_tree.nodes, mat.node_tree.links
@@ -1011,6 +1251,17 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                 normal.uv_map = photo_uv_map
             links.new(color, normal.inputs['Color'])
             links.new(normal.outputs['Normal'], bsdf.inputs['Normal'])
+        if (clearcoat and finish in ('horizontal-oak-front', 'walnut-veneer-scan')
+                and bsdf.inputs['Normal'].is_linked and bsdf.inputs['Roughness'].is_linked):
+            # A clear finish on these stock veneers follows the grain. Keep
+            # its sharper highlight without losing the sampled surface detail.
+            nodes, links = mat.node_tree.nodes, mat.node_tree.links
+            links.new(bsdf.inputs['Normal'].links[0].from_socket, bsdf.inputs['Coat Normal'])
+            coat = nodes.new('ShaderNodeMath')
+            coat.operation = 'MULTIPLY'
+            coat.inputs[1].default_value = .7
+            links.new(bsdf.inputs['Roughness'].links[0].from_socket, coat.inputs[0])
+            links.new(coat.outputs[0], bsdf.inputs['Coat Roughness'])
     material_cache[key] = mat
     return mat
 
@@ -1193,16 +1444,63 @@ def apply_supplier_upholstery(doc, upholstery):
             pbr['baseColorFactor'] = [*hex_to_rgba(color)[:3], alpha]
             if not upholstery.get('keepBaseColorTexture'):
                 pbr.pop('baseColorTexture', None)
+            sheen = material.get('extensions', {}).get('KHR_materials_sheen')
+            white_share = upholstery.get('sheenTintWhiteShare')
+            if sheen is not None and white_share is not None:
+                sheen['sheenColorFactor'] = [
+                    channel * (1 - white_share) + white_share for channel in pbr['baseColorFactor'][:3]
+                ]
         profile = upholstery.get('profile')
         if profile:
             pbr['roughnessFactor'] = profile['roughness']
             pbr.pop('metallicRoughnessTexture', None)
             if 'normalTexture' in material:
                 material['normalTexture']['scale'] = profile['normalScale']
-            material.setdefault('extensions', {})['KHR_materials_sheen'] = {
-                'sheenColorFactor': [profile['sheen']] * 3,
-                'sheenRoughnessFactor': profile['sheenRoughness'],
-            }
+            extensions = material.setdefault('extensions', {})
+            # The selected fabric owns the dielectric response. Supplier variants
+            # can otherwise tint or completely suppress its specular reflection.
+            extensions.pop('KHR_materials_specular', None)
+            if profile['sheen'] > 0:
+                extensions['KHR_materials_sheen'] = {
+                    'sheenColorFactor': [profile['sheen']] * 3,
+                    'sheenRoughnessFactor': profile['sheenRoughness'],
+                }
+            else:
+                extensions.pop('KHR_materials_sheen', None)
+        scale = upholstery.get('sheenScale')
+        sheen = material.get('extensions', {}).get('KHR_materials_sheen')
+        if scale is not None and sheen is not None and 'sheenColorFactor' in sheen:
+            sheen['sheenColorFactor'] = [channel * scale for channel in sheen['sheenColorFactor']]
+
+
+def shade_catalog_duvet_hem(obj):
+    """Keep the sewn edge's outward normals separate from the duvet skins."""
+    mesh = obj.data
+    if not any(material and material.name.startswith('Washed linen') for material in mesh.materials):
+        return
+    hem = []
+    for face in mesh.polygons:
+        material = mesh.materials[face.material_index]
+        if not material or not material.name.startswith('Washed linen') or abs(face.normal.z) > 1e-5:
+            continue
+        vertices = [mesh.vertices[index].co for index in face.vertices]
+        # The two duvet skins share plan coordinates along the sewn strip.
+        if any(abs(a.x - b.x) < 1e-6 and abs(a.y - b.y) < 1e-6 and abs(a.z - b.z) > 1e-6
+               for a, b in zip(vertices, vertices[1:] + vertices[:1])):
+            hem.append(face)
+    if not hem:
+        return
+    summed = {}
+    for face in hem:
+        for index in face.vertices:
+            point = tuple(mesh.vertices[index].co)
+            summed[point] = summed.get(point, Vector((0, 0, 0))) + face.normal * face.area
+    normals = [normal.vector.copy() for normal in mesh.corner_normals]
+    for face in hem:
+        for index in face.loop_indices:
+            point = tuple(mesh.vertices[mesh.loops[index].vertex_index].co)
+            normals[index] = summed[point].normalized()
+    mesh.normals_split_custom_set(normals)
 
 
 def import_supplier(item, lamp_output=1):
@@ -1252,6 +1550,9 @@ def import_supplier(item, lamp_output=1):
                 bpy.ops.import_scene.gltf(filepath=model['file'])
         imported = set(bpy.data.objects) - previous
         meshes = [obj for obj in imported if obj.type == 'MESH' and obj.data.vertices]
+        if model.get('catalogId', '').startswith('built-in:decor:studio-bed-'):
+            for obj in meshes:
+                shade_catalog_duvet_hem(obj)
         # The editor fits the actual vertices. Transformed local box corners can
         # extend beyond rotated fabric, leaves, or other curved catalogue meshes.
         import numpy as np
@@ -1498,7 +1799,7 @@ def route_shutter(obj, cutters):
             bpy.data.meshes.remove(mesh)
 
 
-def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness=0.55, metallic=0.0, albedo=None, finish='', corner_radius=0, sheen=0, inner_face=None, clearcoat=0, laminate_mappings=None, laminate_master_id=None, edge_band=None, cabinet_front=False, panel_samples=None, shutter_routes=None, routed_core=None, surface_relief=None, photo_anchor=None, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, horizontal_brush=False):
+def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness=0.55, metallic=0.0, albedo=None, finish='', corner_radius=0, sheen=0, inner_face=None, clearcoat=0, laminate_mappings=None, laminate_master_id=None, edge_band=None, cabinet_front=False, panel_samples=None, shutter_routes=None, routed_core=None, surface_relief=None, photo_anchor=None, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, horizontal_brush=False, vertical_oak_grain=False):
     bpy.ops.mesh.primitive_cube_add(size=1, location=blender_point(location_m))
     obj = bpy.context.active_object
     obj.name = name
@@ -1531,7 +1832,9 @@ def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness
         # Catalogue names identify printed decor, not procedural stock recipes.
         if master:
             return ''
-        return 'oak-veneer' if not photo and label.strip().lower() == 'natural oak' else label
+        if not photo:
+            return {'natural oak': 'oak-veneer', 'walnut veneer': 'walnut-veneer-scan'}.get(label.strip().lower(), label)
+        return label
 
     finish = panel_finish(finish, albedo, laminate_master_id)
     inner_finish = panel_finish(inner_face['name'], inner_face.get('albedo'), inner_face.get('id')) if inner_face else finish
@@ -1541,7 +1844,7 @@ def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness
         # an otherwise identical shutter. An assigned inner finish still wins.
         if inner_finish == 'oak-veneer' and not (inner_face or {}).get('id'):
             inner_finish = finish
-    veneer = ('teak-veneer', 'oak-veneer', 'stained-teak-veneer')
+    veneer = ('teak-veneer', 'oak-veneer', 'stained-teak-veneer', 'walnut-veneer-scan')
     if panel_samples or albedo or cabinet_roughness or cabinet_normal or band_finish or finish == 'horizontal-oak-front' or finish in veneer or inner_finish in veneer or (inner_face and inner_face.get('albedo')):
         uv = obj.data.uv_layers.active
         width, depth, height = size_m
@@ -1588,7 +1891,15 @@ def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness
                     # One scanned metre per UV repeat. Carry the sheet across adjoining
                     # leaves in the cabinet's width direction, including rotated runs.
                     along_run = location_m[0] * math.cos(rotation_z) + location_m[1] * math.sin(rotation_z)
-                    uv.data[index].uv = (u * face_size[0] + along_run, v * face_size[1] + location_m[2])
+                    sheet_u = u * face_size[0] + along_run
+                    sheet_v = v * face_size[1] + location_m[2]
+                    uv.data[index].uv = (sheet_v, -sheet_u) if vertical_oak_grain else (sheet_u, sheet_v)
+                elif face_finish == 'walnut-veneer-scan' and not banded:
+                    # The walnut scan is 1.8 m square with the grain along V.
+                    along_run = location_m[0] * math.cos(rotation_z) + location_m[1] * math.sin(rotation_z)
+                    sheet_u = u * face_size[0] + along_run
+                    sheet_v = v * face_size[1] + location_m[2]
+                    uv.data[index].uv = (-sheet_v / 1.8, sheet_u / 1.8) if face_size[0] >= face_size[1] else (sheet_u / 1.8, sheet_v / 1.8)
                 elif face_finish in veneer and not banded and not mapping:
                     # Align the scanned grain with the long dimension of each face.
                     length, span = face_size
@@ -1638,7 +1949,7 @@ def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness
     # The press map uses metre-scale object coordinates and box normals. Keep
     # its local axes on the panel instead of baking the room yaw into the mesh.
     pressed = surface_relief == 'hpl-suede' or (inner_face or {}).get('surfaceRelief') == 'hpl-suede' or band_relief == 'hpl-suede'
-    bpy.ops.object.transform_apply(location=False, rotation=not pressed, scale=True)
+    bpy.ops.object.transform_apply(location=False, rotation=not pressed and finish != 'rug-chevron-weave', scale=True)
     if corner_radius > 0 or ((cabinet_front or name.startswith('Mod') or finish == 'teak-veneer') and min(size_m) > 0.003):
         bevel = obj.modifiers.new('Rounded edge', 'BEVEL')
         bevel.width = corner_radius or min(.002 if cabinet_front else .0012, min(size_m) / 8)
@@ -1702,7 +2013,7 @@ def add_furniture_welting(name, part, location):
     curve.materials.append(make_pbr_material(curve.name, '#cbc9c3', .89, sheen=.32))
 
 
-def add_custom_body(name, module, location, laminate_mappings=None):
+def add_custom_body(name, module, location, laminate_mappings=None, material=None):
     body = module['geometry']
     positions = body['positions']
     # The Y-up to Z-up rotation preserves the source mesh's outward winding.
@@ -1728,6 +2039,10 @@ def add_custom_body(name, module, location, laminate_mappings=None):
     mapping = (laminate_mappings or {}).get(module.get('albedo'))
     corner_uv = body.get('cornerUvMetres')
     metres = bool(corner_uv and len(corner_uv) == 2 * len(mesh.loops) and mapping)
+    stock_veneer = None
+    if corner_uv and len(corner_uv) == 2 * len(mesh.loops) and not module.get('laminateMasterId') and not module.get('albedo'):
+        stock_veneer = {'natural oak': 'horizontal-oak-front',
+                        'walnut veneer': 'walnut-veneer-scan'}.get((module.get('materialName') or '').strip().lower())
     # Raised same-stock faces have UVs in the host shutter's unit rectangle,
     # even when its mesh vertices have already been rotated into the room.
     automatic = bool(mapping and not sampled and module.get('cabinetFront') and
@@ -1738,6 +2053,13 @@ def add_custom_body(name, module, location, laminate_mappings=None):
         for loop in mesh.loops:
             i = 2 * loop.index
             uv_layer.data[loop.index].uv = (.5 + corner_uv[i] / span[0], .5 + corner_uv[i + 1] / span[1])
+    elif stock_veneer:
+        uv_layer = mesh.uv_layers.new(name='Veneer UV')
+        for loop in mesh.loops:
+            i = 2 * loop.index
+            u, v = corner_uv[i], corner_uv[i + 1]
+            # The oak scan runs along U; the walnut scan runs along V.
+            uv_layer.data[loop.index].uv = (v, -u) if stock_veneer == 'horizontal-oak-front' else (u / 1.8, v / 1.8)
     elif uv and len(uv) == 2 * len(vertices):
         extent, offset = (1, 1), (0, 0)
         if automatic:
@@ -1748,15 +2070,21 @@ def add_custom_body(name, module, location, laminate_mappings=None):
         for loop in mesh.loops:
             i = 2 * loop.vertex_index
             if oak_origin is not None:
-                uv_layer.data[loop.index].uv = (oak_origin[0] + (uv[i] - .5) * module['width'] / 1000,
-                                                oak_origin[1] + (uv[i + 1] - .5) * module['height'] / 1000)
+                sheet_u = oak_origin[0] + (uv[i] - .5) * module['width'] / 1000
+                sheet_v = oak_origin[1] + (uv[i + 1] - .5) * module['height'] / 1000
+                uv_layer.data[loop.index].uv = (sheet_v, -sheet_u) if module.get('verticalOakGrain') else (sheet_u, sheet_v)
             else:
                 uv_layer.data[loop.index].uv = (uv[i] * extent[0] + offset[0], uv[i + 1] * extent[1] + offset[1])
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.collection.objects.link(obj)
     obj.location = blender_point(location)
     obj.rotation_euler.z = -press_yaw
+    if material is not None:
+        mesh.materials.append(material)
+        return obj
     finish = '' if module.get('laminateMasterId') else (module.get('materialName') or '')
+    if stock_veneer:
+        finish = stock_veneer
     if module.get('cabinetFront') and not module.get('laminateMasterId') and not module.get('albedo') and finish.strip().lower() == 'natural oak':
         finish = 'horizontal-oak-front'
     mesh.materials.append(make_pbr_material(
@@ -1841,20 +2169,24 @@ def add_worktop(top):
     obj = bpy.data.objects.new('Worktop-' + top['id'], curve)
     bpy.context.collection.objects.link(obj)
     obj.location.z = (top['topZ'] - top['thickness'] / 2) / 1000
-    repeat = top.get('finishRepeat') or {}
     finish = top.get('materialName') or top.get('material') or ''
+    stone = MARBLE_MAPS.get(re.sub(r'[\s_-]+', ' ', finish.strip().lower()))
+    default_repeat = 1200 if stone == 'travertine-beige' and not top.get('albedo') else 1000
+    repeat = top.get('finishRepeat') or {'widthMm': default_repeat, 'heightMm': default_repeat}
     quartz = is_quartz_finish(finish)
     roughness = top.get('renderRoughness', .25 if quartz else .35)
     mapped_roughness = top.get('roughnessMap')
     mapped_normal = top.get('normalMap')
     roughness_range = (max(0, 2*roughness-1), min(1, 2*roughness)) if mapped_roughness and 'renderRoughness' in top else None
-    marble = re.sub(r'[\s_-]+', ' ', finish.strip().lower()) in MARBLE_MAPS
+    marble = stone is not None
     bullnose = top.get('edgeProfile') == 'bullnose'
     profile = top.get('profileMesh') if top.get('edgeProfile') == 'ogee' else None
     plan_uv = profile.get('loopPlanUV') if profile else None
     curve.materials.append(make_pbr_material('Worktop finish', top['color'], roughness=roughness,
         metallic=top.get('metallic', 0), clearcoat=top.get('clearcoat', 0),
         albedo_path=top.get('albedo'), finish='engineered-quartz' if quartz else finish, plan_mapping=True,
+        stone_tint=top.get('renderBaseColor') if marble else None,
+        stone_relief_percent=top.get('stoneReliefPercent', 100),
         panel_uv=bool(plan_uv), smooth_slab_return=bullnose,
         cabinet_roughness=mapped_roughness, cabinet_normal=mapped_normal, cabinet_roughness_range=roughness_range,
         plan_rotation=top.get('finishRotationDeg', 0), plan_repeat=(repeat.get('widthMm', 1000), repeat.get('heightMm', 1000)),
@@ -2155,7 +2487,10 @@ def add_false_ceiling(ceiling, fixture_output=1, soffit_top=None, lights=(), ove
     if concealed:
         thickness = concealed['trayThicknessMm'] / 1000
     mesh = horizontal_surface('False ceiling', ceiling['polygon'], z, facing_up=False, thickness=thickness)
-    mesh.materials.append(make_pbr_material('Ceiling finish', ceiling['color'], roughness=0.85, finish='interior-paint'))
+    selected = ceiling.get('finish')
+    concrete = selected in ('cast-concrete', 'panel-formed-concrete')
+    mesh.materials.append(make_pbr_material('Ceiling finish', ceiling['color'], roughness=.9 if concrete else .85,
+                                            finish='ceiling-' + selected if concrete else 'interior-paint'))
     if ceiling['fixtures']:
         fixtures = {lt['id']: lt for lt in lights if lt.get('id')}
         legacy_lamp = None
@@ -2359,12 +2694,19 @@ def tile_surface_material(tile):
     grout_color = tile.get('groutColor', '#898681')
     surface = tile.get('surfaceMaterial', 'ceramic')
     oak = surface == 'natural-oak'
-    marble = {'grey-marble': 'marble-grey', 'white-marble': 'marble-white'}.get(surface)
+    concrete = surface == 'concrete-paver'
+    directional_sheen = tile.get('woodSheenPercent', 0) / 100 if oak else 0
+    stone = MARBLE_MAPS.get(surface.replace('-', ' '))
     room_finish = tile.get('roomFinish') or {}
     photo_bounds = linked_floor_photo_bounds(room_finish)
     mirrored = bool(room_finish.get('mirrored') and room_finish.get('albedo'))
-    repeat = tile.get('woodRepeatMm', 1800) if oak else tile.get('stoneRepeatMm', 1000) if marble else None
-    key = ('floor-tile', surface, repeat, tile['color'], pitch_x, pitch_y, gap, pattern, finish, grout_color,
+    repeat = None
+    if oak:
+        repeat = tile.get('woodRepeatMm', 1800)
+    elif stone or concrete:
+        default_repeat = 4000 if concrete else 1200 if stone == 'travertine-beige' else 1000
+        repeat = tile.get('stoneRepeatMm', default_repeat)
+    key = ('floor-tile', surface, repeat, directional_sheen, tile['color'], pitch_x, pitch_y, gap, pattern, finish, grout_color,
            photo_bounds, mirrored, *(room_finish.get(field) for field in ('color', 'albedo', 'roughnessMap', 'normalMap')))
     if key in material_cache:
         return material_cache[key]
@@ -2418,16 +2760,26 @@ def tile_surface_material(tile):
     links.new(tile_uv.outputs['Vector'], rotate.inputs['Vector'])
     uv = rotate.outputs['Vector']
     stone_color = None
-    if marble:
+    if concrete:
+        # Sample in plan metres so changing the layout cannot restart the scan.
+        plan = nodes.new('ShaderNodeVectorMath')
+        plan.operation = 'MULTIPLY'
+        links.new(nodes.new('ShaderNodeNewGeometry').outputs['Position'], plan.inputs[0])
+        plan.inputs[1].default_value = (1000 / repeat, -1000 / repeat, 0)
+        stone_uv = plan.outputs['Vector']
+        stone_color = surface_map(mat, 'ceiling-cast-concrete.png', stone_uv, color_space='sRGB')
+        relief_map = stone_color
+        rough_map = surface_map(mat, 'ceramic-roughness.png', stone_uv)
+    elif stone:
         # UVs are in tile pitches. Keep the stone in physical units even if
         # a joint moves or a rectangular tile is cut from a square sample.
         physical_uv = nodes.new('ShaderNodeCombineXYZ')
         links.new(math_node('MULTIPLY', coords.outputs['X'], pitch_x / repeat), physical_uv.inputs['X'])
         links.new(math_node('MULTIPLY', coords.outputs['Y'], pitch_y / repeat), physical_uv.inputs['Y'])
         stone_uv = physical_uv.outputs[0]
-        stone_color = surface_map(mat, marble + '-color.jpg', stone_uv, color_space='sRGB')
-        relief_map = surface_map(mat, marble + '-height.jpg', stone_uv)
-        rough_map = surface_map(mat, marble + '-roughness.jpg', stone_uv)
+        stone_color = surface_map(mat, stone + '-color.jpg', stone_uv, color_space='sRGB')
+        relief_map = surface_map(mat, stone + '-height.jpg', stone_uv)
+        rough_map = surface_map(mat, stone + '-roughness.jpg', stone_uv)
     elif oak:
         # The scan's grain runs along V. Crop a physical board from its
         # 1.8 m repeat and vary the start position deterministically by board.
@@ -2455,6 +2807,15 @@ def tile_surface_material(tile):
         pores = nodes.new('ShaderNodeNormalMap')
         links.new(tangent_color.outputs[0], pores.inputs['Color'])
         rough_map = surface_map(mat, 'oak-roughness.jpg', uv)
+        anisotropy = bsdf.inputs.get('Anisotropic') or bsdf.inputs.get('Anisotropic IOR Level')
+        if directional_sheen and anisotropy is not None:
+            # The UV frame follows the laid board, including rotated and
+            # alternating parquet. The grain has direction but no polarity.
+            tangent = nodes.new('ShaderNodeTangent')
+            tangent.direction_type = 'UV_MAP'
+            links.new(tangent.outputs['Tangent'], bsdf.inputs['Tangent'])
+            bsdf.inputs['Anisotropic Rotation'].default_value = 0 if long_x else .25
+            anisotropy.default_value = directional_sheen * {'matte': .30, 'polished': .55}.get(finish, .45)
         # The linear scan averages .234. Keep its grain contrast and the
         # existing mean stained-board brightness (about .89 before grading).
         grain = math_node('MULTIPLY', 3.8, scanned_color)
@@ -2475,12 +2836,17 @@ def tile_surface_material(tile):
         normal = pores.outputs['Normal']
     else:
         finish_bump = nodes.new('ShaderNodeBump')
-        finish_bump.inputs['Distance'].default_value = .00020
+        finish_bump.inputs['Distance'].default_value = .001 if concrete else .00020
         finish_bump.inputs['Strength'].default_value = .14 if finish == 'polished' else .35
         links.new(relief_map, finish_bump.inputs['Height'])
         normal = finish_bump.outputs['Normal']
 
-    tile_relief = None if oak else finish_bump
+    tile_relief = normal.node
+    # Sealed stock boards have a surface varnish above the wood pores.
+    # Mapped room finishes keep their own material response.
+    coat = {'satin': (.24, .27), 'polished': (.55, .14)}.get(finish) if oak and not room_finish else None
+    if coat:
+        bsdf.inputs['Coat Weight'].default_value, bsdf.inputs['Coat Roughness'].default_value = coat
     if room_finish:
         base_color = bsdf.inputs['Base Color']
         if base_color.is_linked:
@@ -2503,11 +2869,11 @@ def tile_surface_material(tile):
         shoulder.inputs['From Max'].default_value = gap / 2 + 1
         links.new(math_node('MINIMUM', dx, dy), shoulder.inputs['Value'])
         face = shoulder.outputs[0]
-        if tile_relief:
-            # Ceramic and stone relief belongs to the tile, not the mortar.
-            # Keep the independent recessed-joint normal on the shoulder.
-            links.new(math_node('MULTIPLY', face, tile_relief.inputs['Strength'].default_value),
-                      tile_relief.inputs['Strength'])
+        if coat:
+            links.new(math_node('MULTIPLY', face, coat[0]), bsdf.inputs['Coat Weight'])
+        # Keep face relief off the joint while retaining its independent recess.
+        links.new(math_node('MULTIPLY', face, tile_relief.inputs['Strength'].default_value),
+                  tile_relief.inputs['Strength'])
         joint_mix = nodes.new('ShaderNodeMixRGB')
         joint_mix.inputs[1].default_value = hex_to_rgba(grout_color)
         links.new(face, joint_mix.inputs[0])
@@ -2575,8 +2941,14 @@ def add_wall_finish(name, face, start_x, start_y, length, thickness, angle):
         else:
             mesh.materials.append(tile_surface_material(tile))
     else:
-        mesh.materials.append(make_pbr_material(name + '-paint', face['paintColor'], roughness=face.get('paintRoughness', .85), finish='interior-paint'))
+        finish = wall_paint_finish(face)
+        mesh.materials.append(make_pbr_material(name + '-paint', face['paintColor'], roughness=face.get('paintRoughness', .85), finish=finish))
     return obj
+
+
+def wall_paint_finish(wall):
+    sheen = wall.get('paintSheen')
+    return sheen if sheen in ('limewash', 'fine-plaster') else 'interior-paint'
 
 
 def ies_profile_flux(values):
@@ -2707,6 +3079,43 @@ def add_rectangular_area_light(fixture, output):
     set_fixture_output(emitter.data, fixture['color'], fixture['power'] * output, normalize_lumens=True)
 
 
+def add_emitting_diffuser(location, rotation, width, breadth, color, power, normalize_lumens):
+    """Use one Lambertian surface for the visible aperture and its light transport."""
+    rgb = hex_to_rgba(color)
+    luminance = max(.05, .2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2])
+    radiance = power / ((luminance if normalize_lumens else 1) * math.pi * width * breadth)
+    mesh = bpy.data.meshes.new('LED diffuser')
+    x, y = width / 2, breadth / 2
+    # The fixture's local -Z is the outward normal, as with a Blender area light.
+    mesh.from_pydata([(-x, -y, 0), (-x, y, 0), (x, y, 0), (x, -y, 0)], [], [(0, 1, 2, 3)])
+    mesh.update()
+    panel = bpy.data.objects.new('LED diffuser', mesh)
+    bpy.context.collection.objects.link(panel)
+    panel.location, panel.rotation_euler = location, rotation
+    if normalize_lumens:
+        panel['lamna_white_balance_weight'] = power
+        panel['lamna_fixture_rgb'] = rgb[:3]
+    material = bpy.data.materials.new('LED emitting diffuser')
+    material.use_nodes = True
+    material.cycles.emission_sampling = 'FRONT'
+    material['lamna_fixture_emission'] = True
+    nodes = material.node_tree.nodes
+    nodes.clear()
+    links = material.node_tree.links
+    emit = nodes.new('ShaderNodeEmission')
+    emit.inputs['Color'].default_value = rgb
+    emit.inputs['Strength'].default_value = radiance
+    face = nodes.new('ShaderNodeNewGeometry')
+    back = nodes.new('ShaderNodeBsdfDiffuse')
+    back.inputs['Color'].default_value = (0, 0, 0, 1)
+    side = nodes.new('ShaderNodeMixShader')
+    links.new(face.outputs['Backfacing'], side.inputs[0])
+    links.new(emit.outputs[0], side.inputs[1])
+    links.new(back.outputs[0], side.inputs[2])
+    links.new(side.outputs[0], nodes.new('ShaderNodeOutputMaterial').inputs['Surface'])
+    mesh.materials.append(material)
+
+
 def add_architectural_light(fixture, presets, sequence, fixture_output=1, use_ies=True):
     housing = fixture['housing']
     x, y, z = (float(fixture[k]) / 1000 for k in ('x', 'z', 'y'))
@@ -2779,11 +3188,6 @@ def add_architectural_light(fixture, presets, sequence, fixture_output=1, use_ie
     head_power = fixture['power'] / len(housing['points'])
     for head_index, offset in enumerate(housing['points']):
         output = (head_outputs[head_index] / 100 if head_index < len(head_outputs) else 1) * fixture_output if on else 0
-        if output not in diffusers:
-            diffusers[output] = (ceiling_emission(style + ' diffuser', color,
-                                 architectural_aperture_strength(head_power, area, output, color)) if output > 0
-                                 else make_pbr_material('Unlit diffuser', '#d2d0c9', .5))
-        diffuser = diffusers[output]
         target = (head_targets[head_index] if head_index < len(head_targets) else None) or fixture.get('target')
         aim = Vector(blender_point((target['x'] / 1000, target['y'] / 1000, target.get('z', 0) / 1000))) if target else None
         px, py = x + offset['x'] / 1000, y + offset['y'] / 1000
@@ -2812,8 +3216,18 @@ def add_architectural_light(fixture, presets, sequence, fixture_output=1, use_ie
             normal, center = profile_face['normal'], profile_face['center']
             axis = Vector(blender_point((normal['x'], normal['y'], normal['z'])))
             aperture = Vector(blender_point((x + center['x'] / 1000, y + center['y'] / 1000, z + center['z'] / 1000)))
+        tilt = profile_face['tilt'] if profile_face else 0
+        if housing['area'] and output > 0 and bpy.context.scene.render.engine == 'CYCLES':
+            add_emitting_diffuser(aperture + axis * .0021, (tilt, 0, -angle), width * .96,
+                                  breadth * .82, color, head_power * output,
+                                  fixture.get('normalizeLuminousOutput'))
+            continue
+        if output not in diffusers:
+            diffusers[output] = (ceiling_emission(style + ' diffuser', color,
+                                 architectural_aperture_strength(head_power, area, output, color)) if output > 0
+                                 else make_pbr_material('Unlit diffuser', '#d2d0c9', .5))
+        diffuser = diffusers[output]
         if housing['area']:
-            tilt = profile_face['tilt'] if profile_face else 0
             panel = add_box('LED diffuser', (width * .96, breadth * .82, .002), (px, py, face))
             panel.location = aperture + axis * .001
             panel.rotation_euler = (tilt, 0, -angle)
@@ -2829,10 +3243,14 @@ def add_architectural_light(fixture, presets, sequence, fixture_output=1, use_ie
             optical_face = optic
         if output <= 0:
             continue
-        # The photometric emitter supplies the light. Keep the visible diffuser
-        # and its reflections without adding a second source from its mesh.
+        # The photometric spotlight owns the finite emitting aperture in
+        # Cycles. Keep the lens for direct camera visibility without a second
+        # luminous disk in reflected or refracted views.
         optical_face.visible_diffuse = False
         optical_face.visible_shadow = False
+        if bpy.context.scene.render.engine == 'CYCLES':
+            optical_face.visible_glossy = False
+            optical_face.visible_transmission = False
         diffuser.cycles.emission_sampling = 'NONE'
         bpy.ops.object.light_add(type='AREA' if housing['area'] else 'SPOT',
                                  location=aperture + axis * .005)
@@ -2858,8 +3276,89 @@ def add_architectural_light(fixture, presets, sequence, fixture_output=1, use_ie
                 normalize_spotlight_power(emitter.data)
 
 
-def cabinet_glazing(etched=False):
+def dielectric_interface_reflectance(cosine, ior):
+    refracted = math.sqrt(1 - (1 - cosine * cosine) / (ior * ior))
+    s = (cosine - ior * refracted) / (cosine + ior * refracted)
+    p = (ior * cosine - refracted) / (ior * cosine + refracted)
+    return s * s, p * p
+
+
+def cabinet_shadow_transmittance(cosine, ior):
+    """Direct transmission at one boundary of a parallel glass pane."""
+    return 1 - sum(dielectric_interface_reflectance(cosine, ior)) / 2
+
+
+def parallel_pane_shadow_weight(cosine, ior, single_pass=1):
+    """Per boundary weight for two straight visibility crossings of a pane."""
+    if cosine <= 0:
+        return 0
+    # Internally reflected rays make extra round trips through the slab.
+    # Sum each polarization first, then divide it across the shadow closures.
+    def through_pane(reflectance):
+        reflected = reflectance * single_pass
+        return (1 - reflectance)**2 * single_pass / ((1 - reflected) * (1 + reflected))
+
+    transmission = sum(through_pane(r) for r in dielectric_interface_reflectance(cosine, ior)) / 2
+    return math.sqrt(transmission)
+
+
+def angular_glazing_response(nodes, links, cosine, evaluate, label):
+    curve = nodes.new('ShaderNodeValToRGB')
+    curve.label = label
+    ramp = curve.color_ramp
+    for index in range(21):
+        incidence = index / 20
+        value = evaluate(incidence)
+        if index == 0:
+            element = ramp.elements[0]
+        elif index == 20:
+            element = ramp.elements[-1]
+        else:
+            element = ramp.elements.new(incidence)
+        element.color = (value, value, value, 1)
+    links.new(cosine, curve.inputs['Fac'])
+    return curve.outputs['Color']
+
+
+def cabinet_shadow_color(nodes, links, ior, tint=None, thickness_mm=5, parallel=True):
+    geometry = nodes.new('ShaderNodeNewGeometry')
+    angle = nodes.new('ShaderNodeVectorMath')
+    angle.operation = 'DOT_PRODUCT'
+    # Reeded panes carry analytic normals on the rounded surface. Using the
+    # triangle normal here creates bands in direct shadows at each mesh facet.
+    links.new(geometry.outputs['True Normal' if parallel else 'Normal'], angle.inputs[0])
+    links.new(geometry.outputs['Incoming'], angle.inputs[1])
+    cosine = nodes.new('ShaderNodeMath')
+    cosine.operation = 'ABSOLUTE'
+    links.new(angle.outputs['Value'], cosine.inputs[0])
+    if tint is None:
+        evaluate = parallel_pane_shadow_weight if parallel else cabinet_shadow_transmittance
+        return angular_glazing_response(nodes, links, cosine.outputs[0],
+            lambda incidence: evaluate(incidence, ior), 'Clear glass direct transmission per face')
+    # The visibility ray is straight, but the absorbed energy depends on how
+    # far the refracted beam travels inside a parallel glass pane.
+    curve = nodes.new('ShaderNodeValToRGB')
+    curve.label = 'Tinted glass direct transmission per face'
+    for index in range(21):
+        incidence = index / 20
+        refracted = math.sqrt(1 - (1 - incidence * incidence) / (ior * ior))
+        tint_path = thickness_mm / (10 * refracted)
+        element = (curve.color_ramp.elements[-1 if index else 0] if index in (0, 20)
+                   else curve.color_ramp.elements.new(incidence))
+        element.color = (*(parallel_pane_shadow_weight(incidence, ior, channel ** (2 * tint_path))
+                           for channel in tint), 1)
+    links.new(cosine.outputs[0], curve.inputs['Fac'])
+    return curve.outputs['Color']
+
+
+def cabinet_glazing(etched=False, tint=None, thickness_mm=5, parallel=True, roughness=None):
     name = 'Etched pendant glass' if etched else 'Clear cabinet glass'
+    if tint:
+        name = f'Tinted cabinet glass {tint} {thickness_mm:g} {parallel}'
+    elif not parallel:
+        name += ' shaped'
+    if roughness is not None:
+        name += f' roughness {roughness:g}'
     existing = bpy.data.materials.get(name)
     if existing is not None:
         return existing
@@ -2869,14 +3368,53 @@ def cabinet_glazing(etched=False):
     surface = nodes.get('Principled BSDF')
     surface.inputs['Transmission Weight'].default_value = 1
     surface.inputs['IOR'].default_value = 1.5
-    surface.inputs['Roughness'].default_value = .24 if etched else .055
-    if bpy.context.scene.render.engine == 'CYCLES':
+    surface.inputs['Roughness'].default_value = roughness if roughness is not None else .24 if etched else .055
+    if not etched and not tint:
+        surface.inputs['Base Color'].default_value = (1, 1, 1, 1)
+    cycles = bpy.context.scene.render.engine == 'CYCLES'
+    if tint and cycles:
+        # Tint specifies the bulk color transmission of a nominal 5 mm pane.
+        # Model it inside the glass so a longer path absorbs more light.
+        surface.inputs['Base Color'].default_value = (1, 1, 1, 1)
+        nominal_thickness = .005
+        coefficient = tuple(-math.log(max(.001, channel)) / nominal_thickness
+                            for channel in hex_to_rgba(tint)[:3])
+        density = max(coefficient)
+        if density:
+            absorption = nodes.new('ShaderNodeVolumeAbsorption')
+            absorption.label = 'Bulk absorption at 5 mm reference thickness'
+            absorption.inputs['Density'].default_value = density
+            if parallel:
+                shadow_ray = nodes.new('ShaderNodeLightPath')
+                optical_ray = nodes.new('ShaderNodeMath')
+                optical_ray.operation = 'SUBTRACT'
+                optical_ray.inputs[0].default_value = 1
+                links.new(shadow_ray.outputs['Is Shadow Ray'], optical_ray.inputs[1])
+                optical_density = nodes.new('ShaderNodeMath')
+                optical_density.operation = 'MULTIPLY'
+                optical_density.inputs[0].default_value = density
+                links.new(optical_ray.outputs[0], optical_density.inputs[1])
+                links.new(optical_density.outputs[0], absorption.inputs['Density'])
+            absorption.inputs['Color'].default_value = (*(
+                1 - channel / density for channel in coefficient), 1)
+            links.new(absorption.outputs[0], nodes.get('Material Output').inputs['Volume'])
+    elif tint:
+        surface.inputs['Base Color'].default_value = hex_to_rgba(tint)
+    if cycles:
         # Cycles direct-light visibility otherwise treats a refractive sheet as
-        # a blocker with refractive caustics disabled. A near-normal shadow
-        # ray loses about four percent at each air/glass boundary. Keep the
-        # optical shader for camera rays, reflections and indirect transport.
+        # a blocker with refractive caustics disabled. For clear parallel
+        # panes, both faces cross the straight visibility ray. Evaluate each
+        # interface using the exterior angle, including internal reflections
+        # in the net transmission of a flat slab.
+        # Camera rays, reflections and indirect transport use the optical shader.
         transmission = nodes.new('ShaderNodeBsdfTransparent')
-        transmission.inputs['Color'].default_value = (.96, .96, .96, 1)
+        pass_through = (1, 1, 1)  # Tint is accounted for by the pane volume.
+        if etched:
+            transmission.inputs['Color'].default_value = (*(.96 * channel for channel in pass_through), 1)
+        else:
+            direct_tint = hex_to_rgba(tint)[:3] if tint and parallel else None
+            color = cabinet_shadow_color(nodes, links, surface.inputs['IOR'].default_value, direct_tint, thickness_mm, parallel)
+            links.new(color, transmission.inputs['Color'])
         ray = nodes.new('ShaderNodeLightPath')
         mix = nodes.new('ShaderNodeMixShader')
         links.new(ray.outputs['Is Shadow Ray'], mix.inputs[0])
@@ -2966,6 +3504,7 @@ def rated_clear_glazing():
 def window_glazing(finish):
     if finish == RATED_CLEAR_T70:
         return rated_clear_glazing()
+    cycles = bpy.context.scene.render.engine == 'CYCLES'
     frosted = finish == 'frosted'
     coated = finish == 'anti-reflective'
     name = 'Frosted window glazing' if frosted else 'Anti-reflective window glazing' if coated else 'Clear window glazing'
@@ -2989,7 +3528,7 @@ def window_glazing(finish):
         # passes broadly, and the sharply projected direct shadow is reduced.
         # Cycles crosses both faces of the six-mm slab. These are nominal
         # pane-wide transmissions, not two independent coats of tint.
-        per_face = .5 if bpy.context.scene.render.engine == 'CYCLES' else 1
+        per_face = .5 if cycles else 1
         diffuse = .94 ** per_face
         pass_through.inputs['Color'].default_value = (diffuse, diffuse, diffuse, 1)
         links.new(ray.outputs['Is Diffuse Ray'], mix.inputs[0])
@@ -3009,6 +3548,8 @@ def window_glazing(finish):
         mat.use_transparency_overlap = False
         reflection = nodes.new('ShaderNodeBsdfGlossy')
         reflection.inputs['Roughness'].default_value = glass.inputs['Roughness'].default_value
+        if cycles:
+            reflection.inputs['Color'].default_value = (1, 1, 1, 1)
         # The pane can be viewed from either side. Use the absolute cosine
         # instead of treating a view of the back face as a ray inside glass.
         geometry = nodes.new('ShaderNodeNewGeometry')
@@ -3019,33 +3560,59 @@ def window_glazing(finish):
         magnitude = nodes.new('ShaderNodeMath')
         magnitude.operation = 'ABSOLUTE'
         links.new(cosine.outputs['Value'], magnitude.inputs[0])
-        grazing = nodes.new('ShaderNodeMath')
-        grazing.operation = 'SUBTRACT'
-        grazing.use_clamp = True
-        grazing.inputs[0].default_value = 1
-        links.new(magnitude.outputs[0], grazing.inputs[1])
-        curve = nodes.new('ShaderNodeMath')
-        curve.operation = 'POWER'
-        curve.inputs[1].default_value = 5
-        links.new(grazing.outputs[0], curve.inputs[0])
-        fresnel = nodes.new('ShaderNodeMath')
-        fresnel.operation = 'MULTIPLY_ADD'
-        # Approximate a double-sided anti-reflective coating at normal incidence.
-        # The angle term still increases reflection toward grazing views.
-        normal_reflection = .009 if coated else .077
-        fresnel.inputs[1].default_value = 1 - normal_reflection
-        fresnel.inputs[2].default_value = normal_reflection
-        links.new(curve.outputs[0], fresnel.inputs[0])
+        if cycles and not coated:
+            def sheet_reflection(incidence):
+                # Use the same lossless slab as cabinet glass. The cabinet
+                # visibility ray crosses two faces while the window is a sheet.
+                return 1 - parallel_pane_shadow_weight(incidence, 1.5)**2
+
+            reflected = angular_glazing_response(nodes, links, magnitude.outputs[0],
+                sheet_reflection, 'Clear window sheet reflectance')
+            # The ramp holds a neutral scalar. Separate a channel instead of
+            # applying a color-to-luminance conversion in the mix factor.
+            channel = nodes.new('ShaderNodeSeparateColor')
+            links.new(reflected, channel.inputs['Color'])
+            reflected = channel.outputs['Red']
+        else:
+            grazing = nodes.new('ShaderNodeMath')
+            grazing.operation = 'SUBTRACT'
+            grazing.use_clamp = True
+            grazing.inputs[0].default_value = 1
+            links.new(magnitude.outputs[0], grazing.inputs[1])
+            curve = nodes.new('ShaderNodeMath')
+            curve.operation = 'POWER'
+            curve.inputs[1].default_value = 5
+            links.new(grazing.outputs[0], curve.inputs[0])
+            fresnel = nodes.new('ShaderNodeMath')
+            fresnel.operation = 'MULTIPLY_ADD'
+            normal_reflection = .009 if coated else .077
+            fresnel.inputs[1].default_value = 1 - normal_reflection
+            fresnel.inputs[2].default_value = normal_reflection
+            links.new(curve.outputs[0], fresnel.inputs[0])
+            reflected = fresnel.outputs[0]
         thin_glass = nodes.new('ShaderNodeMixShader')
-        links.new(fresnel.outputs[0], thin_glass.inputs[0])
+        links.new(reflected, thin_glass.inputs[0])
         links.new(pass_through.outputs[0], thin_glass.inputs[1])
         links.new(reflection.outputs[0], thin_glass.inputs[2])
-        skylight = nodes.new('ShaderNodeMath')
-        skylight.operation = 'MAXIMUM'
-        links.new(ray.outputs['Is Shadow Ray'], skylight.inputs[0])
-        links.new(ray.outputs['Is Diffuse Ray'], skylight.inputs[1])
-        links.new(skylight.outputs[0], mix.inputs[0])
         links.new(thin_glass.outputs[0], mix.inputs[1])
+        if cycles:
+            # Shadow visibility can use only transparent closures. Apply the
+            # same sheet transmission while diffuse bounces use both closures.
+            transmission = nodes.new('ShaderNodeMath')
+            transmission.operation = 'SUBTRACT'
+            transmission.inputs[0].default_value = 1
+            links.new(reflected, transmission.inputs[1])
+            shadow = nodes.new('ShaderNodeBsdfTransparent')
+            shadow.name = 'Window shadow transmission'
+            links.new(transmission.outputs[0], shadow.inputs['Color'])
+            links.new(shadow.outputs[0], mix.inputs[2])
+            links.new(ray.outputs['Is Shadow Ray'], mix.inputs[0])
+        else:
+            skylight = nodes.new('ShaderNodeMath')
+            skylight.operation = 'MAXIMUM'
+            links.new(ray.outputs['Is Shadow Ray'], skylight.inputs[0])
+            links.new(ray.outputs['Is Diffuse Ray'], skylight.inputs[1])
+            links.new(skylight.outputs[0], mix.inputs[0])
     links.new(mix.outputs[0], nodes.get('Material Output').inputs['Surface'])
     return mat
 
@@ -3075,6 +3642,26 @@ def inside_room(eye, ring, ceiling_height):
             if cross > x:
                 inside = not inside
     return inside
+
+
+def map_round_veneer(mesh, width, depth, height):
+    uv = mesh.uv_layers.active
+    # Approximate the ellipse perimeter. Unwrap the edge at the back of the
+    # tabletop and keep both vertices of each seam face on the same UV island.
+    a, b = width / 2, depth / 2
+    circumference = math.pi * (3 * (a + b) - math.sqrt((3*a + b) * (a + 3*b)))
+    for face in mesh.polygons:
+        cap = abs(face.normal.z) > .5
+        center = math.atan2(face.center.x, face.center.y)
+        for index in face.loop_indices:
+            point = mesh.vertices[mesh.loops[index].vertex_index].co
+            if cap:
+                u, v = point.x * width, point.y * depth * face.normal.z
+            else:
+                angle = math.atan2(point.x, point.y)
+                angle = center + math.remainder(angle - center, math.tau)
+                u, v = angle / math.tau * circumference, point.z * height
+            uv.data[index].uv = (u + .5, v + .5)
 
 
 def build_scene(scene, use_ies=True):
@@ -3149,7 +3736,7 @@ def build_scene(scene, use_ies=True):
             rotation_z=ang,
             color=w.get("color") or "#e9e3d8",
             roughness=w.get('paintRoughness', .85),
-            finish='interior-paint',
+            finish=wall_paint_finish(w),
         )
         for index, face in enumerate(w.get('finishes', [])):
             add_wall_finish(f'Wall{i}-finish-{index}', face, wx, wz, wl, wt, ang)
@@ -3164,8 +3751,25 @@ def build_scene(scene, use_ies=True):
         mh = float(m.get("height", 720)) / 1000.0
         rot = math.radians(float(m.get("rotation", 0)))
         cy = float(m["y"]) / 1000.0 if m.get("y") is not None else mh / 2
+        if m.get('wardrobeRail'):
+            bpy.ops.mesh.primitive_cylinder_add(vertices=32, radius=mh / 2, depth=mw,
+                location=blender_point((mx + mw / 2, mz + md / 2, cy)),
+                rotation=(0, math.pi / 2, -rot))
+            rail = bpy.context.object
+            rail.name = 'Wardrobe hanging rail'
+            rail.data.materials.append(make_pbr_material(rail.name, m['color'], m['roughness'], m['metallic']))
+            for face in rail.data.polygons:
+                face.use_smooth = len(face.vertices) == 4
+            continue
         if m.get('geometry'):
-            add_custom_body(f"Mod{i}", m, (mx + mw / 2, mz + md / 2, cy), laminate_mappings)
+            position = (mx + mw / 2, mz + md / 2, cy)
+            if m.get('cabinetGlass'):
+                pane = add_custom_body(f"Mod{i}", m, position, material=cabinet_glazing(
+                    tint=m.get('cabinetGlassTint'), thickness_mm=m['depth'], parallel=False,
+                    roughness=m.get('cabinetGlassRoughness')))
+                pane.rotation_euler.z = -rot
+            else:
+                add_custom_body(f"Mod{i}", m, position, laminate_mappings)
             continue
         if m.get('kind') == 'window' and m.get('glazing') != 'frosted':
             if m.get('glazing') == RATED_CLEAR_T70:
@@ -3206,10 +3810,12 @@ def build_scene(scene, use_ies=True):
             routed_core=m.get('routedCore'),
             surface_relief=m.get('surfaceRelief'),
             horizontal_brush=m.get('horizontalBrush', False),
+            vertical_oak_grain=m.get('verticalOakGrain', False),
         )
         if m.get('cabinetGlass'):
             box.data.materials.clear()
-            box.data.materials.append(cabinet_glazing())
+            box.data.materials.append(cabinet_glazing(tint=m.get('cabinetGlassTint'), thickness_mm=m['depth'],
+                                                     roughness=m.get('cabinetGlassRoughness')))
 
         if m.get('kind') == 'window':
             box['lamna_window_glazing'] = True
@@ -3251,8 +3857,9 @@ def build_scene(scene, use_ies=True):
                 mesh.from_pydata(vertices, [], faces)
                 mesh.update()
                 fabric_width = w * 1000
+                fabric_length = (h if kind in ('curtain', 'cushion') else d) * 1000
                 if cols and rows:
-                    fabric_width = map_linen_uvs(mesh, vertices, cols, rows, fabric_width, single_skin)
+                    fabric_width = map_linen_uvs(mesh, vertices, cols, rows, fabric_width, single_skin, fabric_length)
                 for face in mesh.polygons:
                     face.use_smooth = True
                 obj = bpy.data.objects.new(name, mesh)
@@ -3279,7 +3886,7 @@ def build_scene(scene, use_ies=True):
                 elif finish.endswith('-weave') and not (cols and rows):
                     finish = 'woven'
                 mesh.materials.append(make_pbr_material(name, part['color'], part['roughness'], finish=finish,
-                    plan_repeat=(fabric_width,(h if kind in ('curtain', 'cushion') else d)*1000), sheen=.28,
+                    plan_repeat=(fabric_width,fabric_length), sheen=.28,
                     curtain_fabric=part.get('curtainFabric', 'linen')))
                 add_linen_edges(obj, geometry, part.get('linen'), part['color'])
                 continue
@@ -3324,10 +3931,14 @@ def build_scene(scene, use_ies=True):
                 # Interpolate the curved wall only. The two planar caps must stay flat.
                 for face in bpy.context.active_object.data.polygons:
                     face.use_smooth = len(face.vertices) == 4
+                if part.get('finish') == 'stained-teak-veneer':
+                    map_round_veneer(bpy.context.active_object.data, w, d, h)
             obj = bpy.context.active_object
             obj.name = name
             obj.scale = (w, d, h)
             obj.rotation_euler.z = part['yaw']
+            if part.get('finish') == 'rug-chevron-weave':
+                bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
             if (part['shape'] == 'cylinder' and part.get('finish') == 'wood'
                     and not (part.get('profile') or downward_area or part.get('upholstery'))):
                 # The procedural wood uses Object coordinates. Bake the primitive
@@ -3376,6 +3987,11 @@ def build_scene(scene, use_ies=True):
                 bulb = part['lightBulb']
                 obj.visible_shadow = False
                 obj.visible_diffuse = False
+                if use_ies and not glass_globe and not inner_lamp:
+                    # The finite analytic emitter owns reflected and transmitted
+                    # light. Keep the bulb mesh for its directly viewed shape.
+                    obj.visible_glossy = False
+                    obj.visible_transmission = False
                 location = obj.location - Vector((0, 0, h / 2 + .001)) if downward_area else obj.location
                 bpy.ops.object.light_add(type='AREA' if downward_area else 'POINT', location=location)
                 light = bpy.context.active_object
@@ -3589,6 +4205,23 @@ def window_aperture(pane, eye, outline, rh):
     return center, -inward if reverse else inward
 
 
+def exposed_window_fraction(scene, depsgraph, center, inward, width, height, offset, direction):
+    """Integrate beam visibility over the outside face of the pane."""
+    across = inward.cross(Vector((0, 0, 1)))
+    exterior = center - offset * inward
+    samples = 16
+    exposed = 0
+    for row in range(samples):
+        height_offset = ((row + .5) / samples - .5) * height
+        row_center = exterior + Vector((0, 0, height_offset))
+        for col in range(samples):
+            width_offset = ((col + .5) / samples - .5) * width
+            origin = row_center + across * width_offset
+            if not scene.ray_cast(depsgraph, origin, direction)[0]:
+                exposed += 1
+    return exposed / (samples * samples)
+
+
 def add_frosted_sun_transfer(room, camera, rh):
     scene = bpy.context.scene
     if scene.render.engine != 'CYCLES':
@@ -3622,7 +4255,6 @@ def add_frosted_sun_transfer(room, camera, rh):
     # Keep the lamp, sky and camera branches of the original material intact.
     eye = Vector(blender_point(camera.get('pos') or (0, 0, 1.6)))
     depsgraph = bpy.context.evaluated_depsgraph_get()
-    up = Vector((0, 0, 1))
     for pane in room.get('trim', ()):
         if pane.get('kind') != 'window' or pane.get('glazing') != 'frosted':
             continue
@@ -3632,13 +4264,7 @@ def add_frosted_sun_transfer(room, camera, rh):
         if incidence <= 0 or min(width, height) <= 0:
             continue
         offset = max(.012, pane.get('depth', 6) / 2000 + .003)
-        across = inward.cross(up)
-        # Estimate the exposed area so an overhang or neighbouring wall can
-        # shade the pane without blacking out the whole window at its centre.
-        exposed = sum(
-            not scene.ray_cast(depsgraph, center - offset*inward + u*width*across + v*height*up, toward_sun)[0]
-            for u in (-1/3, 0, 1/3) for v in (-1/3, 0, 1/3)
-        )
+        exposed = exposed_window_fraction(scene, depsgraph, center, inward, width, height, offset, toward_sun)
         if not exposed:
             continue
         bpy.ops.object.light_add(type='AREA', location=center + offset * inward)
@@ -3648,7 +4274,7 @@ def add_frosted_sun_transfer(room, camera, rh):
         light.data.shape = 'RECTANGLE'
         light.data.size, light.data.size_y = width, height
         light.data.color = sun.data.color
-        light.data.energy = sun.data.energy * width * height * incidence * per_face**2 * exposed / 9
+        light.data.energy = sun.data.energy * width * height * incidence * per_face**2 * exposed
 
 
 def compact_sky_beam(image, rotation_deg):
@@ -3694,7 +4320,7 @@ def compact_sky_beam(image, rotation_deg):
 def add_frosted_sky_transfer(rooms, camera, lighting):
     scene = bpy.context.scene
     if (not uses_window_sky(lighting) or lighting.get('timeOfDay') == 'night'
-            or not lighting.get('hdri')):
+            or lighting.get('removeSkySun') or not lighting.get('hdri')):
         return
     mat = bpy.data.materials.get('Frosted window glazing')
     if mat is None:
@@ -3736,7 +4362,6 @@ def add_frosted_sky_transfer(rooms, camera, lighting):
 
     eye = Vector(blender_point(camera.get('pos') or (0, 0, 1.6)))
     graph = bpy.context.evaluated_depsgraph_get()
-    up = Vector((0, 0, 1))
     for room in rooms:
         rh = room.get('height', 2700) / 1000
         for pane in room.get('trim', ()):
@@ -3748,12 +4373,10 @@ def add_frosted_sky_transfer(rooms, camera, lighting):
             if incidence <= 0 or min(width, height) <= 0:
                 continue
             offset = max(.012, pane.get('depth', 6) / 2000 + .003)
-            across = inward.cross(up)
-            exposed = sum(not scene.ray_cast(graph, center - offset*inward + u*width*across + v*height*up, direction)[0]
-                          for u in (-1/3, 0, 1/3) for v in (-1/3, 0, 1/3))
+            exposed = exposed_window_fraction(scene, graph, center, inward, width, height, offset, direction)
             if not exposed:
                 continue
-            flux = power * (width * height * incidence * transmission * exposed / 9)
+            flux = power * (width * height * incidence * transmission * exposed)
             area = bpy.data.lights.new('Window sky frosted beam', 'AREA')
             area.shape, area.size, area.size_y = 'RECTANGLE', width, height
             area.energy = float(flux.max())
@@ -3960,6 +4583,8 @@ def load_environment_image(hdri_name, *, backdrop=False):
         # at photographic resolution for the background and material reflections.
         if hdri_name in ('park.hdr', 'courtyard.hdr') or (backdrop and hdri_name == 'night.hdr'):
             candidates.append(os.path.join(script_dir, 'lighting-hq', hdri_name[:-4] + '.exr'))
+        elif backdrop and hdri_name == 'suburban-garden.hdr':
+            candidates.append(os.path.join(script_dir, 'lighting-hq', hdri_name))
         candidates.extend(os.path.join(folder, hdri_name) for folder in (
             os.path.join(script_dir, 'lighting'), os.path.join(script_dir, '..', '..', 'web', 'public', 'lighting')))
         for hdri_path in candidates:
@@ -4023,6 +4648,85 @@ def shift_environment_latitude(nodes, links, texture, degrees):
     links.new(shifted.outputs[0], vector_input)
 
 
+def backdrop_shoulder(nodes, links, color):
+    """Scale scene-linear RGB equally so highlight compression preserves hue."""
+    def operation(kind, a, b):
+        node = nodes.new('ShaderNodeMath')
+        node.operation = kind
+        for index, value in enumerate((a, b)):
+            if isinstance(value, (float, int)):
+                node.inputs[index].default_value = value
+            else:
+                links.new(value, node.inputs[index])
+        return node
+
+    luminance = nodes.new('ShaderNodeRGBToBW')
+    links.new(color, luminance.inputs[0])
+    y = luminance.outputs[0]
+    excess = operation('SUBTRACT', y, .65)
+    shoulder = operation('MAXIMUM', excess.outputs[0], 0).outputs[0]
+    bend = operation('MULTIPLY', shoulder, 0)
+    denominator = operation('ADD', bend.outputs[0], 1).outputs[0]
+    remaining = operation('DIVIDE', shoulder, denominator).outputs[0]
+    reduction = operation('SUBTRACT', shoulder, remaining).outputs[0]
+    safe_y = operation('MAXIMUM', y, 1e-6).outputs[0]
+    relative_reduction = operation('DIVIDE', reduction, safe_y).outputs[0]
+    gain = operation('SUBTRACT', 1, relative_reduction).outputs[0]
+    result = nodes.new('ShaderNodeVectorMath')
+    result.operation = 'SCALE'
+    links.new(color, result.inputs[0])
+    links.new(gain, result.inputs['Scale'])
+    return result.outputs[0], (excess.inputs[1], bend.inputs[1])
+
+
+def calibrate_backdrop_shoulder(sockets, scale, compensation):
+    # The meter reports the EV that brings the exterior's 90th percentile to 1.4.
+    knee, target = .65, 1.4
+    highlight = target * 2 ** -compensation
+    sockets[0].default_value = knee / scale
+    sockets[1].default_value = scale * (1 / (target - knee) - 1 / (highlight - knee))
+
+
+def diffuse_sky_image(image):
+    """Replace a detected solar disk with the surrounding diffuse sky."""
+    import numpy as np
+    beam = compact_sky_beam(image, 0)
+    if beam is None:
+        return image
+    direction, radius, _, _ = beam
+    name = image.name + ' | diffuse sky'
+    cached = bpy.data.images.get(name)
+    if cached is not None:
+        return cached
+    width, height = image.size
+    buffer = np.empty(width * height * image.channels, dtype=np.float32)
+    image.pixels.foreach_get(buffer)
+    samples = buffer.reshape(height, width, image.channels)
+    latitude = ((np.arange(height) + .5) / height - .5) * math.pi
+    longitude = (.5 - (np.arange(width) + .5) / width) * math.tau
+    x, y, z = direction
+    cosine = (np.cos(latitude[:, None]) * (x * np.cos(longitude) + y * np.sin(longitude))
+              + z * np.sin(latitude[:, None]))
+    core = math.cos(radius)
+    edge = math.cos(radius * 1.65)
+    surround = (cosine <= edge) & (cosine > math.cos(radius * 2.75))
+    fill = np.median(samples[surround, :3], axis=0)
+    affected = cosine > edge
+    taper = np.clip((cosine[affected] - edge) / (core - edge), 0, 1)
+    taper = (taper * taper * (3 - 2 * taper))[:, None]
+    samples[affected, :3] = samples[affected, :3] * (1 - taper) + fill * taper
+    if image.channels != 4:
+        rgba = np.ones((height, width, 4), dtype=np.float32)
+        rgba[:, :, :3] = samples[:, :, :3]
+        samples = rgba
+    filtered = bpy.data.images.new(name, width, height, alpha=True, float_buffer=True)
+    filtered.colorspace_settings.name = 'Linear Rec.709'
+    filtered.pixels.foreach_set(samples.ravel())
+    filtered.update()
+    print('[blender-render] Compact sun removed from sky light: ' + image.name, file=sys.stderr)
+    return filtered
+
+
 def configure_world(scene, interior_eevee_daylight=False):
     lighting = scene.get("lighting") or {}
     preset_name = (lighting.get("timeOfDay") or "noon").lower()
@@ -4038,7 +4742,12 @@ def configure_world(scene, interior_eevee_daylight=False):
     bg = nodes.new('ShaderNodeBackground')
     bg.inputs['Strength'].default_value = float(merged.get('hdriStrength', 1.0))
     bg.inputs['Color'].default_value = (0.55, 0.65, 0.78, 1.0)
-    sky_image = load_environment_image(merged.get('hdri'))
+    sky_name = merged.get('hdri')
+    # A shared panorama should have the same detail through the window and in reflections.
+    sky_image = load_environment_image(sky_name, backdrop=sky_name == merged.get('backdropHdri'))
+    original_sky = sky_image
+    if sky_image is not None and merged.get('removeSkySun') and bpy.context.scene.render.engine == 'CYCLES':
+        sky_image = diffuse_sky_image(sky_image)
     if sky_image is not None:
         env_tex = nodes.new('ShaderNodeTexEnvironment')
         env_tex.image = sky_image
@@ -4062,8 +4771,12 @@ def configure_world(scene, interior_eevee_daylight=False):
         merged.setdefault('backdropExposure', math.log2(8 * float(merged.get('hdriStrength', 1))))
         merged.setdefault('backdropReflections', True)
     backdrop_image = load_environment_image(merged.get('backdropHdri'), backdrop=True)
+    if backdrop_image is None and sky_image != original_sky and original_sky is not None:
+        backdrop_image = original_sky
+        merged['backdropExposure'] = math.log2(max(float(merged.get('hdriStrength', 1)), 1e-10))
+        merged['backdropRotationDeg'] = merged.get('environmentRotationDeg', 0)
     sky_colour = merged.get('skyColorPercent', 100) / 100
-    if sky_image is not None and backdrop_image is not None and sky_colour < 1 and bpy.context.scene.render.engine == 'CYCLES':
+    if sky_image is not None and sky_colour < 1 and bpy.context.scene.render.engine == 'CYCLES':
         # Blend sky chroma without changing its luminance or the camera plate.
         source = env_tex.outputs['Color']
         luminance = nodes.new('ShaderNodeRGBToBW')
@@ -4074,6 +4787,7 @@ def configure_world(scene, interior_eevee_daylight=False):
         links.new(source, blend.inputs[2])
         links.new(blend.outputs[0], bg.inputs['Color'])
     backdrop_strength = None
+    shoulder = None
     if interior_eevee_daylight or backdrop_image is not None:
         sky_visibility = nodes.new('ShaderNodeLightPath')
         camera_path = sky_visibility.outputs['Is Camera Ray']
@@ -4085,12 +4799,28 @@ def configure_world(scene, interior_eevee_daylight=False):
             shift_environment_latitude(nodes, links, backdrop_tex, merged.get('backdropElevationDeg', 0))
             camera_sky = nodes.new('ShaderNodeBackground')
             backdrop_ev = float(merged.get('backdropExposure', 0))
+            reflected_backdrop_strength = 2 ** backdrop_ev
             if merged.get('independentBackdropExposure') and not merged.get('autoExposure', False):
                 # Keep the plate at its own EV after the camera exposes the room.
                 backdrop_ev -= float(merged.get('exposure', 0))
             backdrop_strength = camera_sky.inputs['Strength']
             backdrop_strength.default_value = 2 ** backdrop_ev
-            links.new(backdrop_tex.outputs['Color'], camera_sky.inputs['Color'])
+            backdrop_color = backdrop_tex.outputs['Color']
+            backdrop_chroma = merged.get('backdropColorPercent', 100) / 100
+            if backdrop_chroma < 1:
+                luminance = nodes.new('ShaderNodeRGBToBW')
+                links.new(backdrop_color, luminance.inputs[0])
+                blend = nodes.new('ShaderNodeMixRGB')
+                blend.inputs[0].default_value = backdrop_chroma
+                links.new(luminance.outputs[0], blend.inputs[1])
+                links.new(backdrop_color, blend.inputs[2])
+                backdrop_color = blend.outputs[0]
+            reflection_color = backdrop_color
+            if (merged.get('protectBackdropHighlights') and merged.get('backdropHighlightMode') == 'rolloff'
+                    and preset_name != 'night'
+                    and bpy.context.scene.render.engine == 'CYCLES'):
+                backdrop_color, shoulder = backdrop_shoulder(nodes, links, backdrop_color)
+            links.new(backdrop_color, camera_sky.inputs['Color'])
             if bpy.context.scene.render.engine == 'CYCLES':
                 # Show the backdrop through glass. By default the lighting
                 # environment provides all reflections and indirect light.
@@ -4135,11 +4865,17 @@ def configure_world(scene, interior_eevee_daylight=False):
                     reflected.operation = 'MULTIPLY'
                     links.new(glossy.outputs[0], reflected.inputs[0])
                     links.new(specular_only.outputs[0], reflected.inputs[1])
-                    visible_or_reflected = nodes.new('ShaderNodeMath')
-                    visible_or_reflected.operation = 'MAXIMUM'
-                    links.new(camera_path, visible_or_reflected.inputs[0])
-                    links.new(reflected.outputs[0], visible_or_reflected.inputs[1])
-                    camera_path = visible_or_reflected.outputs[0]
+                    reflection_sky = nodes.new('ShaderNodeBackground')
+                    reflection_sky.label = 'Exterior backdrop in reflections'
+                    reflection_sky.inputs['Strength'].default_value = reflected_backdrop_strength
+                    links.new(reflection_color, reflection_sky.inputs['Color'])
+                    # A camera-only exposure correction must not change scene radiance
+                    # seen through a mirror or reflected in a glossy worktop.
+                    reflection_mix = nodes.new('ShaderNodeMixShader')
+                    links.new(reflected.outputs[0], reflection_mix.inputs[0])
+                    links.new(result, reflection_mix.inputs[1])
+                    links.new(reflection_sky.outputs[0], reflection_mix.inputs[2])
+                    result = reflection_mix.outputs[0]
         if interior_eevee_daylight:
             # Restrict EEVEE's global environment probe so rooms receive
             # daylight via their openings and sun.
@@ -4155,15 +4891,23 @@ def configure_world(scene, interior_eevee_daylight=False):
 
     view = bpy.context.scene.view_settings
     view.exposure = float(merged.get("exposure", 0.0))
-    try:
-        view.view_transform = 'AgX'
-        view.look = {
-            'soft': 'AgX - Medium Low Contrast',
-            'balanced': 'None',
-            'crisp': 'AgX - Medium High Contrast',
-        }.get(merged.get('tone'), 'AgX - Medium High Contrast')
-    except TypeError:
-        view.view_transform = 'Filmic'
+    tone = merged.get('tone')
+    if tone == 'pbr-neutral':
+        try:
+            view.view_transform = 'Khronos PBR Neutral'
+            view.look = 'None'
+        except TypeError as error:
+            raise ValueError('Khronos PBR Neutral is unavailable in this Blender build.') from error
+    else:
+        try:
+            view.view_transform = 'AgX'
+            view.look = {
+                'soft': 'AgX - Medium Low Contrast',
+                'balanced': 'None',
+                'crisp': 'AgX - Medium High Contrast',
+            }.get(tone, 'AgX - Medium High Contrast')
+        except TypeError:
+            view.view_transform = 'Filmic'
     apply_render_white_balance(view, merged, preset_name == 'night')
 
     sun_cfg = merged.get("sun") or {
@@ -4172,9 +4916,12 @@ def configure_world(scene, interior_eevee_daylight=False):
         "strength":     merged.get("strength", 4.0),
         "color":        merged.get("color", "#ffffff"),
     }
+    sun_output = merged.get('projectSunOutputPercent', 100) / 100
+    if sun_output != 1:
+        sun_cfg = {**sun_cfg, "strength": sun_cfg.get("strength", 0) * sun_output}
     if sun_cfg.get("strength", 0) > 0:
         add_sun(sun_cfg, float(merged.get('sunDiameterDeg', .53)))
-    return backdrop_strength
+    return backdrop_strength, shoulder
 
 
 def aim_camera(cam, target):
@@ -4334,7 +5081,7 @@ def configure_highlight_glow(scene, percent):
     tree.links.new(result, image)
 
 
-def softbox_power_scale(ambient, illuminated, target_percent, aim_uv=None):
+def softbox_power_scale(ambient, illuminated, target_percent, aim_uv=None, interior=None):
     """Meter scene-linear middle tones in the frame or around the projected aim point."""
     import numpy as np
     height, width = ambient.shape[:2]
@@ -4352,6 +5099,8 @@ def softbox_power_scale(ambient, illuminated, target_percent, aim_uv=None):
         return rgb[area][..., :3] @ np.array([.2126, .7152, .0722], dtype=np.float32)
     base, lit = luminance(ambient), luminance(illuminated)
     valid = np.isfinite(base) & np.isfinite(lit) & (base > 1e-6)
+    if interior is not None:
+        valid &= interior[area]
     if not valid.any():
         return None
     low, high = np.percentile(base[valid], [20, 75])
@@ -4363,7 +5112,7 @@ def softbox_power_scale(ambient, illuminated, target_percent, aim_uv=None):
     return target_percent / (100 * contribution)
 
 
-def softbox_shadow_power_scale(ambient, illuminated, floor_percent, aim_uv):
+def softbox_shadow_power_scale(ambient, illuminated, floor_percent, aim_uv, interior=None):
     """Lift a visible shadow toward the room median with a bounded power increase."""
     import numpy as np
     if aim_uv is None or floor_percent is None:
@@ -4377,10 +5126,15 @@ def softbox_shadow_power_scale(ambient, illuminated, floor_percent, aim_uv):
     radius = max(2, round(.04 * min(width, height)))
     x, y = min(width-1, int(u*width)), min(height-1, int(v*height))
     area = np.s_[max(0,y-radius):min(height,y+radius+1), max(0,x-radius):min(width,x+radius+1)]
-    room = base[height//8:7*height//8, width//8:7*width//8]
-    room = room[np.isfinite(room) & (room > 1e-6)]
+    room_area = np.s_[height//8:7*height//8, width//8:7*width//8]
+    room = base[room_area]
+    room_valid = np.isfinite(room) & (room > 1e-6)
     shadow, filled = base[area], lit[area]
     valid = np.isfinite(shadow) & np.isfinite(filled)
+    if interior is not None:
+        room_valid &= interior[room_area]
+        valid &= interior[area]
+    room = room[room_valid]
     if not room.size or not valid.any():
         return None
     response = float(np.median(filled[valid] - shadow[valid]))
@@ -4391,7 +5145,7 @@ def softbox_shadow_power_scale(ambient, illuminated, floor_percent, aim_uv):
     return min(4, needed / response) if needed > 0 else None
 
 
-def meter_softbox(scene, light, target_percent, output, shadow_floor_percent=None):
+def meter_softbox(scene, light, target_percent, output, shadow_floor_percent=None, interior_mask=None):
     import numpy as np
     import tempfile
     render = scene.render
@@ -4403,7 +5157,8 @@ def meter_softbox(scene, light, target_percent, output, shadow_floor_percent=Non
                 settings.file_format, settings.color_mode, settings.color_depth, scene.view_settings.exposure)
     # Keep the metered light output independent of the still's quality tier.
     meter_quality = {'samples': 16, 'use_adaptive_sampling': True, 'filter_width': 1.5}
-    for name in ('max_bounces', 'diffuse_bounces', 'glossy_bounces', 'transparent_max_bounces'):
+    for name in ('max_bounces', 'diffuse_bounces', 'glossy_bounces', 'transparent_max_bounces',
+                 'sample_clamp_indirect'):
         meter_quality[name] = cycles.bl_rna.properties[name].default
     previous_quality = {name: getattr(cycles, name) for name in meter_quality}
     def sample(path):
@@ -4438,8 +5193,16 @@ def meter_softbox(scene, light, target_percent, output, shadow_floor_percent=Non
             ambient = sample(path)
             light.data.energy = energy
             illuminated = sample(path)
-            factor = softbox_power_scale(ambient, illuminated, target_percent, aim_uv)
-            floor_factor = softbox_shadow_power_scale(ambient, illuminated, shadow_floor_percent, aim_uv)
+            interior = None
+            if interior_mask is not None:
+                # The camera plate can be much brighter than the sky that lights the room.
+                height, width = ambient.shape[:2]
+                interior = np.fromiter(
+                    (interior_mask((x + .5) / width, (y + .5) / height)
+                     for y in range(height) for x in range(width)),
+                    dtype=bool, count=width * height).reshape(height, width)
+            factor = softbox_power_scale(ambient, illuminated, target_percent, aim_uv, interior)
+            floor_factor = softbox_shadow_power_scale(ambient, illuminated, shadow_floor_percent, aim_uv, interior)
             if floor_factor is not None:
                 factor = max(factor or 0, floor_factor)
         if factor is not None and math.isfinite(factor):
@@ -4524,20 +5287,28 @@ METERED_MIDTONE = .34
 METER_EXPOSURE_LIMIT_EV = 8
 
 
-def daylight_balance_levels(daylight, electric, fixed, sky, fixtures, exposure_compensation=None):
+def daylight_balance_levels(daylight, electric, fixed, sky, fixtures, exposure_compensation=None,
+                            fixture_share=.45, preserve_sky=False):
     """Limit fixture share while preserving brightness or allowing the exposure meter to recover it."""
     total = daylight + electric + fixed
-    if daylight <= 1e-6 or total <= 1e-6 or electric <= .45 * total:
+    if daylight <= 1e-6 or total <= 1e-6 or electric <= fixture_share * total:
         return sky, fixtures
+    if preserve_sky:
+        ambient = daylight + fixed
+        required_electric = fixture_share / (1 - fixture_share) * ambient
+        if exposure_compensation is not None:
+            exposure_floor = METERED_MIDTONE * 2 ** (exposure_compensation - METER_EXPOSURE_LIMIT_EV)
+            required_electric = max(required_electric, exposure_floor - ambient)
+        return sky, min(fixtures, max(1, math.ceil(fixtures * required_electric / electric)))
     # If the sky slider would run out of headroom, dim less.
-    shift = min(electric - .45 * total, daylight * max(0, 20 / sky - 1))
+    shift = min(electric - fixture_share * total, daylight * max(0, 20 / sky - 1))
     new_fixtures = max(1, math.ceil(fixtures * (1 - shift / electric)))
     new_sky = min(20, sky * (1 + electric * (1 - new_fixtures / fixtures) / daylight))
     if exposure_compensation is not None:
         # A metered camera can recover brightness after the sky reaches its limit.
         # Keep enough incident light for that meter to reach its target.
         ambient = daylight * new_sky / sky + fixed
-        target_electric = .45 / .55 * ambient
+        target_electric = fixture_share / (1 - fixture_share) * ambient
         exposure_floor = METERED_MIDTONE * 2 ** (exposure_compensation - METER_EXPOSURE_LIMIT_EV)
         required_electric = max(target_electric, exposure_floor - ambient)
         new_fixtures = min(new_fixtures, max(1, math.ceil(fixtures * required_electric / electric)))
@@ -4557,6 +5328,11 @@ def meter_daylight_balance(scene, lighting, output, cutaway_room=None):
     groups = ('LamnaSky', 'LamnaFixtures', 'LamnaFixed')
     layer = bpy.context.view_layer
     scene_objects = [(obj, obj.lightgroup) for obj in scene.objects]
+    metered_fill = (lighting.get('softbox') or {}).get('ambientPercent') is not None
+    provisional_fill = [
+        (obj.data, obj.data.energy) for obj, _ in scene_objects
+        if metered_fill and obj.type == 'LIGHT' and obj.name.startswith('Presentation softbox')
+    ]
     original_world = scene.world.lightgroup
     render, cycles = scene.render, scene.cycles
     original = (scene.compositing_node_group, render.resolution_percentage, render.use_compositing,
@@ -4564,6 +5340,10 @@ def meter_daylight_balance(scene, lighting, output, cutaway_room=None):
     tree = None
     added_groups = []
     try:
+        # Balance the ambient rig first. A metered softbox measures that rig
+        # afterwards, so its provisional energy cannot stand in for daylight.
+        for light, _ in provisional_fill:
+            light.energy = 0
         for name in groups:
             layer.lightgroups.add(name=name)
             added_groups.append(name)
@@ -4629,14 +5409,18 @@ def meter_daylight_balance(scene, lighting, output, cutaway_room=None):
         share = middle[:, 1] / np.maximum(1e-6, middle.sum(axis=1))
         daylight, electric, fixed = np.maximum(0, middle[share >= np.median(share)].mean(axis=0))
         compensation = (lighting.get('exposure') or 0) if lighting.get('autoExposure') else None
+        fixture_share = lighting.get('daylightFixtureSharePercent', 45) / 100
         return daylight_balance_levels(daylight, electric, fixed, lighting.get('hdriStrength', 1),
-                                       lighting.get('fixtureOutputPercent', 100), compensation)
+                                       lighting.get('fixtureOutputPercent', 100), compensation, fixture_share,
+                                       preserve_sky=lighting.get('balanceDaylightPreserveSky', False))
     except (RuntimeError, TypeError, KeyError, OSError, ValueError) as exc:
         print(f'[lamna-render] Daylight balance measurement unavailable: {exc}', file=sys.stderr)
         return None
     finally:
         (scene.compositing_node_group, render.resolution_percentage, render.use_compositing,
          cycles.samples, cycles.use_adaptive_sampling, cycles.seed, cycles.use_animated_seed) = original
+        for light, energy in provisional_fill:
+            light.energy = energy
         scene.world.lightgroup = original_world
         for obj, group in scene_objects:
             obj.lightgroup = group
@@ -4646,7 +5430,7 @@ def meter_daylight_balance(scene, lighting, output, cutaway_room=None):
             bpy.data.node_groups.remove(tree)
 
 
-def incident_whitepoint(light, albedo):
+def incident_whitepoint(light, albedo, correction=.75):
     """Estimate the illuminant from the centre of neutral diffuse surfaces."""
     import numpy as np
     height, width = light.shape[:2]
@@ -4663,10 +5447,10 @@ def incident_whitepoint(light, albedo):
     mask &= (luma >= low) & (luma <= high)
     white = np.median(light[mask] / luma[mask, None], axis=0)
     scale = white @ weights
-    return .75 * white / scale + .25 if np.isfinite(scale) and scale > 0 else None
+    return correction * white / scale + (1 - correction) if np.isfinite(scale) and scale > 0 else None
 
 
-def meter_render_white_balance(scene, output):
+def meter_render_white_balance(scene, output, correction=.75):
     """Read a small scene-linear proof without changing the render setup."""
     import numpy as np
     import tempfile
@@ -4716,7 +5500,7 @@ def meter_render_white_balance(scene, output):
                     arrays[tag] = pixels.reshape(height, width, image.channels)[..., :3]
                 finally:
                     bpy.data.images.remove(image)
-        return incident_whitepoint(arrays['Direct'] + arrays['Indirect'], arrays['Albedo'])
+        return incident_whitepoint(arrays['Direct'] + arrays['Indirect'], arrays['Albedo'], correction)
     except (RuntimeError, TypeError, KeyError, OSError, ValueError) as exc:
         print(f'[lamna-render] White balance measurement unavailable: {exc}', file=sys.stderr)
         return None
@@ -4760,8 +5544,29 @@ def meter_exposure(pixels, width, height, channels, offset=0, include=None):
     return round(min(limit, max(-limit, math.log2(METERED_MIDTONE / level) + offset)), 2)
 
 
-def pre_meter_backdrop_exposure(scene, output, exclude_window, cutaway_room=None):
-    """Resolve exposure before a fixed backdrop enters the full-size render."""
+def backdrop_highlight_compensation(pixels, width, height, channels, interior, exposure):
+    """Reduce only the brightest visible backdrop when the room exposure would wash it out."""
+    visible = []
+    for y in range(0, height, max(1, height // 64)):
+        for x in range(0, width, max(1, width // 64)):
+            if interior((x + .5) / width, (y + .5) / height):
+                continue
+            i = (y * width + x) * channels
+            value = .2126 * pixels[i] + .7152 * pixels[i + 1] + .0722 * pixels[i + 2]
+            if math.isfinite(value) and value > 0:
+                visible.append(value)
+    if len(visible) < 64:
+        return 0
+    visible.sort()
+    highlight = visible[int((len(visible) - 1) * .90)]
+    # Scene-linear luminance before the view transform. Preserve a bright
+    # exterior while leaving additional display headroom above the 90th percentile.
+    return max(-4, min(0, math.log2(1.4 / highlight) - exposure))
+
+
+def pre_meter_backdrop_exposure(scene, output, exclude_window, cutaway_room=None, *,
+                                meter_interior=True, protect_highlights=False, fixed_backdrop=False):
+    """Resolve room exposure and optional backdrop compensation before the final render."""
     import tempfile
     render = scene.render
     settings = render.image_settings
@@ -4786,10 +5591,19 @@ def pre_meter_backdrop_exposure(scene, output, exclude_window, cutaway_room=None
             pixels = array('f', [0]) * len(image.pixels)
             image.pixels.foreach_get(pixels)
             include = daylight_meter_mask(scene, cutaway_room) if exclude_window else None
-            return meter_exposure(pixels, *image.size, image.channels, offset, include)
+            exposure = meter_exposure(pixels, *image.size, image.channels, offset, include) if meter_interior else None
+            # With auto exposure and a fixed plate, the meter sees the plate
+            # at its final linear brightness before the room EV is applied.
+            backdrop_ev = offset if exposure is None else exposure
+            if fixed_backdrop and meter_interior:
+                backdrop_ev = 0
+            compensation = (backdrop_highlight_compensation(
+                pixels, *image.size, image.channels, include, backdrop_ev)
+                if protect_highlights and include is not None else 0)
+            return exposure, compensation
     except (RuntimeError, OSError, ValueError) as exc:
         print(f'[lamna-render] Backdrop exposure measurement unavailable: {exc}', file=sys.stderr)
-        return None
+        return None, 0
     finally:
         if image is not None:
             bpy.data.images.remove(image)
@@ -4799,26 +5613,42 @@ def pre_meter_backdrop_exposure(scene, output, exclude_window, cutaway_room=None
          cycles.samples, cycles.use_adaptive_sampling) = original
 
 
-def compress_night_highlights(pixels, channels, exposure):
-    """Roll bright light pools into the display range without darkening bounced light."""
+def compress_still_highlights(pixels, channels, exposure, *, daylight=False, daylight_strength=50):
+    """Apply a scene-linear shoulder while retaining RGB ratios."""
+    if daylight and daylight_strength == 0:
+        return False
     import numpy as np
 
     rgb = np.frombuffer(pixels, dtype=np.float32).reshape(-1, channels)[:, :3]
     exposure_scale = 2 ** exposure
     # Relative to the metered midtone of 0.34. Preserve RGB ratios so the
     # shoulder does not independently clip the channels of warm fixtures.
-    knee = .8
-    headroom = 1.6
+    knee, headroom = (.72, .48) if daylight else (.8, 1.6)
+    if daylight and daylight_strength > 50:
+        extra = (daylight_strength - 50) / 50
+        knee -= .09 * extra
+        headroom -= .17 * extra
     adjusted = False
     for start in range(0, len(rgb), 1_000_000):
         block = rgb[start:start + 1_000_000]
-        luminance = exposure_scale * (.2126 * block[:, 0] + .7152 * block[:, 1] + .0722 * block[:, 2])
-        highlights = np.isfinite(luminance) & (luminance > knee)
+        level = exposure_scale * (block.max(axis=1) if daylight else
+                                  .2126 * block[:, 0] + .7152 * block[:, 1] + .0722 * block[:, 2])
+        highlights = np.isfinite(level) & (level > knee)
         if highlights.any():
-            levels = luminance[highlights]
+            levels = level[highlights]
             excess = levels - knee
             rolled = knee + excess / (1 + excess / headroom)
-            block[highlights] *= (rolled / levels)[:, np.newaxis]
+            scale = rolled / levels
+            if daylight:
+                if daylight_strength < 50:
+                    scale = 1 - (1 - scale) * daylight_strength / 50
+                # Fade out the shoulder on strongly coloured highlights so
+                # warm practicals retain the tone mapper's emissive falloff.
+                bright = block[highlights]
+                chroma = (bright.max(axis=1) - bright.min(axis=1)) / (levels / exposure_scale)
+                fade = np.clip((chroma - .55) / .30, 0, 1)
+                scale += (1 - scale) * fade**2 * (3 - 2 * fade)
+            block[highlights] *= scale[:, np.newaxis]
             adjusted = True
     return adjusted
 
@@ -4893,7 +5723,8 @@ def render_native_frame(scene, write_still=False, raw_output=None):
                 tree.nodes.remove(node)
 
 
-def render_exposed_still(scene, output, night=False, meter=True, exclude_window=False, raw_output=None, cutaway_room=None):
+def render_exposed_still(scene, output, night=False, meter=True, exclude_window=False, raw_output=None, cutaway_room=None,
+                         *, daylight=False, daylight_strength=50):
     settings = scene.render.image_settings
     original = settings.file_format, settings.color_mode, settings.color_depth
     offset = scene.view_settings.exposure
@@ -4916,7 +5747,8 @@ def render_exposed_still(scene, output, night=False, meter=True, exclude_window=
             include = daylight_meter_mask(scene, cutaway_room) if exclude_window else None
             result = meter_exposure(pixels, *image.size, image.channels, offset, include)
         grade_exposure = offset if result is None else result
-        if night and compress_night_highlights(pixels, image.channels, grade_exposure):
+        if (night or daylight) and compress_still_highlights(
+                pixels, image.channels, grade_exposure, daylight=daylight, daylight_strength=daylight_strength):
             image.pixels.foreach_set(pixels)
             highlight_image = image
     except (OSError, RuntimeError, ValueError) as exc:
@@ -4929,7 +5761,7 @@ def render_exposed_still(scene, output, night=False, meter=True, exclude_window=
             try:
                 highlight_image.save_render(filepath=output, scene=scene)
             except (OSError, RuntimeError) as exc:
-                print(f'[lamna-render] Night highlight export fell back to the original exposure: {exc}', file=sys.stderr)
+                print(f'[lamna-render] Highlight export fell back to the original exposure: {exc}', file=sys.stderr)
                 render_result.save_render(filepath=output, scene=scene)
         else:
             render_result.save_render(filepath=output, scene=scene)
@@ -4989,6 +5821,8 @@ def configure_render(kind, output_path, pano_res: str = "4k", eevee_indirect=Tru
             scene.cycles.diffuse_bounces = 8
             scene.cycles.glossy_bounces = 8
             scene.cycles.transparent_max_bounces = 16
+            # Keep bright reflections seen through glazing while limiting rare fireflies.
+            scene.cycles.sample_clamp_indirect = 32
         if os.environ.get("BLENDER_CYCLES_DEVICE", "").upper() == "GPU":
             try:
                 backend = cycles_gpu_backend()
@@ -5077,7 +5911,7 @@ def prepare_native_scene(scene_data, args):
         and bool(room.get('floorOutline'))
         and inside_room(camera.get('pos'), room['floorOutline'], rh)
     )
-    backdrop_strength = configure_world(scene_data, interior_eevee_daylight)
+    backdrop_strength, shoulder = configure_world(scene_data, interior_eevee_daylight)
     add_frosted_sun_transfer(room, camera, rh)
     fill = (lighting.get('presentationFillPercent', 100) / 100) if lighting.get('presentationFill') else 0
     has_skylight = add_presentation_fill(scene_data, rw, rd, rh, fill, interior_eevee_daylight)
@@ -5108,7 +5942,7 @@ def prepare_native_scene(scene_data, args):
     if not fill and not has_skylight:
         add_default_lighting_if_empty(scene_data, rw, rd, rh)
     add_camera(args.kind, rw, rd, rh, camera, (room.get('minX', 0)/1000, room.get('minZ', 0)/1000), scene_data.get('stillFocus'))
-    return backdrop_strength, rh
+    return backdrop_strength, shoulder, rh
 
 
 def main():
@@ -5125,7 +5959,7 @@ def main():
         scene_data['camera'] = {'pos': (cx, cy, 1.6), 'target': (cx, cy-1, 1.6)}
     lighting = scene_data.get('lighting') or {}
     os.makedirs(os.path.dirname(args.output) or ".", exist_ok=True)
-    backdrop_strength, rh = prepare_native_scene(scene_data, args)
+    backdrop_strength, shoulder, rh = prepare_native_scene(scene_data, args)
     camera = scene_data.get('camera') or {}
     cutaway_room = None
     auto_cutaway = lighting.get('autoCutawayDaylight') and lighting.get('cyclesDetail') and not lighting.get('cyclesProof')
@@ -5136,7 +5970,7 @@ def main():
         environment = lighting.get('backdropHdri') or 'park.hdr'
         lighting.update(hdri=environment, backdropHdri=environment, physicalWindowLight=True, balanceDaylight=True,
                         meterWhiteBalance=True, autoExposure=True, independentBackdropExposure=True)
-        backdrop_strength, rh = prepare_native_scene(scene_data, args)
+        backdrop_strength, shoulder, rh = prepare_native_scene(scene_data, args)
     interior_meter = cutaway_room is not None or inside_room(camera.get('pos'), room.get('floorOutline') or [], rh)
     if cutaway_room is not None:
         print('[lamna-render] Interior cutaway metering enabled', file=sys.stderr, flush=True)
@@ -5157,13 +5991,14 @@ def main():
                 scene.compositing_node_group = None
                 if old_tree is not None and old_tree.users == 0:
                     bpy.data.node_groups.remove(old_tree)
-                backdrop_strength, rh = prepare_native_scene(scene_data, args)
+                backdrop_strength, shoulder, rh = prepare_native_scene(scene_data, args)
             print(f'[lamna-daylight-balance] {sky:.6f} {fixtures}', file=sys.stderr, flush=True)
     ratio = (lighting.get('softbox') or {}).get('ambientPercent')
     softbox = bpy.context.scene.objects.get('Presentation softbox')
     if ratio is not None and 'fixedPowerW' not in lighting['softbox'] and softbox is not None and args.kind != 'panorama_360':
+        interior_mask = daylight_meter_mask(bpy.context.scene, cutaway_room) if interior_meter else None
         meter_softbox(bpy.context.scene, softbox, ratio, args.output,
-                      lighting['softbox'].get('shadowFloorPercent'))
+                      lighting['softbox'].get('shadowFloorPercent'), interior_mask)
     scene = bpy.context.scene
     apply_softbox_reflection_strength(softbox, lighting.get('softbox') or {},
                                      scene.render.engine == 'CYCLES' or args.save_blend)
@@ -5171,7 +6006,8 @@ def main():
     if (args.kind != 'panorama_360' and scene.render.engine == 'CYCLES'
             and lighting.get('meterWhiteBalance') and lighting.get('whiteBalanceKelvin') is None
             and hasattr(scene.view_settings, 'white_balance_whitepoint')):
-        whitepoint = meter_render_white_balance(scene, args.output)
+        correction = max(0, min(100, lighting.get('whiteBalanceCorrectionPercent', 75))) / 100
+        whitepoint = meter_render_white_balance(scene, args.output, correction)
         if whitepoint is not None:
             view = scene.view_settings
             view.use_white_balance = True
@@ -5190,27 +6026,45 @@ def main():
     scene = bpy.context.scene
     meter = lighting.get('autoExposure', False)
     rolloff = lighting.get('timeOfDay') == 'night' and lighting.get('nightHighlightRolloff', meter)
-    if meter and args.kind != 'panorama_360':
-        room = (scene_data.get('rooms') or [{}])[0]
+    daylight_rolloff = lighting.get('timeOfDay') != 'night' and lighting.get('daylightHighlightRolloff', False)
+    daylight_strength = lighting.get('daylightHighlightRolloffPercent', 50)
+    if args.kind != 'panorama_360':
         fixed_backdrop = backdrop_strength is not None and lighting.get('independentBackdropExposure')
+        protect_backdrop = (backdrop_strength is not None and (not fixed_backdrop or shoulder is not None) and
+                            lighting.get('timeOfDay') != 'night' and lighting.get('protectBackdropHighlights') and
+                            lighting.get('backdropHdri'))
         # A fixed exterior plate is a separate exposure choice. It must not
         # drive the interior meter through the glazing, including at night.
         exclude_window = (scene.render.engine == 'CYCLES'
                           and (lighting.get('timeOfDay') != 'night' or fixed_backdrop)
                           and any(t.get('kind') == 'window' for t in room.get('trim', ()))
                           and interior_meter)
-        if fixed_backdrop and scene.render.engine == 'CYCLES':
-            ev = pre_meter_backdrop_exposure(scene, args.output, exclude_window, cutaway_room)
+        if scene.render.engine == 'CYCLES' and ((fixed_backdrop and meter) or (protect_backdrop and exclude_window)):
+            ev, compensation = pre_meter_backdrop_exposure(
+                scene, args.output, exclude_window, cutaway_room,
+                meter_interior=meter, protect_highlights=bool(protect_backdrop), fixed_backdrop=fixed_backdrop)
             if ev is not None:
                 scene.view_settings.exposure = ev
                 print(f'[lamna-render-exposure] {ev:.2f}', file=sys.stderr)
-            backdrop_strength.default_value *= 2 ** -scene.view_settings.exposure
+            if fixed_backdrop and meter:
+                backdrop_strength.default_value *= 2 ** -scene.view_settings.exposure
+            if protect_backdrop and shoulder is None:
+                backdrop_strength.default_value *= 2 ** compensation
+            elif compensation < 0:
+                # Calibrate the scene-linear shoulder to the measured exterior
+                # 90th percentile. The knee is in exposed linear units.
+                scale = backdrop_strength.default_value * 2 ** scene.view_settings.exposure
+                calibrate_backdrop_shoulder(shoulder, scale, compensation)
+                print(f'[lamna-render] Backdrop highlight rolloff: {compensation:.2f} EV at the measured percentile', file=sys.stderr)
+            if protect_backdrop and shoulder is None:
+                print(f'[lamna-render] Backdrop highlight compensation: {compensation:.2f} EV', file=sys.stderr)
             meter = False
     else:
         exclude_window = False
-    if (meter or rolloff) and args.kind != 'panorama_360':
+    if (meter or rolloff or daylight_rolloff) and args.kind != 'panorama_360':
         render_exposed_still(scene, args.output, night=rolloff, meter=meter, exclude_window=exclude_window,
-                             raw_output=args.capture_shot_exr, cutaway_room=cutaway_room)
+                             raw_output=args.capture_shot_exr, cutaway_room=cutaway_room, daylight=daylight_rolloff,
+                             daylight_strength=daylight_strength)
     else:
         render_native_frame(scene, write_still=True, raw_output=args.capture_shot_exr)
     if args.capture_shot_blend:
@@ -5218,6 +6072,9 @@ def main():
         scene['lamna_design_version'] = scene_data.get('renderTrace', {}).get('designVersionId', '')
         scene['lamna_worker_build'] = scene_data.get('renderTrace', {}).get('workerBuildId', '')
         scene['lamna_png_night_rolloff_requested'] = bool(rolloff)
+        scene['lamna_png_daylight_rolloff_requested'] = bool(daylight_rolloff)
+        if daylight_rolloff:
+            scene['lamna_png_daylight_rolloff_percent'] = daylight_strength
         bpy.ops.file.pack_all()
         missing = [image.name for image in bpy.data.images
                    if image.users and image.source == 'FILE' and image.filepath and not image.packed_file]

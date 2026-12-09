@@ -113,6 +113,7 @@ export * from './materialAppearance.js';
 export * from './laminateSheetCoverage.js';
 export * from './doorSwing.js';
 export * from './wardrobeBoard.js';
+export * from './wardrobeGarmentPlacement.js';
 export * from './furnishedCamera.js';
 export * from './layerVisibility.js';
 export * from './draftHatch.js';

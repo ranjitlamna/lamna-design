@@ -10,7 +10,7 @@ import numpy as np
 worker = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/blender-render.py'))
 
 
-def render(path, surface, backdrop_ev):
+def render(path, surface, backdrop_ev, backdrop='park.hdr'):
     worker['reset_scene']()
     scene = bpy.context.scene
     scene.render.engine = 'CYCLES'
@@ -23,7 +23,7 @@ def render(path, surface, backdrop_ev):
     scene.render.image_settings.color_depth = '32'
     scene.render.filepath = str(path)
     worker['configure_world']({'lighting': {'timeOfDay': 'noon', 'hdriStrength': .6,
-        'backdropHdri': 'park.hdr', 'backdropExposure': backdrop_ev, 'backdropReflections': False,
+        'backdropHdri': backdrop, 'backdropExposure': backdrop_ev, 'backdropReflections': False,
         'sun': {'strength': 0}}})
 
     camera = bpy.data.objects.new('Camera', bpy.data.cameras.new('Camera'))
@@ -54,6 +54,13 @@ with tempfile.TemporaryDirectory() as directory:
             assert low[0] > .2 and abs(high[0] - low[0]) < .005, (key, low, high)
         else:
             assert high[0] > low[0] * 100, (key, low, high)
+
+    park, garden = [
+        render(Path(directory) / f'{i}.exr', 'ShaderNodeBsdfTranslucent', 1, backdrop)
+        for i, backdrop in enumerate(('park.hdr', 'suburban-garden.hdr'))
+    ]
+    assert abs(park[0] - garden[0]) < .005, (park, garden)
+    assert abs(park[1] - garden[1]) > .001, (park, garden)
 
 
 print('Backdrop remains visible through optical glass; diffuse transmission uses the lighting sky.')

@@ -1,6 +1,74 @@
 import type { Module, WardrobeInternal } from '@lamna/types';
 import { backSpec, shelfCenterZMm, shelfDepthMm, shelfFrontRevealMm, shelfSpanMm } from './carcassConstruction.js';
 import { resolveCabinetStack, type CabinetStackStyle } from './cabinetStack.js';
+import { architecturalLightGeometry } from './lighting.js';
+
+export const wardrobeRailFinish = { color: '#9ca3af', metalness: .72, roughness: .35 };
+
+/** The hanging rail sits inside the opening, in cabinet-local millimetres. */
+export function wardrobeRail(mod: Module, insert: WardrobeInternal, style?: CabinetStackStyle) {
+  if ((insert.kind !== 'hanger-rod' && insert.kind !== 'clothing-rail') || insert.anchor !== 'shutter') return null;
+  const stack = resolveCabinetStack(mod, style);
+  const plinth = stack.rule === 'includes-skirting' ? stack.skirtingMm : 0;
+  const span = shelfSpanMm(mod.width, mod.thick);
+  const back = backSpec(mod);
+  const front = mod.depth / 2 - shelfFrontRevealMm(mod);
+  const rear = -mod.depth / 2 + back.thick + back.offset;
+  const bottom = -stack.carcassMm / 2 + plinth + mod.thick;
+  const top = stack.carcassMm / 2 - mod.thick;
+  const diameter = insert.rodDiameterMm ?? (insert.kind === 'hanger-rod' ? 25 : 20);
+  const length = Math.min(insert.width, span);
+  if (length < 1 || front - rear < diameter || top - bottom < diameter) return null;
+  const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
+  const radius = diameter / 2;
+  const origin: [number, number, number] = [
+    clamp(insert.u, (length - span) / 2, (span - length) / 2),
+    clamp(bottom + (insert.rodHeightFromBottomMm ?? (top - bottom) * .55) + insert.v, bottom + radius, top - radius),
+    (front + rear) / 2,
+  ];
+  return { origin, length, diameter };
+}
+
+/** Housing mount in cabinet-local millimetres, with +Z toward the doors. */
+export function wardrobeLedStrip(mod: Module, insert: WardrobeInternal, style?: CabinetStackStyle) {
+  if (insert.kind !== 'led-strip') return null;
+  const stack = resolveCabinetStack(mod, style);
+  const plinth = stack.rule === 'includes-skirting' ? stack.skirtingMm : 0;
+  const halfWidth = mod.width / 2 - mod.thick;
+  const front = mod.depth / 2 - shelfFrontRevealMm(mod);
+  const back = backSpec(mod);
+  const rear = -mod.depth / 2 + back.thick + back.offset;
+  const top = stack.carcassMm / 2 - mod.thick;
+  const bottom = -stack.carcassMm / 2 + plinth + mod.thick;
+  const onSide = insert.anchor === 'left' || insert.anchor === 'right';
+  const length = Math.min(insert.width, (onSide ? front - rear : 2 * halfWidth) - 2);
+  if (length < 1 || front - rear < 16 || 2 * halfWidth < 16 || top - bottom < 10) return null;
+  const aimBack = insert.anchor === 'shutter' && insert.ledAim === 'cabinet-back';
+  const rotationDeg = onSide ? 90 : aimBack ? 180 : 0;
+  const profileDirection = insert.anchor === 'bottom' ? 'up' as const : aimBack ? 'side' as const : undefined;
+  const housing = architecturalLightGeometry({ style: 'shelf-strip', length, rotationDeg, profileDirection })!;
+  const halfDepth = housing.depth / 2;
+  const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
+  let x = clamp(-halfWidth + insert.u + length / 2, -halfWidth + length / 2 + 1, halfWidth - length / 2 - 1);
+  let z = front - halfDepth - 1;
+  let y = top - 1;
+  if (onSide) {
+    x = (halfWidth - halfDepth - 1) * (insert.anchor === 'left' ? -1 : 1);
+    z = clamp(rear + insert.v + length / 2, rear + length / 2 + 1, front - length / 2 - 1);
+    y = clamp(bottom + insert.u, bottom + housing.height + 1, top - 1);
+  } else if (insert.anchor === 'back') {
+    z = rear + halfDepth + 1;
+    y = clamp(bottom + insert.v, bottom + housing.height + 1, top - 1);
+  } else if (insert.anchor === 'top' || insert.anchor === 'bottom') {
+    z = clamp(rear + halfDepth + 1 + insert.v, rear + halfDepth + 1, front - halfDepth - 1);
+    if (insert.anchor === 'bottom') y = bottom + housing.height + 1;
+  } else {
+    y = clamp(top - 1 - insert.v, bottom + housing.height + 1, top - 1);
+    z = Math.max(rear + halfDepth + 1, z - (insert.ledInsetFromFrontMm ?? 0));
+  }
+  return { x, y, z, length, rotationDeg, profileDirection, housing,
+    lumens: length / 1000 * (insert.ledLumensPerM ?? 900), kelvin: insert.ledKelvin ?? 4000 };
+}
 
 export function isFinishableWardrobeInsert(kind: WardrobeInternal['kind']): boolean {
   return ['vertical-divider', 'horizontal-partition', 'shelf', 'drawer', 'divisional-shutter'].includes(kind);

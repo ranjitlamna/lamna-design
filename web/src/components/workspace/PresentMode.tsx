@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -18,11 +18,20 @@ const Preview3D = lazy(() =>
 export function PresentMode() {
   const open = useWorkspace((s) => s.presentMode);
   const setPresent = useWorkspaceStore((s) => s.setPresentMode);
+  const openPanel = useWorkspaceStore((s) => s.openPanel);
+  const exitRef = useRef<HTMLButtonElement>(null);
   const rooms = useDesignStore((s) => s.state.rooms);
   const designName = useDesignStore((s) => s.state.designName);
   const selectRoom = useDesignStore((s) => s.selectRoom);
   const selectedRoomId = useDesignStore((s) => s.selectedRoomId);
   const [idx, setIdx] = useState(0);
+
+  useEffect(() => {
+    if (!open) return;
+    const previous = document.activeElement as HTMLElement | null;
+    exitRef.current?.focus();
+    return () => previous?.focus();
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -51,7 +60,7 @@ export function PresentMode() {
   const total = rooms.length;
 
   return (
-    <div className="fixed inset-0 z-[200] bg-black flex flex-col">
+    <div className="fixed inset-0 z-[200] bg-black flex flex-col" role="dialog" aria-modal="true" aria-label="Review design">
       <header className="flex items-center justify-between px-6 py-3 text-white">
         <div>
           <p className="text-[10px] uppercase tracking-[0.2em] opacity-60">Presenting</p>
@@ -60,14 +69,21 @@ export function PresentMode() {
         <div className="text-sm opacity-60">
           {total > 0 ? `${idx + 1} / ${total}` : '—'} {current ? `· ${current.name}` : ''}
         </div>
-        <button
-          type="button"
-          onClick={() => setPresent(false)}
-          className="rounded-full p-2 text-white hover:bg-white/10"
-          aria-label="Exit present mode"
-        >
-          <XMarkIcon className="size-5" />
-        </button>
+        <div className="flex items-center gap-2">
+          <button type="button" className="rounded-md border border-white/30 px-3 py-1.5 text-xs" onClick={() => {
+            setPresent(false);
+            openPanel('outputs-hub', { toggle: false });
+          }}>Export</button>
+          <button
+            ref={exitRef}
+            type="button"
+            onClick={() => setPresent(false)}
+            className="rounded-full p-2 text-white hover:bg-white/10"
+            aria-label="Exit present mode"
+          >
+            <XMarkIcon className="size-5" />
+          </button>
+        </div>
       </header>
 
       <div className="flex-1 relative">

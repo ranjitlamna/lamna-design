@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { DecorInstanceSchema, type Space } from '@lamna/types';
 import { DECOR_SEED } from './decorCatalog.js';
 import { placeCatalogDecor } from './decorPlacement.js';
-import { catalogFurnitureOutline, furnitureModelFit, furnitureModelUrl } from './furniture.js';
+import { catalogFurnitureOutline, furnitureModelFit, furnitureModelUrl, supportsBedFrameFinish, supportsDuvetStyle } from './furniture.js';
 import { pointInPolygon } from './placementWarnings.js';
 import { residentialCollections, roundedSofaAssetSlug } from './residentialFurniture.js';
 import { residentialSupportHeight } from './residentialSupport.js';
@@ -10,6 +10,22 @@ import { residentialSupportHeight } from './residentialSupport.js';
 const room = { walls: [], modules: [], decor: [] } as unknown as Space;
 const point = { x: 1800, y: 2100 };
 const model = (slug: string) => DECOR_SEED.find(m => m.id === 'built-in:decor:'+slug)!;
+
+it('fits accessories to the saved channel bed duvet without changing the catalog footprint', () => {
+  const neat = placeCatalogDecor(model('studio-bed-channel'), room, point, 'bed');
+  const relaxed = DecorInstanceSchema.parse({ ...neat, duvetStyle: 'relaxed' });
+  expect(supportsDuvetStyle(neat)).toBe(true);
+  expect(supportsBedFrameFinish(neat)).toBe(false);
+  expect(furnitureModelUrl(neat)).toBe('/furniture/studio-bed-channel.glb');
+  expect(furnitureModelUrl(relaxed)).toBe('/furniture/studio-bed-channel-relaxed.glb');
+  expect(furnitureModelFit(relaxed)).toEqual(furnitureModelFit(neat));
+  const heights = [0, 200, 400, 600].map(offset => [
+    residentialSupportHeight(neat, point.x, point.y + offset, true),
+    residentialSupportHeight(relaxed, point.x, point.y + offset, true),
+  ]);
+  expect(heights.flat().every(height => height !== undefined)).toBe(true);
+  expect(heights.some(([before, after]) => Math.abs(after! - before!) > 20)).toBe(true);
+});
 
 it('places every residential style on the floor at its advertised dimensions, with a usable seat or mattress', () => {
   for (const collection of residentialCollections) for (const [slug,,width,depth,height] of collection.models) {

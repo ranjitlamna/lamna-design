@@ -3,11 +3,13 @@ import { floorTileNoise } from './floorTileNoise';
 
 export function oakFloorMaterial(options: {
   color: string; groutColor: string; pitchX: number; pitchY: number; gap: number; courses: number;
-  repeat: number; roughness: number; texture: (suffix: string) => THREE.Texture;
+  repeat: number; roughness: number; sealed: boolean; texture: (suffix: string) => THREE.Texture;
 }) {
-  const { color, groutColor, pitchX, pitchY, gap, courses, repeat, roughness, texture } = options;
-  const material = new THREE.MeshStandardMaterial({ color, map: texture('color'),
-    normalMap: texture('normal'), roughnessMap: texture('roughness') });
+  const { color, groutColor, pitchX, pitchY, gap, courses, repeat, roughness, sealed, texture } = options;
+  const [clearcoat, clearcoatRoughness] = roughness < .2 ? [.55, .14]
+    : roughness > .5 ? [0, .27] : [.24, .27];
+  const material = new THREE.MeshPhysicalMaterial({ color, map: texture('color'),
+    normalMap: texture('normal'), roughnessMap: texture('roughness'), clearcoat: sealed ? clearcoat : 0, clearcoatRoughness });
   material.onBeforeCompile = shader => {
     shader.uniforms.boardPitch = { value: new THREE.Vector2(pitchX, pitchY) };
     shader.uniforms.boardCourses = { value: courses };
@@ -40,7 +42,9 @@ export function oakFloorMaterial(options: {
       vec3 grainNormal = texture2D(normalMap,oakUv).xyz*2.-1.;
       grainNormal.xy = (wide ? grainNormal.yx : grainNormal.xy)*signUV;
       normal = normalize(tbn * normalize(mix(vec3(0.,0.,1.),grainNormal,face)));
-    `);
+    `).replace('#include <lights_physical_fragment>', THREE.ShaderChunk.lights_physical_fragment.replace(
+      'material.clearcoat = clearcoat;', 'material.clearcoat = clearcoat * face;',
+    ));
   };
   return material;
 }

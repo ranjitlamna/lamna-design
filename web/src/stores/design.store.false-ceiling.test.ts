@@ -51,6 +51,21 @@ describe('design.store false ceiling + wall mask (D6)', () => {
     expect(fc?.coveHeightMm).toBe(80);
   });
 
+  it.each(['cast-concrete', 'panel-formed-concrete'] as const)('keeps legacy cove lighting intact with %s', finish => {
+    const store = useDesignStore.getState();
+    const state = structuredClone(store.state);
+    const room = state.rooms[0]!;
+    room.falseCeiling = { enabled: true, dropMm: 200, polygon: POLY, coveHeightMm: 80 };
+    store.setState(state, { resetHistory: true });
+
+    store.setFalseCeilingFinish('r1', finish);
+
+    expect(useDesignStore.getState().state.rooms[0]).toEqual({
+      ...room,
+      falseCeiling: { ...room.falseCeiling, finish },
+    });
+  });
+
   it('setLights replaces the room array (cove sync path)', () => {
     const cove = coveLightsFromPolygon(POLY, 2500);
     useDesignStore.getState().setLights('r1', [

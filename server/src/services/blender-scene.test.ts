@@ -346,6 +346,28 @@ describe('projectStateToScene panelsOf', () => {
     const scene = projectStateToScene(state, cam);
     expect(scene.camera).toEqual(cam);
   });
+
+  it('exports optical tint only on glass fronts, with identical framed geometry', () => {
+    const source = JSON.parse(state);
+    const room = source.rooms[0];
+    const moduleId = room.modules[0].id;
+    const exportFronts = (doorStyle: string, glassTint?: 'smoke' | 'bronze') => {
+      room.moduleStyles = [{ moduleId, doorStyle, glassFrameWidthMm: 24, glassTint }];
+      return projectStateToScene(JSON.stringify(source)).rooms[0]!.modules.filter(part => part.cabinetGlass);
+    };
+    const clear = exportFronts('glass');
+    expect(clear).toHaveLength(1);
+    expect(clear[0]).not.toHaveProperty('cabinetGlassTint');
+    const smoke = exportFronts('glass', 'smoke');
+    const bronze = exportFronts('glass', 'bronze');
+    const geometry = ({ x, y, z, width, depth, height, rotation }: typeof clear[number]) =>
+      ({ x, y, z, width, depth, height, rotation });
+    expect(smoke.map(geometry)).toEqual(clear.map(geometry));
+    expect(bronze.map(geometry)).toEqual(clear.map(geometry));
+    expect(smoke[0]?.cabinetGlassTint).toBe('#dbdee2');
+    expect(bronze[0]?.cabinetGlassTint).toBe('#ecdec7');
+    expect(exportFronts('open', 'bronze')).toEqual([]);
+  });
 });
 
 it('preserves fixture output, colour, aim and beam, and excludes hidden fixtures', () => {
@@ -411,6 +433,23 @@ it('keeps wall paint colour and applies its sheen to both the base wall and a si
   const wall = projectStateToScene(JSON.stringify(source)).rooms[0]!.walls.find(part => part.color === '#f1eee7');
   expect(wall).toMatchObject({ color: '#f1eee7', paintRoughness: .38,
     finishes: [expect.objectContaining({ paintColor: '#dddddd', paintRoughness: .38 })] });
+});
+
+it.each([['limewash', .96], ['fine-plaster', .85]] as const)(
+  'preserves a saved %s finish on wall chords and painted side overrides', (paintSheen, paintRoughness) => {
+  const source = JSON.parse(state);
+  const room = source.rooms[0];
+  room.wallTreatments = [{ wallId: 'w1', paintColor: '#f1eee7', paintSheen,
+    inside: { paintColor: '#dddddd' } }];
+  room.windows = [{ id: 'window', wallId: 'w1', position: 1500, width: 1000, height: 900, sillHeight: 900 }];
+  const walls = projectStateToScene(JSON.stringify(source)).rooms[0]!.walls;
+  const painted = walls.filter(wall => wall.color === '#f1eee7');
+  expect(painted.length).toBeGreaterThan(1);
+  for (const wall of painted) {
+    expect(wall).toMatchObject({ paintSheen, paintRoughness,
+      finishes: [expect.objectContaining({ paintColor: '#dddddd', paintSheen, paintRoughness })] });
+  }
+  expect(walls.some(wall => !wall.color && wall.paintSheen === undefined)).toBe(true);
 });
 
 it('exports an inside laminate across solid wall chords with a continuous sample origin', () => {

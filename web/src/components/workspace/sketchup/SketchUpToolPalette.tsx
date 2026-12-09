@@ -77,6 +77,7 @@ export function SketchUpToolPalette() {
     if (sanitizeToolForView(tool, viewMode) !== tool) setViewMode('split');
     setOrbitNavActive(false);
     setTool(tool);
+    if (tool === 'furnish') useWorkspaceStore.getState().openPanel('catalog', { toggle: false });
   };
 
   const isActive = (t: PaletteTool) =>

@@ -16,6 +16,7 @@ export function FalseCeilingInspector() {
   const roomId = useDesignStore((s) => s.selectedRoomId);
   const room = useDesignStore((s) => s.state.rooms.find((r) => r.id === s.selectedRoomId));
   const setFalseCeiling = useDesignStore((s) => s.setFalseCeiling);
+  const setFalseCeilingFinish = useDesignStore((s) => s.setFalseCeilingFinish);
 
   if (!roomId || !room) {
     return <p className="p-4 text-xs text-[color:var(--muted-foreground)]">Pick a room.</p>;
@@ -71,6 +72,20 @@ export function FalseCeilingInspector() {
             step={10}
           />
           <ColorField label="Color" value={color} onChange={(c) => patch({ color: c })} />
+          <div className="flex items-center justify-between gap-2 py-1 text-xs">
+            <label htmlFor="false-ceiling-finish">Ceiling finish</label>
+            <select id="false-ceiling-finish" className="ws-input" value={fc?.finish ?? 'paint'}
+              onChange={event => {
+                const finish = event.target.value;
+                if (finish === 'paint' || finish === 'cast-concrete' || finish === 'panel-formed-concrete') {
+                  setFalseCeilingFinish(roomId, finish);
+                }
+              }}>
+              <option value="paint">Paint</option>
+              <option value="cast-concrete">Cast concrete</option>
+              <option value="panel-formed-concrete">Panel-formed concrete</option>
+            </select>
+          </div>
           <NumberField
             label="Recessed count"
             value={lights}

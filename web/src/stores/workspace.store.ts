@@ -319,6 +319,7 @@ export interface WorkspaceState {
   /** Modal/palette state (kept here so any component can open them). */
   paletteOpen: boolean;
   presentMode: boolean;
+  toolBeforePresent: Tool | null;
   /** C5 — dealer laptop: walls/openings/catalog/quote/share only. */
   salesMode: boolean;
   /** Public share viewer — pan/measure/select only; no model edits. */
@@ -469,19 +470,22 @@ export interface WorkspaceState {
   gizmoDragging: boolean;
   /** Shift+Z zoom window — drag a box on the plan to fit. */
   zoomWindowActive: boolean;
+  zoomDragActive: boolean;
   /** SketchUp tray width (px) and collapsed state. */
   trayWidth: number;
   trayCollapsed: boolean;
+  /** Right-dock visibility is session-only in the compact shell. */
+  compactDockActive: boolean;
   /** Open Default Tray sections in SketchUp layout (persisted). */
   trayOpenSections: string[];
 
-  setKeymap: (profile: KeymapProfile) => void;
+  setKeymap: (profile: KeymapProfile, options?: { preserveLayout?: boolean }) => void;
   setEditorLayout: (layout: EditorLayout) => void;
   requestZoomExtents: (bounds?: { minX: number; minY: number; maxX: number; maxY: number } | null) => void;
   /** Eye-level full-room frame before AI viewport capture. */
   requestPresentationFit: () => void;
   setAiViewportCaptureActive: (active: boolean) => void;
-  setZoomWindowActive: (on: boolean) => void;
+  setZoomWindowActive: (on: boolean, drag?: boolean) => void;
   setTrayWidth: (w: number) => void;
   setTrayCollapsed: (on: boolean) => void;
   toggleTrayCollapsed: () => void;
@@ -906,7 +910,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
     (set, get) => ({
       activeTool: 'select',
       previousTool: 'select',
-      viewMode: 'split',
+      viewMode: 'plan',
       selection: NO_SELECTION,
       selectionMulti: [],
       cursorWorldX: 0,
@@ -919,6 +923,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       layout: DESIGN_PRESET,
       paletteOpen: false,
       presentMode: false,
+      toolBeforePresent: null,
       salesMode: false,
       publicViewerMode: false,
       layoutBeforePresent: null,
@@ -983,11 +988,16 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       renderSlideshowOpen: false,
       gizmoDragging: false,
       zoomWindowActive: false,
+      zoomDragActive: false,
       trayWidth: 280,
-      trayCollapsed: false,
+      trayCollapsed: true,
+      compactDockActive: false,
       trayOpenSections: ['entity', 'scenes'],
 
-      setKeymap: (profile) => set({ keymap: profile, editorLayout: profile === 'sketchup' ? 'sketchup' : 'staged' }),
+      setKeymap: (profile, options) => set((s) => ({
+        keymap: profile,
+        editorLayout: options?.preserveLayout ? s.editorLayout : profile === 'sketchup' ? 'sketchup' : 'staged',
+      })),
       setEditorLayout: (layout) =>
         set((s) => ({
           editorLayout: layout,
@@ -1004,7 +1014,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
           zoomFitBounds: null,
         })),
       setAiViewportCaptureActive: (active) => set({ aiViewportCaptureActive: active }),
-      setZoomWindowActive: (on) => set({ zoomWindowActive: on }),
+      setZoomWindowActive: (on, drag = false) => set({ zoomWindowActive: on, zoomDragActive: on && drag }),
       setTrayWidth: (w) => set({ trayWidth: Math.max(200, Math.min(480, w)) }),
       setTrayCollapsed: (on) => set({ trayCollapsed: on }),
       toggleTrayCollapsed: () => set((s) => ({ trayCollapsed: !s.trayCollapsed })),
@@ -1098,7 +1108,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       setTool: (tool) =>
         set((s) => {
           if (s.activeTool === tool) return s;
-          return { activeTool: tool, previousTool: tool, sketch3d: null, hudSnapBadge: null };
+          return { activeTool: tool, previousTool: tool, sketch3d: null, vcbDraft: "", hudSnapBadge: null, zoomWindowActive: false, zoomDragActive: false };
         }),
       setSketch3dShape: (shape) =>
         set((s) => ({
@@ -1135,6 +1145,13 @@ export const useWorkspaceStore = create<WorkspaceState>()(
             s.viewMode !== 'split';
           return {
             viewMode: mode,
+            vcbDraft: "",
+            hudLength: null,
+            hudAngle: null,
+            hudSnapTarget: null,
+            hudSnapBadge: null,
+            zoomWindowActive: false,
+            zoomDragActive: false,
             activeTool: nextTool,
             previousTool: nextTool,
             orbitNavActive: mode === '3d' ? s.orbitNavActive : false,
@@ -1267,6 +1284,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         })),
       setPanelVisible: (panel, visible) =>
         set((s) => ({
+          compactDockActive: visible ? !FIXED_TRAY_SECTIONS[panel] : s.compactDockActive,
           layout: {
             ...s.layout,
             slots: {
@@ -1301,18 +1319,23 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       setPaletteOpen: (open) => set({ paletteOpen: open }),
       togglePalette: () => set((s) => ({ paletteOpen: !s.paletteOpen })),
       setPresentMode: (on) => {
+        const s = get();
+        if (s.presentMode === on) return;
         if (on) {
-          const s = get();
           set({
             presentMode: true,
+            toolBeforePresent: s.activeTool,
+            activeTool: 'orbit',
             layoutBeforePresent: cloneWorkspaceLayout(s.layout),
             layout: cloneWorkspaceLayout(PRESENT_PRESET),
             widePanel: null,
           });
         } else {
-          const snap = get().layoutBeforePresent;
+          const snap = s.layoutBeforePresent;
           set({
             presentMode: false,
+            toolBeforePresent: null,
+            activeTool: s.toolBeforePresent ?? 'select',
             layout: snap ? cloneWorkspaceLayout(snap) : cloneWorkspaceLayout(DESIGN_PRESET),
             layoutBeforePresent: null,
           });
@@ -1348,6 +1371,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
             return {
               widePanelPresentation: nextPrefs,
               widePanel: null,
+              compactDockActive: !FIXED_TRAY_SECTIONS[panelId],
               layout: dockWideAsTray(s.layout, panelId),
             };
           }
@@ -1361,7 +1385,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
           set(s => {
             const isOpen = !s.trayCollapsed && s.trayOpenSections.includes(traySection);
             const others = s.trayOpenSections.filter(section => section !== traySection);
-            return { trayCollapsed: false, trayOpenSections: toggle && isOpen ? others : [...others, traySection] };
+            return { trayCollapsed: false, compactDockActive: false, trayOpenSections: toggle && isOpen ? others : [...others, traySection] };
           });
         }
         if (WIDE_PANEL_IDS.has(id)) {
@@ -1381,7 +1405,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
                 };
               }
               if (!toggle && isTrayed) return s;
-              return { widePanel: null, layout: dockWideAsTray(s.layout, id) };
+              return { widePanel: null, compactDockActive: !traySection, layout: dockWideAsTray(s.layout, id) };
             }
 
             if (toggle && s.widePanel === id) return { widePanel: null };
@@ -1421,6 +1445,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
           return {
             widePanel: null,
             layout: { ...s.layout, slots: nextSlots },
+            compactDockActive: !traySection,
           };
         });
       },
@@ -1456,6 +1481,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
           return {
             activeStage,
             stageLayouts,
+            compactDockActive: true,
             layout: { ...layout, slots: nextSlots },
             widePanel: null,
             activeTool: sanitizeToolForView(s.activeTool, s.viewMode),
@@ -1629,10 +1655,10 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       // Only persist the layout + tool/view preferences. Selection, cursor and
       // HUD are session-only.
       partialize: (s) => ({
-        layout: s.layout,
+        layout: s.layoutBeforePresent ?? s.layout,
         activeStage: s.activeStage,
         stageLayouts: s.stageLayouts,
-        activeTool: s.activeTool,
+        activeTool: s.toolBeforePresent ?? s.activeTool,
         viewMode: s.viewMode,
         showAutoDimensions: s.showAutoDimensions,
         showSnapGuides: s.showSnapGuides,

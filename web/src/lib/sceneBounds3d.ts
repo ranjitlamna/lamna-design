@@ -159,7 +159,7 @@ function bedPhotograph(room: Space, fit: BlenderCamera, shell: ReturnType<typeof
   const bedCorners = bedItem && !furnitureModelUrl(bedItem) ? catalogFurnitureParts(bedItem).flatMap(part => {
     const [x, height, z] = part.center;
     const [width, h, depth] = part.size;
-    const mesh = part.linen && bedLinenMesh(part.linen, part.curtainPanel);
+    const mesh = part.linen && bedLinenMesh(part.linen, part.curtainPanel, part.curtainGather);
     if (!mesh) return cornersFor({ x, z, width, depth, bottom: height - h / 2, top: height + h / 2,
       yaw: -part.yaw * 180 / Math.PI });
     const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];

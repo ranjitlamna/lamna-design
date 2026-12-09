@@ -1,3 +1,5 @@
+import { toolKeysForProfile } from '../../lib/keymaps';
+import { activateEditorTool } from '../../lib/activateEditorTool';
 import { Command } from 'cmdk';
 import { useEffect } from 'react';
 import { Dialog as HDialog, DialogBackdrop, DialogPanel } from '@headlessui/react';
@@ -60,9 +62,15 @@ interface PaletteAction {
 }
 
 export function CommandPalette() {
+  const keymap = useWorkspace(s => s.keymap);
+  const bindings = toolKeysForProfile(keymap);
+  const toolShortcut = (tool: Tool) => {
+    if (keymap === 'sketchup' && tool === 'furnish') return 'Shift+R';
+    return Object.keys(bindings).filter(key => bindings[key] === tool)
+      .map(key => key === ' ' ? 'Space' : key.toUpperCase()).join(' / ');
+  };
   const open = useWorkspace((s) => s.paletteOpen);
   const setOpen = useWorkspaceStore((s) => s.setPaletteOpen);
-  const setTool = useWorkspaceStore((s) => s.setTool);
   const setViewMode = useWorkspaceStore((s) => s.setViewMode);
   const openPanel = useWorkspaceStore((s) => s.openPanel);
   const loadPreset = useWorkspaceStore((s) => s.loadPreset);
@@ -89,35 +97,38 @@ export function CommandPalette() {
 
   const close = () => setOpen(false);
 
-  const tools: { id: Tool; label: string; Icon: React.ComponentType<{ className?: string }>; shortcut: string }[] = [
-    { id: 'select', label: 'Select', Icon: CursorArrowRaysIcon, shortcut: 'V' },
-    { id: 'wall', label: 'Wall', Icon: RectangleGroupIcon, shortcut: 'W' },
-    { id: 'arc-wall', label: 'Arc wall', Icon: ArrowTrendingUpIcon, shortcut: '' },
-    { id: 'door', label: 'Door', Icon: RectangleStackIcon, shortcut: 'D' },
-    { id: 'window', label: 'Window', Icon: WindowIcon, shortcut: 'N' },
-    { id: 'tile', label: 'Tile', Icon: Squares2X2Icon, shortcut: 'T' },
-    { id: 'measure', label: 'Measure', Icon: ArrowsRightLeftIcon, shortcut: 'M' },
-    { id: 'sketcher', label: 'Sketcher', Icon: PencilSquareIcon, shortcut: 'K' },
-    { id: 'furnish', label: 'Furnish', Icon: CubeIcon, shortcut: 'F' },
-    { id: 'sketch-3d', label: '3D sketch → massing', Icon: PaintBrushIcon, shortcut: 'E' },
-    { id: 'draft-line', label: 'CAD Line', Icon: PencilSquareIcon, shortcut: 'I' },
-    { id: 'draft-polyline', label: 'CAD Polyline', Icon: PencilSquareIcon, shortcut: 'P' },
-    { id: 'draft-spline', label: 'CAD Spline (curves)', Icon: PencilSquareIcon, shortcut: 'U' },
-    { id: 'hatch', label: 'Hatch', Icon: Squares2X2Icon, shortcut: 'H' },
-    { id: 'offset', label: 'Offset', Icon: ArrowsRightLeftIcon, shortcut: 'J' },
-    { id: 'fillet', label: 'Fillet', Icon: ArrowsRightLeftIcon, shortcut: 'R' },
-    { id: 'trim', label: 'Trim', Icon: ArrowsRightLeftIcon, shortcut: 'X' },
-    { id: 'extend', label: 'Extend', Icon: ArrowsRightLeftIcon, shortcut: '' },
-    { id: 'draft-arc', label: 'CAD Arc', Icon: PencilSquareIcon, shortcut: 'A' },
-    { id: 'leader', label: 'Leader note', Icon: PencilSquareIcon, shortcut: '' },
-    { id: 'area-tag', label: 'Area tag', Icon: Squares2X2Icon, shortcut: '' },
-    { id: 'column', label: 'Column', Icon: CubeIcon, shortcut: 'C' },
-    { id: 'beam', label: 'Beam', Icon: CubeIcon, shortcut: 'Q' },
-    { id: 'sweep', label: 'Sweep / Follow-me', Icon: CubeIcon, shortcut: '' },
-    { id: 'angular', label: 'Angular dimension', Icon: ArrowsRightLeftIcon, shortcut: 'G' },
-    { id: 'worktop', label: 'Worktop', Icon: Squares2X2Icon, shortcut: 'O' },
-    { id: 'filler', label: 'Filler', Icon: Squares2X2Icon, shortcut: 'L' },
-    { id: 'section', label: 'Section plane', Icon: ViewfinderCircleIcon, shortcut: 'S' },
+  const tools: { id: Tool; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
+    { id: 'select', label: 'Select', Icon: CursorArrowRaysIcon },
+    { id: 'wall', label: 'Wall', Icon: RectangleGroupIcon },
+    { id: 'arc-wall', label: 'Arc wall', Icon: ArrowTrendingUpIcon },
+    { id: 'door', label: 'Door', Icon: RectangleStackIcon },
+    { id: 'window', label: 'Window', Icon: WindowIcon },
+    { id: 'tile', label: 'Tile', Icon: Squares2X2Icon },
+    { id: 'move', label: 'Move', Icon: ArrowsPointingOutIcon },
+    { id: 'rotate', label: 'Rotate', Icon: ArrowUturnRightIcon },
+    { id: 'scale', label: 'Scale', Icon: ArrowsRightLeftIcon },
+    { id: 'measure', label: 'Measure', Icon: ArrowsRightLeftIcon },
+    { id: 'sketcher', label: 'Sketcher', Icon: PencilSquareIcon },
+    { id: 'furnish', label: 'Furnish', Icon: CubeIcon },
+    { id: 'sketch-3d', label: '3D sketch → massing', Icon: PaintBrushIcon },
+    { id: 'draft-line', label: 'CAD Line', Icon: PencilSquareIcon },
+    { id: 'draft-polyline', label: 'CAD Polyline', Icon: PencilSquareIcon },
+    { id: 'draft-spline', label: 'CAD Spline (curves)', Icon: PencilSquareIcon },
+    { id: 'hatch', label: 'Hatch', Icon: Squares2X2Icon },
+    { id: 'offset', label: 'Offset', Icon: ArrowsRightLeftIcon },
+    { id: 'fillet', label: 'Fillet', Icon: ArrowsRightLeftIcon },
+    { id: 'trim', label: 'Trim', Icon: ArrowsRightLeftIcon },
+    { id: 'extend', label: 'Extend', Icon: ArrowsRightLeftIcon },
+    { id: 'draft-arc', label: 'CAD Arc', Icon: PencilSquareIcon },
+    { id: 'leader', label: 'Leader note', Icon: PencilSquareIcon },
+    { id: 'area-tag', label: 'Area tag', Icon: Squares2X2Icon },
+    { id: 'column', label: 'Column', Icon: CubeIcon },
+    { id: 'beam', label: 'Beam', Icon: CubeIcon },
+    { id: 'sweep', label: 'Sweep / Follow-me', Icon: CubeIcon },
+    { id: 'angular', label: 'Angular dimension', Icon: ArrowsRightLeftIcon },
+    { id: 'worktop', label: 'Worktop', Icon: Squares2X2Icon },
+    { id: 'filler', label: 'Filler', Icon: Squares2X2Icon },
+    { id: 'section', label: 'Section plane', Icon: ViewfinderCircleIcon },
   ];
 
   const views: { id: ViewMode; label: string; Icon: React.ComponentType<{ className?: string }>; shortcut: string }[] = [
@@ -320,14 +331,15 @@ export function CommandPalette() {
                     key={t.id}
                     value={`tool ${t.label}`}
                     onSelect={() => {
-                      setTool(t.id);
+                      activateEditorTool(t.id);
+                      if (t.id === 'furnish') useWorkspaceStore.getState().openPanel('catalog', { toggle: false });
                       close();
                     }}
                   >
                     <t.Icon className="size-4 opacity-70" />
                     <span className="flex-1">{t.label}</span>
                     <kbd className="text-[10px] rounded bg-[color:var(--muted)] px-1.5 py-0.5">
-                      {t.shortcut}
+                      {toolShortcut(t.id)}
                     </kbd>
                   </Command.Item>
                 ))}

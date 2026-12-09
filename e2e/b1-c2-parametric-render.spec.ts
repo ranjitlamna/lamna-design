@@ -118,6 +118,7 @@ test.describe('B1 parametric pull + C2 AI default render', () => {
     await openWalkthroughDesign(page);
     await page.getByRole('button', { name: '3D (2)' }).click();
     await expect(page.locator('canvas').first()).toBeVisible({ timeout: 15_000 });
+    await page.getByRole('button', { name: 'More tools' }).click();
     await page.getByTestId('sketchup-freeform-sketch-3d').click();
     await expect(page.getByTestId('sketch-3d-toolbar-hint')).toContainText(/shutter\/door/i);
     await expect(page.getByTestId('sketch-3d-toolbar-hint')).toContainText(/split/i);

@@ -38,9 +38,10 @@ import { clearLocalDraft, readLocalDraft, writeLocalDraft } from '../../lib/loca
 interface TopRibbonProps {
   designId: string;
   designName: string;
+  workspaceControls?: ReactNode;
 }
 
-export function TopRibbon({ designId, designName }: TopRibbonProps) {
+export function TopRibbon({ designId, designName, workspaceControls }: TopRibbonProps) {
   const navigate = useNavigate();
   const projectsReturnPath = useProjectsReturnPath();
   const undo = useTemporal((t) => t.undo);
@@ -208,20 +209,20 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
 
   return (
     <>
-      <div className="flex min-h-10 w-full min-w-0 flex-wrap items-center gap-2 border-b border-[color:var(--border)] bg-[color:var(--card)] px-3 py-1 shadow-[var(--ws-shadow-soft)]">
-        <div className="flex min-w-0 shrink items-center gap-2">
-          <PortalSwitcher compact tone="workspace" />
+      <div className={workspaceControls ? "lamna-editor-header" : "flex min-h-10 w-full min-w-0 flex-wrap items-center gap-2 border-b border-[color:var(--border)] bg-[color:var(--card)] px-3 py-1 shadow-[var(--ws-shadow-soft)]"} data-testid={workspaceControls ? "editor-header" : undefined}>
+        <div className="lamna-header-project flex min-w-0 shrink items-center gap-2">
+          {!workspaceControls && <PortalSwitcher compact tone="workspace" />}
           <button
             onClick={() => navigate(projectsReturnPath)}
             className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[color:var(--muted-foreground)] hover:bg-[color:var(--muted)] hover:text-[color:var(--foreground)]"
             title="Back to projects"
           >
             <ArrowLeftIcon className="size-3.5" />
-            Projects
+            <span className="lamna-project-label">Projects</span>
           </button>
           <div className="flex min-w-0 items-center gap-1.5">
             <div
-              className="min-w-[4rem] max-w-[220px] truncate text-sm font-semibold text-[color:var(--foreground)]"
+              className="lamna-design-title min-w-0 max-w-[260px] truncate text-sm font-semibold text-[color:var(--foreground)]"
               title={designName}
             >
               {designName}
@@ -233,16 +234,20 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
                   Unsaved
                 </span>
               )}
-              <DesignLockBadge designId={designId} onTakeOver={takeOver} />
-              <WorkflowLockButton designId={designId} />
+              {!workspaceControls && <>
+                <DesignLockBadge designId={designId} onTakeOver={takeOver} />
+                <WorkflowLockButton designId={designId} />
+              </>}
             </div>
           </div>
         </div>
 
-        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1.5" ref={menuRef}>
-          <SyncStatusPill designId={designId} />
-          <PresenceBadge designId={designId} />
-          <NotificationBell />
+        <div className={workspaceControls ? "lamna-header-end" : "flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1.5"} ref={menuRef}>
+          {!workspaceControls && <>
+            <SyncStatusPill designId={designId} />
+            <PresenceBadge designId={designId} />
+            <NotificationBell />
+          </>}
 
           <div className="relative">
             <RibbonMenuButton
@@ -250,12 +255,24 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
               icon={<EllipsisHorizontalIcon className="size-3.5" />}
               active={openMenu === 'edit'}
               onClick={() => setOpenMenu(openMenu === 'edit' ? null : 'edit')}
-              tourId="command-palette"
+              tourId={workspaceControls ? undefined : "command-palette"}
               testId="top-ribbon-edit"
             />
             {openMenu === 'edit' ? (
-              <RibbonMenu>
-                <MenuAction
+              <RibbonMenu align={workspaceControls ? 'right' : undefined}>
+                {workspaceControls && <div className="space-y-2 border-b border-[color:var(--border)] px-2 py-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <PortalSwitcher compact tone="workspace" />
+                    <SyncStatusPill designId={designId} />
+                    <PresenceBadge designId={designId} />
+                    <NotificationBell />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <DesignLockBadge designId={designId} onTakeOver={takeOver} />
+                    <WorkflowLockButton designId={designId} />
+                  </div>
+                </div>}
+                {!workspaceControls && <MenuAction
                   icon={<CommandLineIcon className="size-4" />}
                   label="Command palette"
                   hint="Ctrl+K"
@@ -263,7 +280,7 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
                     setOpenMenu(null);
                     togglePalette();
                   }}
-                />
+                />}
                 <MenuAction
                   icon={<ArrowUturnLeftIcon className="size-4" />}
                   label="Undo"
@@ -298,72 +315,74 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
                     onAutoDimAllWalls();
                   }}
                 />
-                <MenuAction
-                  label="Boolean subtract"
-                  hint="2 solids selected"
-                  onClick={() => {
-                    setOpenMenu(null);
-                    runCsgBooleanFromSelection('subtract');
-                  }}
-                />
-                <MenuAction
-                  label="Boolean union"
-                  onClick={() => {
-                    setOpenMenu(null);
-                    runCsgBooleanFromSelection('union');
-                  }}
-                />
-                <MenuAction
-                  label="Boolean intersect"
-                  onClick={() => {
-                    setOpenMenu(null);
-                    runCsgBooleanFromSelection('intersect');
-                  }}
-                />
-                <MenuAction
-                  label="Batch subtract"
-                  hint="panel + N cutters"
-                  onClick={() => {
-                    setOpenMenu(null);
-                    runCsgBatchSubtractFromSelection();
-                  }}
-                />
-                <MenuAction
-                  label="Pattern array…"
-                  hint="grid / radial"
-                  onClick={() => {
-                    setOpenMenu(null);
-                    setArrayDialogOpen(true);
-                  }}
-                />
-                <MenuAction
-                  label={`Keymap: ${keymap === 'sketchup' ? 'SketchUp keys' : 'Lamna keys'}`}
-                  hint="switch"
-                  onClick={() => setKeymap(keymap === 'sketchup' ? 'lamna' : 'sketchup')}
-                />
-                <MenuAction
-                  label="Download keyboard shortcuts"
-                  hint="PDF"
-                  onClick={() => {
-                    setOpenMenu(null);
-                    downloadShortcutGuide();
-                  }}
-                />
-                <MenuAction
-                  label={`Layout: ${editorLayout === 'sketchup' ? 'SketchUp' : 'Staged'}`}
-                  hint="toggle"
-                  onClick={() => {
-                    setEditorLayout(editorLayout === 'sketchup' ? 'staged' : 'sketchup');
-                    setOpenMenu(null);
-                  }}
-                />
+                {!workspaceControls && <>
+                  <MenuAction
+                    label="Boolean subtract"
+                    hint="2 solids selected"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      runCsgBooleanFromSelection('subtract');
+                    }}
+                  />
+                  <MenuAction
+                    label="Boolean union"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      runCsgBooleanFromSelection('union');
+                    }}
+                  />
+                  <MenuAction
+                    label="Boolean intersect"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      runCsgBooleanFromSelection('intersect');
+                    }}
+                  />
+                  <MenuAction
+                    label="Batch subtract"
+                    hint="panel + N cutters"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      runCsgBatchSubtractFromSelection();
+                    }}
+                  />
+                  <MenuAction
+                    label="Pattern array…"
+                    hint="grid / radial"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      setArrayDialogOpen(true);
+                    }}
+                  />
+                  <MenuAction
+                    label={`Keymap: ${keymap === 'sketchup' ? 'SketchUp keys' : 'Lamna keys'}`}
+                    hint="switch"
+                    onClick={() => setKeymap(keymap === 'sketchup' ? 'lamna' : 'sketchup')}
+                  />
+                  <MenuAction
+                    label="Download keyboard shortcuts"
+                    hint="PDF"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      downloadShortcutGuide();
+                    }}
+                  />
+                  <MenuAction
+                    label={`Layout: ${editorLayout === 'sketchup' ? 'SketchUp' : 'Staged'}`}
+                    hint="toggle"
+                    onClick={() => {
+                      setEditorLayout(editorLayout === 'sketchup' ? 'staged' : 'sketchup');
+                      setOpenMenu(null);
+                    }}
+                  />
+                </>}
               </RibbonMenu>
             ) : null}
           </div>
 
           <div className="relative">
             <RibbonMenuButton
-              label="Build"
+              label={workspaceControls ? "Factory" : "Build"}
               icon={<WrenchScrewdriverIcon className="size-3.5" />}
               active={openMenu === 'handoff'}
               onClick={() => setOpenMenu(openMenu === 'handoff' ? null : 'handoff')}
@@ -406,13 +425,16 @@ export function TopRibbon({ designId, designName }: TopRibbonProps) {
             ) : null}
           </div>
 
+          {workspaceControls}
           <button
+            type="button"
             onClick={() => setPresent(true)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[color:var(--border)] px-2.5 py-1 text-xs font-medium hover:bg-[color:var(--muted)]"
             title="Present mode"
+            aria-label={workspaceControls ? "Review" : "Present"}
           >
             <PresentationChartLineIcon className="size-3.5" />
-            <span className="hidden sm:inline">Present</span>
+            <span className={workspaceControls ? "lamna-action-label" : "hidden sm:inline"}>{workspaceControls ? "Review" : "Present"}</span>
           </button>
           <button
             onClick={onSave}
@@ -493,6 +515,9 @@ function RibbonMenuButton({
       onClick={onClick}
       data-testid={testId}
       data-tour={tourId}
+      aria-label={label}
+      title={label}
+      aria-expanded={active}
       className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium ${
         active
           ? 'border-[color:var(--primary)] bg-[color:var(--ws-rail-active-bg)] text-[color:var(--primary)]'

@@ -1,4 +1,5 @@
-import { Group, Rect, Text } from 'react-konva';
+import { Group, Rect } from 'react-konva';
+import { PlanText as Text } from './PlanText';
 import type { SnapKind } from '@lamna/parametric';
 import { snapKindDisplay } from '../../lib/planSnaps';
 

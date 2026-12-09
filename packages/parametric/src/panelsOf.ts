@@ -1,5 +1,5 @@
 import { moduleFittingPlacements, cutlistDatum } from './manufacturerFittings.js';
-import type { CutlistRow, Module, PanelDefinition, PanelType, ShutterFaceDesign } from '@lamna/types';
+import type { CutlistRow, Module, ModuleStyle, PanelDefinition, PanelType, ShutterFaceDesign } from '@lamna/types';
 import { issuedStockName, namedBoardCore } from './boardStock.js';
 import { DEFAULT_PANEL_KEYWORDS } from './edge.js';
 import { placedPanelEnvironment, resolveAllPanels } from './customModuleExpr.js';
@@ -535,6 +535,11 @@ function withWardrobePlinth(mod: Module, solids: PanelSolid[], plinthMm: number)
     fascia('Front Skirting', `${mod.id}-skirt-f`, hz - t / 2, 1),
     fascia('Back Skirting', `${mod.id}-skirt-b`, -hz + t / 2, -1),
   ];
+}
+
+/** Apply display-only front visibility without changing construction panels. */
+export function cabinetPresentationPanels(panels: PanelSolid[], doorStyle?: ModuleStyle['doorStyle']): PanelSolid[] {
+  return doorStyle === 'open' ? panels.filter(panel => panel.role !== 'shutter') : panels;
 }
 
 /**

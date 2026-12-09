@@ -35,13 +35,15 @@ const VIEWS: ViewItem[] = [
 const PRIMARY_VIEWS = VIEWS.slice(0, 4);
 const SECONDARY_VIEWS = VIEWS.slice(4);
 
-export function ViewModeSwitcher() {
+export function ViewModeSwitcher({ compact = false }: { compact?: boolean }) {
   const view = useWorkspace((s) => s.viewMode);
   const setView = useWorkspaceStore((s) => s.setViewMode);
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const activeView = VIEWS.find((v) => v.id === view) ?? VIEWS[0];
-  const activeSecondary = SECONDARY_VIEWS.some((v) => v.id === view);
+  const primary = compact ? PRIMARY_VIEWS.slice(0, 2) : PRIMARY_VIEWS;
+  const secondary = compact ? VIEWS.slice(2) : SECONDARY_VIEWS;
+  const activeSecondary = secondary.some((v) => v.id === view);
 
   useEffect(() => {
     if (!open) return;
@@ -62,12 +64,14 @@ export function ViewModeSwitcher() {
       className="inline-flex items-center gap-0.5 rounded-xl border border-[color:var(--border)] bg-[color:var(--card)] p-0.5 shadow-[var(--ws-shadow-soft)]"
       data-tour="view-mode"
     >
-      {PRIMARY_VIEWS.map((v) => (
+      {primary.map((v) => (
         <button
           key={v.id}
           type="button"
           onClick={() => selectView(v.id)}
           title={`${v.label} (${v.shortcut})`}
+          aria-label={`${v.label} (${v.shortcut})`}
+          aria-pressed={view === v.id}
           className={`flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition ${
             view === v.id
               ? 'bg-[color:var(--primary)] text-[color:var(--primary-foreground)]'
@@ -75,14 +79,22 @@ export function ViewModeSwitcher() {
           }`}
         >
           <v.Icon className="size-3.5" />
-          <span className={view === v.id ? 'inline' : 'hidden 2xl:inline'}>{v.label}</span>
+          <span className={compact || view === v.id ? 'inline' : 'hidden 2xl:inline'}>{v.label}</span>
         </button>
       ))}
-      <div className="relative" ref={menuRef}>
+      <div className="relative" ref={menuRef} onKeyDown={(e) => {
+        if (!open || e.key !== 'Escape') return;
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+        menuRef.current?.querySelector('button')?.focus();
+      }}>
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
           title="More view modes"
+          aria-label="More view modes"
+          aria-expanded={open}
           className={`flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition ${
             activeSecondary
               ? 'bg-[color:var(--primary)] text-[color:var(--primary-foreground)]'
@@ -99,7 +111,7 @@ export function ViewModeSwitcher() {
             <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--muted-foreground)]">
               Drawing views
             </p>
-            {SECONDARY_VIEWS.map((v) => (
+            {secondary.map((v) => (
               <button
                 key={v.id}
                 type="button"

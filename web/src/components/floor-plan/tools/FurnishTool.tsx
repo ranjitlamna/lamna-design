@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { Line, Rect, Text, Group } from 'react-konva';
+import { Line, Rect, Group } from 'react-konva';
+import { PlanText as Text } from '../PlanText';
 import { useEffect, useState } from 'react';
 import { useDesignStore } from '../../../stores/design.store';
 import { newId } from '../../../lib/ids';

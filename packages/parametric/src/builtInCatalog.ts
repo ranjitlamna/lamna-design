@@ -279,7 +279,7 @@ export const BUILTIN_CATALOG_TAXONOMY: CatalogGroup[] = [
         slug: 'art',
         label: 'Art & Mirrors',
         icon: 'PhotoIcon',
-        categories: [{ slug: 'decor-art', label: 'Frames · murals · mirrors' }],
+        categories: [{ slug: 'decor-art', label: 'Frames · murals · mirrors · panels' }],
       },
       {
         slug: 'lighting',

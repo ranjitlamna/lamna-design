@@ -43,23 +43,55 @@ underlit_sample = (.00001, .0007, 0, 1, 100)
 assert renderer.daylight_balance_levels(*underlit_sample, exposure_compensation=0) == \
        renderer.daylight_balance_levels(*underlit_sample)
 assert renderer.daylight_balance_levels(0, .08, 0, 1, 100, exposure_compensation=0) == (1, 100)
+low_sky, low_fixtures = renderer.daylight_balance_levels(.02, .08, 0, 1, 100, fixture_share=.25)
+high_sky, high_fixtures = renderer.daylight_balance_levels(.02, .08, 0, 1, 100, fixture_share=.65)
+assert low_fixtures == 32 and math.isclose(low_sky, 3.72)
+assert high_fixtures == 82 and math.isclose(high_sky, 1.72)
+assert renderer.daylight_balance_levels(.02, .08, 0, 1, 100, fixture_share=.25,
+                                        preserve_sky=True) == (1, 9)
+assert renderer.daylight_balance_levels(.02, .08, 0, 1, 100, exposure_compensation=3, fixture_share=.25,
+                                        preserve_sky=True)[0] == 1
 neutral_surface = np.full((60, 90, 3), .55)
 warm_light = np.broadcast_to([.5, .3, .12], neutral_surface.shape)
 whitepoint = renderer.incident_whitepoint(warm_light, neutral_surface)
 assert whitepoint[0] > 1 > whitepoint[2]
 assert math.isclose(whitepoint @ np.array([.2126, .7152, .0722]), 1)
+assert np.allclose(renderer.incident_whitepoint(warm_light, neutral_surface, .375), (whitepoint + 1) / 2)
+assert np.allclose(renderer.incident_whitepoint(warm_light, neutral_surface, 0), 1)
 assert renderer.incident_whitepoint(warm_light, np.zeros_like(neutral_surface)) is None
 assert renderer.incident_whitepoint(warm_light, np.broadcast_to([.7, .1, .1], neutral_surface.shape)) is None
 
 night = array('f', [.05, .06, .07, .5, 4., 2., 1., .75])
 dark = night[:4]
-assert renderer.compress_night_highlights(night, 4, exposure=1)
+assert renderer.compress_still_highlights(night, 4, exposure=1)
 assert night[:4] == dark and night[7] == .75
 assert math.isclose(night[4] / night[5], 2.)
 assert math.isclose(night[5] / night[6], 2.)
 recovered_luma = 2 * (.2126 * night[4] + .7152 * night[5] + .0722 * night[6])
 assert .8 < recovered_luma < 2.4
-assert not renderer.compress_night_highlights(array('f', [.1, .1, .1]), 3, exposure=1)
+assert not renderer.compress_still_highlights(array('f', [.1, .1, .1]), 3, exposure=1)
+
+daylight = array('f', [.12, .18, .3, .5, 4., 3., 2., .75, 6., 2., .3, 1.])
+midtone = daylight[:4]
+practical = daylight[8:]
+assert renderer.compress_still_highlights(daylight, 4, exposure=1, daylight=True)
+assert daylight[:4] == midtone and daylight[7] == .75
+assert math.isclose(daylight[4] / daylight[5], 4. / 3., rel_tol=1e-7)
+assert math.isclose(daylight[4] / daylight[6], 2.)
+assert .72 < 2 * daylight[4] < 1.2
+assert daylight[8:] == practical
+
+strength_sample = array('f', [.12, .18, .3, .5, 4., 3., 2., .75, 6., 2., .3, 1.])
+off, weak, standard, strong = [array('f', strength_sample) for _ in range(4)]
+assert not renderer.compress_still_highlights(off, 4, exposure=1, daylight=True, daylight_strength=0)
+assert off == strength_sample
+for sample, strength in [(weak, 25), (standard, 50), (strong, 100)]:
+    assert renderer.compress_still_highlights(sample, 4, exposure=1, daylight=True, daylight_strength=strength)
+    assert sample[:4] == strength_sample[:4] and sample[8:] == strength_sample[8:]
+    assert sample[7] == strength_sample[7]
+    assert math.isclose(sample[4] / sample[5], 4 / 3, rel_tol=1e-7)
+assert standard == daylight
+assert strong[4] < standard[4] < weak[4] < strength_sample[4]
 
 os.environ.pop('BLENDER_USE_CYCLES', None)
 for kind, landscape, square in [('still_hd', (1280, 720), 960), ('still_fhd', (1920, 1080), 1440),
@@ -182,7 +214,16 @@ assert glass_optics.inputs['Transmission Weight'].default_value == 1
 assert math.isclose(glass_optics.inputs['IOR'].default_value, 1.5)
 glass_shadow = glass_mix.inputs[2].links[0].from_node
 assert glass_shadow.type == 'BSDF_TRANSPARENT'
-assert math.isclose(glass_shadow.inputs['Color'].default_value[0] ** 2, .9216, abs_tol=1e-6)
+shadow_tint = glass_shadow.inputs['Color'].links[0].from_node
+shadow_curve = shadow_tint.color_ramp
+assert math.isclose(shadow_curve.evaluate(1)[0] ** 2, 12 / 13, abs_tol=1e-6)
+assert math.isclose(shadow_curve.evaluate(.5)[0] ** 2, .84812841, abs_tol=1e-6)
+assert math.isclose(shadow_curve.evaluate(math.cos(math.radians(80)))[0] ** 2, .45847280, abs_tol=.005)
+assert shadow_curve.evaluate(0)[0] == 0
+for pane_material, normal_socket in [(cabinet_glass, 'True Normal'), (renderer.cabinet_glazing(parallel=False), 'Normal')]:
+    angle_node, = [node for node in pane_material.node_tree.nodes
+                   if node.type == 'VECT_MATH' and node.operation == 'DOT_PRODUCT']
+    assert angle_node.inputs[0].links[0].from_socket.name == normal_socket
 bpy.data.materials.remove(cabinet_glass)
 bpy.context.scene.render.engine = original_engine
 panel = renderer.add_box('Finish comparison', (.6, .018, .72), (0, 0, .36), rotation_z=math.pi / 3,
@@ -332,6 +373,31 @@ assert clear_eevee.inputs[2].links[0].from_node.type == 'BSDF_GLOSSY'
 assert clear.node_tree.get_output_node('CYCLES').target == 'ALL'
 assert frosted.node_tree.get_output_node('EEVEE').target == 'ALL'
 
+# The native shader uses the same angular response for optical transport
+# and direct-light visibility. The EEVEE material above retains its probe path.
+clear.name = 'Clear window glazing preview test'
+for finish in ('clear', 'anti-reflective'):
+    native_clear = renderer.window_glazing(finish)
+    visibility = native_clear.node_tree.get_output_node('CYCLES').inputs['Surface'].links[0].from_node
+    assert visibility.inputs[0].links[0].from_socket.name == 'Is Shadow Ray'
+    optics = visibility.inputs[1].links[0].from_node
+    shadow = visibility.inputs[2].links[0].from_node
+    assert shadow.name == 'Window shadow transmission'
+    direct_fraction = shadow.inputs['Color'].links[0].from_node
+    assert direct_fraction.operation == 'SUBTRACT' and direct_fraction.inputs[0].default_value == 1
+    reflectance = optics.inputs[0].links[0].from_socket
+    assert direct_fraction.inputs[1].links[0].from_socket == reflectance
+    assert tuple(optics.inputs[2].links[0].from_node.inputs['Color'].default_value) == (1, 1, 1, 1)
+    if finish == 'clear':
+        ramp = reflectance.node.inputs['Color'].links[0].from_node.color_ramp
+        assert math.isclose(ramp.evaluate(1)[0], 1 / 13, abs_tol=1e-6)
+        assert math.isclose(ramp.evaluate(.5)[0], .15187159, abs_tol=1e-6)
+        assert math.isclose(ramp.evaluate(0)[0], 1, abs_tol=1e-6)
+    else:
+        assert math.isclose(reflectance.node.inputs[2].default_value, .009, abs_tol=1e-6)
+    bpy.data.materials.remove(native_clear)
+clear.name = 'Clear window glazing'
+
 # Keep the ordinary glazing shader when there is no Sun. With sunlight,
 # add one inward area source and keep clear glazing outside the transfer.
 diffuser_room = {'trim': [
@@ -352,6 +418,18 @@ assert math.isclose(light.data.energy, 5 * 1.2 * math.cos(math.pi / 6) * .42, re
 assert light.location.y > -20 and direct.is_linked
 assert not any(o.name.startswith('Frosted window transmitted sun.') for o in scene.objects)
 bpy.data.objects.remove(light, do_unlink=True)
+frosted.node_tree.links.remove(direct.links[0])
+# A vertical obstruction shades exactly half of the 1 m aperture. Three
+# samples across the pane can only report one or two thirds here.
+bpy.ops.mesh.primitive_cube_add(size=1, location=(19.25, -20.8, 1.9))
+partial_obstruction = bpy.context.object
+partial_obstruction.dimensions = (.5, .6, 3)
+bpy.context.view_layer.update()
+renderer.add_frosted_sun_transfer(diffuser_room, diffuser_camera, 3)
+light = bpy.data.objects['Frosted window transmitted sun']
+assert math.isclose(light.data.energy, 5 * 1.2 * math.cos(math.pi / 6) * .42 * .5, rel_tol=1e-5)
+bpy.data.objects.remove(light, do_unlink=True)
+bpy.data.objects.remove(partial_obstruction, do_unlink=True)
 frosted.node_tree.links.remove(direct.links[0])
 bpy.ops.mesh.primitive_cube_add(size=2, location=(19.5, -21.5, 2))
 obstruction = bpy.context.object
@@ -593,16 +671,17 @@ for lighting, expected in [
     assert sum(obj.type == 'LIGHT' and obj.data.type == 'SUN' for obj in bpy.data.objects) == expected
 
 renderer.reset_scene()
-for tone, look in [
-    ('soft', 'AgX - Medium Low Contrast'),
-    ('balanced', 'None'),
-    ('crisp', 'AgX - Medium High Contrast'),
+for tone, transform, look in [
+    ('soft', 'AgX', 'AgX - Medium Low Contrast'),
+    ('balanced', 'AgX', 'None'),
+    ('crisp', 'AgX', 'AgX - Medium High Contrast'),
+    ('pbr-neutral', 'Khronos PBR Neutral', 'None'),
 ]:
     renderer.configure_world({'lighting': {
         'tone': tone, 'exposure': .6, 'whiteBalanceKelvin': 4300, 'whiteBalanceTint': -18,
     }})
     view = bpy.context.scene.view_settings
-    assert view.view_transform == 'AgX' and view.look == look
+    assert view.view_transform == transform and view.look == look
     assert abs(view.exposure - .6) < .001
     assert view.white_balance_temperature == 4300 and view.white_balance_tint == -18
 
@@ -707,6 +786,8 @@ renderer.reset_scene()
 mini = {**fixture, 'housing': {'style': 'mini-spot', 'width': 42, 'depth': 42, 'height': 56,
         'angle': 0, 'area': False, 'points': [{'x': 0, 'y': 0}],
         'optic': {'lensRadiusMm': 13.86, 'rimRadiusMm': 19, 'recessMm': 3.5}}}
+previous_engine = bpy.context.scene.render.engine
+bpy.context.scene.render.engine = 'CYCLES'
 renderer.add_architectural_light(mini, {}, 0)
 for name in ('Mini spot head', 'LED optic', 'Spot optic bezel', 'mini-spot emitter'):
     part = bpy.data.objects[name]
@@ -718,6 +799,11 @@ axis = head.rotation_euler.to_quaternion() @ Vector((0, 0, -1))
 assert abs(mount.location.z - (2.7 - .0105)) < 1e-6
 assert (head.location - axis * .0175 - Vector((.95, -1.2, 2.679))).length < 1e-6
 assert abs(bpy.data.objects['mini-spot emitter'].data.energy - mini['power']) < 1e-5
+optic = bpy.data.objects['LED optic']
+emitter = bpy.data.objects['mini-spot emitter']
+assert optic.visible_camera and not optic.visible_glossy and not optic.visible_transmission
+assert emitter.visible_glossy and emitter.visible_transmission
+bpy.context.scene.render.engine = previous_engine
 
 for face, normal in [
     ({'center': {'x': 0, 'y': 0, 'z': 0}, 'normal': {'x': 0, 'y': 0, 'z': 1},
@@ -726,6 +812,8 @@ for face, normal in [
       'breadth': 17, 'tilt': -math.pi / 2}, Vector((-1, 0, 0))),
 ]:
     renderer.reset_scene()
+    previous_engine = bpy.context.scene.render.engine
+    bpy.context.scene.render.engine = 'BLENDER_EEVEE'
     housing = {'style': 'led-profile', 'width': 1200, 'depth': 23, 'height': 17,
                'angle': math.pi / 2, 'area': True, 'points': [{'x': 0, 'y': 0}], 'profileFace': face}
     renderer.add_architectural_light({**fixture, 'housing': housing}, {}, 0)
@@ -737,6 +825,24 @@ for face, normal in [
     assert (emitter.location - diffuser.location - .004 * normal).length < 1e-6
     assert abs(emitter.data.size_y - face['breadth'] * .00082) < 1e-6
     assert not diffuser.visible_diffuse and not diffuser.visible_shadow
+    renderer.reset_scene()
+    bpy.context.scene.render.engine = 'CYCLES'
+    renderer.add_architectural_light({**fixture, 'housing': housing, 'normalizeLuminousOutput': True}, {}, 0, .5)
+    assert not bpy.data.objects.get('led-profile emitter')
+    diffuser = bpy.data.objects['LED diffuser']
+    bpy.context.view_layer.update()
+    assert (diffuser.matrix_world.to_3x3() @ diffuser.data.polygons[0].normal - normal).length < 1e-6
+    material = diffuser.data.materials[0]
+    assert material.cycles.emission_sampling == 'FRONT'
+    assert renderer.has_fixture_emission(diffuser)
+    assert diffuser['lamna_white_balance_weight'] == fixture['power'] * .5
+    emit = material.node_tree.nodes.get('Emission')
+    rgb = emit.inputs['Color'].default_value[:3]
+    luminance = sum(channel * weight for channel, weight in zip(rgb, (.2126, .7152, .0722)))
+    aperture_area = (housing['width'] * .00096) * (face['breadth'] * .00082)
+    assert math.isclose(emit.inputs['Strength'].default_value * math.pi * aperture_area * max(.05, luminance),
+                        fixture['power'] * .5, rel_tol=1e-6)
+    bpy.context.scene.render.engine = previous_engine
 
 
 def photometric_power(light):
@@ -1141,6 +1247,15 @@ stone = renderer.make_pbr_material('White slab test', '#ffffff', finish='White M
 assert {node.image.name for node in stone.node_tree.nodes if node.type == 'TEX_IMAGE'} == {
     'marble-white-color.jpg', 'marble-white-height.jpg', 'marble-white-roughness.jpg'
 }
+for finish, scan_mean in [('White Marble', .116), ('Grey Marble', .066), ('Black Marble', .366)]:
+    for roughness in (.14, .55):
+        sample = renderer.make_pbr_material('Stone roughness check', '#ffffff', roughness=roughness, finish=finish)
+        shader = sample.node_tree.nodes.get('Principled BSDF')
+        mapping = shader.inputs['Roughness'].links[0].from_node
+        lower = mapping.inputs['To Min'].default_value
+        upper = mapping.inputs['To Max'].default_value
+        assert 0 <= lower < upper <= 1
+        assert math.isclose(lower + scan_mean * (upper - lower), roughness, abs_tol=1e-6)
 turned = renderer.make_pbr_material('Turned slab', '#ffffff', finish='White Marble', plan_mapping=True,
                                     plan_rotation=90, plan_repeat=(2000, 500), slab_top=.93)
 maps = [node for node in turned.node_tree.nodes if node.type == 'TEX_IMAGE']

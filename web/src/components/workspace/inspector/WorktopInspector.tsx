@@ -3,7 +3,7 @@ import { useId } from 'react';
 import { useMaterials } from '../../../hooks/useMaterials';
 import { NumberField, SectionHeader, Field, ColorField } from './Field';
 import { TrashIcon } from '@heroicons/react/24/outline';
-import { colorForMaterialName, worktopCabinetClearance, worktopMarbleTexture, worktopRenderRoughness } from '@lamna/parametric';
+import { colorForMaterialName, worktopCabinetClearance, worktopDefaultRepeatMm, worktopMarbleTexture, worktopRenderRoughness } from '@lamna/parametric';
 
 const EDGE_PROFILES = ['square', 'eased', 'bullnose', 'mitred', 'ogee'] as const;
 
@@ -29,6 +29,7 @@ export function WorktopInspector({ worktopId, roomId }: { worktopId: string; roo
   const library = materials.data ?? [];
   const selected = library.find(m => m.id === worktop.materialId);
   const finish = selected?.name ?? worktop.material;
+  const defaultRepeat = worktopDefaultRepeatMm(selected?.pbr?.albedo ? undefined : worktopMarbleTexture(finish));
   const clearance = worktopCabinetClearance(worktop, room);
 
   const xs = worktop.polygon.map((p) => p.x);
@@ -98,6 +99,7 @@ export function WorktopInspector({ worktopId, roomId }: { worktopId: string; roo
         <input className="ws-input" aria-label="Worktop material" list={listId} value={worktop.material}
           onChange={e => set({ material: e.target.value, materialId: undefined, renderBaseColor: undefined })} />
         <datalist id={listId}>
+          <option value="Beige Travertine" />
           {materials.data?.map(m => <option key={m.id} value={m.name} />)}
         </datalist>
       </Field>
@@ -116,9 +118,10 @@ export function WorktopInspector({ worktopId, roomId }: { worktopId: string; roo
         {selected?.pbr?.albedo && <img className="mt-1 h-12 w-20 rounded object-cover" src={selected.pbr.albedo} alt={selected.name + ' library sample'} />}
       </Field>
 
-      {!selected?.pbr?.albedo && !worktopMarbleTexture(finish) && (
+      {!selected?.pbr?.albedo && (
         <>
-          <ColorField label="Worktop base colour" value={worktop.renderBaseColor ?? colorForMaterialName(finish)}
+          <ColorField label={worktopMarbleTexture(finish) ? 'Stone colour filter' : 'Worktop base colour'}
+            value={worktop.renderBaseColor ?? (worktopMarbleTexture(finish) ? '#ffffff' : colorForMaterialName(finish))}
             onChange={renderBaseColor => set({ renderBaseColor })} />
           {worktop.renderBaseColor && <button type="button" className="ws-btn"
             onClick={() => set({ renderBaseColor: undefined })}>Use material colour</button>}
@@ -138,13 +141,17 @@ export function WorktopInspector({ worktopId, roomId }: { worktopId: string; roo
       {selected?.cabinetNormal && <p className="text-xs text-[color:var(--muted-foreground)]">
         Uses the library normal map for surface relief.
       </p>}
+      {worktopMarbleTexture(finish) && !selected?.pbr?.albedo && !selected?.cabinetNormal && (
+        <NumberField label="Stone surface relief" value={worktop.stoneReliefPercent ?? 100}
+          onChange={stoneReliefPercent => set({ stoneReliefPercent })} min={0} max={250} step={5} unit="%" />
+      )}
       <NumberField label="Finish rotation" value={worktop.finishRotationDeg ?? 0}
         onChange={finishRotationDeg => set({ finishRotationDeg })} min={-180} max={180} step={1} unit="°" />
-      <NumberField label="Sample width" value={worktop.finishRepeat?.widthMm ?? 1000}
-        onChange={widthMm => set({ finishRepeat: { widthMm, heightMm: worktop.finishRepeat?.heightMm ?? 1000 } })}
+      <NumberField label="Sample width" value={worktop.finishRepeat?.widthMm ?? defaultRepeat}
+        onChange={widthMm => set({ finishRepeat: { widthMm, heightMm: worktop.finishRepeat?.heightMm ?? defaultRepeat } })}
         min={1} max={100000} step={1} unit="mm" />
-      <NumberField label="Sample height" value={worktop.finishRepeat?.heightMm ?? 1000}
-        onChange={heightMm => set({ finishRepeat: { widthMm: worktop.finishRepeat?.widthMm ?? 1000, heightMm } })}
+      <NumberField label="Sample height" value={worktop.finishRepeat?.heightMm ?? defaultRepeat}
+        onChange={heightMm => set({ finishRepeat: { widthMm: worktop.finishRepeat?.widthMm ?? defaultRepeat, heightMm } })}
         min={1} max={100000} step={1} unit="mm" />
       <SectionHeader title="Sink detail" />
       <NumberField label="Retained slab" value={worktop.retainedSlabMm ?? 0}

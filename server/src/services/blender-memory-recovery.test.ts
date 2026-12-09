@@ -27,11 +27,13 @@ vi.mock('../db.js', () => ({
 }));
 
 it.each([
-  { firstError: 'EXR_ERR_OUT_OF_MEMORY', secondError: undefined, count: 2 },
-  { firstError: 'EXR_ERR_OUT_OF_MEMORY', secondError: 'Malloc returns null', count: 2 },
-  { firstError: 'Asset file could not be read', secondError: undefined, count: 1 },
+  { firstError: 'EXR_ERR_OUT_OF_MEMORY', secondError: undefined, count: 2, exitsSuccessfully: false },
+  { firstError: 'EXR_ERR_OUT_OF_MEMORY', secondError: 'Malloc returns null', count: 2, exitsSuccessfully: false },
+  { firstError: 'out of memory during denoising', secondError: undefined, count: 2, exitsSuccessfully: true },
+  { firstError: 'out of memory during denoising', secondError: 'Malloc returns null', count: 2, exitsSuccessfully: true },
+  { firstError: 'Asset file could not be read', secondError: undefined, count: 1, exitsSuccessfully: false },
 ])('uses the same pinned render when recovering from $firstError ($count attempts)', async ({
-  firstError, secondError, count,
+  firstError, secondError, count, exitsSuccessfully,
 }) => {
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'lamna-cycles-memory-'));
   const priorUploadDir = env.UPLOAD_DIR;
@@ -53,14 +55,16 @@ it.each([
       const failure = index === 0 ? firstError : secondError;
       if (failure) {
         await Promise.all([fs.writeFile(output, 'partial'), fs.writeFile(linear, 'partial')]);
-        child.stderr.write(failure.slice(0, 16));
-        child.stderr.end(failure.slice(16) + '\n' + 'padding\n'.repeat(1100));
+        const stream = exitsSuccessfully ? child.stdout : child.stderr;
+        stream.write(failure.slice(0, 8));
+        stream.write(failure.slice(8) + '\n' + 'padding\n'.repeat(1100));
       } else {
         await fs.writeFile(output, 'success');
         child.stderr.end('[lamna-render-compute] cycles-cpu\n');
       }
       child.stdout.end();
-      child.emit('close', failure ? 1 : 0);
+      child.stderr.end();
+      child.emit('close', failure && !exitsSuccessfully ? 1 : 0);
     });
     return child;
   });
@@ -79,6 +83,7 @@ it.each([
     expect(new Set(inputs).size).toBe(1);
     expect(JSON.parse(inputs[0]!).lighting.cyclesDetail).toBe(true);
     expect(await fs.readdir(path.join(folder, 'renders'))).not.toContain('memory-test.scene.json');
+    if (secondError) expect(await fs.readdir(path.join(folder, 'renders'))).not.toContain('memory-test.png');
     if (count === 2) {
       const [, args, options] = mocks.spawn.mock.calls[1]!;
       expect(args.slice(0, 2)).toEqual(['--threads', '6']);

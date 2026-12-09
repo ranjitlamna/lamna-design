@@ -246,6 +246,7 @@ export function moduleStatedHeightCenterYMm(
   style?: CabinetStackStyle,
   category?: string | null
 ): number {
+  if (mod.type === 'massing') return (mod.mountBottomMm ?? 0) + mod.height / 2;
   if (wallMounted(mod, category)) return (mod.mountBottomMm ?? 1400) + mod.height / 2;
   const stack = resolveCabinetStack(mod, style, category);
   if (stack.rule === 'as-entered') return mod.height / 2;
@@ -258,6 +259,7 @@ export function moduleCarcassCenterYMm(
   style?: CabinetStackStyle,
   category?: string | null
 ): number {
+  if (mod.type === 'massing') return (mod.mountBottomMm ?? 0) + mod.height / 2;
   if (wallMounted(mod, category)) return (mod.mountBottomMm ?? 1400) + mod.height / 2;
   const stack = resolveCabinetStack(mod, style, category);
   if (stack.rule === 'as-entered') return mod.height / 2;

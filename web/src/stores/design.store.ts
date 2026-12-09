@@ -20,6 +20,7 @@ import { refreshTaskStripMounts } from '../lib/placeCatalogLight';
 import { applyConnectedWallEdit, splitPartition } from '../lib/sharedPartition';
 import { cloneBuilding as cloneBuildingData } from '../lib/hierarchyOps';
 import { temporal } from 'zundo';
+import { useWorkspaceStore } from './workspace.store';
 import { immer } from 'zustand/middleware/immer';
 import { current, produce, type WritableDraft } from 'immer';
 import type { TemporalState } from 'zundo';
@@ -223,6 +224,7 @@ export interface DesignStore {
     pattern: NonNullable<WallTreatment['tilePattern']> | null
   ) => void;
   setFalseCeiling: (roomId: string, config: FalseCeiling | null) => void;
+  setFalseCeilingFinish: (roomId: string, finish: NonNullable<FalseCeiling['finish']>) => void;
   setLights: (roomId: string, lights: LightFixture[]) => void;
   setWallShapeMask: (
     roomId: string,
@@ -1345,6 +1347,14 @@ export const useDesignStore = create<DesignStore>()(
               ? coveLightsFromPolygon(falseCeilingPolygon(r), falseCeilingHeightMm(r), config.coveInsetMm ?? 80) : [];
             r.lights = syncCoveLights(r.lights, cove, previousCove);
           }
+          s.revision += 1;
+        }),
+
+      setFalseCeilingFinish: (roomId, finish) =>
+        set((s) => {
+          const ceiling = s.state.rooms.find((room) => room.id === roomId)?.falseCeiling;
+          if (!ceiling?.enabled || (ceiling.finish ?? 'paint') === finish) return;
+          ceiling.finish = finish;
           s.revision += 1;
         }),
 
@@ -2681,6 +2691,23 @@ export const useDesignStore = create<DesignStore>()(
 
 export const temporalStore = useDesignStore.temporal;
 
+/** Use the regular edit actions, including relationship cleanup, with one Undo entry. */
+export function groupDesignHistory(edit: () => void) {
+  const history = temporalStore.getState();
+  if (!history.isTracking) { edit(); return; }
+  const { state, selectedRoomId, selectedModuleId } = useDesignStore.getState();
+  history.pause();
+  try {
+    edit();
+  } finally {
+    history.resume();
+    if (useDesignStore.getState().state !== state) temporalStore.setState({
+      pastStates: [...history.pastStates, { state, selectedRoomId, selectedModuleId }].slice(-HISTORY_LIMIT),
+      futureStates: [],
+    });
+  }
+}
+
 export function receiveSharedEdits(apply: () => void) {
   const before = useDesignStore.getState().state;
   const history = temporalStore.getState();
@@ -2776,6 +2803,16 @@ function restoreHistory(action: typeof originalUndo, steps?: number) {
   if (history.isTracking) history.pause();
   try { useDesignStore.setState({ state, revision: restored.revision + 1 }); }
   finally { if (history.isTracking) history.resume(); }
+
+  const workspace = useWorkspaceStore.getState();
+  const remaining = workspace.selectionMulti.filter(selection => {
+    if (selection.kind !== 'module') return true;
+    const before = prior.rooms.find(room => room.id === selection.parentId);
+    if (!before?.modules.some(module => module.id === selection.id)) return true;
+    const after = state.rooms.find(room => room.id === selection.parentId);
+    return after?.modules.some(module => module.id === selection.id);
+  });
+  if (remaining.length !== workspace.selectionMulti.length) workspace.setMarqueeSelection(remaining);
 }
 temporalStore.setState({
   undo: (steps) => {

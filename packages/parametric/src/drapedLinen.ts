@@ -29,6 +29,16 @@ export function sofaSurfaceHeight(sofa: DecorInstance, x: number, z: number): nu
 
 type SurfaceHeight = (x: number, z: number) => number | undefined;
 
+function freeHemFlute(along: number, phase: number): number {
+  return 9 * Math.sin(along / 24 + phase + .48 * Math.sin(along / 117))
+    + 4 * Math.sin(along / 46 - phase);
+}
+
+function sampledBedSurface(bed: DecorInstance): SurfaceHeight | undefined {
+  if (!bed.catalogItemId.startsWith('built-in:decor:studio-bed-') || bed.catalogModel?.modelUrl) return;
+  return (x, z) => residentialSupportHeight(bed, x, z, true);
+}
+
 function highestSurface(surfaces: readonly SurfaceHeight[]): SurfaceHeight {
   return (x, z) => {
     let height: number | undefined;
@@ -117,7 +127,7 @@ export function canRestOnBedding(item: DecorInstance): boolean {
   return accessoryFootprint(item) !== undefined;
 }
 
-/** Seat bundled soft furnishings on the visible layers of a procedural bed. */
+/** Seat bundled soft furnishings on either authored or sampled bedding. */
 export function beddingAccessoryElevation(item: DecorInstance, decor: readonly DecorInstance[]): number | undefined {
   const footprint = accessoryFootprint(item);
   if (!footprint) return;
@@ -128,20 +138,22 @@ export function beddingAccessoryElevation(item: DecorInstance, decor: readonly D
   const points = atob(footprint);
   const last = beddingFootprintSize - 1;
   for (const bed of decor) {
-    if (placedFurnitureModel(bed)?.decorKind !== 'bed' || furnitureModelUrl(bed)) continue;
-    const parts = catalogFurnitureParts(bed);
-    const duvet = parts.find(part => part.linen === 'duvet');
+    if (placedFurnitureModel(bed)?.decorKind !== 'bed') continue;
+    const sampled = sampledBedSurface(bed);
+    if (!sampled && furnitureModelUrl(bed)) continue;
+    const parts = sampled ? [] : catalogFurnitureParts(bed);
+    const duvet = parts.find(part => part.linen === 'duvet' || part.linen === 'relaxed-duvet');
     const layers = parts.flatMap(part => part.linen === 'pillow'
       ? [linenSurfaceHeight(part, bedLinenMesh('pillow'))]
       : part.beddingSupport || part.finish === 'mattress-ticking' ? [paddedBoxSurface(part)] : []);
     const fixedBed = highestSurface(layers);
-    const duvetSurface = duvet ? linenSurfaceHeight(duvet, bedLinenMesh('duvet')) : undefined;
+    const duvetSurface = sampled ?? (duvet ? linenSurfaceHeight(duvet, bedLinenMesh(duvet.linen!)) : undefined);
     const surface = duvetSurface ? highestSurface([fixedBed, duvetSurface]) : fixedBed;
     if (surface(item.position.x, item.position.y) === undefined) continue;
     const upper = duvetSurface ? highestSurface([fixedBed, layeredBedSurface(duvetSurface, decor, true)]) : fixedBed;
     let highest = -Infinity, supported = 0, footprintSamples = 0;
-    for (let i = 0; i < points.length; i++) {
-      const value = points.charCodeAt(i);
+    for (let i = 0; i < points.length / 2; i++) {
+      const value = points.charCodeAt(2 * i) + 256 * points.charCodeAt(2 * i + 1);
       if (!value) continue;
       footprintSamples++;
       const x = ((i % beddingFootprintSize) / last - .5) * fit.width;
@@ -149,9 +161,10 @@ export function beddingAccessoryElevation(item: DecorInstance, decor: readonly D
       const top = upper(item.position.x + x * cos + z * sin, item.position.y + z * cos - x * sin);
       if (top === undefined) continue;
       supported++;
-      highest = Math.max(highest, top - (value - 1) / 254 * fit.height);
+      highest = Math.max(highest, top - (value - 1) / 65534 * fit.height);
     }
-    if (supported / footprintSamples >= .55) return Math.max(0, Math.ceil(highest + 1));
+    // Round upwards to tenths of a millimetre after allowing for mesh sampling.
+    if (supported / footprintSamples >= .55) return Math.max(0, Math.ceil((highest + .5) * 10) / 10);
   }
 }
 
@@ -163,19 +176,36 @@ export function drapedLinenMesh(part: FurniturePart, decor: readonly DecorInstan
   const intendedHeight = cushion ? cy - h / 2 : cy + h * .32;
   let surface: SurfaceHeight | undefined;
   let layeredThrow = false;
+  let bedSurface: SurfaceHeight | undefined;
+  let bedFootprint: { halfWidth: number; halfDepth: number; x: number; y: number; yaw: number } | undefined;
   for (const item of decor) {
     const seat = sofaSurfaceHeight(item, cx, cz);
     if (seat !== undefined && Math.abs(seat - intendedHeight) < 160) {
       surface = (x, z) => sofaSurfaceHeight(item, x, z);
       break;
     }
-    if (cushion || placedFurnitureModel(item)?.decorKind !== 'bed' || furnitureModelUrl(item)) continue;
-    const duvet = catalogFurnitureParts(item).find(candidate => candidate.linen === 'duvet');
-    if (!duvet || Math.abs(duvet.center[1] + duvet.size[1] * .32 - intendedHeight) >= 160) continue;
-    const heightAt = linenSurfaceHeight(duvet, bedLinenMesh('duvet'));
-    if (heightAt(cx, cz) !== undefined) {
+    const model = placedFurnitureModel(item);
+    if (cushion || model?.decorKind !== 'bed') continue;
+    const sampled = sampledBedSurface(item);
+    if (!sampled && furnitureModelUrl(item)) continue;
+    const duvet = sampled ? undefined : catalogFurnitureParts(item)
+      .find(candidate => candidate.linen === 'duvet' || candidate.linen === 'relaxed-duvet');
+    const heightAt = sampled ?? (duvet ? linenSurfaceHeight(duvet, bedLinenMesh(duvet.linen!)) : undefined);
+    if (!heightAt) continue;
+    const supportHeight = duvet ? duvet.center[1] + duvet.size[1] * .32 : heightAt(cx, cz);
+    if (supportHeight !== undefined && Math.abs(supportHeight - intendedHeight) < 160 && heightAt(cx, cz) !== undefined) {
+      bedSurface = heightAt;
       layeredThrow = part.linen === 'throw';
       surface = layeredThrow ? layeredBedSurface(heightAt, decor) : heightAt;
+      if (part.beddingDrape === 'hanging') {
+        bedFootprint = {
+          halfWidth: model.defaultWidth * item.scale * (item.sizeFactors?.width ?? 1) / 2,
+          halfDepth: model.defaultDepth * item.scale * (item.sizeFactors?.depth ?? 1) / 2,
+          x: item.position.x,
+          y: item.position.y,
+          yaw: item.orientation * Math.PI / 180,
+        };
+      }
       break;
     }
   }
@@ -195,12 +225,68 @@ export function drapedLinenMesh(part: FurniturePart, decor: readonly DecorInstan
     return { ...mesh, positions };
   }
   const bottomSkinStart = positions.length/2;
+  const hanging = new Map<number, number>();
   const radius = Math.min(18, Math.max(w/(mesh.columns-1),d/(mesh.rows-1))*.6);
   for (let i=0;i<bottomSkinStart;i+=3) {
     const x = positions[i]!*w, z = positions[i+2]!*d;
     const wx = cx+cos*x+sin*z, wz = cz+cos*z-sin*x;
     let top = surface(wx,wz);
-    if (top === undefined) continue;
+    if (top === undefined) {
+      // The built-in hem is shallow. Fabric extending beyond the bed falls
+      // from the edge of its last support, with room for the underlying frame.
+      if (bedSurface) {
+        let inside = 0;
+        let outside = 1;
+        let edge = bedSurface(cx, cz)!;
+        for (let step = 0; step < 8; step++) {
+          const t = (inside + outside) / 2;
+          const height = bedSurface(cx + t * (wx - cx), cz + t * (wz - cz));
+          if (height === undefined) outside = t;
+          else {
+            inside = t;
+            edge = height;
+          }
+        }
+        const distance = Math.hypot(x, z);
+        const overhang = (1 - inside) * distance;
+        const thickness = (positions[i+1]! - positions[i+1+bottomSkinStart]!) * h;
+        // Bend the unsupported length around the mattress before it hangs.
+        // Keeping its full horizontal span as well as its drop stretches the
+        // mesh into a rigid-looking ramp.
+        const bending = Math.max(0, overhang - radius);
+        let fall = bending * .95;
+        if (bedFootprint) {
+          const c = Math.cos(bedFootprint.yaw), s = Math.sin(bedFootprint.yaw);
+          const deltaX = cx - bedFootprint.x, deltaY = cz - bedFootprint.y;
+          const fromX = c * deltaX - s * deltaY, fromZ = s * deltaX + c * deltaY;
+          const stepX = c * (wx - cx) - s * (wz - cz), stepZ = s * (wx - cx) + c * (wz - cz);
+          const exitX = stepX === 0 ? Infinity : (Math.sign(stepX) * bedFootprint.halfWidth - fromX) / stepX;
+          const exitZ = stepZ === 0 ? Infinity : (Math.sign(stepZ) * bedFootprint.halfDepth - fromZ) / stepZ;
+          // The duvet's sampled top can end before the frame. Keep the
+          // vertical skirt outside the frame, even over a rounded corner.
+          const frameExit = Math.max(inside, Math.min(exitX, exitZ));
+          const bendRadius = 34;
+          const freeLength = Math.max(0, (1 - frameExit) * distance - radius);
+          const angle = Math.min(Math.PI / 2, freeLength / bendRadius);
+          fall = bendRadius * (1 - Math.cos(angle)) + Math.max(0, freeLength - bendRadius * angle);
+          const floorRun = Math.max(0, fall - edge + 2);
+          const horizontal = frameExit * distance + radius + bendRadius * Math.sin(angle) + floorRun;
+          if (distance > 0 && horizontal < distance) {
+            hanging.set(i, Math.max(0, angle - floorRun / bendRadius));
+            const scale = horizontal / distance;
+            for (const skin of [i, i + bottomSkinStart]) {
+              positions[skin] = positions[skin]! * scale;
+              positions[skin+2] = positions[skin+2]! * scale;
+            }
+          }
+        }
+        const clearance = Math.max(thickness + 2, edge - fall + thickness + 2);
+        const drop = Math.min(0, (clearance - cy) / h - positions[i+1]!);
+        positions[i+1] = positions[i+1]! + drop;
+        positions[i+1+bottomSkinStart] = positions[i+1+bottomSkinStart]! + drop;
+      }
+      continue;
+    }
     // A cloth triangle spans several millimetres. Check its footprint too, so a
     // narrow welt between vertices cannot appear through an otherwise fitted throw.
     for (const [ox,oz] of [[-radius,0],[radius,0],[0,-radius],[0,radius]] as const) {
@@ -242,16 +328,22 @@ export function drapedLinenMesh(part: FurniturePart, decor: readonly DecorInstan
   }
   // Carry the tension over an armrest or the edge of a cushion. Without this pass
   // adjacent vertices can fall straight to their original height and cut through the sofa.
+  // A bed throw spans a broader, continuous surface. Spread the lift over more
+  // vertices so the transition to an unsupported edge does not form a sharp kink.
+  const slope = layeredThrow ? 1.35 : part.linen === 'throw' ? 2.4 : 1.55;
+  const sweeps = layeredThrow ? 5 : 2;
   const relax = (a: number, b: number) => {
+    // The free hem may hang vertically. Tension across the supporting surface
+    // must not flatten successive rows of that hanging section.
+    if (hanging.has(a) && hanging.has(b)) return;
     const dx = (positions[a]!-positions[b]!)*w, dz = (positions[a+2]!-positions[b+2]!)*d;
-    const slope = part.linen === 'throw' ? 2.4 : 1.55;
     const lift = positions[b+1]! - slope*Math.hypot(dx,dz)/h - positions[a+1]!;
     if (lift > 0) {
       positions[a+1] = positions[a+1]!+lift;
       positions[a+1+bottomSkinStart] = positions[a+1+bottomSkinStart]!+lift;
     }
   };
-  for (let sweep=0; sweep<2; sweep++) {
+  for (let sweep=0; sweep<sweeps; sweep++) {
     for (let i=0;i<mesh.indices.length;i+=3) {
       const a=mesh.indices[i]!*3, b=mesh.indices[i+1]!*3, c=mesh.indices[i+2]!*3;
       if (Math.max(a,b,c) >= bottomSkinStart) continue;
@@ -262,6 +354,34 @@ export function drapedLinenMesh(part: FurniturePart, decor: readonly DecorInstan
       if (Math.max(a,b,c) >= bottomSkinStart) continue;
       relax(c,a); relax(b,c); relax(a,b);
     }
+  }
+  // Separate the two skins along the hanging fabric. A vertical separation
+  // is tangent to the skirt and lets the two surfaces cut through each other.
+  for (const [i, angle] of hanging) {
+    if (angle === 0) continue;
+    const x = positions[i]! * w;
+    const z = positions[i+2]! * d;
+    const distance = Math.hypot(x, z);
+    if (distance === 0) continue;
+    // Open shallow flutes toward the free hem. Use the original cloth
+    // coordinates so folds continue through the bend and around the corner.
+    const u = mesh.positions[i]! * w;
+    const v = mesh.positions[i+2]! * d;
+    const taper = Math.sin(angle) ** 2;
+    const sideWeight = x * x / (distance * distance);
+    const hem = taper * (sideWeight * freeHemFlute(v, .65) + (1 - sideWeight) * freeHemFlute(u, -.85));
+    // Offset the small corrugations outward to clear the bed frame.
+    const drape = (hem + 13 * taper) / distance;
+    for (const skin of [i, i + bottomSkinStart]) {
+      positions[skin] = x * (1 + drape) / w;
+      positions[skin + 2] = z * (1 + drape) / d;
+    }
+    const bottom = positions[i+1+bottomSkinStart]!;
+    const thickness = (positions[i+1]! - bottom) * h;
+    const radial = thickness * Math.sin(angle) / distance;
+    positions[i] = positions[i]! + x * radial / w;
+    positions[i+1] = bottom + thickness * Math.cos(angle) / h;
+    positions[i+2] = positions[i+2]! + z * radial / d;
   }
   return { ...mesh, positions };
 }

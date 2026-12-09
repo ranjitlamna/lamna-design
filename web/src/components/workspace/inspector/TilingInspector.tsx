@@ -1,6 +1,6 @@
 import { useDesignStore } from '../../../stores/design.store';
 import { NumberField, ColorField, SectionHeader } from './Field';
-import { patternedTileIssue, tileJointOrigin } from '@lamna/parametric';
+import { patternedTileIssue, tileJointOrigin, worktopDefaultRepeatMm, worktopMarbleTexture } from '@lamna/parametric';
 import { FloorSurfaceMaterialSchema, TileFinishSchema, TilingPatternSchema, WallTileMaterialSchema, type FloorTiling, type WallTreatment } from '@lamna/types';
 
 type TileAppearance = Pick<FloorTiling, 'finish' | 'groutColor'>;
@@ -53,13 +53,22 @@ export function TilingInspector({ wallId }: { wallId: string }) {
           <option value="natural-oak">Natural oak</option>
           <option value="grey-marble">Grey marble</option>
           <option value="white-marble">White marble</option>
+          <option value="beige-travertine">Beige travertine</option>
+          <option value="concrete-paver">Concrete paver</option>
           <option value="room-finish">Use room finish</option>
         </select>
       </label>
-      {floor.surfaceMaterial?.endsWith('-marble') && <NumberField label="Stone sample size" unit="mm" min={50} max={10000}
-        value={floor.stoneRepeatMm ?? 1000} onChange={stoneRepeatMm => updateFloor(roomId, wallId, { stoneRepeatMm })} />}
-      {floor.surfaceMaterial === 'natural-oak' && <NumberField label="Oak sample size" unit="mm" min={50} max={10000}
-        value={floor.woodRepeatMm ?? 1800} onChange={woodRepeatMm => updateFloor(roomId, wallId, { woodRepeatMm })} />}
+      {(worktopMarbleTexture(floor.surfaceMaterial ?? '') || floor.surfaceMaterial === 'concrete-paver') &&
+        <NumberField label="Surface sample size" unit="mm" min={50} max={10000}
+        value={floor.stoneRepeatMm ?? (floor.surfaceMaterial === 'concrete-paver' ? 4000 : worktopDefaultRepeatMm(worktopMarbleTexture(floor.surfaceMaterial ?? '')))}
+        onChange={stoneRepeatMm => updateFloor(roomId, wallId, { stoneRepeatMm })} />}
+      {floor.surfaceMaterial === 'natural-oak' && <>
+        <NumberField label="Oak sample size" unit="mm" min={50} max={10000}
+          value={floor.woodRepeatMm ?? 1800} onChange={woodRepeatMm => updateFloor(roomId, wallId, { woodRepeatMm })} />
+        <NumberField label="Oak directional sheen in renders" unit="%" min={0} max={100} precision={0}
+          value={floor.woodSheenPercent ?? 0}
+          onChange={value => updateFloor(roomId, wallId, { woodSheenPercent: value || undefined })} />
+      </>}
       {floor.surfaceMaterial === 'room-finish' && <>
         {!roomFinish && <p role="status" className="text-xs text-amber-700">Select a floor finish in Room settings.</p>}
         <NumberField label="Finish sample width" unit="mm" min={50} max={10000}
@@ -120,10 +129,12 @@ export function WallTilingFields({ roomId, wallId, tile, onChange }: {
             <select className="ws-input" value={tile.surfaceMaterial ?? 'ceramic'} onChange={event =>
               changeTile({ ...tile, surfaceMaterial: WallTileMaterialSchema.parse(event.target.value) })}>
               <option value="ceramic">Ceramic</option><option value="grey-marble">Grey marble</option><option value="white-marble">White marble</option>
+              <option value="beige-travertine">Beige travertine</option>
             </select>
           </label>
-          {tile.surfaceMaterial?.endsWith('-marble') && <NumberField label="Wall stone sample size" unit="mm" min={50} max={10000}
-            value={tile.stoneRepeatMm ?? 1000} onChange={stoneRepeatMm => changeTile({ ...tile, stoneRepeatMm })} />}
+          {worktopMarbleTexture(tile.surfaceMaterial ?? '') && <NumberField label="Wall stone sample size" unit="mm" min={50} max={10000}
+            value={tile.stoneRepeatMm ?? worktopDefaultRepeatMm(worktopMarbleTexture(tile.surfaceMaterial ?? ''))}
+            onChange={stoneRepeatMm => changeTile({ ...tile, stoneRepeatMm })} />}
           <NumberField label="Wall tile width" value={tile.tileWidth} onChange={(tileWidth) => changeTile({ ...tile, tileWidth })} min={50} max={2000} step={10} />
           <NumberField label="Wall tile height" value={tile.tileHeight} onChange={(tileHeight) => changeTile({ ...tile, tileHeight })} min={50} max={2000} step={10} />
           <NumberField label="Wall grout width" value={tile.grout} onChange={(grout) => changeTile({ ...tile, grout })} min={0} max={50} step={1} />

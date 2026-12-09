@@ -28,13 +28,15 @@ describe('final from lighting proof', () => {
     expect(proof.meterWhiteBalance).toBe(true);
   });
   it('uses the evaluated sky and fixture levels without rerunning daylight balance', () => {
-    const proof: RenderLightingInput = { cyclesProof: true, balanceDaylight: true, hdriStrength: 1,
-      fixtureOutputPercent: 85, exposure: .4 };
+    const proof: RenderLightingInput = { cyclesProof: true, balanceDaylight: true, balanceDaylightPreserveSky: true,
+      daylightFixtureSharePercent: 25, hdriStrength: 1, fixtureOutputPercent: 85, exposure: .4 };
     const levels = { hdriStrength: 8.143227, fixtureOutputPercent: 36 };
     expect(lightingForProofFinal(proof, undefined, undefined, levels))
       .toEqual({ cyclesDetail: true, ...levels, exposure: .4 });
     expect(lightingForProofFinal(proof)).toEqual({ cyclesDetail: true, hdriStrength: 1, fixtureOutputPercent: 85, exposure: .4 });
     expect(proof.balanceDaylight).toBe(true);
+    expect(proof.balanceDaylightPreserveSky).toBe(true);
+    expect(proof.daylightFixtureSharePercent).toBe(25);
   });
 
   it('pins the room light and white balance measured by the same daylight proof', () => {

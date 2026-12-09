@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { TopRibbon } from '../components/workspace/TopRibbon';
 import { CenterStage } from '../components/workspace/CenterStage';
@@ -131,6 +131,7 @@ export default function DesignRoute() {
   useEffect(() => {
     return () => {
       useDesignStore.getState().setWorkflowLocked(false);
+      useWorkspaceStore.getState().clearSelection();
     };
   }, [id]);
 
@@ -205,7 +206,7 @@ export default function DesignRoute() {
     </section>;
   })();
   const lockReason = lockQ.data?.workflowLock === 'print' ? 'print' : 'review';
-  const topBar = (
+  const topBar = (workspaceControls?: ReactNode) => (
     <>
       {recoveryNotice}
       {pendingServerRevision != null ? (
@@ -249,15 +250,15 @@ export default function DesignRoute() {
           Locked for {lockReason}. Canvas edits, undo, and save stay frozen until the file is unlocked.
         </div>
       ) : null}
-      <TopRibbon designId={id} designName={designName} />
+      <TopRibbon designId={id} designName={designName} workspaceControls={workspaceControls} />
     </>
   );
-  const center = <CenterStage />;
+  const center = <CenterStage floatingMeasurements={editorLayout !== 'sketchup'} />;
   const layout =
     editorLayout === 'sketchup' ? (
       <SketchUpLayout topBar={topBar} center={center} />
     ) : (
-      <StagedLayout topBar={topBar} center={center} />
+      <StagedLayout topBar={topBar()} center={center} />
     );
 
   return (

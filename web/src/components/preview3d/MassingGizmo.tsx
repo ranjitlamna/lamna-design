@@ -2,7 +2,7 @@ import { useMemo, useRef } from 'react';
 import { useThree, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { Module } from '@lamna/types';
-import { applyParametricFacePull } from '@lamna/parametric';
+import { applyParametricFacePull, moduleCarcassCenterYMm } from '@lamna/parametric';
 import { useDesignStore } from '../../stores/design.store';
 
 const M = 0.001; // mm → metres (matches Preview3D.M)
@@ -45,12 +45,12 @@ export function MassingGizmo({ roomId, mod }: { roomId: string; mod: Module }) {
   const h = mod.height * M;
   const d = mod.depth * M;
   const isWall = mod.type === 'wall';
-  const baseY = isWall ? 1.4 + h / 2 : h / 2;
+  const isMassing = mod.type === 'massing';
+  const baseY = isMassing ? moduleCarcassCenterYMm(mod) * M : (isWall ? 1.4 : 0) + h / 2;
   const groupPos: [number, number, number] = [mod.x * M + w / 2, baseY, mod.y * M + d / 2];
   const yawRad = ((mod.orientation ?? 0) * Math.PI) / 180;
   const pitchRad = THREE.MathUtils.degToRad(mod.massingPitchDeg ?? 0);
   const rollRad = THREE.MathUtils.degToRad(mod.massingRollDeg ?? 0);
-  const isMassing = mod.type === 'massing';
   const euler = useMemo(
     () => new THREE.Euler(isMassing ? pitchRad : 0, yawRad, isMassing ? rollRad : 0, 'XYZ'),
     [isMassing, pitchRad, yawRad, rollRad]

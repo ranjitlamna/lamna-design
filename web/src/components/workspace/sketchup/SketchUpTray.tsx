@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon } from '@heroicons/react/24/outline';
+import { ChevronDownIcon, ChevronRightIcon } from '@heroicons/react/24/outline';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspace, useWorkspaceStore } from '../../../stores/workspace.store';
 import { panelRegistry } from '../dock/PanelRegistry';
@@ -197,7 +197,16 @@ export function SketchUpTray() {
   );
   const trayWidth = useWorkspace((s) => s.trayWidth);
   const trayCollapsed = useWorkspace((s) => s.trayCollapsed);
-  const toggleTrayCollapsed = useWorkspaceStore((s) => s.toggleTrayCollapsed);
+  const activeTool = useWorkspace((s) => s.activeTool);
+  const trayScroll = useRef<HTMLDivElement>(null);
+  const componentsSection = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const tray = trayScroll.current;
+    const section = componentsSection.current;
+    if (activeTool !== 'furnish' || !open.has('components') || !tray || !section) return;
+    tray.scrollTop += section.getBoundingClientRect().top - tray.getBoundingClientRect().top;
+  }, [activeTool, open, trayCollapsed]);
 
   const selection = useWorkspace(s => s.selection);
   const multiple = useWorkspace(s => s.selectionMulti.length > 1);
@@ -215,40 +224,13 @@ export function SketchUpTray() {
   } : {};
   const toggleSection = (id: SketchUpTraySection) => toggleTraySection(id);
 
+  if (trayCollapsed) return null;
+
   return (
-    <aside
-      className="relative flex flex-col border-l border-[color:var(--border)] bg-[color:var(--card)]"
-      style={{ width: trayCollapsed ? 36 : trayWidth }}
-    >
-      <button
-        type="button"
-        onClick={toggleTrayCollapsed}
-        className="absolute -left-3 top-1/2 z-10 flex size-6 -translate-y-1/2 items-center justify-center rounded-full border border-[color:var(--border)] bg-[color:var(--card)] shadow-sm"
-        title={trayCollapsed ? 'Expand tray' : 'Collapse tray'}
-      >
-        {trayCollapsed ? <ChevronLeftIcon className="size-3.5" /> : <ChevronRightIcon className="size-3.5" />}
-      </button>
-      {trayCollapsed ? (
-        <div className="flex flex-col items-center gap-1 pt-2">
-          {tabs.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              title={t.label}
-              onClick={() => {
-                toggleTrayCollapsed();
-                if (!open.has(t.id)) toggleTraySection(t.id);
-              }}
-              className="rounded p-1.5 text-[color:var(--muted-foreground)] hover:bg-[color:var(--muted)]"
-            >
-              <t.Icon className="size-4" />
-            </button>
-          ))}
-        </div>
-      ) : (
-        <div className="flex-1 min-h-0 overflow-y-auto">
+    <aside className="lamna-inspector" aria-label="Inspector panel" style={{ '--lamna-tray-width': `${trayWidth}px` } as React.CSSProperties}>
+        <div ref={trayScroll} className="flex-1 min-h-0 overflow-y-auto">
           <div className="border-b border-[color:var(--border)] px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--muted-foreground)]">
-            Default Tray
+            Inspector
           </div>
           {tabs.map((t) => {
             const isOpen = open.has(t.id);
@@ -256,7 +238,7 @@ export function SketchUpTray() {
             const panel = panelRegistry.get(panelId);
             if (!panel) return null;
             return (
-              <section key={t.id} className="border-b border-[color:var(--border)]">
+              <section key={t.id} ref={t.id === 'components' ? componentsSection : undefined} className="border-b border-[color:var(--border)]">
                 <button
                   type="button"
                   data-testid={`sketchup-tray-${t.id}`}
@@ -281,7 +263,6 @@ export function SketchUpTray() {
             );
           })}
         </div>
-      )}
     </aside>
   );
 }

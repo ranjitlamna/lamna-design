@@ -264,12 +264,14 @@ export function WallInspector({ wallId }: { wallId: string }) {
         value={treatment?.paintColor ?? '#ffffff'}
         onChange={(v) => setWallPaint(roomId, wallId, v)}
       />
-      <Field label="Paint sheen">
-        <select className="ws-input" value={treatment?.paintSheen ?? 'matte'} onChange={event =>
+      <Field label="Paint finish">
+        <select aria-label="Paint finish" className="ws-input" value={treatment?.paintSheen ?? 'matte'} onChange={event =>
           setWallPaintSheen(roomId, wallId, WallPaintSheenSchema.parse(event.target.value))}>
           <option value="matte">Matte</option>
           <option value="eggshell">Eggshell</option>
           <option value="satin">Satin</option>
+          <option value="limewash">Limewash</option>
+          <option value="fine-plaster">Fine plaster</option>
         </select>
       </Field>
       {treatment?.paintColor && (

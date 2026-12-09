@@ -37,6 +37,7 @@ export function stillLightingDifferences(before: RenderLightingInput = {}, after
     ['timeOfDay', 'Time of day'], ['hdri', 'Lighting environment'], ['hdriStrength', 'Sky light strength'],
     ['backdropHdri', 'Exterior backdrop'], ['backdropRotationDeg', 'Backdrop rotation', '°'], ['backdropElevationDeg', 'Backdrop view elevation', '°'], ['backdropExposure', 'Backdrop exposure', ' EV'],
     ['backdropReflections', 'Backdrop in reflections'],
+    ['protectBackdropHighlights', 'Backdrop highlight protection'],
     ['environmentRotationDeg', 'Sky light rotation', '°'],
     ['tone', 'Contrast'], ['meterWhiteBalance', 'Metered white balance'], ['whiteBalanceKelvin', 'White balance', ' K'],
     ['whiteBalanceTint', 'White balance tint'], ['fixtureWarmthPercent', 'Kept fixture warmth', '%'],
@@ -48,6 +49,21 @@ export function stillLightingDifferences(before: RenderLightingInput = {}, after
     const a = before[key], b = after[key];
     const format = (value: unknown) => typeof value === 'number' && unit ? `${value}${unit}` : lightingValue(value);
     return a === b ? [] : [{ label, before: format(a), after: format(b) }];
+  });
+  const backdropColour = (lighting: RenderLightingInput) => lighting.backdropHdri
+    ? `${lighting.backdropColorPercent ?? 100}%` : 'Off';
+  if (backdropColour(before) !== backdropColour(after)) differences.push({
+    label: 'Backdrop colour', before: backdropColour(before), after: backdropColour(after),
+  });
+  const highlightMode = (lighting: RenderLightingInput) => !lighting.protectBackdropHighlights
+    ? 'Off' : lighting.backdropHighlightMode === 'rolloff' ? 'Compress highlights' : 'Lower backdrop exposure';
+  if (highlightMode(before) !== highlightMode(after)) differences.push({
+    label: 'Exterior highlight protection method', before: highlightMode(before), after: highlightMode(after),
+  });
+  const fixtureShare = (lighting: RenderLightingInput) => lighting.balanceDaylight
+    ? `${lighting.daylightFixtureSharePercent ?? 45}%` : 'Off';
+  if (fixtureShare(before) !== fixtureShare(after)) differences.push({
+    label: 'Maximum fixture share', before: fixtureShare(before), after: fixtureShare(after),
   });
   const fill = (lighting: RenderLightingInput) => !lighting.presentationFill ? 'Off' :
     lighting.softbox?.fixedPowerW != null ? 'Fixed power' : `${lighting.presentationFillPercent ?? 100}%`;
@@ -89,6 +105,13 @@ export function stillLightingDifferences(before: RenderLightingInput = {}, after
     label: 'Window daylight',
     before: before.physicalWindowLight ? 'Sky through glazing' : 'Window fill',
     after: after.physicalWindowLight ? 'Sky through glazing' : 'Window fill',
+  });
+  const keepsSkyFixed = (lighting: RenderLightingInput) =>
+    !!(lighting.balanceDaylight && lighting.balanceDaylightPreserveSky);
+  if (keepsSkyFixed(before) !== keepsSkyFixed(after)) differences.push({
+    label: 'Keep sky strength fixed',
+    before: keepsSkyFixed(before) ? 'On' : 'Off',
+    after: keepsSkyFixed(after) ? 'On' : 'Off',
   });
   const sunSize = (lighting: RenderLightingInput) => lighting.timeOfDay === 'night' || lighting.sun?.strength === 0
     ? 'Off' : `${lighting.sunDiameterDeg ?? .53}°`;

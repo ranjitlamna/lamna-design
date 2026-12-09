@@ -1,4 +1,4 @@
-import type { BedLinen, CurtainPanel } from './bedLinen.js';
+import { curtainGatherForWidth, curtainPanelWidth, type BedLinen, type CurtainPanel } from './bedLinen.js';
 import { homePropParts } from './homeProps.js';
 import { catalogueMirrorParts } from './mirrorParts.js';
 import { appliancePullMesh, formedDoorMesh } from './applianceDoor.js';
@@ -7,7 +7,7 @@ import { DECOR_SEED } from './decorCatalog.js';
 import { studioPropById } from './studioProps.js';
 import { collectionById, collectionFamily, kitchenObjectParts } from './kitchenCollections.js';
 import { kelvinToRgbHex } from './lighting.js';
-import { roundedSofaAssetSlug } from './residentialFurniture.js';
+import { relaxedBedAssetSlug, residentialFiberSheenWhiteShare, roundedSofaAssetSlug } from './residentialFurniture.js';
 
 const studioModels: ReadonlyMap<string, string> = new Map([
   ['built-in:decor:app-fridge-sage-column', '/furniture/fridge-sage-column.glb'],
@@ -27,7 +27,20 @@ const studioModels: ReadonlyMap<string, string> = new Map([
   ['built-in:decor:art-vanity-mirror', '/furniture/oval-vanity-mirror.glb'],
 ]);
 const cushionPairId = 'built-in:decor:acc-cushion-pair';
+const terraceBalustradeId = 'built-in:decor:studio-courtyard-balustrade';
 const velvetSofaId = 'built-in:decor:sofa-3seat';
+// The primary fabric slots. Seams, hardware and accent fabrics retain their catalogue finish.
+const studioPropFabric = new Map([
+  ['studio-channel-lumbar', 'ab634d00.88'],
+  ['studio-quilted-euro', '557a7900.92'],
+  ['studio-leaning-linen-pillow', 'Washed linen'],
+  ['studio-linen-bolster', 'a69d8100.92'],
+  ['studio-round-tufted-cushion', '60748700.93'],
+  ['studio-layered-bed-pillows', 'a69d8100.92'],
+  ['studio-hanging-linen-shirt', 'Stone linen'],
+  ['studio-hanging-cardigan', 'Merino knit'],
+  ['studio-hanging-wool-coat', 'Camel wool'],
+]);
 const upholsteryProfiles = {
   woven: { roughness: .78, sheen: .24, sheenRoughness: .72, normalScale: .45 },
   leather: { roughness: .42, sheen: 0, sheenRoughness: .6, normalScale: .12 },
@@ -68,6 +81,12 @@ export function roundedSofaModelUrl(catalogItemId: string): string | undefined {
   if (slug) return `/furniture/${slug}.glb`;
 }
 
+export function relaxedBedModelUrl(catalogItemId: string): string | undefined {
+  const prop = studioPropById.get(catalogItemId);
+  const slug = prop && relaxedBedAssetSlug(prop.slug);
+  if (slug) return `/furniture/${slug}.glb`;
+}
+
 export function litChandelierModelUrl(catalogItemId: string): string | undefined {
   return catalogItemId === ornateChandelierId ? '/furniture/studio-chandelier-03-candles.glb' : undefined;
 }
@@ -81,26 +100,51 @@ function hasStudioSofaWeave(item: DecorInstance) {
   return !item.catalogModel?.modelUrl && model?.kind === 'sofa' && model.slug.startsWith('studio-sofa-');
 }
 
+function studioPropFabricSlot(item: DecorInstance) {
+  if (item.catalogModel?.modelUrl) return;
+  const model = studioPropById.get(item.catalogItemId);
+  if (model?.kind === 'bed' && model.slug.startsWith('studio-bed-')) return 'Washed linen';
+  return model && studioPropFabric.get(model.slug);
+}
+
 export function supportsSupplierFabricColor(item: DecorInstance) {
-  return supportsSupplierUpholstery(item) || hasStudioSofaWeave(item);
+  return supportsSupplierUpholstery(item) || hasStudioSofaWeave(item) || studioPropFabricSlot(item) !== undefined;
 }
 
 /** Only the catalogue mesh's authored upholstery slots receive finish overrides. */
 export function supplierUpholstery(item: DecorInstance) {
-  if (hasStudioSofaWeave(item) && item.tint) {
-    // Studio fabric uses a neutral weave texture with colour stored separately.
-    return { materialPrefix: 'Upholstery weave', color: item.tint, keepBaseColorTexture: true, profile: undefined };
+  const fabric = studioPropFabricSlot(item);
+  const sheenScale = item.fabricSheenPercent == null || item.fabricSheenPercent === 100
+    ? undefined : item.fabricSheenPercent / 100;
+  const sheen = sheenScale === undefined ? {} : { sheenScale };
+  if (fabric && (item.tint || sheenScale !== undefined)) {
+    return {
+      materialPrefix: fabric, color: item.tint, keepBaseColorTexture: true, ...sheen,
+      ...(fabric === 'Washed linen' && { sheenTintWhiteShare: residentialFiberSheenWhiteShare }),
+    };
   }
-  if (!supportsSupplierUpholstery(item) || (!item.tint && !item.upholstery)) return undefined;
+  if (hasStudioSofaWeave(item) && (item.tint || sheenScale !== undefined)) {
+    // Studio fabric uses a neutral weave texture with colour stored separately.
+    return {
+      materialPrefix: 'Upholstery weave', color: item.tint, keepBaseColorTexture: true,
+      sheenTintWhiteShare: residentialFiberSheenWhiteShare, profile: undefined, ...sheen,
+    };
+  }
+  if (!supportsSupplierUpholstery(item) || (!item.tint && !item.upholstery && sheenScale === undefined)) return undefined;
   return {
     materialPrefix: 'GlamVelvetSofa_fabric_',
     color: item.tint,
     profile: item.upholstery && upholsteryProfiles[item.upholstery],
+    ...sheen,
   };
 }
 
 export function furnitureModelUrl(item: DecorInstance) {
   if (item.catalogModel?.modelUrl) return item.catalogModel.modelUrl;
+  if (item.duvetStyle === 'relaxed') {
+    const relaxed = relaxedBedModelUrl(item.catalogItemId);
+    if (relaxed) return relaxed;
+  }
   if (item.lamp?.on) {
     const lit = litChandelierModelUrl(item.catalogItemId);
     if (lit) return lit;
@@ -132,6 +176,7 @@ export function furnitureFinishVariants(item: DecorInstance): string[] {
   if (item.catalogModel?.modelUrl) return item.catalogModel.variants ?? [];
   if (hasApplianceFinishOptions(item)) return [...fridgeFinishes.keys()];
   if (item.catalogItemId === cushionPairId) return [...cushionPairFinishes];
+  if (item.catalogItemId === terraceBalustradeId) return ['Matte charcoal powder coat'];
   return item.catalogItemId === 'built-in:decor:sofa-3seat'
     ? ['Champagne', 'Navy', 'Gray', 'Black', 'Pale Pink'] : [];
 }
@@ -139,7 +184,7 @@ export function furnitureFinishVariants(item: DecorInstance): string[] {
 // Nominal total fixture output. Multi-globe fittings split this flux between their globes.
 const lampOutputLm: Readonly<Record<string, number>> = {
   'lt-floor': 800, 'lt-floor-arc': 800, 'lt-table': 450, 'lt-table-tall': 450, 'lt-task': 450,
-  'lt-pendant-bell': 450, 'lt-pendant-small': 450, 'lt-pendant-large': 800,
+  'lt-pendant-bell': 450, 'lt-pendant-tube': 320, 'lt-pendant-small': 450, 'lt-pendant-large': 800,
   'lt-pendant-cluster': 1350, 'lt-chandelier': 2400, 'lt-chandelier-linear': 2000,
 };
 
@@ -331,13 +376,15 @@ export interface FurniturePart {
   color: string;
   roughness: number;
   metalness?: number;
-  finish?: 'wood' | 'stained-teak-veneer' | 'rug-binding' | 'rug-pile' | 'brushed-steel' | 'appliance-enamel' | 'lamp-shade' | 'mattress-ticking' | 'pendant-clear-globe' | 'pendant-etched-globe' | 'pendant-inner-lamp';
+  finish?: 'wood' | 'stained-teak-veneer' | 'rug-binding' | 'rug-pile' | 'rug-heathered-pile' | 'rug-chevron-weave' | 'brushed-steel' | 'appliance-enamel' | 'lamp-shade' | 'mattress-ticking' | 'pendant-clear-globe' | 'pendant-etched-globe' | 'pendant-inner-lamp';
   cornerRadiusMm?: number;
   welting?: { radiusMm: number; paths: Array<Array<[number, number, number]>> };
   linen?: BedLinen;
+  beddingDrape?: DecorInstance['beddingDrape'];
   beddingSupport?: true;
   curtainFabric?: DecorInstance['curtainFabric'];
   curtainPanel?: CurtainPanel;
+  curtainGather?: number;
   sheen?: number;
   emission?: number;
   lightBulb?: { lumens: number; radiusMm: number; downwardArea?: true };
@@ -373,7 +420,17 @@ export function furnitureSubject(parts: FurniturePart[], item?: DecorInstance) {
 }
 
 export function supportsFurnitureWoodGrain(item: DecorInstance) {
-  return placedFurnitureModel(item)?.decorKind === 'dining' && !furnitureModelUrl(item) && !item.catalogItemId.includes('-round');
+  return placedFurnitureModel(item)?.decorKind === 'dining' && !furnitureModelUrl(item);
+}
+
+export function supportsDuvetStyle(item: DecorInstance) {
+  return (!item.catalogModel?.modelUrl && !!relaxedBedModelUrl(item.catalogItemId)) || supportsBedFrameFinish(item);
+}
+
+export function supportsBedFrameFinish(item: DecorInstance) {
+  const id = item.catalogItemId;
+  return placedFurnitureModel(item)?.decorKind === 'bed' && !furnitureModelUrl(item) &&
+    !/:bed-(bunk|loft|cot|headboard|platform|divan)\b/.test(id);
 }
 
 function applyUpholstery(part: FurniturePart, finish: DecorInstance['upholstery']) {
@@ -491,18 +548,23 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
       const plinth = Math.min(78, base * .23);
       const platform = Math.min(30, base * .15);
       const apron = base - plinth - platform;
+      const frameFabric = item.bedFrameFabricColor && supportsBedFrameFinish(item) ? item.bedFrameFabricColor : undefined;
       if (divan) {
         box(0, base / 2, 0, w, base, d, wood);
       } else {
-        box(0, plinth + apron / 2, 0, w - 18, apron, d - 18, wood);
-        parts[parts.length - 1]!.cornerRadiusMm = 4 * Math.min(sx, sy, sz);
+        box(0, plinth + apron / 2, 0, w - 18, apron, d - 18, frameFabric ?? wood, frameFabric ? .9 : .6);
+        const apronPart = parts[parts.length - 1]!;
+        apronPart.cornerRadiusMm = (frameFabric ? 26 : 4) * Math.min(sx, sy, sz);
+        if (frameFabric) applyUpholstery(apronPart, 'woven');
       }
       const mattress = divan ? h - base : h * .2;
       mattressPart(base + mattress / 2, w * .96, mattress, d * .96);
       if (!divan) {
         const headboardDepth = 80;
-        box(0, (h + plinth) / 2, (headboardDepth - d) / 2, w, h - plinth, headboardDepth, wood);
-        parts[parts.length - 1]!.cornerRadiusMm = 8 * Math.min(sx, sy, sz);
+        box(0, (h + plinth) / 2, (headboardDepth - d) / 2, w, h - plinth, headboardDepth, frameFabric ?? wood, frameFabric ? .9 : .6);
+        const headboard = parts[parts.length - 1]!;
+        headboard.cornerRadiusMm = (frameFabric ? 36 : 8) * Math.min(sx, sy, sz);
+        if (frameFabric) applyUpholstery(headboard, 'woven');
         // Butt the deck into the headboard so their visible edges do not overlap.
         box(0, base - platform / 2, headboardDepth / 2, w, platform, d - headboardDepth, wood, .48);
         parts[parts.length - 1]!.cornerRadiusMm = 3 * Math.min(sx, sy, sz);
@@ -510,7 +572,7 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
         const bedding = parts.length;
         const surface = base + mattress;
         box(0, surface - 24, d * .13, w * 1.035, 200, d * .75, item.tint ?? '#b5beb6', .88);
-        parts[parts.length - 1]!.linen = 'duvet';
+        parts[parts.length - 1]!.linen = item.duvetStyle === 'relaxed' && supportsDuvetStyle(item) ? 'relaxed-duvet' : 'duvet';
         box(0, surface + 52, -d * .15, w * .975, 22, d * .11, '#d4d8cf', .88);
         parts[parts.length - 1]!.beddingSupport = true;
         const count = w >= 1350 ? 2 : 1;
@@ -607,9 +669,12 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
         if (p.planarMirror) placed.planarMirror = true;
         placed.profile = p.profile;
         placed.linen = p.linen;
+        if ((p.linen === 'quilt' || p.linen === 'throw') && item.beddingDrape) placed.beddingDrape = item.beddingDrape;
         if (p.linen === 'curtain') {
           placed.curtainFabric = item.curtainFabric ?? 'linen';
           placed.curtainPanel = x < 0 ? 'left' : 'right';
+          const gather = curtainGatherForWidth(placed.size[0], placed.size[2], curtainPanelWidth(w * sx, 0), placed.curtainPanel);
+          if (gather > 1) placed.curtainGather = gather;
         }
         placed.emission = p.emission;
         placed.finish = p.finish ?? placed.finish;
@@ -637,7 +702,10 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
       if (shape === 'box') binding.cornerRadiusMm = Math.min(2, base/3) * Math.min(sx, sy, sz);
       box(0, (base+h)/2, 0, w-2*border, h-base, d-2*border, tint, .97, shape);
       const pile = parts[parts.length - 1]!;
-      pile.finish = 'rug-pile';
+      const rugFinishes = {
+        uniform: 'rug-pile', heathered: 'rug-heathered-pile', chevron: 'rug-chevron-weave',
+      } as const;
+      pile.finish = rugFinishes[item.rugPile ?? 'uniform'];
       pile.sheen = .65;
       if (shape === 'box') pile.cornerRadiusMm = Math.min(4, (h-base)/2) * Math.min(sx, sy, sz);
       break;

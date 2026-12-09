@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useDesignStore } from './design.store';
+import { useWorkspaceStore } from './workspace.store';
 
 describe('design.store hierarchy (D7)', () => {
   beforeEach(() => {
@@ -252,6 +253,33 @@ describe('design.store hierarchy (D7)', () => {
     expect(store.getState().hasUnsavedChanges()).toBe(true);
     store.getState().markSaved(4, store.getState().revision);
     expect(store.getState().hasUnsavedChanges()).toBe(false);
+  });
+
+  it('prunes a selected cabinet removed by undo without dropping a surviving selection', () => {
+    const store = useDesignStore;
+    const original = {
+      id: 'cabinet-a', type: 'base' as const, x: 0, y: 0,
+      width: 600, height: 720, depth: 580, thick: 18, shelves: 1, drawers: 0, material: 'BWR',
+    };
+    const copy = { ...original, id: 'cabinet-b', x: 700 };
+    const initialSelection = { kind: 'module' as const, id: original.id, parentId: 'r1' };
+    const copySelection = { ...initialSelection, id: copy.id };
+    const workspace = useWorkspaceStore.getState();
+    try {
+      store.getState().addModule('r1', original);
+      store.getState().addModule('r1', copy);
+      workspace.setMarqueeSelection([initialSelection, copySelection]);
+
+      store.temporal.getState().undo();
+      expect(useWorkspaceStore.getState().selectionMulti).toEqual([initialSelection]);
+      expect(useWorkspaceStore.getState().selection).toEqual(initialSelection);
+
+      store.temporal.getState().redo();
+      expect(store.getState().state.rooms[0]?.modules.map(module => module.id)).toEqual([original.id, copy.id]);
+      expect(useWorkspaceStore.getState().selectionMulti).toEqual([initialSelection]);
+    } finally {
+      workspace.clearSelection();
+    }
   });
 
   it('does not mark edits made during a save as saved', () => {

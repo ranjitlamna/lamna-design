@@ -4,6 +4,29 @@ import type { Module } from '@lamna/types';
 export type CustomBodyMesh = NonNullable<Module['importMeshGeometry']>;
 export type RenderBodyMesh = CustomBodyMesh & { uv?: number[]; cornerNormals?: number[]; cornerUvMetres?: number[] };
 
+export function customBodyStockVeneer(mod: Module): 'oak' | 'walnut' | undefined {
+  if (mod.outerLaminate || mod.localMaterialId || (mod.type !== 'massing' && !mod.importMeshGeometry)) return undefined;
+  const name = typeof mod.material === 'string' ? mod.material.trim().toLowerCase() : '';
+  if (name === 'natural oak') return 'oak';
+  if (name === 'walnut veneer') return 'walnut';
+}
+
+export function customBodySmoothAngle(mod: Module): number | undefined {
+  return mod.importMeshSmoothAngleDeg ?? (mod.type === 'massing' && !mod.importMeshGeometry && customBodyStockVeneer(mod) ? 20 : undefined);
+}
+
+/** Keep veneer along the span of long horizontal casework, and upright on surrounds. */
+export function customBodyVeneerUvMetres(mod: Module, body: RenderBodyMesh): number[] {
+  const metres = body.cornerUvMetres ?? customBodyCornerUvMetres(body);
+  if (mod.width < 2 * Math.max(mod.height, mod.depth)) return metres;
+  const rotated = new Array<number>(metres.length);
+  for (let i = 0; i < metres.length; i += 2) {
+    rotated[i] = -metres[i + 1]!;
+    rotated[i + 1] = metres[i]!;
+  }
+  return rotated;
+}
+
 /** Project each triangle in body-local metres so its finish follows the object when rotated. */
 export function customBodyCornerUvMetres({ positions, index }: CustomBodyMesh): number[] {
   const count = index?.length ?? positions.length / 3;
@@ -105,7 +128,7 @@ export function customBodyMesh(mod: Module): RenderBodyMesh | undefined {
     { u: -halfW, v: -halfD }, { u: halfW, v: -halfD },
     { u: halfW, v: halfD }, { u: -halfW, v: halfD },
   ];
-  return extrudePlanMesh(outline, mod.height, undefined, !!mod.outerLaminate);
+  return extrudePlanMesh(outline, mod.height, undefined, !!mod.outerLaminate || !!customBodyStockVeneer(mod));
 }
 
 /** A vertical prism from a centre-relative X/Z outline and height in millimetres. */
@@ -192,9 +215,11 @@ export function extrudePlanMesh(
 export function orientedCustomBodyMesh(mod: Module): RenderBodyMesh | undefined {
   const source = customBodyMesh(mod);
   if (!source) return undefined;
-  const body = mod.outerLaminate && !source.cornerUvMetres
-    ? { ...source, cornerUvMetres: customBodyCornerUvMetres(source) }
-    : source;
+  const body = customBodyStockVeneer(mod)
+    ? { ...source, cornerUvMetres: customBodyVeneerUvMetres(mod, source) }
+    : mod.outerLaminate && !source.cornerUvMetres
+      ? { ...source, cornerUvMetres: customBodyCornerUvMetres(source) }
+      : source;
   const deg = Math.PI / 180;
   const ax = mod.type === 'massing' ? (mod.massingPitchDeg ?? 0) * deg : 0;
   const ay = -(mod.orientation ?? 0) * deg;

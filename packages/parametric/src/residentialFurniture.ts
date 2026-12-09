@@ -1,8 +1,14 @@
 /** Original residential furnishings. Dimensions are the overall envelopes in millimetres. */
 type Model = [style: string, name: string, width: number, depth: number, height: number];
 
+export const residentialFiberSheenWhiteShare = .45;
+
 export function roundedSofaAssetSlug(slug: string): string | undefined {
   if (slug === 'studio-sofa-chester' || slug === 'studio-sofa-camel') return `${slug}-rounded`;
+}
+
+export function relaxedBedAssetSlug(slug: string): string | undefined {
+  if (slug === 'studio-bed-channel') return `${slug}-relaxed`;
 }
 
 const beds: Model[] = [

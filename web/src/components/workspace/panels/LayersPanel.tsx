@@ -254,7 +254,7 @@ export function LayersPanel() {
                 step={0.1}
                 value={l.lineWidth}
                 onChange={(e) => updateLayer(l.id, { lineWidth: Number(e.target.value) || 1 })}
-                className="ws-input h-5 text-[10px] w-12 tabular-nums"
+                className="ws-input h-5 text-[10px] !w-12 shrink-0 tabular-nums"
                 title="Line weight (mm)"
               />
               {!l.builtin && (

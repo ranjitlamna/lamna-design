@@ -6,15 +6,15 @@ import {
   wallMounted,
   type CabinetStackStyle,
 } from './cabinetStack.js';
-import { meshCornerNormals, orientedCustomBodyMesh, type RenderBodyMesh } from './customBodyMesh.js';
+import { customBodySmoothAngle, customBodyStockVeneer, meshCornerNormals, orientedCustomBodyMesh, type RenderBodyMesh } from './customBodyMesh.js';
 import { modulePlanCenter } from './worktop.js';
 import { lCornerExtents } from './carcassConstruction.js';
-import { wardrobeBoard } from './wardrobeBoard.js';
+import { wardrobeBoard, wardrobeRail, wardrobeRailFinish } from './wardrobeBoard.js';
 import { rightHandHinge } from './hardwareMachining.js';
-import { panelsOf, panelEdgeBandSurface, panelFinishKey, panelInnerFace, type PanelSolid } from './panelsOf.js';
+import { cabinetPresentationPanels, panelsOf, panelEdgeBandSurface, panelFinishKey, panelInnerFace, type PanelSolid } from './panelsOf.js';
 import { shutterFaceSurfaces, shutterRouteCutters, type ShutterRouterBit } from './shutterFace.js';
-import { cabinetRoughnessMapRange, colorForMaterialName, panelPhotoAnchor, stockSurface, worktopRenderRoughness } from './materialAppearance.js';
-import { cabinetGlassParts, GLASS_FRAME_FINISH } from './cabinetGlass.js';
+import { cabinetPanelSurface, cabinetRoughnessMapRange, colorForMaterialName, panelPhotoAnchor, stockSurface, worktopRenderRoughness } from './materialAppearance.js';
+import { cabinetGlassParts, reededGlassMesh } from './cabinetGlass.js';
 
 /** Box list understood by `server/scripts/blender-render.py`. */
 export interface BlenderSceneBox {
@@ -23,9 +23,13 @@ export interface BlenderSceneBox {
   sample?: import('@lamna/types').PanelSample;
   cabinetFront?: true;
   cabinetGlass?: true;
+  wardrobeRail?: true;
+  cabinetGlassTint?: string;
+  cabinetGlassRoughness?: number;
   automaticCountertop?: true;
   photoAnchor?: [number, number];
   oakStockUvOrigin?: [number, number];
+  verticalOakGrain?: true;
   geometry?: RenderBodyMesh;
   x: number;
   z: number;
@@ -114,14 +118,14 @@ function solidToBox(mod: Module, s: Pick<PanelSolid, 'origin' | 'boxSize' | 'mat
   const sheen = s.id && s.moduleId ? mod.panelSheen?.[panelFinishKey({ id: s.id, moduleId: s.moduleId })] : undefined;
   const sample = s.id && s.moduleId ? mod.panelSamples?.[panelFinishKey({ id: s.id, moduleId: s.moduleId })] : undefined;
   const outerId = s.panelMaterials?.outer?.id ?? (s.localMaterialId ? undefined : inner?.id);
-  const surface = stockSurface(s.material, sheen?.outer, outerId);
   const cabinetFront = s.role === 'shutter' || s.role === 'drawer-front';
+  const surface = cabinetPanelSurface(s.material, sheen?.outer, outerId, cabinetFront && !s.localMaterialId);
   const roughnessRange = (cabinetFront || outerId) && sheen?.outer && surface
     ? cabinetRoughnessMapRange(surface.roughness) : undefined;
   const innerName = inner?.name ?? s.material;
   const innerId = inner?.id ?? s.panelMaterials?.outer?.id;
   const innerSheen = sheen?.inner ?? (!inner ? sheen?.outer : undefined);
-  const innerSurface = stockSurface(innerName, innerSheen, inner?.id ?? outerId);
+  const innerSurface = cabinetPanelSurface(innerName, innerSheen, inner?.id ?? outerId, cabinetFront && !s.localMaterialId);
   const innerRoughnessRange = (innerId || (cabinetFront && !outerId)) && innerSheen && innerSurface
     ? cabinetRoughnessMapRange(innerSurface.roughness) : undefined;
   const index = s.role && panelInnerFace(s.role, s.boxSize);
@@ -157,7 +161,7 @@ function solidToBox(mod: Module, s: Pick<PanelSolid, 'origin' | 'boxSize' | 'mat
   };
 }
 
-type PullStyle = Partial<Pick<ModuleStyle, 'pull' | 'leaves' | 'doorStyle' | 'glassFrameWidthMm'>>;
+type PullStyle = Partial<Pick<ModuleStyle, 'pull' | 'leaves' | 'doorStyle' | 'glassFrameWidthMm' | 'glassTint'>>;
 
 export interface CabinetPullPart {
   offset: [number, number, number];
@@ -267,54 +271,62 @@ export function cabinetPresetRecess(front: PanelSolid, style?: ModuleStyle['door
  * One Blender box per compiled panel, so CPU-preview / EEVEE match `panelsOf`.
  * Authored massing and imported meshes retain their vertices and triangles.
  */
-export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Partial<Pick<ModuleStyle, 'pull' | 'leaves' | 'doorStyle' | 'glassFrameWidthMm'>>, includeCountertop = true, inserts: WardrobeInternal[] = [], photographic = false, useSavedFronts = true, legacySkirtingFinish = false): BlenderSceneBox[] {
+export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & PullStyle & Pick<ModuleStyle, 'oakGrainDirection' | 'glassFrameFinish' | 'glassThicknessMm' | 'glassTexture' | 'glassRoughness' | 'glassReedDepthMm'>, includeCountertop = true, inserts: WardrobeInternal[] = [], photographic = false, useSavedFronts = true, legacySkirtingFinish = false): BlenderSceneBox[] {
   const geometry = orientedCustomBodyMesh(mod);
   if (geometry) {
     const center = modulePlanCenter(mod);
     const y = moduleCarcassCenterYMm(mod, style);
-    const angle = mod.importMeshSmoothAngleDeg;
+    const angle = customBodySmoothAngle(mod);
     const finish = mod.outerLaminate;
     const appearance = finish && stockSurface(finish.name, undefined, finish.id);
+    const walnut = customBodyStockVeneer(mod) === 'walnut' ? stockSurface('Walnut Veneer') : undefined;
     return [{ ...aabbBox(mod), x: center.x - mod.width / 2, z: center.y - mod.depth / 2,
       ...(y !== mod.height / 2 ? { y } : {}), rotation: 0,
       ...(finish && { materialName: finish.name, laminateMasterId: finish.id,
         color: colorForMaterialName(finish.name, finish.id), roughness: appearance?.roughness,
         metallic: appearance?.metalness, clearcoat: appearance?.clearcoat }),
+      ...(walnut && { roughness: walnut.roughness, metallic: walnut.metalness }),
       geometry: angle == null ? geometry : { ...geometry, cornerNormals: meshCornerNormals(geometry, angle) } }];
   }
   const stack = resolveCabinetStack(mod, style);
   const compiled = panelsOf(mod, undefined, { style, legacySkirtingFinish });
-  const solids = photographic && style?.doorStyle === 'open'
-    ? compiled.filter(panel => panel.role !== 'shutter') : compiled;
+  const renderSavedFronts = photographic || useSavedFronts;
+  const solids = renderSavedFronts ? cabinetPresentationPanels(compiled, style?.doorStyle) : compiled;
   if (!solids.length) return [aabbBox(mod)];
   const center = moduleCarcassCenterYMm(mod, style);
   // Native floor finishes are thin render surfaces at slab level. Close the
   // nominal tile allowance under the plinth without moving the cabinet or top.
   const floorAllowance = photographic && !wallMounted(mod) ? stack.floorTileMm : 0;
-  const renderSavedFronts = photographic || useSavedFronts;
   const boxes = solids.flatMap(s => {
     const box = solidToBox(mod, s, center);
+    if (box.cabinetFront && style?.oakGrainDirection === 'vertical') box.verticalOakGrain = true;
     if (floorAllowance && stack.skirtingMm > 0 && s.id.startsWith(`${mod.id}-skirt-`) &&
         Math.abs(box.y! - box.height / 2 - floorAllowance) < .01) {
       box.height += floorAllowance;
       box.y! -= floorAllowance / 2;
     }
     const glass = renderSavedFronts ? cabinetGlassParts(s, style) : undefined;
+    const glassRoughness = glass?.roughness === undefined ? {} : { cabinetGlassRoughness: glass.roughness };
     if (glass?.frame.length) {
       const partAt = ({ size, offset }: typeof glass.glass, material: string) => solidToBox(mod, {
         origin: [s.origin[0] + offset[0], s.origin[1] + offset[1], s.origin[2] + offset[2]],
         boxSize: size, material,
       }, center);
       return [
-        { ...partAt(glass.glass, 'Clear cabinet glass'), cabinetGlass: true as const },
-        ...glass.frame.map(part => ({ ...partAt(part, 'Charcoal cabinet glazing frame'),
-          color: GLASS_FRAME_FINISH.color, roughness: GLASS_FRAME_FINISH.roughness,
-          metallic: GLASS_FRAME_FINISH.metalness, cornerRadiusMm: GLASS_FRAME_FINISH.radiusMm })),
+        { ...partAt(glass.glass, glass.tint ? 'Tinted cabinet glass' : 'Clear cabinet glass'), cabinetGlass: true as const,
+          ...glassRoughness,
+          ...(glass.reeded && { geometry: reededGlassMesh(glass.glass.size, glass.reedDepthMm) }),
+          ...(glass.tint && { cabinetGlassTint: glass.tint.transmissionColor }) },
+        ...glass.frame.map(part => ({ ...partAt(part, style?.glassFrameFinish ?? 'Charcoal cabinet glazing frame'),
+          color: glass.frameFinish.color, roughness: glass.frameFinish.roughness,
+          metallic: glass.frameFinish.metalness, cornerRadiusMm: glass.frameFinish.radiusMm })),
       ];
     }
     if (glass) {
-      return { x: box.x, y: box.y, z: box.z, width: box.width, height: box.height,
-        depth: box.depth, rotation: box.rotation, materialName: 'Clear cabinet glass', cabinetGlass: true as const };
+      return { x: box.x, y: box.y, z: box.z + (box.depth - glass.glass.size[2]) / 2, width: box.width, height: box.height,
+        depth: glass.glass.size[2], rotation: box.rotation, materialName: glass.tint ? 'Tinted cabinet glass' : 'Clear cabinet glass',
+        ...(glass.reeded && { geometry: reededGlassMesh(glass.glass.size, glass.reedDepthMm) }),
+        cabinetGlass: true as const, ...glassRoughness, ...(glass.tint && { cabinetGlassTint: glass.tint.transmissionColor }) };
     }
     const routes = s.shutterFace && shutterRouteCutters(s);
     if (routes?.length) {
@@ -344,10 +356,12 @@ export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Pa
         positions[i + 2] = rotated.z;
       }
       boxes.push({ ...box, innerFace: undefined, edgeBand: undefined, rotation: 0, materialName: face.material,
-        ...(face.material !== box.materialName && { clearcoat: undefined, roughness: undefined, cabinetRoughnessRange: undefined, metallic: undefined, surfaceRelief: undefined, sample: undefined }),
+        ...(face.material !== box.materialName && { clearcoat: undefined, roughness: undefined, cabinetRoughnessRange: undefined, metallic: undefined, surfaceRelief: undefined, sample: undefined,
+          ...cabinetPanelSurface(face.material, undefined, undefined, true) }),
         laminateMasterId: face.material === box.materialName ? box.laminateMasterId : undefined,
         localMaterialId: face.material === box.materialName ? box.localMaterialId : undefined,
         ...(oakStockUvOrigin && { oakStockUvOrigin }),
+        ...(oakStockUvOrigin && style?.oakGrainDirection === 'vertical' && { verticalOakGrain: true as const }),
         geometry: { ...face.geometry, positions } });
     }
   }
@@ -364,6 +378,13 @@ export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Pa
   for (const insert of inserts) {
     const board = wardrobeBoard(mod, insert, style);
     if (board) boxes.push(solidToBox(mod, board, center));
+    const rail = wardrobeRail(mod, insert, style);
+    if (rail) {
+      const box = solidToBox(mod, { origin: rail.origin, boxSize: [rail.length, rail.diameter, rail.diameter],
+        material: 'Satin wardrobe hardware' }, center);
+      boxes.push({ ...box, wardrobeRail: true, color: wardrobeRailFinish.color,
+        roughness: wardrobeRailFinish.roughness, metallic: wardrobeRailFinish.metalness });
+    }
   }
   const yaw = mod.orientation ?? 0;
   const ext = lCornerExtents(mod);

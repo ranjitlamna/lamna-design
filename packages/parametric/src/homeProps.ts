@@ -1,6 +1,7 @@
 import type { FurniturePart } from './furniture.js';
 import type { DecorInstance } from '@lamna/types';
 import { kelvinToRgbHex } from './lighting.js';
+import { curtainPanelWidth } from './bedLinen.js';
 
 /** Local millimetres, measured from the supporting surface to the top of the prop. */
 export function homePropParts(catalogId: string, w: number, d: number, h: number,
@@ -24,7 +25,18 @@ export function homePropParts(catalogId: string, w: number, d: number, h: number
     }
     return bulb;
   };
-  if (/^acc-(pillow|cushion|throw|quilt|blanket)/.test(id)) {
+  if (id === 'art-timber-slat-panel') {
+    const slatCount = 24;
+    const pitch = w / slatCount;
+    const backingDepth = d * .32;
+    part('box', 0, h / 2, (backingDepth - d) / 2, w, h, backingDepth, '#342c26', .91);
+    for (let index = 0; index < slatCount; index++) {
+      const x = (index + .5) * pitch - w / 2;
+      const slat = part('box', x, h / 2, backingDepth / 2, pitch * .71, h, d - backingDepth, tint ?? '#917259', .46);
+      slat.finish = 'stained-teak-veneer';
+      slat.cornerRadiusMm = .8;
+    }
+  } else if (/^acc-(pillow|cushion|throw|quilt|blanket)/.test(id)) {
     if (id === 'acc-blanket-folded') {
       for (let layer=0; layer<3; layer++) {
         const fold = part('box', 0, (layer+.5)*h/3, (layer-1)*3, w*(1-.01*layer), h*.36, d*.97, tint ?? '#a98368', .93);
@@ -37,7 +49,7 @@ export function homePropParts(catalogId: string, w: number, d: number, h: number
   } else if (id === 'acc-curtains') {
     part('box',0,h-9,0,w,18,18,'#786755',.34,.7);
     const closed = 1 - curtainOpeningPercent / 100;
-    const panelWidth = w * (.25 + .31 * closed);
+    const panelWidth = curtainPanelWidth(w, curtainOpeningPercent);
     // Overlap the folded leading edges in the closed position.
     const panelOffset = w * (.37 - .152 * closed);
     const ringStep = w * (.03 + .0372 * closed);
@@ -100,6 +112,20 @@ export function homePropParts(catalogId: string, w: number, d: number, h: number
       [[.49,-.5],[.5,-.48],[.33,.49],[.32,.5],[.31,.48],[.48,-.48],[.49,-.5]];
     const bulbHeight = Math.min(shadeH*.3, 58);
     addBulb(offset,h-shadeH*.72,0,shade*.23,bulbHeight,shade*.23);
+  } else if (id === 'lt-pendant-tube') {
+    const finish = tint ?? '#252422';
+    const capHeight = h * .022;
+    const bodyHeight = h - capHeight;
+    part('cylinder',0,h-capHeight/2,0,w*1.28,capHeight,d*1.28,finish,.43,.64);
+    const tube = part('cylinder',0,bodyHeight/2,0,w,bodyHeight,d,finish,.43,.64);
+    const diameter = Math.min(w,d);
+    const recessDepth = Math.min(diameter * .35, bodyHeight * .5);
+    const recessTop = -.5 + recessDepth / bodyHeight;
+    tube.profile = [[.45,-.5],[.49,-.5],[.5,-.496],[.5,.496],[.47,.5],[0,.5],
+      [0,recessTop],[.45,recessTop],[.45,-.5]];
+    const aperture = diameter * .80;
+    const lensHeight = Math.min(diameter * .12, recessDepth / 2);
+    addBulb(0, recessDepth - lensHeight / 2, 0, aperture, lensHeight, aperture);
   } else if (id === 'lt-pendant-bell') {
     const shadeHeight = Math.min(h * .36, w * 1.06);
     part('cylinder',0,h-9,0,74,18,74,brass,.31,.76);
@@ -107,6 +133,9 @@ export function homePropParts(catalogId: string, w: number, d: number, h: number
     const shade = part('cylinder',0,shadeHeight/2,0,w,shadeHeight,d,tint ?? '#a89f92',.34,.48);
     shade.profile = [[.49,-.5],[.5,-.48],[.495,-.40],[.45,-.08],[.34,.22],[.19,.39],
       [.16,.48],[.13,.50],[.12,.46],[.17,.37],[.32,.20],[.43,-.09],[.48,-.41],[.48,-.5],[.49,-.5]];
+    // The socket fitting overlaps the narrow opening where the suspension enters the shade.
+    const socketHeight = Math.min(8, shadeHeight * .045);
+    part('cylinder',0,shadeHeight-socketHeight*.2,0,w*.29,socketHeight,d*.29,shade.color,.34,.48);
     addBulb(0,shadeHeight*.25,0,w*.31,shadeHeight*.32,d*.31);
   } else if (id.startsWith('lt-chandelier') || id.startsWith('lt-pendant')) {
     const linear = id.endsWith('linear');

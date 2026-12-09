@@ -11,6 +11,8 @@ export function lightingForProofFinal(
   const { cyclesProof: _proof, autoCutawayDaylight: _cutaway, ...lighting } = proof;
   if (lighting.balanceDaylight) {
     delete lighting.balanceDaylight;
+    delete lighting.balanceDaylightPreserveSky;
+    delete lighting.daylightFixtureSharePercent;
     if (daylightBalance) Object.assign(lighting, daylightBalance);
   }
   if (lighting.meterWhiteBalance) {

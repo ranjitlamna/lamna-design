@@ -1,10 +1,41 @@
 import { expect, it } from 'vitest';
 import { projectStateToScene } from './blender-renderer.js';
+import { kelvinToRgbHex } from '@lamna/parametric';
+import type { WardrobeInternal } from '@lamna/types';
 
 const shade = { id:'lamp', catalogItemId:'built-in:decor:lt-floor', position:{x:1250,y:700}, orientation:0,
   scale:1, z:0, lamp:{on:false, lumens:800, kelvin:3000} };
 const room = (extra: Record<string, unknown>) =>
   projectStateToScene(JSON.stringify({rooms:[{id:'room',name:'Room',walls:[],modules:[],...extra}]})).rooms[0]!;
+
+it('exports an integrated shelf light using its cabinet transform, length and saved output', () => {
+  const cabinet = { id: 'wardrobe', type: 'base', x: 1000, y: 500, width: 700, depth: 600,
+    height: 2200, thick: 18, orientation: 90 };
+  const insert: WardrobeInternal = { id: 'shelf-led', moduleId: cabinet.id, kind: 'led-strip', anchor: 'shutter',
+    u: 0, v: 96, width: 650, height: 4, ledKelvin: 3000, ledLumensPerM: 450 };
+  const scene = (module = cabinet, shelf = insert) => room({ modules: [module], wardrobeInternals: [shelf] });
+  const light = scene().lights![0]!;
+  const unrotated = scene({ ...cabinet, orientation: 0 }).lights![0]!;
+  expect(light).toMatchObject({
+    id: insert.id, kind: 'strip', normalizeLuminousOutput: true,
+    color: '#' + kelvinToRgbHex(3000).toString(16).padStart(6, '0'),
+    housing: { style: 'shelf-strip', width: 650, angle: Math.PI / 2 },
+  });
+  expect(light.power).toBeCloseTo(0.65 * 450 / 300);
+  expect(light.y).toBe(unrotated.y);
+  expect(light.z).not.toBe(unrotated.z);
+  const recessed = scene(cabinet, { ...insert, ledInsetFromFrontMm: 60 }).lights![0]!;
+  expect(recessed.x).toBeCloseTo(light.x + 60);
+  expect(recessed.y).toBe(light.y);
+  expect(recessed.z).toBeCloseTo(light.z);
+  expect(recessed.power).toBe(light.power);
+  const backFacing = scene(cabinet, { ...insert, ledAim: 'cabinet-back' }).lights![0]!;
+  expect(backFacing).toMatchObject({ x: light.x, y: light.y, z: light.z, power: light.power });
+  expect(backFacing.housing?.profileFace?.normal).toMatchObject({ z: 0 });
+  expect(backFacing.housing?.profileFace?.normal.x).toBeCloseTo(1);
+  expect(backFacing.housing?.profileFace?.normal.y).toBeCloseTo(0);
+  expect(room({ modules: [{ ...cabinet, hidden: true }], wardrobeInternals: [insert] }).lights).toEqual([]);
+});
 
 it('retains fixture intent even if a decorative lamp is off', () => {
   const off = room({decor:[shade]});

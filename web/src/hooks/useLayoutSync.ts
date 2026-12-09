@@ -37,7 +37,7 @@ export function useLayoutSync() {
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const unsub = useWorkspaceStore.subscribe((state, prev) => {
-      if (!hydrated.current) return;
+      if (!hydrated.current || state.presentMode || prev.presentMode) return;
       if (state.layout === prev.layout) return;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {

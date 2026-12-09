@@ -1,6 +1,7 @@
 import type { DecorInstance } from '@lamna/types';
-import { residentialCollections, roundedSofaAssetSlug } from './residentialFurniture.js';
+import { relaxedBedAssetSlug, residentialCollections, roundedSofaAssetSlug } from './residentialFurniture.js';
 import { gridDepth, gridWidth, residentialSurfaces } from './residentialSurfaces.js';
+import { bedGridDepth, bedGridWidth, bedSurfaces } from './bedSurfaces.js';
 import { sofaGridDepth, sofaGridWidth, sofaSurfaces } from './sofaSurfaces.js';
 
 const bounds = new Map(residentialCollections.flatMap(collection => collection.models)
@@ -8,7 +9,7 @@ const bounds = new Map(residentialCollections.flatMap(collection => collection.m
 const decoded = new Map<string, string>();
 
 /** Interpolate elevations sampled from the actual bundled furniture meshes. */
-export function residentialSupportHeight(instance: DecorInstance, x: number, z: number) {
+export function residentialSupportHeight(instance: DecorInstance, x: number, z: number, denseBed = false) {
   const slug = instance.catalogItemId.replace(/^built-in:decor:/, '');
   const size = bounds.get(slug);
   if (!size || instance.catalogModel?.modelUrl) return;
@@ -19,10 +20,14 @@ export function residentialSupportHeight(instance: DecorInstance, x: number, z: 
   const u = (dx * Math.cos(angle) - dz * Math.sin(angle)) / width + .5;
   const v = (dx * Math.sin(angle) + dz * Math.cos(angle)) / depth + .5;
   if (u < 0 || u > 1 || v < 0 || v > 1) return;
-  const surface = instance.sofaArmShape === 'rounded' ? roundedSofaAssetSlug(slug) ?? slug : slug;
-  const denseData = sofaSurfaces.get(surface);
-  const columns = denseData ? sofaGridWidth : gridWidth;
-  const rows = denseData ? sofaGridDepth : gridDepth;
+  const relaxedBed = instance.duvetStyle === 'relaxed' ? relaxedBedAssetSlug(slug) : undefined;
+  const surface = relaxedBed ||
+    (instance.sofaArmShape === 'rounded' && roundedSofaAssetSlug(slug)) || slug;
+  const bedData = denseBed || relaxedBed ? bedSurfaces.get(surface) : undefined;
+  const sofaData = sofaSurfaces.get(surface);
+  const denseData = bedData ?? sofaData;
+  const columns = bedData ? bedGridWidth : sofaData ? sofaGridWidth : gridWidth;
+  const rows = bedData ? bedGridDepth : sofaData ? sofaGridDepth : gridDepth;
   const key = denseData ? 'dense:' + surface : surface;
   let heights = decoded.get(key);
   if (!heights) {

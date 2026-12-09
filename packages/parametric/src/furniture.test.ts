@@ -1,7 +1,25 @@
+import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { builtInFurnitureModelUrl, catalogFurnitureOutline, catalogFurnitureParts, furnitureLampSettings, furnitureModelFit, furnitureModelUrl, furnitureFinishVariants, furnitureSubject, hasEditableUpholstery, supplierLampOptics, supplierUpholstery } from './furniture.js';
+import { builtInFurnitureModelUrl, catalogFurnitureOutline, catalogFurnitureParts, furnitureLampSettings, furnitureModelFit, furnitureModelUrl, furnitureFinishVariants, furnitureSubject, hasEditableUpholstery, supplierLampOptics, supplierUpholstery, supportsSupplierFabricColor } from './furniture.js';
 import { pointInPolygon } from './placementWarnings.js';
 import { DECOR_SEED } from './decorCatalog.js';
+
+it.each([
+  'studio-channel-lumbar', 'studio-quilted-euro', 'studio-linen-bolster',
+  'studio-round-tufted-cushion', 'studio-layered-bed-pillows', 'studio-hanging-linen-shirt',
+  'studio-hanging-cardigan',
+])('targets one fabric material when dyeing %s', slug => {
+  const item = { id: 'prop', catalogItemId: 'built-in:decor:' + slug,
+    position: { x: 1500, y: 1200 }, z: 0, orientation: 0, scale: 1 };
+  expect(supportsSupplierFabricColor(item)).toBe(true);
+  expect(supplierUpholstery(item)).toBeUndefined();
+  const upholstery = supplierUpholstery({ ...item, tint: '#baaa94' })!;
+  expect(upholstery).toMatchObject({ color: '#baaa94', keepBaseColorTexture: true });
+  const glb = readFileSync(new URL('../../../web/public/furniture/' + slug + '.glb', import.meta.url));
+  const asset = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)));
+  expect(asset.materials.filter((material: { name: string }) => material.name.startsWith(upholstery.materialPrefix)))
+    .toHaveLength(1);
+});
 
 it('retains wood grain on a stained tabletop without changing its shape or legs', () => {
   const table = { id: 'table', catalogItemId: 'built-in:decor:dining-6',
@@ -13,7 +31,10 @@ it('retains wood grain on a stained tabletop without changing its shape or legs'
   const bare = catalogFurnitureParts({ ...table, tint: undefined, keepWoodGrain: true });
   expect(bare.at(-1)?.finish).toBe('wood');
   const round = { ...table, catalogItemId: 'built-in:decor:dining-6-round' };
-  expect(catalogFurnitureParts({ ...round, keepWoodGrain: true })).toEqual(catalogFurnitureParts(round));
+  const roundParts = catalogFurnitureParts(round);
+  expect(roundParts.at(-1)?.shape).toBe('cylinder');
+  expect(catalogFurnitureParts({ ...round, keepWoodGrain: true })).toEqual(roundParts.map((part, index) =>
+    index === roundParts.length - 1 ? { ...part, finish: 'stained-teak-veneer' } : part));
 });
 
 it('keeps the six fitted chandelier bulbs at the scaled and rotated mesh positions', () => {
@@ -177,6 +198,23 @@ it('recolours neutral studio weave without replacing the asset or its base colou
       catalogModel: { name: 'Imported sofa', decorKind: 'sofa', defaultWidth: 2200, defaultDepth: 950, defaultHeight: 800, modelUrl: '/other.glb' },
     })).toBeUndefined();
   }
+});
+
+it('recolours only the primary duvet on a catalog bed while preserving the mesh', () => {
+  const bed = { id: 'bed', catalogItemId: 'built-in:decor:studio-bed-channel',
+    position: { x: 0, y: 0 }, z: 0, orientation: 0, scale: 1 };
+  const tinted = { ...bed, tint: '#d1beaa' };
+  expect(supportsSupplierFabricColor(bed)).toBe(true);
+  expect(supplierUpholstery(bed)).toBeUndefined();
+  expect(supplierUpholstery(tinted)).toEqual({
+    materialPrefix: 'Washed linen', color: '#d1beaa', keepBaseColorTexture: true,
+    sheenTintWhiteShare: 0.45,
+  });
+  expect(furnitureModelUrl(tinted)).toBe(furnitureModelUrl(bed));
+  expect(supplierUpholstery({ ...bed, fabricSheenPercent: 100 })).toBeUndefined();
+  expect(supplierUpholstery({ ...bed, fabricSheenPercent: 0 })).toMatchObject({
+    materialPrefix: 'Washed linen', sheenScale: 0,
+  });
 });
 
 it('offers linen finishes on the scanned pillow pair and preserves the original model for older placements', () => {

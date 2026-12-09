@@ -65,3 +65,27 @@ export function formatLengthMmCompact(mm: number, unit: DisplayLengthUnit): stri
       return `${sign}${Math.round(v)} mm`;
   }
 }
+
+/** Parse explicit unit suffixes while keeping bare values in model millimetres. */
+export function parseMeasurementLengthMm(text: string): number | null {
+  const value = text.trim().toLowerCase().replace(/[′’]/g, "'").replace(/[″”]/g, '"');
+  if (!value) return null;
+  const bare = Number(value);
+  if (Number.isFinite(bare)) return bare > 0 ? bare : null;
+
+  const metric = /^(\d*\.?\d+)\s*(mm|cm|m)$/.exec(value);
+  if (metric) {
+    const scale = metric[2] === 'm' ? 1000 : metric[2] === 'cm' ? 10 : 1;
+    const mm = Number(metric[1]) * scale;
+    return Number.isFinite(mm) && mm > 0 ? mm : null;
+  }
+
+  const imperial = /^(?:(\d*\.?\d+)\s*(?:ft|feet|foot|')\s*)?(?:(?:(\d*\.?\d+)(?:\s+(\d+)\/(\d+))?|(\d+)\/(\d+))\s*(?:in|inches|inch|"))?$/.exec(value);
+  if (!imperial) return null;
+  const [, feet, inches, mixedNumerator, mixedDenominator, fractionNumerator, fractionDenominator] = imperial;
+  const numerator = mixedNumerator ?? fractionNumerator;
+  const denominator = mixedDenominator ?? fractionDenominator;
+  const fraction = numerator === undefined ? 0 : Number(numerator) / Number(denominator);
+  const mm = Number(feet ?? 0) * 304.8 + (Number(inches ?? 0) + fraction) * 25.4;
+  return Number.isFinite(mm) && mm > 0 ? mm : null;
+}

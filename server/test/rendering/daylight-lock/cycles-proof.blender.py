@@ -9,7 +9,8 @@ configure = runpy.run_path(str(Path(__file__).resolve().parents[3] / 'scripts/bl
 os.environ['BLENDER_USE_CYCLES'] = '1'
 os.environ['BLENDER_CYCLES_DEVICE'] = 'CPU'
 s = bpy.context.scene
-transport = {'max_bounces': 16, 'diffuse_bounces': 8, 'glossy_bounces': 8, 'transparent_max_bounces': 16}
+transport = {'max_bounces': 16, 'diffuse_bounces': 8, 'glossy_bounces': 8, 'transparent_max_bounces': 16,
+             'sample_clamp_indirect': 32}
 for kind, detail, proof, expected in (
     ('still_fhd', False, True, 12), ('still_fhd', False, False, 128),
     ('still_fhd', True, True, 256), ('panorama_360', False, True, 96),

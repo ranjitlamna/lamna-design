@@ -1,7 +1,77 @@
 import { expect, it } from 'vitest';
 import { DecorInstanceSchema, FurnitureModelUrlSchema, type CatalogItem, type Space } from '@lamna/types';
-import { diningChairOrientation, placeCatalogDecor } from './decorPlacement.js';
+import { cabinetShelfSupports, diningChairOrientation, insetBasinWorktopOpening, placeCatalogDecor, rugSupportElevation, surfaceAccessoryElevation } from './decorPlacement.js';
 import { DECOR_SEED } from './decorCatalog.js';
+
+it('rests furniture on the rotated rug pile only when it supports the full footprint', () => {
+  const rug = { id: 'rug', catalogItemId: 'built-in:decor:rug-1x2', position: { x: 1000, y: 1000 },
+    orientation: 90, z: 4, scale: 1, sizeFactors: { width: 1, height: 1.5, depth: 1 } };
+  const table = { id: 'table', catalogItemId: 'built-in:decor:table-coffee-rect', position: rug.position,
+    orientation: 0, z: 0, scale: 1 };
+  const room: Space = { id: 'room', name: 'Living', walls: [], modules: [], decor: [rug, table] };
+  expect(rugSupportElevation(room, table)).toBeCloseTo(19);
+  expect(rugSupportElevation({ ...room, decor: [{ ...rug, rugPile: 'chevron' }] }, table)).toBeCloseTo(19);
+  expect(rugSupportElevation(room, { ...table, orientation: 90 })).toBeUndefined();
+  expect(rugSupportElevation(room, { ...table, position: { x: 1405, y: 1000 } })).toBeUndefined();
+  expect(rugSupportElevation({ ...room, decor: [] }, table)).toBeUndefined();
+  const round = { ...rug, catalogItemId: 'built-in:decor:rug-round-150' };
+  expect(rugSupportElevation({ ...room, decor: [round] }, table)).toBeCloseTo(19);
+  expect(rugSupportElevation({ ...room, decor: [round] }, { ...table, position: { x: 1080, y: 1000 } })).toBeUndefined();
+});
+
+it('fits one opening to the bundled basin and rejects overlapping or ambiguous slabs', () => {
+  const top = {
+    id: 'stone', polygon: [{x: 0, y: 0}, {x: 1000, y: 0}, {x: 1000, y: 800}, {x: 0, y: 800}],
+    topZ: 900, thickness: 35, overhang: 0, material: 'White Marble', edgeProfile: 'eased' as const,
+  };
+  const room: Space = { id: 'room', name: 'Room', walls: [], modules: [], worktops: [top] };
+  const item = { id: 'basin', catalogItemId: 'built-in:decor:acc-inset-sink',
+    position: { x: 500, y: 400 }, z: 900, orientation: 90, scale: 1,
+    sizeFactors: { width: 1.25, height: 1, depth: .75 } };
+  const result = insetBasinWorktopOpening(room, item)!;
+  expect(result.worktopId).toBe(top.id);
+  expect(result.cutouts[0]).toHaveLength(72);
+  expect(Math.max(...result.cutouts[0]!.map(p => p.x))).toBeCloseTo(671);
+  expect(Math.max(...result.cutouts[0]!.map(p => p.y))).toBeCloseTo(685);
+  expect(insetBasinWorktopOpening(room, { ...item, position: { x: 100, y: 400 } })).toBeUndefined();
+  expect(insetBasinWorktopOpening({ ...room, worktops: [top, { ...top, id: 'upper' }] }, item)).toBeUndefined();
+  expect(insetBasinWorktopOpening({ ...room, worktops: [{ ...top, cutouts: result.cutouts }] }, item)).toBeUndefined();
+  const otherOpening = [{ x: 40, y: 40 }, { x: 60, y: 40 }, { x: 60, y: 60 }, { x: 40, y: 60 }];
+  const withExistingOpening = { ...room, worktops: [{ ...top, cutouts: [otherOpening] }] };
+  expect(insetBasinWorktopOpening(withExistingOpening, item)?.cutouts).toEqual([otherOpening, result.cutouts[0]]);
+});
+
+it('rests an accessory on the actual top panel of a rotated cabinet without a worktop', () => {
+  const room: Space = { id: 'bedroom', name: 'Bedroom', walls: [], modules: [{
+    id: 'nightstand', type: 'base', x: 1000, y: 500, orientation: 90,
+    width: 520, height: 450, depth: 430, thick: 18, shelves: 1, drawers: 2, material: 'Natural Oak',
+  }] };
+  const item = { id: 'vase', catalogItemId: 'built-in:decor:studio-ceramic-vase-02',
+    position: { x: 800, y: 760 }, z: 560, orientation: 0, scale: 1 };
+  expect(surfaceAccessoryElevation(room, item)).toBe(450);
+  expect(surfaceAccessoryElevation(room, { ...item, position: { x: 1020, y: 760 } })).toBeUndefined();
+});
+
+it('only offers cabinet shelves that contain the footprint and leave clearance above', () => {
+  const room: Space = { id: 'display', name: 'Display', walls: [], modules: [{
+    id: 'cabinet', type: 'wall', x: 1000, y: 500, orientation: 90, mountBottomMm: 1000,
+    width: 600, height: 900, depth: 400, thick: 18, shelves: 2, drawers: 0, material: 'Natural Oak',
+  }] };
+  const item = { id: 'vase', catalogItemId: 'built-in:decor:studio-ceramic-vase-02',
+    position: { x: 800, y: 800 }, z: 0, orientation: 0, scale: .5 };
+  const supports = cabinetShelfSupports(room, item);
+  expect(supports.map(shelf => shelf.id)).toEqual(['cabinet-shelf-1', 'cabinet-shelf-2']);
+  expect(supports[0]!.z).toBeGreaterThan(1000);
+  expect(cabinetShelfSupports(room, { ...item, position: { x: 965, y: 800 } })).toEqual([]);
+  expect(cabinetShelfSupports(room, { ...item, sizeFactors: { width: 1, depth: 1, height: 5 } })).toEqual([]);
+  const angled = { ...room, modules: [{ ...room.modules[0]!, orientation: 45 }] };
+  const longProp = {
+    ...item, scale: 1, position: { x: 1000 + 100 * Math.SQRT1_2, y: 500 + 500 * Math.SQRT1_2 },
+    catalogModel: { name: 'Long tray', decorKind: 'art' as const, defaultWidth: 430, defaultDepth: 90, defaultHeight: 40 },
+  };
+  expect(cabinetShelfSupports(angled, { ...longProp, orientation: -45 })).toHaveLength(2);
+  expect(cabinetShelfSupports(angled, { ...longProp, orientation: 45 })).toEqual([]);
+});
 
 it.each(['/uploads/', '/uploads/imports/', '/api/v1/catalog/personal-models/'])(
   'persists a catalogue model under %s with nullable fields returned by the catalogue', prefix => {

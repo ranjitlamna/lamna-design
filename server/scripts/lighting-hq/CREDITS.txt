@@ -10,3 +10,7 @@ https://polyhaven.com/a/residential_garden
 night.exr is the original 4096 × 2048 Dikhololo Night panorama by Greg Zaal,
 Poly Haven, CC0. The native worker uses it for the separately selected backdrop.
 https://polyhaven.com/a/dikhololo_night
+
+suburban-garden.hdr is the original 4096 x 2048 Suburban Garden panorama by
+Dimitrios Savva and Jarod Guest, Poly Haven, CC0.
+https://polyhaven.com/a/suburban_garden

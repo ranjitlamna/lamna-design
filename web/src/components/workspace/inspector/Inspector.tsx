@@ -29,6 +29,11 @@ export function Inspector() {
   const selectedModuleId = useDesignStore((s) => s.selectedModuleId);
   const selectedRoomId = useDesignStore((s) => s.selectedRoomId);
 
+  const selectedFurniture = useDesignStore(s => s.state.rooms.find(room => room.id === selection.parentId)
+    ?.decor?.find(item => item.id === selection.id));
+  const selectedLeader = useDesignStore(s => s.state.rooms.find(room => room.id === selection.parentId)
+    ?.leaders?.find(note => note.id === selection.id));
+
   if (selectionMulti.length > 1) {
     return <MultiSelectInspector selectionMulti={selectionMulti} />;
   }
@@ -49,6 +54,16 @@ export function Inspector() {
     case 'module-door-leaf':
     case 'wardrobe-internal':
       return <ModuleInspector />;
+    case 'decor':
+      return selectedFurniture ? <div className="space-y-1 p-4 text-xs">
+        <strong>Furniture or appliance selected</strong>
+        <p>Use Outliner to edit its size and finish. Press Delete to remove it.</p>
+      </div> : <EmptyState />;
+    case 'comment':
+      return selectedLeader ? <div className="space-y-1 p-4 text-xs">
+        <strong>Installation note</strong>
+        <p>{selectedLeader.text}</p>
+      </div> : <EmptyState />;
     case 'room':
       return <RoomInspector />;
     case 'wall':

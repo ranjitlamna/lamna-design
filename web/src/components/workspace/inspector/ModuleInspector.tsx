@@ -9,9 +9,12 @@ import { ShutterInlaySketch } from './ShutterInlaySketch';
 import type { DoorStyle, Module, ModuleStyle, WardrobeInternal, ModuleType } from '@lamna/types';
 import {
   wardrobeBoard,
+  wardrobeLedStrip,
   wallMounted,
   cabinetCeilingIssue,
   cabinetGlassParts,
+  DEFAULT_CABINET_GLASS_ROUGHNESS,
+  DEFAULT_CABINET_GLASS_REED_DEPTH_MM,
   panelsOf,
   SHUTTER_GAP_MM,
   isBlindCorner,
@@ -219,7 +222,22 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
   const wardrobeFamily =
     (/wardrobe/i.test(catalogItemForModule?.category ?? '') &&
       !/loft/i.test(catalogItemForModule?.category ?? '')) ||
-    /^(wh|ws|wwi|wcorn)-/i.test(catalogSlug);
+    /^(wh|ws|wwi|wcorn)-/i.test(catalogSlug) ||
+    (!mod.catalogItemId && mod.type === 'base' && mod.height >= 1800);
+  const shelfLight: WardrobeInternal = {
+    id: moduleId,
+    moduleId,
+    kind: 'led-strip',
+    anchor: 'shutter',
+    u: 8,
+    v: 0,
+    width: mod.width - 2 * mod.thick - 16,
+    height: 8,
+    ledKelvin: 3500,
+    ledLumensPerM: 300,
+  };
+  const canAddShelfLight = (mod.type === 'base' || mod.type === 'wall' || mod.type === 'open')
+    && wardrobeLedStrip(mod, shelfLight, style) !== null;
   const blindCorner = /blind/i.test(catalogSlug);
 
   const applyRunWidthSwap = (newWidthMm: number) => {
@@ -383,6 +401,9 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
       <NumberField key={mod.id + '-height'} reviewSharedChanges label="Height" value={mod.height} onChange={(height) => set({ height })} min={50} max={6000} step={10} />
       {wallMounted(mod) && <NumberField key={mod.id + '-mount'} reviewSharedChanges
         label="Cabinet bottom above floor" value={mod.mountBottomMm ?? 1400}
+        min={0} step={1} onChange={mountBottomMm => set({ mountBottomMm })} />}
+      {mod.type === 'massing' && <NumberField key={mod.id + '-elevation'} reviewSharedChanges
+        label="Bottom above floor" value={mod.mountBottomMm ?? 0}
         min={0} step={1} onChange={mountBottomMm => set({ mountBottomMm })} />}
       {ceilingIssue ? <p role="alert" className="text-xs text-amber-700">{ceilingIssue}</p>
         : wallMounted(mod) && highestWall > 0 && mountedTop > highestWall &&
@@ -780,6 +801,17 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
       {(!section || section === 'fronts') && <>
       {fronts.some(front => front.role === 'shutter' && !front.shutterFace) && <fieldset className="space-y-2">
         <legend className="text-xs font-medium">Front appearance</legend>
+        {fronts.some(front => front.material.trim().toLowerCase() === 'natural oak' &&
+          !front.panelMaterials?.outer?.id && !front.localMaterialId) &&
+          <label className="grid gap-1">
+            <span className="text-xs">Natural oak grain</span>
+            <select aria-label="Natural oak grain" className="ws-input w-full" value={style?.oakGrainDirection ?? 'horizontal'}
+              onChange={event => setModuleStyle(roomId, { ...style, moduleId, doorStyle: style?.doorStyle ?? 'slab',
+                oakGrainDirection: event.target.value === 'vertical' ? 'vertical' : 'horizontal' })}>
+              <option value="horizontal">Horizontal</option>
+              <option value="vertical">Vertical</option>
+            </select>
+          </label>}
         <label className="grid gap-1">
           <span className="text-xs">Shutter presentation style</span>
           <select className="ws-input w-full" value={style?.doorStyle ?? 'slab'}
@@ -789,18 +821,68 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
             <option value="slab">Slab</option>
             <option value="shaker">Shaker</option>
             <option value="raised">Raised panel</option>
-            <option value="glass">Clear glass</option>
-            {style?.doorStyle === 'open' &&
-              <option value={style.doorStyle}>{style.doorStyle}</option>}
+            <option value="glass">Glass</option>
+            <option value="open">Open</option>
           </select>
         </label>
         {style?.doorStyle === 'glass' && <>
+          <NumberField label="Glass pane thickness" value={style.glassThicknessMm
+            ?? fronts.map(front => cabinetGlassParts(front, style)).find(Boolean)?.glass.size[2] ?? 5} unit="mm"
+            min={3} max={12} onChange={glassThicknessMm => setModuleStyle(roomId, { ...style, glassThicknessMm })} />
+          <label className="grid gap-1">
+            <span className="text-xs">Glass tint</span>
+            <select aria-label="Glass tint" className="ws-input w-full" value={style.glassTint ?? 'clear'}
+              onChange={event => {
+                const tint = event.target.value;
+                setModuleStyle(roomId, { ...style, glassTint: tint === 'smoke' || tint === 'bronze' ? tint : undefined });
+              }}>
+              <option value="clear">Clear</option>
+              <option value="smoke">Smoke</option>
+              <option value="bronze">Bronze</option>
+            </select>
+          </label>
+          <label className="grid gap-1">
+            <span className="text-xs">Glass texture</span>
+            <select aria-label="Glass texture" className="ws-input w-full" value={style.glassTexture ?? 'smooth'}
+              onChange={event => setModuleStyle(roomId, { ...style,
+                glassTexture: event.target.value === 'reeded' ? 'reeded' : undefined })}>
+              <option value="smooth">Smooth</option>
+              <option value="reeded">Reeded</option>
+            </select>
+          </label>
+          {style.glassTexture === 'reeded' && <>
+            <NumberField label="Glass reed depth" value={style.glassReedDepthMm ?? DEFAULT_CABINET_GLASS_REED_DEPTH_MM}
+              min={.25} max={1.5} step={.05} precision={2} unit="mm"
+              onChange={glassReedDepthMm => setModuleStyle(roomId, {
+                ...style, glassReedDepthMm: glassReedDepthMm === DEFAULT_CABINET_GLASS_REED_DEPTH_MM ? undefined : glassReedDepthMm,
+              })} />
+            <p className="text-xs text-[color:var(--muted-foreground)]">Reed depth is limited to 30% of the pane thickness.</p>
+          </>}
+          <NumberField label="Glass reflection roughness" value={style.glassRoughness ?? DEFAULT_CABINET_GLASS_ROUGHNESS}
+            min={.005} max={.15} step={.005} scrubSensitivity={.001} precision={3} unit=""
+            onChange={glassRoughness => setModuleStyle(roomId, {
+              ...style, glassRoughness: glassRoughness === DEFAULT_CABINET_GLASS_ROUGHNESS ? undefined : glassRoughness,
+            })} />
           <label className="flex items-center gap-2 text-xs">
             <input type="checkbox" checked={style.glassFrameWidthMm != null}
               onChange={event => setModuleStyle(roomId, { ...style, glassFrameWidthMm: event.target.checked ? 24 : undefined })} />
-            Add charcoal glass frame
+            Add glass frame
           </label>
           {style.glassFrameWidthMm != null && <>
+            <label className="grid gap-1">
+              <span className="text-xs">Glass frame finish</span>
+              <select aria-label="Glass frame finish" className="ws-input w-full"
+                value={style.glassFrameFinish ?? 'charcoal'}
+                onChange={event => {
+                  const finish = event.target.value;
+                  setModuleStyle(roomId, { ...style,
+                    glassFrameFinish: finish === 'powder-coated-black' || finish === 'satin-brass' ? finish : undefined });
+                }}>
+                <option value="charcoal">Charcoal</option>
+                <option value="powder-coated-black">Powder-coated black</option>
+                <option value="satin-brass">Satin brass</option>
+              </select>
+            </label>
             <NumberField label="Glass frame width" value={style.glassFrameWidthMm}
               min={12} max={60} onChange={glassFrameWidthMm => setModuleStyle(roomId, { ...style, glassFrameWidthMm })} />
             {fronts.some(front => cabinetGlassParts(front, style)?.frame.length === 0) &&
@@ -1227,12 +1309,13 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
           onChange={caption => set({ installationImage: { ...mod.installationImage!, caption: caption.slice(0, 140) } })} />
         <button type="button" className="text-xs underline" data-testid="remove-reference-image" onClick={() => set({ installationImage: undefined, installationImageRemoved: true })}>Remove reference image</button>
       </>}
-      {wardrobeFamily || wardrobeRows.length > 0 ? (
+      {wardrobeFamily || canAddShelfLight || wardrobeRows.length > 0 ? (
       <>
-      <SectionHeader title="Wardrobe inserts (BOQ)" />
+      <SectionHeader title={wardrobeFamily ? 'Wardrobe inserts (BOQ)' : 'Cabinet inserts (BOQ)'} />
       <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug mt-1 mb-1">
-        Mirrors, rods, partitions, LED strips, and pull-out kit appear on the cutlist / quote. Use shutter anchor for
-        opening-clipped inserts; pick inserts in 3D to match the inspector row.
+        {wardrobeFamily
+          ? 'Mirrors, rods, partitions, LED strips, and pull-out kit appear on the cutlist / quote. Use shutter anchor for opening-clipped inserts; pick inserts in 3D to match the inspector row. LED strips also light native stills.'
+          : 'Shelf LED strips light the cabinet in native stills. Set the drop from the top to position a strip under a shelf.'}
       </p>
       {wardrobeRows.length === 0 ? (
         <p className="text-[10px] text-[color:var(--muted-foreground)] italic py-1">No inserts yet.</p>
@@ -1284,9 +1367,9 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
                     ))}
                   </select>
                 </label>
-                {w.kind !== 'vertical-divider' && <NumberField label="W mm" value={w.width}
+                {w.kind !== 'vertical-divider' && <NumberField label={w.kind === 'led-strip' ? 'Strip length' : 'W mm'} value={w.width}
                   onChange={width => updateWardrobeInternal(roomId, w.id, { width })} min={1} max={4000} step={1} />}
-                {w.kind !== 'shelf' && w.kind !== 'horizontal-partition' && <NumberField label="H mm" value={w.height}
+                {w.kind !== 'shelf' && w.kind !== 'horizontal-partition' && w.kind !== 'led-strip' && <NumberField label="H mm" value={w.height}
                   onChange={height => updateWardrobeInternal(roomId, w.id, { height })} min={1} max={4000} step={1} />}
                 {(() => {
                   const board = wardrobeBoard(mod, w, style);
@@ -1318,7 +1401,7 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
                   </select>
                 </label>
                 <NumberField
-                  label="U mm"
+                  label={w.kind === 'led-strip' ? (w.anchor === 'left' || w.anchor === 'right' ? 'Height from bottom' : 'Offset from left') : 'U mm'}
                   value={w.u ?? 0}
                   onChange={(u) => updateWardrobeInternal(roomId, w.id, { u: snapWardrobeOffsetMm(u) })}
                   min={0}
@@ -1326,7 +1409,7 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
                   step={32}
                 />
                 <NumberField
-                  label="V mm"
+                  label={w.kind === 'led-strip' ? (w.anchor === 'shutter' ? 'Drop from top' : w.anchor === 'back' ? 'Height from bottom' : 'Offset from back') : 'V mm'}
                   value={w.v ?? 0}
                   onChange={(v) => updateWardrobeInternal(roomId, w.id, { v: snapWardrobeOffsetMm(v) })}
                   min={0}
@@ -1375,7 +1458,7 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
                     />
                   </>
                 )}
-                {(w.kind === 'vertical-divider' || w.kind === 'horizontal-partition' || w.kind === 'shelf' || w.kind === 'led-strip') && (
+                {(w.kind === 'vertical-divider' || w.kind === 'horizontal-partition' || w.kind === 'shelf') && (
                   <div className="col-span-2">
                     <TextField
                       label="Insert material"
@@ -1388,8 +1471,34 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
                 )}
                 {w.kind === 'led-strip' && (
                   <>
+                    {w.anchor === 'shutter' && <NumberField
+                      label="Inset from shelf front"
+                      unit="mm"
+                      value={w.ledInsetFromFrontMm ?? 0}
+                      onChange={(ledInsetFromFrontMm) => updateWardrobeInternal(roomId, w.id, {
+                        ledInsetFromFrontMm: ledInsetFromFrontMm || undefined,
+                      })}
+                      min={0}
+                      max={mod.depth}
+                    />}
+                    {w.anchor === 'shutter' && (
+                      <label className="inspector-field">
+                        <span>Light direction</span>
+                        <select
+                          className="ws-input w-full"
+                          value={w.ledAim ?? 'down'}
+                          onChange={event => updateWardrobeInternal(roomId, w.id, {
+                            ledAim: event.target.value === 'cabinet-back' ? 'cabinet-back' : undefined,
+                          })}
+                        >
+                          <option value="down">Down</option>
+                          <option value="cabinet-back">Toward cabinet back</option>
+                        </select>
+                      </label>
+                    )}
                     <NumberField
-                      label="Kelvin"
+                      label="Color temperature"
+                      unit="K"
                       value={w.ledKelvin ?? 4000}
                       onChange={(ledKelvin) => updateWardrobeInternal(roomId, w.id, { ledKelvin })}
                       min={2500}
@@ -1397,7 +1506,8 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
                       step={100}
                     />
                     <NumberField
-                      label="lm/m"
+                      label="Output (lm/m)"
+                      unit=""
                       value={w.ledLumensPerM ?? 900}
                       onChange={(ledLumensPerM) => updateWardrobeInternal(roomId, w.id, { ledLumensPerM })}
                       min={50}
@@ -1420,6 +1530,14 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
           ))}
         </ul>
       )}
+      {canAddShelfLight && <button
+        type="button"
+        data-testid="add-shelf-led-strip"
+        className="w-full rounded-md border border-[color:var(--border)] px-2 py-1 text-[10px] font-medium hover:bg-[color:var(--muted)] mb-2"
+        onClick={() => addWardrobeInternal(roomId, { ...shelfLight, id: newId('wint') })}
+      >
+        + Add shelf LED strip
+      </button>}
       {wardrobeFamily ? (
       <button
         type="button"

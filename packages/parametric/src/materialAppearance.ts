@@ -22,6 +22,7 @@ export function laminateSampleUv(xMm: number, yMm: number, sample: LaminateSampl
 
 /** Nominal paint appearance in the absence of a supplier's measured material. */
 export function wallPaintRoughness(sheen?: WallPaintSheen): number {
+  if (sheen === 'limewash') return .96;
   return sheen === 'satin' ? .38 : sheen === 'eggshell' ? .58 : .85;
 }
 
@@ -31,9 +32,14 @@ export function worktopRenderRoughness(material: string, override?: number): num
 
 export function worktopMarbleTexture(material: string) {
   const name = material.trim().toLowerCase().replace(/[\s_-]+/g, ' ');
+  if (name === 'beige travertine') return 'travertine-beige';
   if (name === 'white marble') return 'marble-white';
   if (name === 'black marble') return 'marble-black';
   if (name === 'grey marble' || name === 'gray marble') return 'marble-grey';
+}
+
+export function worktopDefaultRepeatMm(texture?: ReturnType<typeof worktopMarbleTexture>): number {
+  return texture === 'travertine-beige' ? 1200 : 1000;
 }
 
 /** Remap the scan so mid-grey reaches the chosen sheen without clipping its detail. */
@@ -64,6 +70,9 @@ export function cataloguePanelSheen(name: string, laminateMasterId?: number): 'g
   if (/\b(?:\d+[\s-]*sf|sf[\s-]*\d+)\b/i.test(name)) return 'suede-hpl';
 }
 
+/** Median roughness of the bundled walnut veneer scan. */
+export const walnutVeneerRoughness = 147 / 255;
+
 /** Nominal display properties when a catalogue entry has no measured PBR maps. */
 export function stockSurface(name: string, sheen?: PanelSheen, laminateMasterId?: number): { roughness: number; metalness: number; clearcoat?: number; surfaceRelief?: 'hpl-suede' } | undefined {
   const finish = name.trim().toLowerCase();
@@ -76,6 +85,7 @@ export function stockSurface(name: string, sheen?: PanelSheen, laminateMasterId?
   if (sheen === 'suede-hpl') return { roughness: .57, metalness: 0, surfaceRelief: 'hpl-suede' };
   if (stainless) return { roughness: .32, metalness: .8 };
   if (laminateMasterId) return { roughness: .45, metalness: 0 };
+  if (finish === 'walnut veneer') return { roughness: walnutVeneerRoughness, metalness: 0 };
   return undefined;
 }
 
@@ -83,6 +93,13 @@ export function stockSurface(name: string, sheen?: PanelSheen, laminateMasterId?
 export function edgeBandStockSurface(name: string, laminateMasterId: number, sheen?: PanelSheen) {
   const finish = sheen ?? cataloguePanelSheen(name, laminateMasterId);
   return finish ? stockSurface('', finish) : undefined;
+}
+
+/** A colour-only stock front has the same dielectric finish in both renderers. */
+export function cabinetPanelSurface(name: string, sheen?: PanelSheen, laminateMasterId?: number,
+  useColourOnlyDefault = false) {
+  return stockSurface(name, sheen, laminateMasterId) ??
+    (useColourOnlyDefault && /^#[0-9a-f]{6}$/i.test(name.trim()) ? { roughness: .58, metalness: 0 } : undefined);
 }
 function namedMaterialColor(lower: string): string | undefined {
   if (/^#[0-9a-f]{6}$/.test(lower)) return lower;

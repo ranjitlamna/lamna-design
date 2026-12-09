@@ -1,6 +1,8 @@
 """Build the Lamna kitchen mixer and bentwood seating using Blender."""
+import json
 import math
 import runpy
+import struct
 import sys
 from pathlib import Path
 
@@ -121,6 +123,36 @@ def balustrade():
         rounded_box('Clear panel',(1.11,.01,.89),(x,0,.562),glass,.003)
 
 
+def add_balustrade_finish(path):
+    data = path.read_bytes()
+    json_size = struct.unpack_from('<I', data, 12)[0]
+    model = json.loads(data[20:20 + json_size])
+    binary_chunk = data[20 + json_size:]
+    steel_index = next(i for i, material in enumerate(model['materials']) if material['name'] == 'Brushed rail')
+    extension = 'KHR_materials_variants'
+    model.setdefault('extensionsUsed', []).append(extension)
+    model.setdefault('extensions', {})[extension] = {'variants': [{'name': 'Matte charcoal powder coat'}]}
+    coat_index = len(model['materials'])
+    model['materials'].append({
+        'name': 'Matte charcoal powder coat',
+        'pbrMetallicRoughness': {
+            'baseColorFactor': [.034, .037, .039, 1],
+            'roughnessFactor': .52,
+            'metallicFactor': 0,
+        },
+    })
+    for mesh in model['meshes']:
+        for primitive in mesh['primitives']:
+            if primitive.get('material') == steel_index:
+                primitive.setdefault('extensions', {})[extension] = {
+                    'mappings': [{'material': coat_index, 'variants': [0]}],
+                }
+    encoded = json.dumps(model, separators=(',', ':')).encode('utf-8')
+    encoded += b' ' * (-len(encoded) % 4)
+    header = struct.pack('<4sIII4s', b'glTF', 2, 20 + len(encoded) + len(binary_chunk), len(encoded), b'JSON')
+    path.write_bytes(header + encoded + binary_chunk)
+
+
 def seating(stool):
     wood=finish('Oiled oak',(.4,.24,.12),.37)
     nodes=wood.node_tree.nodes
@@ -213,5 +245,8 @@ for slug,build in [('studio-wire-shell-chair',shell_chair),('studio-courtyard-ba
     bpy.ops.object.join()
     obj=bpy.context.object
     bpy.ops.object.transform_apply(location=True,rotation=True,scale=True)
-    bpy.ops.export_scene.gltf(filepath=str(library/(slug+'.glb')),export_format='GLB',export_animations=False)
+    output = library / (slug + '.glb')
+    bpy.ops.export_scene.gltf(filepath=str(output),export_format='GLB',export_animations=False)
+    if build is balustrade:
+        add_balustrade_finish(output)
     print(slug,preview(slug,obj),flush=True)

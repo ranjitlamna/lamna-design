@@ -6,8 +6,12 @@ import {
   ArrowDownTrayIcon,
   BuildingOffice2Icon,
   ChevronDownIcon,
+  Cog6ToothIcon,
+  EllipsisHorizontalIcon,
+  ViewColumnsIcon,
   ChatBubbleLeftEllipsisIcon,
   ListBulletIcon,
+  MagnifyingGlassIcon,
   PaintBrushIcon,
   PhotoIcon,
   PresentationChartLineIcon,
@@ -56,7 +60,8 @@ import {
 } from './sketchupIcons';
 import { useWorkspace, useWorkspaceStore, type Tool } from '../../../stores/workspace.store';
 import { ViewModeSwitcher } from '../ViewModeSwitcher';
-import { sanitizeToolForView } from '../../../lib/toolContext';
+import { toolKeysForProfile } from '../../../lib/keymaps';
+import { activateEditorTool } from '../../../lib/activateEditorTool';
 import { runCsgBooleanFromSelection, runCsgBatchSubtractFromSelection } from '../../../lib/csgSelection';
 import { openHardwareCatalog } from '../../../lib/catalogFocus';
 import { runClientRenderFlow } from '../../../lib/clientRenderFlow';
@@ -78,7 +83,7 @@ import { closedRoomBoundary } from '@lamna/parametric';
 import { insetRoomRing } from '../../../lib/geometry';
 import { tileFloorPolygon } from '../../floor-plan/tools/TileTool';
 
-/** "Getting Started"-style top toolbar tools (the left palette repeats them). */
+/** The primary rail and its additional tools share one set of actions. */
 const SKETCHUP_TOOLS: { id: Tool; label: string; hint: string; Icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'select', label: 'Select', hint: 'Space', Icon: SuSelect },
   { id: 'wall', label: 'Line (wall)', hint: 'L', Icon: SuLine },
@@ -89,7 +94,7 @@ const SKETCHUP_TOOLS: { id: Tool; label: string; hint: string; Icon: React.Compo
   { id: 'massing', label: 'Push/Pull', hint: 'P', Icon: SuPushPull },
   { id: 'measure', label: 'Tape measure', hint: 'T', Icon: SuTape },
   { id: 'tile', label: 'Paint', hint: 'B', Icon: SuPaint },
-  { id: 'furnish', label: 'Components', hint: 'R', Icon: SuComponent },
+  { id: 'furnish', label: 'Components', hint: 'Shift+R', Icon: SuComponent },
 ];
 
 /** Freeform modeling — Track F discoverability (rev 15 P0.4). */
@@ -117,17 +122,23 @@ const DRAFT_TOOLS: { id: Tool; label: string; hint: string; Icon: React.Componen
   { id: 'angular', label: 'Angular dim', hint: 'A', Icon: SuProtractor },
 ];
 
-type ToolbarMenu = 'draft' | 'edit' | 'build' | 'window' | 'outputs' | 'collaboration' | null;
+type ToolbarMenu = 'tools' | 'draft' | 'edit' | 'build' | 'window' | 'outputs' | 'collaboration' | 'scenes' | null;
 
-export function SketchUpToolbar() {
+interface SketchUpToolbarProps {
+  renderShell: (controls: ReactNode, rail: ReactNode) => ReactNode;
+  sceneControls: ReactNode;
+  inspectorOpen: boolean;
+  onToggleInspector: () => void;
+}
+
+export function SketchUpToolbar({ renderShell, sceneControls, inspectorOpen, onToggleInspector }: SketchUpToolbarProps) {
   const queryClient = useQueryClient();
   const captureSnapshot = useSavedDesignSnapshot();
   const navigate = useNavigate();
   const designId = useOptionalDesignId();
   const active = useWorkspace((s) => s.activeTool);
   const orbitNav = useWorkspace((s) => s.orbitNavActive);
-  const setTool = useWorkspaceStore((s) => s.setTool);
-  const viewMode = useWorkspace((s) => s.viewMode);
+  const viewMode = useWorkspace(s => s.viewMode);
   const setViewMode = useWorkspaceStore((s) => s.setViewMode);
   const setOrbitNavActive = useWorkspaceStore((s) => s.setOrbitNavActive);
   const requestZoomExtents = useWorkspaceStore((s) => s.requestZoomExtents);
@@ -140,6 +151,9 @@ export function SketchUpToolbar() {
   const addModule = useDesignStore((s) => s.addModule);
   const keymap = useWorkspace((s) => s.keymap);
   const setKeymap = useWorkspaceStore((s) => s.setKeymap);
+  const setEditorLayout = useWorkspaceStore((s) => s.setEditorLayout);
+  const setShortcutsOpen = useWorkspaceStore((s) => s.setShortcutsOpen);
+  const togglePalette = useWorkspaceStore((s) => s.togglePalette);
   const [openMenu, setOpenMenu] = useState<ToolbarMenu>(null);
   const [arrayDialogOpen, setArrayDialogOpen] = useState(false);
   const [jaaliOpen, setJaaliOpen] = useState(false);
@@ -155,14 +169,29 @@ export function SketchUpToolbar() {
   const [clientRenderBusy, setClientRenderBusy] = useState(false);
   const [aiRenderBusy, setAiRenderBusy] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const railRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!openMenu) return;
     const onDoc = (event: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) setOpenMenu(null);
+      const target = event.target as Node;
+      if (!menuRef.current?.contains(target) && !railRef.current?.contains(target)) setOpenMenu(null);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      const root = menuRef.current?.contains(document.activeElement) ? menuRef.current
+        : railRef.current?.contains(document.activeElement) ? railRef.current : null;
+      if (!root) return;
+      event.preventDefault();
+      root.querySelector<HTMLButtonElement>('.lamna-menu-trigger[aria-expanded="true"]')?.focus();
+      setOpenMenu(null);
     };
     document.addEventListener('mousedown', onDoc);
-    return () => document.removeEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('mousedown', onDoc);
+      document.removeEventListener('keydown', onKey, true);
+    };
   }, [openMenu]);
 
   useEffect(() => {
@@ -305,13 +334,7 @@ export function SketchUpToolbar() {
     toast.success(`Kitchen run: ${result.summary}`);
   };
 
-  const pickTool = (tool: Tool) => {
-    // Plan-only tools (wall, measure, furnish…) need a plan canvas — flip
-    // pure-3D view to split so the tool is immediately usable.
-    if (sanitizeToolForView(tool, viewMode) !== tool) setViewMode('split');
-    setOrbitNavActive(false);
-    setTool(tool);
-  };
+  const pickTool = activateEditorTool;
 
   const btnCls = (isActive: boolean) =>
     `flex size-8 min-w-7 shrink items-center justify-center rounded-md transition ${
@@ -320,102 +343,70 @@ export function SketchUpToolbar() {
         : 'text-[color:var(--muted-foreground)] hover:bg-[color:var(--muted)] hover:text-[color:var(--foreground)]'
     }`;
 
-  return (
-    <div className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-[color:var(--border)] bg-[color:var(--card)] px-2 py-1">
-      <div className="flex flex-1 flex-wrap items-center gap-1">
-      {SKETCHUP_TOOLS.map((t) => (
-        <button
-          key={t.id}
-          type="button"
-          title={`${t.label} (${t.hint})`}
+  const primaryIds: ReadonlySet<Tool> = new Set(['select', 'wall', 'move', 'rotate', 'measure', 'tile', 'furnish']);
+  const toolTitle = (tool: Tool, label: string) => {
+    const key = tool === 'tile' ? (keymap === 'sketchup' ? 'b' : undefined)
+        : tool === 'furnish' && keymap === 'sketchup' ? 'Shift+R'
+      : Object.entries(toolKeysForProfile(keymap)).find(([, value]) => value === tool)?.[0];
+    return key ? `${label} (${key === ' ' ? 'Space' : key.length > 1 ? key : key.toUpperCase()})` : label;
+  };
+  const rail = (
+    <nav className="lamna-tool-rail" aria-label="Design tools" data-tour="tool-rail">
+      {SKETCHUP_TOOLS.filter(t => primaryIds.has(t.id)).map(t => (
+        <button key={t.id} type="button" title={toolTitle(t.id, t.label)}
+          aria-label={t.label} aria-pressed={t.id !== 'tile' && active === t.id && !orbitNav}
           onClick={() => t.id === 'tile' ? openPanel('materials') : pickTool(t.id)}
-          className={btnCls(active === t.id && !orbitNav)}
-        >
+          className={btnCls(t.id !== 'tile' && active === t.id && !orbitNav)}>
           <t.Icon className="size-5" />
         </button>
       ))}
-      <div className="mx-1 h-5 w-px bg-[color:var(--border)]" />
-      {FREEFORM_TOOLS.map((t) => (
-        <button
-          key={t.id}
-          type="button"
-          title={`${t.label} (${t.hint})`}
-          data-testid={`sketchup-freeform-${t.id}`}
-          onClick={() => t.id === 'tile' ? openPanel('materials') : pickTool(t.id)}
-          className={btnCls(active === t.id && !orbitNav)}
-        >
-          <t.Icon className="size-5" />
-        </button>
-      ))}
-      <button
-        type="button"
-        title="Boolean subtract (2 solids selected)"
-        data-testid="sketchup-freeform-subtract"
-        onClick={() => runCsgBooleanFromSelection('subtract')}
-        className={btnCls(false)}
-      >
-        <SuSubtract className="size-5" />
-      </button>
-      <div className="mx-1 h-5 w-px bg-[color:var(--border)]" />
-      <button
-        type="button"
-        title="Orbit (O)"
-        onClick={() => {
-          if (viewMode !== '3d' && viewMode !== 'walkthrough') setViewMode('3d');
-          setOrbitNavActive(true);
-        }}
-        className={btnCls(orbitNav)}
-      >
-        <SuOrbit className="size-5" />
-      </button>
-      <button type="button" title="Pan (H)" onClick={() => pickTool('pan')} className={btnCls(active === 'pan' && !orbitNav)}>
-        <SuPan className="size-5" />
-      </button>
-      <button
-        type="button"
-        title="Zoom extents (Z / Shift+Z drag-zoom)"
-        onClick={() => requestZoomExtents()}
-        className={btnCls(false)}
-      >
+      <button type="button" title="Zoom extents" aria-label="Zoom extents"
+        onClick={() => requestZoomExtents()} className={btnCls(false)}>
         <SuZoomExtents className="size-5" />
       </button>
-      <button
-        type="button"
-        title="Hardware catalog (Blum, Hettich, …)"
-        data-testid="sketchup-hardware-catalog"
-        onClick={openHardwareCatalogPanel}
-        className={btnCls(false)}
-      >
-        <SuHinge className="size-5" />
-      </button>
-      <div className="mx-1 h-5 w-px bg-[color:var(--border)]" />
-      <button
-        type="button"
-        title="Pattern array (grid / radial)"
-        data-testid="sketchup-pattern-array"
-        onClick={() => setArrayDialogOpen(true)}
-        className={btnCls(false)}
-      >
-        <SuArray className="size-5" />
-      </button>
-      <button
-        type="button"
-        title="Jaali wizard (fretwork macro)"
-        data-testid="sketchup-jaali"
-        onClick={() => setJaaliOpen(true)}
-        className={btnCls(false)}
-      >
-        <SuJaali className="size-5" />
-      </button>
-      <div ref={menuRef} className="relative flex flex-wrap items-center gap-0.5">
-        <ToolbarMenuButton label="Draft" active={openMenu === 'draft'}
+      <div ref={railRef} className="lamna-tool-groups">
+        <ToolbarMenuButton label="More tools" compactIcon={<EllipsisHorizontalIcon className="size-4" />}
+          testId="sketchup-toolbar-more" active={openMenu === 'tools'}
+          onClick={() => setOpenMenu(openMenu === 'tools' ? null : 'tools')} />
+        {openMenu === 'tools' && <ToolbarMenu>
+          {SKETCHUP_TOOLS.filter(t => !primaryIds.has(t.id)).map(t => (
+            <ToolbarMenuAction key={t.id} label={t.label} icon={<t.Icon className="size-4" />}
+              onClick={() => { closeMenu(); pickTool(t.id); }} />
+          ))}
+          {FREEFORM_TOOLS.filter(t => t.id !== 'draft-spline').map(t => (
+            <ToolbarMenuAction key={t.id} label={t.label} icon={<t.Icon className="size-4" />}
+              testId={`sketchup-freeform-${t.id}`} onClick={() => { closeMenu(); pickTool(t.id); }} />
+          ))}
+          <ToolbarMenuAction label="Orbit" hint="O" icon={<SuOrbit className="size-4" />} onClick={() => {
+            closeMenu();
+            if (viewMode !== '3d' && viewMode !== 'walkthrough') setViewMode('3d');
+            setOrbitNavActive(true);
+          }} />
+          <ToolbarMenuAction label="Zoom window" icon={<SuZoomExtents className="size-4" />} onClick={() => {
+            closeMenu();
+            useWorkspaceStore.getState().setZoomWindowActive(true);
+          }} />
+          <ToolbarMenuAction label="Pan" icon={<SuPan className="size-4" />}
+            onClick={() => { closeMenu(); pickTool('pan'); }} />
+          <ToolbarMenuAction label="Hardware catalog" icon={<SuHinge className="size-4" />}
+            testId="sketchup-hardware-catalog" onClick={openHardwareCatalogPanel} />
+          <ToolbarMenuAction label="Pattern array" icon={<SuArray className="size-4" />}
+            testId="sketchup-pattern-array" onClick={() => {
+              closeMenu();
+              railRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
+              setArrayDialogOpen(true);
+            }} />
+          <ToolbarMenuAction label="Jaali wizard" icon={<SuJaali className="size-4" />}
+            testId="sketchup-jaali" onClick={() => { closeMenu(); setJaaliOpen(true); }} />
+        </ToolbarMenu>}
+        <ToolbarMenuButton label="Draft" compactIcon={<SuLine className="size-4" />} active={openMenu === 'draft'}
           onClick={() => setOpenMenu(openMenu === 'draft' ? null : 'draft')} />
         {openMenu === 'draft' && <ToolbarMenu>
           {DRAFT_TOOLS.map(t => <ToolbarMenuAction key={t.id} label={t.label} testId={`sketchup-draft-${t.id}`} icon={<t.Icon className="size-4" />}
             onClick={() => { closeMenu(); pickTool(t.id); }} />)}
         </ToolbarMenu>}
         <ToolbarMenuButton
-          label="Edit"
+          label="Solid tools" compactIcon={<SuSubtract className="size-4" />}
           testId="sketchup-toolbar-edit"
           active={openMenu === 'edit'}
           onClick={() => setOpenMenu(openMenu === 'edit' ? null : 'edit')}
@@ -455,51 +446,7 @@ export function SketchUpToolbar() {
           </ToolbarMenu>
         ) : null}
         <ToolbarMenuButton
-          label="Window"
-          testId="sketchup-toolbar-window"
-          active={openMenu === 'window'}
-          onClick={() => setOpenMenu(openMenu === 'window' ? null : 'window')}
-        />
-        {openMenu === 'window' ? (
-          <ToolbarMenu>
-            <ToolbarMenuAction
-              icon={<BuildingOffice2Icon className="size-3.5" />}
-              label="Rooms"
-              hint="add · rename"
-              testId="sketchup-rooms-panel"
-              onClick={() => openDockPanel('rooms', { toggle: false })}
-            />
-            <ToolbarMenuAction
-              label="Lighting"
-              hint="fixtures · daylight"
-              testId="sketchup-lighting-panel"
-              onClick={() => openDockPanel('lighting', { toggle: false })}
-            />
-            <ToolbarMenuAction
-              icon={<BuildingOffice2Icon className="size-3.5" />}
-              label="Floors"
-              hint="slab · height"
-              testId="sketchup-floors-panel"
-              onClick={() => openDockPanel('floors')}
-            />
-            <ToolbarMenuAction
-              icon={<BuildingOffice2Icon className="size-3.5" />}
-              label="Buildings"
-              hint="clone · move"
-              testId="sketchup-buildings-panel"
-              onClick={() => openDockPanel('buildings')}
-            />
-            <ToolbarMenuAction
-              icon={<SwatchIcon className="size-3.5" />}
-              label="Materials"
-              hint="albedo"
-              testId="sketchup-materials-panel"
-              onClick={() => expandTraySection('materials')}
-            />
-          </ToolbarMenu>
-        ) : null}
-        <ToolbarMenuButton
-          label="Build"
+          label="Build" compactIcon={<WrenchScrewdriverIcon className="size-4" />}
           testId="sketchup-toolbar-build"
           active={openMenu === 'build'}
           onClick={() => setOpenMenu(openMenu === 'build' ? null : 'build')}
@@ -572,7 +519,118 @@ export function SketchUpToolbar() {
           </ToolbarMenu>
         ) : null}
         <ToolbarMenuButton
-          label="Outputs"
+          label="Collaboration" compactIcon={<ShareIcon className="size-4" />}
+          testId="sketchup-toolbar-collaboration"
+          active={openMenu === 'collaboration'}
+          onClick={() => setOpenMenu(openMenu === 'collaboration' ? null : 'collaboration')}
+        />
+        {openMenu === 'collaboration' ? (
+          <ToolbarMenu>
+            <ToolbarMenuAction
+              icon={<ShareIcon className="size-3.5" />}
+              label="Share link"
+              hint="read-only viewer"
+              onClick={() => openDockPanel('share')}
+            />
+            <ToolbarMenuAction
+              icon={<ChatBubbleLeftEllipsisIcon className="size-3.5" />}
+              label="Comments"
+              hint="3D threads"
+              onClick={() => {
+                openDockPanel('comments');
+                pickTool('comment');
+              }}
+            />
+          </ToolbarMenu>
+        ) : null}
+      </div>
+    </nav>
+  );
+
+  const controls = (
+    <div ref={menuRef} className="lamna-workspace-controls">
+      <ViewModeSwitcher compact />
+      <button type="button" className="lamna-header-action" title="Search commands (Ctrl+K)"
+        aria-label="Search commands" data-tour="command-palette" onClick={() => togglePalette()}>
+        <MagnifyingGlassIcon className="size-4" /><span className="lamna-action-label">Commands</span>
+      </button>
+      <button type="button" className="lamna-header-action" aria-label="Inspector"
+        aria-expanded={inspectorOpen} data-tour="inspector" title={inspectorOpen ? 'Collapse tray' : 'Expand tray'} onClick={onToggleInspector}>
+        <ViewColumnsIcon className="size-4" /><span className="lamna-action-label">Inspector</span>
+      </button>
+      <div className="relative">
+        <ToolbarMenuButton label="Scenes" compactIcon={<PhotoIcon className="size-4" />} active={openMenu === 'scenes'}
+          onClick={() => setOpenMenu(openMenu === 'scenes' ? null : 'scenes')} />
+        {openMenu === 'scenes' && <ToolbarMenu align="right">{sceneControls}</ToolbarMenu>}
+      </div>
+      <div className="relative">
+        <ToolbarMenuButton
+          label="Settings" compactIcon={<Cog6ToothIcon className="size-4" />}
+          testId="sketchup-toolbar-window"
+          active={openMenu === 'window'}
+          onClick={() => setOpenMenu(openMenu === 'window' ? null : 'window')}
+        />
+        {openMenu === 'window' ? (
+          <ToolbarMenu align="right" wide>
+            <p className="lamna-menu-heading">Workspace</p>
+            <label className="flex items-center justify-between gap-3 px-2 py-1.5">
+              Keymap
+              <select value={keymap} aria-label="Keymap profile" className="ws-input text-xs"
+                onChange={(e) => setKeymap(e.target.value as 'lamna' | 'sketchup', { preserveLayout: true })}>
+                <option value="sketchup">SketchUp keys</option>
+                <option value="lamna">Lamna keys</option>
+              </select>
+            </label>
+            <ToolbarMenuAction label="Keyboard shortcuts" hint="?" onClick={() => { closeMenu(); setShortcutsOpen(true); }} />
+            <ToolbarMenuAction label="Download keyboard shortcuts" hint="PDF" testId="download-shortcuts"
+              icon={<ArrowDownTrayIcon className="size-3.5" />} onClick={() => { closeMenu(); downloadShortcutGuide(); }} />
+            <ToolbarMenuAction label="Use staged layout" onClick={() => { closeMenu(); setEditorLayout('staged'); }} />
+            <div className="px-2 py-1.5"><SalesModeToggle /></div>
+            <DrawingPreferences />
+            <p className="lamna-menu-heading">Project</p>
+            <ToolbarMenuAction label="Site and drawing units" onClick={() => openDockPanel('world-site', { toggle: false })} />
+            <ToolbarMenuAction label="Outliner" onClick={() => openDockPanel('outliner', { toggle: false })} />
+            <ToolbarMenuAction label="Tags" onClick={() => openDockPanel('layers', { toggle: false })} />
+            <ToolbarMenuAction
+              icon={<BuildingOffice2Icon className="size-3.5" />}
+              label="Rooms"
+              hint="add · rename"
+              testId="sketchup-rooms-panel"
+              onClick={() => openDockPanel('rooms', { toggle: false })}
+            />
+            <ToolbarMenuAction
+              label="Lighting"
+              hint="fixtures · daylight"
+              testId="sketchup-lighting-panel"
+              onClick={() => openDockPanel('lighting', { toggle: false })}
+            />
+            <ToolbarMenuAction
+              icon={<BuildingOffice2Icon className="size-3.5" />}
+              label="Floors"
+              hint="slab · height"
+              testId="sketchup-floors-panel"
+              onClick={() => openDockPanel('floors')}
+            />
+            <ToolbarMenuAction
+              icon={<BuildingOffice2Icon className="size-3.5" />}
+              label="Buildings"
+              hint="clone · move"
+              testId="sketchup-buildings-panel"
+              onClick={() => openDockPanel('buildings')}
+            />
+            <ToolbarMenuAction
+              icon={<SwatchIcon className="size-3.5" />}
+              label="Materials"
+              hint="albedo"
+              testId="sketchup-materials-panel"
+              onClick={() => expandTraySection('materials')}
+            />
+          </ToolbarMenu>
+        ) : null}
+      </div>
+      <div className="relative">
+        <ToolbarMenuButton
+          label="Export" compactIcon={<ArrowDownTrayIcon className="size-4" />}
           testId="sketchup-toolbar-outputs"
           active={openMenu === 'outputs'}
           onClick={() => setOpenMenu(openMenu === 'outputs' ? null : 'outputs')}
@@ -683,61 +741,36 @@ export function SketchUpToolbar() {
             />
           </ToolbarMenu>
         ) : null}
-        <ToolbarMenuButton
-          label="Collaboration"
-          testId="sketchup-toolbar-collaboration"
-          active={openMenu === 'collaboration'}
-          onClick={() => setOpenMenu(openMenu === 'collaboration' ? null : 'collaboration')}
-        />
-        {openMenu === 'collaboration' ? (
-          <ToolbarMenu align="right">
-            <ToolbarMenuAction
-              icon={<ShareIcon className="size-3.5" />}
-              label="Share link"
-              hint="read-only viewer"
-              onClick={() => openDockPanel('share')}
-            />
-            <ToolbarMenuAction
-              icon={<ChatBubbleLeftEllipsisIcon className="size-3.5" />}
-              label="Comments"
-              hint="3D threads"
-              onClick={() => {
-                openDockPanel('comments');
-                pickTool('comment');
-              }}
-            />
-          </ToolbarMenu>
-        ) : null}
       </div>
-      </div>
-      <div className="ml-auto flex items-center gap-2">
-        <SalesModeToggle />
-        <ViewModeSwitcher />
-        <select
-          value={keymap}
-          onChange={(e) => setKeymap(e.target.value as 'lamna' | 'sketchup')}
-          className="rounded border border-[color:var(--border)] bg-[color:var(--background)] px-1.5 py-1 text-[10px]"
-          aria-label="Keymap profile"
-        >
-          <option value="sketchup">SketchUp keys</option>
-          <option value="lamna">Lamna keys</option>
-        </select>
-        <button
-          type="button"
-          data-testid="download-shortcuts"
-          onClick={downloadShortcutGuide}
-          className="inline-flex items-center gap-1 rounded border border-[color:var(--border)] bg-[color:var(--background)] px-1.5 py-1 text-[10px] hover:bg-[color:var(--muted)]"
-          title="Download Lamna and SketchUp shortcut PDF"
-        >
-          <ArrowDownTrayIcon className="size-3.5" />
-          Shortcuts
-        </button>
-      </div>
-      <PatternArrayDialog open={arrayDialogOpen} onClose={() => setArrayDialogOpen(false)} />
-      <JaaliWizard open={jaaliOpen} onClose={() => setJaaliOpen(false)} />
-      <CornerCabinetWizard open={cornerOpen} onClose={() => setCornerOpen(false)} />
     </div>
   );
+
+  return <>
+    {renderShell(controls, rail)}
+    <PatternArrayDialog open={arrayDialogOpen} onClose={() => setArrayDialogOpen(false)} />
+    <JaaliWizard open={jaaliOpen} onClose={() => setJaaliOpen(false)} />
+    <CornerCabinetWizard open={cornerOpen} onClose={() => setCornerOpen(false)} />
+  </>;
+}
+
+function DrawingPreferences() {
+  const grid = useWorkspace(s => s.showGrid);
+  const guides = useWorkspace(s => s.showSnapGuides);
+  const dimensions = useWorkspace(s => s.showAutoDimensions);
+  const toggleLayer = useWorkspaceStore(s => s.toggleLayer);
+  return <>
+    <p className="lamna-menu-heading">Drawing display</p>
+    {([
+      ['showGrid', 'Grid', grid],
+      ['showSnapGuides', 'Snap guides', guides],
+      ['showAutoDimensions', 'Automatic dimensions', dimensions],
+    ] as const).map(([key, label, checked]) => (
+      <label key={key} className="flex cursor-pointer items-center justify-between gap-3 px-2 py-1.5">
+        {label}
+        <input type="checkbox" checked={checked} onChange={() => toggleLayer(key)} />
+      </label>
+    ))}
+  </>;
 }
 
 function ToolbarMenuButton({
@@ -745,9 +778,11 @@ function ToolbarMenuButton({
   active,
   onClick,
   testId,
+  compactIcon,
 }: {
   label: string;
   active: boolean;
+  compactIcon?: ReactNode;
   onClick: () => void;
   testId?: string;
 }) {
@@ -755,15 +790,19 @@ function ToolbarMenuButton({
     <button
       type="button"
       data-testid={testId}
+      aria-expanded={active}
+      aria-label={label}
+      title={label}
       onClick={onClick}
-      className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-1 text-[11px] font-medium transition ${
+      className={`lamna-menu-trigger inline-flex items-center gap-0.5 rounded-md px-1.5 py-1 text-[11px] font-medium transition ${
         active
           ? 'bg-[color:var(--primary)]/15 text-[color:var(--primary)] ring-1 ring-[color:var(--primary)]/40'
           : 'text-[color:var(--muted-foreground)] hover:bg-[color:var(--muted)] hover:text-[color:var(--foreground)]'
       }`}
     >
-      {label}
-      <ChevronDownIcon className="size-3" />
+      {compactIcon}
+      <span className="lamna-action-label">{label}</span>
+      {!compactIcon && <ChevronDownIcon className="size-3" />}
     </button>
   );
 }
@@ -771,13 +810,16 @@ function ToolbarMenuButton({
 function ToolbarMenu({
   children,
   align = 'left',
+  wide = false,
 }: {
   children: ReactNode;
   align?: 'left' | 'right';
+  wide?: boolean;
 }) {
   return (
     <div
-      className={`absolute top-full z-50 mt-1 min-w-[200px] rounded-lg border border-[color:var(--border)] bg-[color:var(--card)] p-1 text-xs shadow-[var(--ws-shadow-strong)] ${
+      data-wide={wide || undefined}
+      className={`lamna-toolbar-menu data-[wide=true]:min-w-[250px] absolute top-full z-50 mt-1 min-w-[200px] rounded-lg border border-[color:var(--border)] bg-[color:var(--card)] p-1 text-xs shadow-[var(--ws-shadow-strong)] ${
         align === 'right' ? 'right-0' : 'left-0'
       }`}
     >

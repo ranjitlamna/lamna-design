@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Line, Circle, Text } from 'react-konva';
+import { Line, Circle } from 'react-konva';
+import { PlanText as Text } from '../PlanText';
 import { useDesignStore } from '../../../stores/design.store';
 import { newId } from '../../../lib/ids';
 import type { ToolHandler, WorldPoint } from './types';

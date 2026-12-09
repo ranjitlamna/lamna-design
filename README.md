@@ -35,10 +35,11 @@ Lamna Design is organized as four portals—**Designer**, **Production**, **MES 
 # 1. Install everything
 npm install
 
-# 2. Provision Postgres / SQLite + run migrations
+# 2. Provision local PostgreSQL and apply checked-in migrations
 cp server/.env.example server/.env
 cp web/.env.example   web/.env
-npm --workspace server run prisma:migrate
+npm --workspace server run prisma:deploy
+npm --workspace server run prisma:generate
 
 # 3. Start the API and the web app in two shells
 npm --workspace server run dev
@@ -46,6 +47,10 @@ npm --workspace web run dev
 ```
 
 The web app talks to the design-server on `http://localhost:3000/api/v1` and uses LamnaPlus (separate service) for auth + business data.
+
+For a local LamnaPlus API on port 5000, set `VITE_AUTH_API_URL=/lamna-auth/api`, `VITE_CRM_API_URL=/lamna-auth/api`, and `VITE_DESIGN_API_URL=/api/v1` in the web environment. Set `LAMNAPLUS_API_URL=http://localhost:5000/api` in the Design server environment. Use the same development JWT signing secret on both servers.
+
+The default catalogue ships with the checkout. Modules, hardware, finishes, components, appliances and props load through the catalogue after sign-in. The optional starter seed below adds 109 global module entries. The bundled furniture meshes and procedural models work without importing an organization catalogue.
 
 ### Verification (local)
 
@@ -192,8 +197,8 @@ server {
 ### One-shot data ops
 
 ```bash
-# Seed the curated starter catalog (~100 SKUs) into a target org.
-ORG_ID=cuid_xxx npm --workspace server run data:seed-catalog
+# Add the optional global starter catalog to the configured database.
+npm --workspace server run data:seed-catalog
 
 # Mirror legacy Project / Material rows into LamnaPlus and link Designs.
 npm --workspace server run data:backfill-lp                    # dry-run

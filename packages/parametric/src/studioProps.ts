@@ -28,6 +28,9 @@ const collections: Collection[] = [
   { category: 'decor-flowers', mount: 'surface', kind: 'plant', models: [scannedCalendula, ...botanicalModels, ...floralModels] },
   ...residentialCollections,
   { category: 'decor-objects', mount: 'surface', kind: 'art', models: [
+    ['studio-hanging-linen-shirt', 'Hanging linen shirt · stone', 665, 152, 729],
+    ['studio-hanging-cardigan', 'Hanging merino cardigan', 632, 157, 759],
+    ['studio-hanging-wool-coat', 'Hanging wool coat', 631, 148, 989],
     ["studio-brass-candleholders", "Brass candleholders", 1053, 365, 835],
     ["studio-wooden-candlestick", "Wooden candlestick", 97, 99, 220],
     ["studio-bronze-ray-statue", "Bronze ray statue", 707, 536, 590],
@@ -96,6 +99,7 @@ const collections: Collection[] = [
   { category: 'decor-storage', mount: 'surface', kind: 'art', models: [
     ["studio-wicker-basket-01", "Rectangular wicker basket", 383, 295, 117],
     ["studio-wicker-basket-02", "Wicker hamper with lid", 347, 254, 200],
+    ["studio-upright-vintage-suitcase", "Upright vintage suitcase", 694, 239, 568],
   ] },
   { category: 'decor-storage', mount: 'floor', kind: 'art', models: [
     ["studio-vintage-suitcase", "Vintage suitcase", 1608, 239, 568],
@@ -166,6 +170,7 @@ const collections: Collection[] = [
   { category: 'decor-textiles', mount: 'surface', kind: 'art', models: [
     ["studio-channel-lumbar", "Channel-stitched lumbar pillow", 620, 300, 145],
     ["studio-quilted-euro", "Sage quilted euro pillow", 530, 530, 159],
+    ["studio-leaning-linen-pillow", "Leaning linen pillow", 640, 291, 315],
     ["studio-linen-bolster", "Piped linen bolster", 184, 542, 184],
     ["studio-round-tufted-cushion", "Round button-tufted cushion", 530, 530, 140],
     ["studio-layered-bed-pillows", "Layered guest bed pillows", 640, 390, 222],

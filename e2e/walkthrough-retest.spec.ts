@@ -82,6 +82,7 @@ test.describe('12 Jun walkthrough retest smokes', () => {
 
   test('SketchUp toolbar exposes Pattern Array without TopRibbon Edit menu', async ({ page }) => {
     await openWalkthroughDesign(page);
+    await page.getByRole('button', { name: 'More tools' }).click();
     await expect(page.getByTestId('sketchup-pattern-array')).toBeVisible({ timeout: 10_000 });
     await page.getByTestId('sketchup-pattern-array').click();
     await expect(page.getByRole('heading', { name: /Pattern array/i })).toBeVisible({ timeout: 5_000 });
@@ -89,6 +90,7 @@ test.describe('12 Jun walkthrough retest smokes', () => {
 
   test('SketchUp toolbar exposes Jaali wizard entry', async ({ page }) => {
     await openWalkthroughDesign(page);
+    await page.getByRole('button', { name: 'More tools' }).click();
     await expect(page.getByTestId('sketchup-jaali')).toBeVisible({ timeout: 10_000 });
     await page.getByTestId('sketchup-jaali').click();
     await expect(page.getByRole('heading', { name: /Jaali wizard/i })).toBeVisible({ timeout: 5_000 });
@@ -116,6 +118,7 @@ test.describe('12 Jun walkthrough retest smokes', () => {
 
   test('jaali wizard applies 12 holes visible on plan and elevation', async ({ page }) => {
     await openWalkthroughDesign(page);
+    await page.getByRole('button', { name: 'More tools' }).click();
     await page.getByTestId('sketchup-jaali').click();
     await expect(page.getByRole('heading', { name: /Jaali wizard/i })).toBeVisible({ timeout: 5_000 });
 
@@ -162,6 +165,7 @@ test.describe('12 Jun walkthrough retest smokes', () => {
     await expect(page.getByText(/\d+\s*mm/).first()).toBeVisible({ timeout: 10_000 });
 
     // 3 — Pattern array (toolbar button, not TopRibbon Edit)
+    await page.getByRole('button', { name: 'More tools' }).click();
     await page.getByTestId('sketchup-pattern-array').click();
     await expect(page.getByRole('heading', { name: /Pattern array/i })).toBeVisible({ timeout: 5_000 });
     await page.getByRole('button', { name: 'Close' }).click();
@@ -209,6 +213,7 @@ test.describe('12 Jun walkthrough retest smokes', () => {
 
     // 9 — Jaali wizard (toolbar)
     await page.goto(`/design/${WALKTHROUGH_DESIGN_ID}`);
+    await page.getByRole('button', { name: 'More tools' }).click();
     await page.getByTestId('sketchup-jaali').click();
     await expect(page.getByRole('heading', { name: /Jaali wizard/i })).toBeVisible({ timeout: 5_000 });
     await page.getByRole('button', { name: 'Close' }).click();

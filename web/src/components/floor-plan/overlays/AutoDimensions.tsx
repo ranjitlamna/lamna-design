@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
-import { Group, Line, Text } from 'react-konva';
+import { Group, Line } from 'react-konva';
+import { PlanText as Text } from '../PlanText';
 import { formatLengthMmCompact } from '../../../lib/lengthDisplay';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspace } from '../../../stores/workspace.store';

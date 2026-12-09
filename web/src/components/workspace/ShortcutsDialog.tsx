@@ -68,6 +68,12 @@ export function ShortcutsDialog() {
           </button>
         ))}
       </div>
+      {keymap === 'sketchup' && (
+        <p className="mb-4 text-xs text-[color:var(--muted-foreground)]">
+          In Lamna, L draws a wall and R / C sketch on a 3D face. Use Components to place catalogue items,
+          Pattern Array for repeated copies, and Delete to remove a selection.
+        </p>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {Object.entries(grouped).map(([scope, list]) => (
           <section key={scope}>
