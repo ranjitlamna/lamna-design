@@ -62,6 +62,7 @@ interface BlenderModule {
   shutterRoutes?: import('@lamna/parametric').ShutterRouterBit[];
   photoAnchor?: [number, number];
   oakStockUvOrigin?: [number, number];
+  walnutStockUvOrigin?: [number, number];
   verticalOakGrain?: true;
   routedCore?: { name: string; color: string };
   sample?: import('@lamna/types').PanelSample;
@@ -479,6 +480,7 @@ export function projectStateToScene(
               ...(b.sample && { sample: b.sample }),
               ...(b.photoAnchor && { photoAnchor: b.photoAnchor }),
               ...(b.oakStockUvOrigin && { oakStockUvOrigin: b.oakStockUvOrigin }),
+              ...(b.walnutStockUvOrigin && { walnutStockUvOrigin: b.walnutStockUvOrigin }),
               ...(b.verticalOakGrain && { verticalOakGrain: true }),
               ...(b.geometry ? { geometry: b.geometry } : {}),
               x: b.x,

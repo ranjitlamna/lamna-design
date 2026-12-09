@@ -29,6 +29,7 @@ export interface BlenderSceneBox {
   automaticCountertop?: true;
   photoAnchor?: [number, number];
   oakStockUvOrigin?: [number, number];
+  walnutStockUvOrigin?: [number, number];
   verticalOakGrain?: true;
   geometry?: RenderBodyMesh;
   x: number;
@@ -343,11 +344,18 @@ export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Pu
     const box = solidToBox(mod, solid, center);
     for (const face of shutterFaceSurfaces(solid, solid.material, box.sample?.outer)) {
       let oakStockUvOrigin: [number, number] | undefined;
-      if (face.material === box.materialName && !box.sample?.outer && !box.laminateMasterId && face.material.trim().toLowerCase() === 'natural oak') {
+      let walnutStockUvOrigin: [number, number] | undefined;
+      const sameFinish = face.material === box.materialName;
+      const finishName = face.material.trim().toLowerCase();
+      const stockOak = sameFinish && finishName === 'natural oak';
+      const stockWalnut = finishName === 'walnut veneer';
+      if ((stockOak || stockWalnut) && !(sameFinish && (box.sample?.outer || box.laminateMasterId))) {
         // Native rendering chooses the stock coordinates only if no photo replaces the scan.
         const angle = (box.rotation ?? 0) * Math.PI / 180;
         const along = ((box.x + box.width / 2) * Math.cos(angle) + (box.z + box.depth / 2) * Math.sin(angle)) / 1000;
-        oakStockUvOrigin = [along, (box.y ?? box.height / 2) / 1000];
+        const origin: [number, number] = [along, (box.y ?? box.height / 2) / 1000];
+        if (stockOak) oakStockUvOrigin = origin;
+        if (stockWalnut) walnutStockUvOrigin = origin;
       }
       const positions = face.geometry.positions.slice();
       for (let i = 0; i < positions.length; i += 3) {
@@ -361,6 +369,7 @@ export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Pu
         laminateMasterId: face.material === box.materialName ? box.laminateMasterId : undefined,
         localMaterialId: face.material === box.materialName ? box.localMaterialId : undefined,
         ...(oakStockUvOrigin && { oakStockUvOrigin }),
+        ...(walnutStockUvOrigin && { walnutStockUvOrigin }),
         ...(oakStockUvOrigin && style?.oakGrainDirection === 'vertical' && { verticalOakGrain: true as const }),
         geometry: { ...face.geometry, positions } });
     }

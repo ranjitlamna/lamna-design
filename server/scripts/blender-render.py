@@ -2127,13 +2127,20 @@ def add_custom_body(name, module, location, laminate_mappings=None, material=Non
             extent, offset = laminate_photo_crop(mapping, (module['width'] / 1000, module['height'] / 1000),
                                                 (0, -1, 0), None, True, module['photoAnchor'])
         oak_origin = module.get('oakStockUvOrigin') if not module.get('albedo') else None
+        walnut_origin = module.get('walnutStockUvOrigin') if not module.get('albedo') else None
+        origin = walnut_origin if walnut_origin is not None else oak_origin
         uv_layer = mesh.uv_layers.new(name="Face UV")
         for loop in mesh.loops:
             i = 2 * loop.vertex_index
-            if oak_origin is not None:
-                sheet_u = oak_origin[0] + (uv[i] - .5) * module['width'] / 1000
-                sheet_v = oak_origin[1] + (uv[i + 1] - .5) * module['height'] / 1000
-                uv_layer.data[loop.index].uv = (sheet_v, -sheet_u) if module.get('verticalOakGrain') else (sheet_u, sheet_v)
+            if origin is not None:
+                sheet_u = origin[0] + (uv[i] - .5) * module['width'] / 1000
+                sheet_v = origin[1] + (uv[i + 1] - .5) * module['height'] / 1000
+                if walnut_origin is not None:
+                    # Match the adjacent stock box: rotate the 1.8 m scan along the longer axis.
+                    u, v = (-sheet_v, sheet_u) if module['width'] >= module['height'] else (sheet_u, sheet_v)
+                    uv_layer.data[loop.index].uv = (u / 1.8, v / 1.8)
+                else:
+                    uv_layer.data[loop.index].uv = (sheet_v, -sheet_u) if module.get('verticalOakGrain') else (sheet_u, sheet_v)
             else:
                 uv_layer.data[loop.index].uv = (uv[i] * extent[0] + offset[0], uv[i + 1] * extent[1] + offset[1])
     obj = bpy.data.objects.new(name, mesh)
@@ -2146,8 +2153,9 @@ def add_custom_body(name, module, location, laminate_mappings=None, material=Non
     finish = '' if module.get('laminateMasterId') else (module.get('materialName') or '')
     if stock_veneer:
         finish = stock_veneer
-    if module.get('cabinetFront') and not module.get('laminateMasterId') and not module.get('albedo') and finish.strip().lower() == 'natural oak':
-        finish = 'horizontal-oak-front'
+    if module.get('cabinetFront') and not module.get('laminateMasterId') and not module.get('albedo'):
+        finish = {'natural oak': 'horizontal-oak-front',
+                  'walnut veneer': 'walnut-veneer-scan'}.get(finish.strip().lower(), finish)
     mesh.materials.append(make_pbr_material(
         name + '-mat', module.get('color') or '#a47551', module.get('roughness', 0.45),
         module.get('metallic', 0.0), albedo_path=module.get('albedo'), finish=finish,

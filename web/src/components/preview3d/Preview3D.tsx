@@ -4605,6 +4605,8 @@ function ShutterFaceOverlays({ solid, hostMaterial, pbrFor, sheen, sample, lamin
     const localId = same ? solid.localMaterialId : undefined;
     const pbr = id ? undefined : pbrFor(face.material, localId);
     const oak = oakFrontMapping(solid.role, face.material, id, pbr, same && !!sample, verticalOakGrain);
+    const walnut = !id && !pbr?.albedo && face.material.trim().toLowerCase() === 'walnut veneer'
+      ? walnutVeneerMapping(solid.boxSize, same && !!sample) : undefined;
     const appearance = cabinetPanelSurface(face.material, same ? sheen : undefined, id, !localId && !pbr);
     const maps = id ? undefined : cabinetMapsFor?.(face.material, localId);
     return <mesh key={face.id} geometry={face.mesh} receiveShadow material={mat(colorForMaterial(face.material, id), {
@@ -4612,7 +4614,8 @@ function ShutterFaceOverlays({ solid, hostMaterial, pbrFor, sheen, sample, lamin
       ...appearance, ...maps,
       cabinetRoughnessRange: same && sheen && appearance && maps?.cabinetRoughness
         ? cabinetRoughnessMapRange(appearance.roughness) : undefined,
-      catalogueMetres: !!id && !sample, catalogueMirror: same && sample?.wrap === 'mirror', laminateMasterId: id, pbr, oakFront: oak,
+      catalogueMetres: !!id && !sample, catalogueMirror: same && sample?.wrap === 'mirror', laminateMasterId: id, pbr,
+      oakFront: oak, walnutVeneer: walnut,
     })} />;
   })}</>;
 }
