@@ -1,4 +1,4 @@
-import { designApi } from './api';
+import { submitNativeRender } from './localRender';
 import { canRestOnBedding, closedRoomBoundary, pointInPolygon, productionRoom, surfaceAccessoryElevation, worktopCabinetClearance, type BlenderCamera } from '@lamna/parametric';
 import type { Space } from '@lamna/types';
 import type { useSavedDesignSnapshot } from '../hooks/useSavedDesignSnapshot';
@@ -76,6 +76,7 @@ export async function enqueueClientRender(input: {
   designId: string;
   fitFurniture?: boolean;
   clientPresentation?: boolean;
+  localWorkerCode?: string;
   photograph?: boolean;
   fitLighting?: boolean;
   keepVerticals?: boolean;
@@ -130,7 +131,7 @@ export async function enqueueClientRender(input: {
   const roomLighting = savedLighting && Object.keys(savedLighting).length ? savedLighting : undefined;
   const selectedLighting = input.settings?.lighting ?? roomLighting ?? suggestedLighting;
   const { cyclesProof: _proof, ...presentationLighting } = selectedLighting;
-  const res = await designApi.post<RenderJob>('/render', {
+  return submitNativeRender({
     designId: input.designId,
     designRevision,
     ...QUICK_HD_STILL,
@@ -144,6 +145,5 @@ export async function enqueueClientRender(input: {
     ...(nearClipM !== undefined && { nearClipM }),
     roomId: room?.id,
     ...(cameraBookmark ? { cameraBookmark } : camera ? { camera: { ...camera, ...(keepVerticals && { keepVerticals: true }) } } : {}),
-  });
-  return res.data;
+  }, input.localWorkerCode);
 }

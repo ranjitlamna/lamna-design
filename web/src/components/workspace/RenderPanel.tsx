@@ -32,6 +32,7 @@ import { useWorkspaceStore } from '../../stores/workspace.store';
 import { useMobileLayout } from '../../hooks/useMobileLayout';
 import { RenderModelCompare } from './RenderModelCompare';
 import { RenderRevisionCompare } from './RenderRevisionCompare';
+import { checkLocalRenderWorker, finishLocalRender, type LocalRenderHealth } from '../../lib/localRender';
 import { renderFixtureName, stillComparisonKey } from '../../lib/renderStillComparison';
 import { captureStillFraming, captureViewportSnapshotDataUrl, waitForAnimationFrames, waitForSupplierInstances, waitForViewportCaptureReady, waitForViewportMaterialTextures } from '../../lib/previewViewportSnapshot';
 import { getPreviewCameraPoseOrNull } from '../../lib/previewCameraBookmark';
@@ -254,15 +255,34 @@ export function RenderPanel({ designId }: Props) {
   useEffect(() => {
     if (pickFocus) aimPickerRef.current?.focus();
   }, [pickFocus]);
+  const [renderDestination, setRenderDestination] = useState<'server' | 'local'>('server');
+  const [workerCode, setWorkerCode] = useState(() => sessionStorage.getItem('lamna-local-worker-code') ?? '');
+  const [localHealth, setLocalHealth] = useState<LocalRenderHealth>();
+  const [checkingLocal, setCheckingLocal] = useState(false);
+  const [checkingResult, setCheckingResult] = useState(false);
+  const usingLocal = renderDestination === 'local';
+  const connectLocalWorker = async () => {
+    setCheckingLocal(true);
+    setLocalHealth(undefined);
+    try {
+      setLocalHealth(await checkLocalRenderWorker(workerCode));
+      sessionStorage.setItem('lamna-local-worker-code', workerCode.trim());
+    } catch (error) {
+      toast.error(formatUserFacingError(error, 'Could not connect the local worker'));
+    } finally {
+      setCheckingLocal(false);
+    }
+  };
   const [engineChoice, setEngine] = useState<RenderEngineId>();
   const health = workerHealth.data;
-  const preferredCyclesEngine = health?.cyclesDevice === 'gpu' || health?.cyclesDevice === 'mixed'
-    ? 'cycles-gpu' : 'cycles-cpu';
-  const engine = engineChoice ?? (health?.photorealReady ? preferredCyclesEngine : 'eevee');
+  const serverCyclesEngine: RenderEngineId = health?.cyclesDevice === 'gpu' || health?.cyclesDevice === 'mixed' ? 'cycles-gpu' : 'cycles-cpu';
+  const preferredCyclesEngine = usingLocal ? (localHealth?.cyclesDevice === 'gpu' ? 'cycles-gpu' : 'cycles-cpu') : serverCyclesEngine;
+  const selectedEngine = engineChoice ?? (usingLocal || health?.photorealReady ? preferredCyclesEngine : 'eevee');
+  const engine = usingLocal && selectedEngine !== 'eevee' ? preferredCyclesEngine : selectedEngine;
   const [cyclesQuality, setCyclesQuality] = useState<'standard' | 'detailed' | 'proof'>('standard');
   const [keepBlend, setKeepBlend] = useState(false);
   const [keepSceneLinear, setKeepSceneLinear] = useState(false);
-  const canKeepBlend = engine !== 'eevee' && (cyclesQuality === 'proof' || cyclesQuality === 'detailed');
+  const canKeepBlend = !usingLocal && engine !== 'eevee' && (cyclesQuality === 'proof' || cyclesQuality === 'detailed');
   const [photographicProfile, setPhotographicProfile] = useState(false);
   const cyclesDetail = cyclesQuality === 'detailed';
   const [eeveeIndirect, setEeveeIndirect] = useState(true);
@@ -330,17 +350,18 @@ export function RenderPanel({ designId }: Props) {
     if (kind === 'still_fhd') return price?.stillFhdByEngine?.[renderEngine] ?? price?.stillFhd;
     return price?.still[renderEngine];
   };
-  const stillCost = stillPrice('still_4k', engine);
-  const stillHdCost = stillPrice('still_hd', engine);
-  const stillFhdCost = stillPrice('still_fhd', engine);
-  const panoCost = credits.data?.pricing?.pano[panoRes][engine];
+  const stillCost = usingLocal ? 0 : stillPrice('still_4k', engine);
+  const stillHdCost = usingLocal ? 0 : stillPrice('still_hd', engine);
+  const stillFhdCost = usingLocal ? 0 : stillPrice('still_fhd', engine);
+  const panoCost = credits.data?.pricing?.pano[panoRes][usingLocal ? serverCyclesEngine : engine];
   const aiViewportCost = credits.data?.pricing?.aiViewport;
   const balance = credits.data?.balance;
   const fmtCr = (n?: number) => n === undefined ? 'price unavailable' : n === 0 ? 'free' : `${n} cr`;
   const canAfford = (cost?: number) => balance !== undefined && cost !== undefined && balance >= cost;
-  const canAffordStill = canAfford(stillCost);
-  const canAffordHd = canAfford(stillHdCost);
-  const canAffordFhd = canAfford(stillFhdCost);
+  const localReady = !!localHealth && !localHealth.busy;
+  const canAffordStill = usingLocal ? localReady : canAfford(stillCost);
+  const canAffordHd = usingLocal ? localReady : canAfford(stillHdCost);
+  const canAffordFhd = usingLocal ? localReady : canAfford(stillFhdCost);
   const canAffordPano = canAfford(panoCost);
   const canAffordAiViewport = canAfford(aiViewportCost);
 
@@ -422,6 +443,8 @@ export function RenderPanel({ designId }: Props) {
     roomId: useDesignStore.getState().selectedRoomId ?? undefined,
     kind,
     ...renderSettings,
+    ...(kind !== 'panorama_360' && usingLocal && { localWorkerCode: workerCode }),
+    ...(kind === 'panorama_360' && usingLocal && { engine: serverCyclesEngine }),
     ...(kind !== 'panorama_360' && canKeepBlend && keepBlend && {
       keepBlend: true,
       ...(keepSceneLinear && { keepSceneLinear: true }),
@@ -463,7 +486,7 @@ export function RenderPanel({ designId }: Props) {
       const result = await enqueue.mutateAsync(buildPayload(kind));
       if (kind !== 'panorama_360' && presentationFill && softbox && source === softboxPowerSource.current)
         softboxPowerSource.current = { jobId: result.id, watts: softbox.fixedPowerW };
-      toast.success('Render queued');
+      toast.success(result.payload?.destination === 'local' ? 'Local render saved to this project' : 'Render queued');
     } catch (error) {
       toast.error(formatUserFacingError(error, 'Failed to enqueue render'));
     }
@@ -479,12 +502,13 @@ export function RenderPanel({ designId }: Props) {
         designId,
         kind: job.kind,
         sourceStillId: job.id,
+        ...(usingLocal && !options.captureArtifacts && { localWorkerCode: workerCode }),
         ...(options.engine && { engine: options.engine, useSourceRevision: true }),
         ...(options.finalizeLightingProof && { finalizeLightingProof: true, useSourceRevision: true,
           ...(options.captureArtifacts && { keepBlend: true, keepSceneLinear: true }) }),
         ...(options.recoverMissingSwatches && { recoverMissingSwatches: true, recoverSwatchId: recoveryTargets[job.id], useSourceRevision: true }),
       });
-      toast.success(options.finalizeLightingProof ? 'High Detail queued from the original proof' :
+      toast.success(usingLocal && !options.captureArtifacts ? 'Local render saved to this project' : options.finalizeLightingProof ? 'High Detail queued from the original proof' :
         options.recoverMissingSwatches ? 'Selected photos recovered. Original shot queued.' :
         options.engine ? 'Original shot queued in Cycles' : 'Same shot queued for the latest design revision');
     } catch (error) {
@@ -744,7 +768,7 @@ export function RenderPanel({ designId }: Props) {
     }
     setClientRenderBusy(true);
     void enqueueClientRender({
-      designId, captureSnapshot, setViewMode, fitFurniture: !savedView && cameraMode !== 'viewport', photograph: cameraMode === 'photo',
+      designId, localWorkerCode: usingLocal ? workerCode : undefined, captureSnapshot, setViewMode, fitFurniture: !savedView && cameraMode !== 'viewport', photograph: cameraMode === 'photo',
       fitLighting: cameraMode === 'lighting', keepVerticals, nearClipM,
       ...(savedView && { cameraBookmark: { id: savedView.id, keepVerticals } }),
       settings: { ...renderSettings, stillFormat, stillFocus },
@@ -752,7 +776,7 @@ export function RenderPanel({ designId }: Props) {
       .then(async (job) => {
         await jobs.refetch();
         await credits.refetch();
-        toast.success(`HD still queued — job ${job.id.slice(-8)}`);
+        toast.success(usingLocal ? 'Local render saved to this project' : `HD still queued — job ${job.id.slice(-8)}`);
       })
       .catch((err) => toast.error(formatUserFacingError(err, 'Render failed')))
       .finally(() => setClientRenderBusy(false));
@@ -892,12 +916,12 @@ export function RenderPanel({ designId }: Props) {
     comparableStills.set(key, group);
   }
   const recentFailures = recentJobs.slice(0, 5).filter((j) => j.status === 'failed').length;
-  const photorealDefault = Boolean(health?.photorealReady);
+  const photorealDefault = usingLocal || Boolean(health?.photorealReady);
   const enhanceReady = Boolean(credits.data?.aiEnhanceReady);
   const showWorkerBanner =
-    workerHealth.isSuccess && health && !health.photorealReady;
+    !usingLocal && workerHealth.isSuccess && health && !health.photorealReady;
   const showCpuPreviewDefault =
-    workerHealth.isSuccess && health?.mode === 'cpu-preview' && !health.photorealReady;
+    !usingLocal && workerHealth.isSuccess && health?.mode === 'cpu-preview' && !health.photorealReady;
   const focusing = pickFocus && aperture > 0 && !showCpuPreviewDefault;
   const showPhotorealOnboarding =
     workerHealth.isSuccess &&
@@ -949,6 +973,33 @@ export function RenderPanel({ designId }: Props) {
       })}
       {activeRoom && <RenderLaminateCoverage room={activeRoom} />}
       {activeRoom && <RenderLegacyFinishes room={activeRoom} locked={workflowLocked} />}
+      <div className="mb-3 grid gap-2 rounded-md border border-slate-200 p-3 text-xs">
+        <label className="flex flex-wrap items-center gap-2">
+          Render stills on
+          <select className="ws-input max-w-52" value={renderDestination}
+            disabled={enqueue.isPending || clientRenderBusy}
+            onChange={event => setRenderDestination(event.target.value === 'local' ? 'local' : 'server')}>
+            <option value="server">Render server</option>
+            <option value="local">This computer</option>
+          </select>
+        </label>
+        {usingLocal && <>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex flex-wrap items-center gap-2">
+              Worker pairing code
+              <input className="ws-input max-w-52" type="password" autoComplete="off" value={workerCode}
+                disabled={enqueue.isPending || clientRenderBusy || checkingLocal}
+                onChange={event => { setWorkerCode(event.target.value); setLocalHealth(undefined); }} />
+            </label>
+            <button type="button" className="ws-btn" disabled={checkingLocal || !workerCode.trim() || enqueue.isPending || clientRenderBusy}
+              onClick={() => void connectLocalWorker()}>{checkingLocal ? 'Checking…' : 'Connect worker'}</button>
+          </div>
+          <p role="status">{localHealth
+            ? `${localHealth.version} · Cycles ${localHealth.cyclesDevice.toUpperCase()}${localHealth.busy ? ' · Busy' : ' · Ready'}`
+            : 'Start the Lamna local render worker and enter the pairing code from its console.'}</p>
+          <p>Local HD, FHD, and 4K PNG stills use no render credits. Panoramas and Blender or EXR files use the render server.</p>
+        </>}
+      </div>
       <div
         className={`mb-3 rounded-md border p-3 text-[11px] ${
           photorealDefault
@@ -2513,6 +2564,15 @@ export function RenderPanel({ designId }: Props) {
                         setActivePresetId(null);
                       }}>Set fixed backdrop from this still</button>
                   )}
+                  {j.payload?.destination === 'local' && j.status === 'running' && (
+                    <button type="button" className="ws-btn" disabled={checkingResult || !workerCode.trim()}
+                      onClick={() => {
+                        setCheckingResult(true);
+                        void finishLocalRender(j.id, workerCode).then(() => toast.success('Local render saved to this project'))
+                          .catch(error => toast.error(formatUserFacingError(error, 'Could not collect the local render')))
+                          .finally(() => { setCheckingResult(false); void jobs.refetch(); });
+                      }}>Check local result</button>
+                  )}
                   {j.status === 'failed' && j.kind !== 'ai_viewport' && (
                     <button
                       type="button"
@@ -2525,7 +2585,7 @@ export function RenderPanel({ designId }: Props) {
                           : 'Legacy job — no stored payload; enqueue a new render from the controls above'
                       }
                     >
-                      Retry
+                      {j.payload?.destination === 'local' ? 'Retry on render server' : 'Retry'}
                     </button>
                   )}
                   {j.status === 'done' && !j.payload?.previewFallback && j.payload?.sourceStillId && j.outputUrl && (

@@ -2,7 +2,34 @@
 
 Every designer should get a **real PNG** from the Render panel. Without Blender, the default button is **Preview** (a viewport grab, not AI). When `BLENDER_PATH` is set and photoreal is ready, the default still is **HD**, with FHD and 4K on the credit ladder. 360° is a separate job. AI enhance is a separate button and runs only when a real provider is configured.
 
-## Quick start (recommended)
+## Render on this computer
+
+Install Node and the same Blender version as the Lamna Design server. Use a
+Lamna Design checkout that matches the deployed release so the worker has the
+same native render script and bundled lighting, surface and hardware assets.
+
+Start the optional worker from that checkout on the computer that will render:
+
+```powershell
+npm run render:local --prefix server -- --origin https://design.example.com --blender "C:/Program Files/Blender Foundation/Blender 5.1/blender.exe"
+```
+
+Use the actual app address for `--origin`. For the local development app it is
+`http://localhost:5173`. If Blender is on PATH, omit `--blender`.
+
+1. In Lamna Design, open **Render** and choose **This computer** under **Render stills on**.
+2. Enter the pairing code shown in the worker's console, then select **Connect worker**. Allow local network access if prompted by the browser.
+3. Choose the still settings and render in HD, FHD or 4K. The scene uses its saved design revision, camera, material assets and render settings. The worker sends the PNG back to the project through the app.
+4. To collect a finished still after closing the browser, reopen the app with the same worker running and use **Check local result** in render history. The worker holds completed results for up to one hour.
+5. Select **Render server** to run a still on the server. Panoramas and Blender or EXR capture use the server.
+
+The local worker listens only on `127.0.0.1:43171`. It accepts requests from the
+configured app origin with the current pairing code. Restarting the worker
+generates a new code. No local Redis, database or Lamna account token is needed
+by that worker. Scene packages with more than 128 MiB of transferable assets
+need the server destination.
+
+## Quick start for the server worker
 
 1. **Install Blender 3.6+ or 4.x** from [blender.org](https://www.blender.org/download/).
 

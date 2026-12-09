@@ -22,6 +22,7 @@
     "data:seed-catalog": "node prisma/seed-scripts/seed-catalog.mjs",
     "data:drop-legacy": "node prisma/migration-scripts/drop-legacy-models.mjs",
     "auth:mint-service-jwt": "node scripts/mint-service-jwt.mjs",
+    "render:local": "node scripts/local-render-worker.mjs",
     "render:worker": "tsx scripts/start-render-worker.ts",
     "vendor-pack-registry:sync": "tsx src/jobs/vendor-pack-sync.ts"
   },

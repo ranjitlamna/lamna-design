@@ -1,5 +1,6 @@
 import type { DaylightBalanceLevels, RenderLightingInput } from '@lamna/types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { submitNativeRender } from '../lib/localRender';
 import { designApi } from '../lib/api';
 import { useSavedDesignSnapshot } from './useSavedDesignSnapshot';
 
@@ -32,6 +33,7 @@ export type RenderCreditsResponse = {
 };
 
 export interface RenderJobPayload {
+  destination?: 'server' | 'local';
   kind?: 'still_hd' | 'still_fhd' | 'still_4k' | 'panorama_360' | 'ai_viewport';
   engine?: 'eevee' | 'cycles-cpu' | 'cycles-gpu';
   renderCompute?: 'eevee' | 'cycles-cpu' | 'cycles-gpu';
@@ -165,6 +167,7 @@ export function useEnqueueRender() {
   return useMutation({
     mutationFn: async (input: {
       designId: string;
+      localWorkerCode?: string;
       sourceStillId?: string;
       useSourceRevision?: boolean;
       finalizeLightingProof?: boolean;
@@ -186,15 +189,15 @@ export function useEnqueueRender() {
       camera?: RenderJobPayload['camera'];
       cameraBookmark?: RenderCameraBookmark;
     }) => {
-      if (input.useSourceRevision) return (await designApi.post<RenderJob>('/render', input)).data;
+      const { localWorkerCode, ...payload } = input;
+      if (input.useSourceRevision) return submitNativeRender(payload, localWorkerCode);
       const { designRevision, state } = await captureSnapshot(input.designId);
       if (input.roomId && !state.rooms.some(room => room.id === input.roomId)) {
         throw new Error('This shot belongs to a room that is no longer in the design.');
       }
-      const res = await designApi.post<RenderJob>('/render', { ...input, designRevision });
-      return res.data;
+      return submitNativeRender({ ...payload, designRevision }, localWorkerCode);
     },
-    onSuccess: () => {
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ['render-jobs'] });
       qc.invalidateQueries({ queryKey: ['render-credits'] });
     },

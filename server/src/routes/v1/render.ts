@@ -1,4 +1,9 @@
-import { Router } from 'express';
+import { Router, raw } from 'express';
+import * as fs from 'node:fs/promises';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { PNG } from 'pngjs';
+import { buildLocalRenderPackage } from '../../services/local-render-package.js';
 import { z } from 'zod';
 import { DaylightBalanceLevelsSchema, RenderLightingSchema, RenderNearClipSchema, RenderStillFocusSchema, CameraBookmarkSchema, ProjectLaminateSchema, ProjectSettingsSchema,
   type DaylightBalanceLevels } from '@lamna/types';
@@ -53,6 +58,7 @@ const LightingSchema = RenderLightingSchema.optional();
 const CreateSchema = z.object({
   designId: z.string().min(1).max(128),
   designRevision: z.number().int().positive().optional(),
+  destination: z.enum(['server', 'local']).optional(),
   sourceStillId: z.string().min(1).max(128).optional(),
   useSourceRevision: z.boolean().optional(),
   finalizeLightingProof: z.boolean().optional(),
@@ -138,6 +144,7 @@ const RenderPayloadSchema = z.object({
   edgeBandFinishes: z.record(ProjectLaminateSchema).optional(),
   designVersionId: z.string().min(1).max(128).optional(),
   designRevision: z.number().int().positive().optional(),
+  destination: z.enum(['server', 'local']).optional(),
   sourceStillId: z.string().min(1).max(128).optional(),
   previewFallback: z.boolean().optional(),
   /** Purchased-pool portion of `creditCost`. Refunds return only this amount. */
@@ -184,6 +191,11 @@ router.get(
     res.json({ items });
   })
 );
+
+router.get('/local-capability', asyncHandler(async (req, res) => {
+  if (!req.user) throw Unauthorized();
+  res.set('Cache-Control', 'no-store').json({ localStills: true });
+}));
 
 router.get(
   '/worker-health',
@@ -349,8 +361,13 @@ router.post(
     const user = req.user;
     if (!user) throw Unauthorized();
     const body = CreateSchema.parse(req.body);
+    const local = body.destination === 'local';
+    const native = local || !!env.BLENDER_PATH;
+    if (local && (body.kind === 'panorama_360' || body.keepBlend || body.keepSceneLinear)) {
+      throw BadRequest('Local rendering supports HD, FHD, and 4K PNG stills. Select Render server for panoramas or Blender and EXR files.');
+    }
     if (body.lighting?.autoCutawayDaylight && (body.kind !== 'still_hd' ||
-        (body.engine !== 'cycles-cpu' && body.engine !== 'cycles-gpu') || !env.BLENDER_PATH ||
+        (body.engine !== 'cycles-cpu' && body.engine !== 'cycles-gpu') || !native ||
         !body.lighting.cyclesDetail || body.lighting.cyclesProof || body.sourceStillId ||
         (body.nearClipM ?? body.camera?.nearClipM ?? .05) <= .05)) {
       throw BadRequest('Automatic cutaway daylight requires a new native Client presentation still with foreground clipping.');
@@ -399,7 +416,7 @@ router.post(
         sourceSettings.useProjectMaterials === false || (body.engine && body.engine !== sourceSettings.engine))) {
       throw BadRequest('Recover finishes from the original still with its original engine.');
     }
-    if (body.useSourceRevision && !env.BLENDER_PATH) throw BadRequest('Rendering the original shot requires Blender.');
+    if (body.useSourceRevision && !native) throw BadRequest('Rendering the original shot requires Blender.');
     const versionId = body.useSourceRevision ? sourceSettings?.designVersionId :
       body.designRevision === undefined ? design.currentVersionId :
         (await prisma.designVersion.findUnique({
@@ -412,7 +429,7 @@ router.post(
       throw BadRequest('Camera focus is available for still renders');
     }
     const stillFormat = body.kind === 'panorama_360' ? undefined : settings.stillFormat;
-    if (stillFormat && stillFormat !== 'landscape' && !env.BLENDER_PATH) {
+    if (stillFormat && stillFormat !== 'landscape' && !native) {
       throw BadRequest('Portrait and square stills require the native render worker.');
     }
     const state = await loadPinnedDesignState(design.id, versionId);
@@ -443,7 +460,7 @@ router.post(
 
     const nearClipM = sourceSettings ? camera?.nearClipM : body.nearClipM ?? camera?.nearClipM;
     if (nearClipM !== undefined) {
-      if (body.kind === 'panorama_360' || !env.BLENDER_PATH || !camera) {
+      if (body.kind === 'panorama_360' || !native || !camera) {
         throw BadRequest('Foreground clipping requires a camera and a native still render.');
       }
       camera = { ...camera, nearClipM };
@@ -453,7 +470,7 @@ router.post(
     if (body.keepSceneLinear && !body.keepBlend) {
       throw BadRequest('Enable Keep Blender file to keep a raw EXR from the same shot.');
     }
-    if (body.keepBlend && ((body.sourceStillId && !body.finalizeLightingProof) || body.kind === 'panorama_360' || !env.BLENDER_PATH ||
+    if (body.keepBlend && ((body.sourceStillId && !body.finalizeLightingProof) || body.kind === 'panorama_360' || !native ||
       engine === 'eevee' || !(settings.lighting?.cyclesProof || settings.lighting?.cyclesDetail))) {
       throw BadRequest('Keep a Blender file on a new native Lighting Proof or High Detail still, or when promoting a finished Lighting Proof.');
     }
@@ -472,7 +489,7 @@ router.post(
     }
     const panoResolution =
       body.kind === 'panorama_360' ? (body.panoResolution ?? '4k') : undefined;
-    const cost = computeRenderCreditCost({
+    const cost = local ? 0 : computeRenderCreditCost({
       kind: body.kind,
       engine,
       ...(panoResolution ? { panoResolution } : {}),
@@ -522,7 +539,7 @@ router.post(
       unavailableSwatches = remaining.length ? remaining : undefined;
     }
     const captureCatalogue = !body.useSourceRevision && user.token && settings.useProjectMaterials !== false;
-    const captureCabinet = !!env.BLENDER_PATH && cabinetMapSnapshot === undefined;
+    const captureCabinet = native && cabinetMapSnapshot === undefined;
     // Replay a proof using the same cabinet geometry it was approved with.
     const doorPresentationVersion = body.useSourceRevision ? sourceSettings?.doorPresentationVersion : 1;
     const cabinetPullBrushVersion = body.useSourceRevision ? sourceSettings?.cabinetPullBrushVersion : 1;
@@ -530,7 +547,7 @@ router.post(
     const ceilingGridVersion = body.useSourceRevision ? sourceSettings?.ceilingGridVersion : 2;
     let connectedPassageVersion = body.useSourceRevision ? sourceSettings?.connectedPassageVersion : undefined;
     let connectedFloorFinishes = body.useSourceRevision ? sourceSettings?.connectedFloorFinishes : undefined;
-    const checkRatedGlazing = !env.BLENDER_PATH || (engine === 'eevee' && body.kind !== 'panorama_360');
+    const checkRatedGlazing = !native || (engine === 'eevee' && body.kind !== 'panorama_360');
     const materialScene = state && (captureCatalogue || captureCabinet || checkRatedGlazing) ? projectStateToScene(state, undefined,
       settings.lighting?.interiorProfile === 'photographic-v1', doorPresentationVersion === 1,
       skirtingFinishVersion !== 1, ceilingGridVersion ?? 0) : { rooms: [] };
@@ -625,14 +642,15 @@ router.post(
       wall.finishes?.flatMap(face => face.laminate ? [face.laminate.id] : []) ?? []);
     if (floorLaminateMasterId) additionalLaminateIds.push(floorLaminateMasterId);
     additionalLaminateIds.push(...Object.values(connectedFloorFinishes ?? {}).map(floor => floor.id));
-    if (!body.useSourceRevision && env.BLENDER_PATH && catalogueSwatches) {
+    if (!body.useSourceRevision && native && catalogueSwatches) {
       laminateMapSnapshot = await snapshotLaminateMaps(user.orgId, modules, catalogueSwatches, additionalLaminateIds);
     }
     const worktopMaps = body.useSourceRevision ? sourceSettings?.worktopMapSnapshot
-      : env.BLENDER_PATH && settings.useProjectMaterials !== false && worktops.length
+      : native && settings.useProjectMaterials !== false && worktops.length
         ? await snapshotWorktopMaps(user.orgId, worktops) : undefined;
     const payload = RenderPayloadSchema.parse({
       kind: body.kind,
+      destination: body.destination,
       keepBlend: body.keepBlend || undefined,
       keepSceneLinear: body.keepSceneLinear || undefined,
       catalogueSwatches,
@@ -689,7 +707,7 @@ router.post(
           orgId: user.orgId,
           designId: design.id,
           kind: body.kind,
-          status: 'queued',
+          status: local ? 'running' : 'queued',
           creditCost: cost,
           payload: payload as object,
           createdByUserId: user.id,
@@ -697,7 +715,7 @@ router.post(
       });
     });
 
-    await enqueueRender({
+    const renderParams = {
       jobId: job.id,
       kind: body.kind,
       designId: design.id,
@@ -707,7 +725,21 @@ router.post(
       panoResolution,
       roomId,
       camera,
-    });
+    };
+    if (local) {
+      try {
+        const localPackage = await buildLocalRenderPackage(renderParams);
+        res.set('Cache-Control', 'no-store').status(202).json({ ...job, localPackage });
+      } catch (error) {
+        await prisma.renderJob.updateMany({
+          where: { id: job.id, status: 'running' },
+          data: { status: 'failed', error: 'Could not prepare the local render package. Check the saved scene assets or choose Render server.' },
+        });
+        throw error;
+      }
+      return;
+    }
+    await enqueueRender(renderParams);
     await audit.record({
       orgId: user.orgId,
       actorId: user.id,
@@ -725,6 +757,88 @@ router.post(
     });
     res.status(202).json(job);
   })
+);
+
+function readLocalReceipt(value?: string) {
+  if (!value || value.length > 512) return {};
+  try {
+    const rawReceipt = z.record(z.string()).parse(JSON.parse(value));
+    const exposure = z.coerce.number().min(-8).max(8).safeParse(rawReceipt.exposure);
+    const [mode, watts] = (rawReceipt.softbox ?? '').split(' ');
+    const fill = z.object({ mode: z.enum(['metered', 'manual', 'fixed']), watts: z.coerce.number().positive().max(20000) }).safeParse({ mode, watts });
+    const [kelvin, tint] = (rawReceipt.whiteBalance ?? '').split(' ');
+    const white = z.object({ kelvin: z.coerce.number().int().min(2500).max(10000), tint: z.coerce.number().int().min(-50).max(50) })
+      .safeParse({ kelvin, tint });
+    const [hdriStrength, fixtureOutputPercent] = (rawReceipt.daylight ?? '').split(' ');
+    const daylight = DaylightBalanceLevelsSchema.safeParse({ hdriStrength: Number(hdriStrength), fixtureOutputPercent: Number(fixtureOutputPercent) });
+    return {
+      ...(exposure.success && { meteredExposure: exposure.data }),
+      ...(fill.success && { softboxMeter: fill.data }),
+      ...(white.success && { resolvedWhiteBalance: white.data }),
+      ...(daylight.success && { resolvedDaylightBalance: daylight.data }),
+    };
+  } catch {
+    return {};
+  }
+}
+
+async function requireLocalJob(id: string, orgId: string, userId: string) {
+  const job = await prisma.renderJob.findFirst({ where: { id, orgId, createdByUserId: userId } });
+  const payload = RenderPayloadSchema.safeParse(job?.payload);
+  if (!job || !payload.success || payload.data.destination !== 'local') throw NotFound('Local render job not found');
+  return { job, payload: payload.data };
+}
+
+router.post('/:id/local-output', validateParams(IdParam), raw({ type: 'image/png', limit: '48mb' }),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const { job, payload } = await requireLocalJob(String(req.params.id), user.orgId, user.id);
+    if (job.status === 'done') { res.json(job); return; }
+    if (job.status !== 'running') throw Conflict('This local render job is no longer open.');
+    const image = req.body;
+    const size = payload.kind === 'still_hd' ? [1280, 720] : payload.kind === 'still_fhd' ? [1920, 1080] : [3840, 2160];
+    const [width, height] = payload.stillFormat === 'portrait' ? [size[1], size[0]]
+      : payload.stillFormat === 'square' ? [4 * size[1]! / 3, 4 * size[1]! / 3] : size;
+    if (!Buffer.isBuffer(image) || image.length < 29 || image.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a' ||
+        image.readUInt32BE(16) !== width || image.readUInt32BE(20) !== height) {
+      throw BadRequest('The image must be a PNG at the selected still resolution.');
+    }
+    try { PNG.sync.read(image); } catch { throw BadRequest('The rendered PNG is incomplete or invalid.'); }
+    const receipt = readLocalReceipt(req.get('X-Lamna-Render-Receipt'));
+    const name = `${job.id}-local-${randomUUID()}.png`;
+    const folder = path.resolve(env.UPLOAD_DIR, 'renders');
+    await fs.mkdir(folder, { recursive: true });
+    const file = path.join(folder, name);
+    await fs.writeFile(file, image);
+    let updated;
+    try {
+      updated = await prisma.renderJob.update({
+        where: { id: job.id, status: 'running' },
+        data: { status: 'done', outputUrl: '/uploads/renders/' + name, payload: { ...payload, ...receipt, renderCompute: payload.engine } },
+      });
+    } catch (error) {
+      await fs.rm(file, { force: true });
+      const current = await prisma.renderJob.findUnique({ where: { id: job.id } });
+      if (current?.status === 'done') { res.json(current); return; }
+      throw error;
+    }
+    res.json(updated);
+  }),
+);
+
+router.post('/:id/local-failed', validateParams(IdParam),
+  asyncHandler(async (req, res) => {
+    const user = req.user;
+    if (!user) throw Unauthorized();
+    const { job } = await requireLocalJob(String(req.params.id), user.orgId, user.id);
+    const { message } = z.object({ message: z.string().min(1).max(500) }).parse(req.body);
+    await prisma.renderJob.updateMany({
+      where: { id: job.id, status: 'running' },
+      data: { status: 'failed', error: message },
+    });
+    res.status(204).end();
+  }),
 );
 
 router.get(
@@ -830,6 +944,7 @@ router.post(
         panoResolution,
         purchasedDebit: fromPurchased,
         designVersionId: p.designVersionId,
+        destination: 'server',
         retryOf: old.id,
       });
       if (fromPurchased > 0) {

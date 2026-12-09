@@ -316,9 +316,9 @@ export async function reapStaleRenderJobs(orgId: string): Promise<number> {
   while (stale.length < 50) {
     const batch = await candidates(cursor);
     for (const row of batch) {
-      const saved = row.payload as { engine?: string; lighting?: { cyclesDetail?: boolean } } | null;
+      const saved = row.payload as { destination?: string; engine?: string; lighting?: { cyclesDetail?: boolean } } | null;
       // A missing override can inherit the pinned design's detailed lighting. Allow its worker to finish.
-      const ttl = renderTimeoutMs(row.kind, env.BLENDER_TIMEOUT_MS, env.BLENDER_HQ_TIMEOUT_MS,
+      const ttl = saved?.destination === 'local' ? 2 * 60 * 60 * 1000 : renderTimeoutMs(row.kind, env.BLENDER_TIMEOUT_MS, env.BLENDER_HQ_TIMEOUT_MS,
         saved?.engine, saved?.lighting?.cyclesDetail ?? true);
       if (row.updatedAt.getTime() < now - ttl) {
         const { id, status, updatedAt } = row;

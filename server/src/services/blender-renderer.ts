@@ -1209,7 +1209,7 @@ function mergeSharedWallFinishes(owner: BlenderWall, adjacent: BlenderWall[], li
   return owner.finishes || finishes.length ? { ...owner, finishes } : owner;
 }
 
-export async function renderWithBlender(params: {
+export interface NativeRenderParams {
   jobId: string;
   designId: string;
   kind: BlenderStillKind;
@@ -1223,18 +1223,9 @@ export async function renderWithBlender(params: {
   roomId?: string;
   designVersionId?: string;
   threads?: number;
-}): Promise<{
-  outputUrl: string;
-  renderCompute?: RenderEngine;
-  meteredExposure?: number;
-  softboxMeter?: { mode: string; watts: number };
-  resolvedWhiteBalance?: { kelvin: number; tint: number };
-  resolvedDaylightBalance?: { hdriStrength: number; fixtureOutputPercent: number };
-  shotBlend?: ShotBlendReceipt;
-  shotExr?: ShotBlendReceipt;
-}> {
-  const reportProgress = nativeRenderProgressReporter(params.jobId);
-  reportProgress({ phase: 'preparing' });
+}
+
+export async function prepareNativeRender(params: NativeRenderParams) {
   const designVersionId = requireDesignVersionId(params.designVersionId, `Render job ${params.jobId}`);
   const job = await prisma.renderJob.findUnique({ where: { id: params.jobId }, select: { payload: true } });
   const payload = job?.payload;
@@ -1355,6 +1346,22 @@ export async function renderWithBlender(params: {
     scene.lighting.hdri = params.lighting?.hdri === 'park.hdr' ? 'night.hdr' : params.lighting?.hdri ?? 'night.hdr';
   }
 
+  return { scene: { ...scene, ...(framed && stillSettings?.stillFocus && { stillFocus: stillSettings.stillFocus }) }, settings, stillFormat };
+}
+
+export async function renderWithBlender(params: NativeRenderParams): Promise<{
+  outputUrl: string;
+  renderCompute?: RenderEngine;
+  meteredExposure?: number;
+  softboxMeter?: { mode: string; watts: number };
+  resolvedWhiteBalance?: { kelvin: number; tint: number };
+  resolvedDaylightBalance?: { hdriStrength: number; fixtureOutputPercent: number };
+  shotBlend?: ShotBlendReceipt;
+  shotExr?: ShotBlendReceipt;
+}> {
+  const reportProgress = nativeRenderProgressReporter(params.jobId);
+  reportProgress({ phase: 'preparing' });
+  const { scene, settings, stillFormat } = await prepareNativeRender(params);
   const uploadDir = path.resolve(env.UPLOAD_DIR);
   const renderDir = path.join(uploadDir, 'renders');
   await fs.mkdir(renderDir, { recursive: true });
@@ -1369,9 +1376,7 @@ export async function renderWithBlender(params: {
     return { ...capture, file, temp: `${file}.${randomUUID()}.${capture.format}` };
   });
   if (captures.length) await fs.mkdir(path.dirname(captures[0]!.file), { recursive: true });
-  await fs.writeFile(scenePath, JSON.stringify({
-    ...scene, ...(framed && stillSettings?.stillFocus && { stillFocus: stillSettings.stillFocus }),
-  }), 'utf8');
+  await fs.writeFile(scenePath, JSON.stringify(scene), 'utf8');
 
   const scriptPath = path.resolve(__dirname, '../../scripts/blender-render.py');
 
