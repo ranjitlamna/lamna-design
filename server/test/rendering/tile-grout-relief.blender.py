@@ -40,4 +40,15 @@ for surface in ('ceramic', 'white-marble', 'grey-marble', 'beige-travertine', 'c
 wood = worker['tile_surface_material']({**base, 'surfaceMaterial': 'natural-oak', 'pattern': 'running-bond'})
 assert sum(n.bl_idname == 'ShaderNodeBump' for n in wood.node_tree.nodes) == 1
 assert sum(n.bl_idname == 'ShaderNodeNormalMap' for n in wood.node_tree.nodes) == 1
+finish = wood.node_tree.nodes.get('Principled BSDF')
+grout = finish.inputs['Base Color'].links[0].from_node
+stain = grout.inputs[2].links[0].from_node
+board = stain.inputs[2].links[0].from_node
+normalized = board.inputs[0].links[0].from_node
+scan = normalized.inputs[0].links[0].from_node
+assert board.operation == 'SCALE' and normalized.operation == 'DIVIDE'
+assert scan.type == 'TEX_IMAGE' and scan.image.name == 'oak-color.jpg'
+assert scan.image.colorspace_settings.name == 'sRGB'
+assert max(abs(a - b) for a, b in zip(stain.inputs[1].default_value,
+                                      worker['hex_to_rgba'](base['color']))) < 1e-6
 print('Ceramic/stone grout isolation, butted tile and timber verified')

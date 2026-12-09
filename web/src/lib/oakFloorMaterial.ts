@@ -34,8 +34,9 @@ export function oakFloorMaterial(options: {
       vec2 edges = (.5-abs(fract(cell)-.5))*boardPitch;
       float distanceToJoint = min(edges.x,edges.y);
       float face = jointWidth <= 0. ? 1. : smoothstep(jointWidth*.5,jointWidth*.5+1.,distanceToJoint);
-      float grain = dot(texture2D(map,oakUv).rgb,vec3(.2126,.7152,.0722));
-      diffuseColor.rgb = mix(jointColor, diffuseColor.rgb * (3.8 * grain * (.82+.36*red)), face);
+      // Use the same linear scan normalization as the native floor shader.
+      vec3 grain = texture2D(map,oakUv).rgb / vec3(.361,.212,.099);
+      diffuseColor.rgb = mix(jointColor, diffuseColor.rgb * grain * (.89 * (.82+.36*red)), face);
     `).replace('#include <roughnessmap_fragment>', `
       float roughnessFactor = mix(.8,oakRoughness.x+oakRoughness.y*texture2D(roughnessMap,oakUv).g,face);
     `).replace('#include <normal_fragment_maps>', `

@@ -2807,7 +2807,7 @@ def tile_surface_material(tile):
     links.new(math_node('MULTIPLY', steps, math.tau / turns), rotate.inputs['Angle'])
     links.new(tile_uv.outputs['Vector'], rotate.inputs['Vector'])
     uv = rotate.outputs['Vector']
-    stone_color = None
+    surface_color = None
     if concrete:
         # Sample in plan metres so changing the layout cannot restart the scan.
         plan = nodes.new('ShaderNodeVectorMath')
@@ -2815,8 +2815,8 @@ def tile_surface_material(tile):
         links.new(nodes.new('ShaderNodeNewGeometry').outputs['Position'], plan.inputs[0])
         plan.inputs[1].default_value = (1000 / repeat, -1000 / repeat, 0)
         stone_uv = plan.outputs['Vector']
-        stone_color = surface_map(mat, 'ceiling-cast-concrete.png', stone_uv, color_space='sRGB')
-        relief_map = stone_color
+        surface_color = surface_map(mat, 'ceiling-cast-concrete.png', stone_uv, color_space='sRGB')
+        relief_map = surface_color
         rough_map = surface_map(mat, 'ceramic-roughness.png', stone_uv)
     elif stone:
         # UVs are in tile pitches. Keep the stone in physical units even if
@@ -2825,7 +2825,7 @@ def tile_surface_material(tile):
         links.new(math_node('MULTIPLY', coords.outputs['X'], pitch_x / repeat), physical_uv.inputs['X'])
         links.new(math_node('MULTIPLY', coords.outputs['Y'], pitch_y / repeat), physical_uv.inputs['Y'])
         stone_uv = physical_uv.outputs[0]
-        stone_color = surface_map(mat, stone + '-color.jpg', stone_uv, color_space='sRGB')
+        surface_color = surface_map(mat, stone + '-color.jpg', stone_uv, color_space='sRGB')
         relief_map = surface_map(mat, stone + '-height.jpg', stone_uv)
         rough_map = surface_map(mat, stone + '-roughness.jpg', stone_uv)
     elif oak:
@@ -2864,10 +2864,19 @@ def tile_surface_material(tile):
             links.new(tangent.outputs['Tangent'], bsdf.inputs['Tangent'])
             bsdf.inputs['Anisotropic Rotation'].default_value = 0 if long_x else .25
             anisotropy.default_value = directional_sheen * {'matte': .30, 'polished': .55}.get(finish, .45)
-        # The linear scan averages .234. Keep its grain contrast and the
-        # existing mean stained-board brightness (about .89 before grading).
-        grain = math_node('MULTIPLY', 3.8, scanned_color)
+        # Normalize each linear channel of the oak scan so the saved stain
+        # still controls the board's average colour. Preserve local hue
+        # variation through the growth rings, knots and lighter sapwood.
+        normalized = nodes.new('ShaderNodeVectorMath')
+        normalized.operation = 'DIVIDE'
+        normalized.inputs[1].default_value = (.361, .212, .099)
+        links.new(scanned_color, normalized.inputs[0])
+        board_color = nodes.new('ShaderNodeVectorMath')
+        board_color.operation = 'SCALE'
+        links.new(normalized.outputs['Vector'], board_color.inputs[0])
         grade = math_node('ADD', .82, math_node('MULTIPLY', .36, channels.outputs['Red']))
+        links.new(math_node('MULTIPLY', .89, grade), board_color.inputs['Scale'])
+        surface_color = board_color.outputs['Vector']
     else:
         relief_map = surface_map(mat, 'ceramic-tone.png', uv)
         rough_map = surface_map(mat, 'ceramic-roughness.png', uv)
@@ -2877,7 +2886,7 @@ def tile_surface_material(tile):
     variation.blend_type = 'MULTIPLY'
     variation.inputs[1].default_value = hex_to_rgba(tile['color'])
     variation.inputs[0].default_value = 1
-    links.new(stone_color if stone_color is not None else math_node('MULTIPLY', grain, grade), variation.inputs[2])
+    links.new(surface_color if surface_color is not None else math_node('MULTIPLY', grain, grade), variation.inputs[2])
     tint = variation.outputs[0]
     roughness = math_node('ADD', rough_min, math_node('MULTIPLY', rough_span, rough_map))
     if oak:
