@@ -18,7 +18,6 @@ export function RoomsPanel() {
   const removeRoom = useDesignStore((s) => s.removeRoom);
   const renameRoom = useDesignStore((s) => s.renameRoom);
   const setRoomCategory = useDesignStore((s) => s.setRoomCategory);
-  const setRoomIbl = useDesignStore((s) => s.setRoomIbl);
   const select = useWorkspaceStore((s) => s.select);
 
   const [category, setCategory] = useState<Space['category']>('kitchen');
@@ -77,7 +76,6 @@ export function RoomsPanel() {
       <ul className="space-y-0.5">
         {rooms.map((r) => {
           const active = r.id === selectedRoomId;
-          const intensity = r.ibl?.intensity ?? 1;
           return (
             <li
               key={r.id}
@@ -152,24 +150,6 @@ export function RoomsPanel() {
                 <TrashIcon className="size-3" />
               </button>
               </div>
-              {active && (
-                <div className="flex items-center gap-1.5 mt-1 pl-5" onClick={(e) => e.stopPropagation()}>
-                  <span className="text-[10px] uppercase tracking-wider text-[color:var(--muted-foreground)]">IBL</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={3}
-                    step={0.1}
-                    value={intensity}
-                    onChange={(e) =>
-                      setRoomIbl(r.id, { ...(r.ibl ?? {}), intensity: Number(e.target.value) })
-                    }
-                    className="flex-1 h-1"
-                    title="HDRI intensity multiplier"
-                  />
-                  <span className="text-[10px] tabular-nums w-8 text-right">{intensity.toFixed(1)}</span>
-                </div>
-              )}
             </li>
           );
         })}

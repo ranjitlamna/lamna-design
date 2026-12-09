@@ -1,5 +1,5 @@
 import { canUseConcealedCove, CEILING_DOWNLIGHT_DEFAULTS, resolveCeilingDownlights } from '@lamna/parametric';
-import type { FalseCeiling, Point2D } from '@lamna/types';
+import type { FalseCeiling, Point2D, Space } from '@lamna/types';
 import { useDesignStore } from '../../../stores/design.store';
 import { NumberField, ColorField, ToggleField, SectionHeader } from './Field';
 import {
@@ -26,17 +26,9 @@ export function FalseCeilingInspector() {
   const enabled = !!fc?.enabled;
   const drop = fc?.dropMm ?? 200;
   const color = fc?.color ?? '#ffffff';
-  const lights = fc?.lights ?? 0;
-  const wallH = room.walls.reduce((h, w) => Math.max(h, w.height ?? 0), 0) || 2700;
   const outline = traceFalseCeilingPolygon(room);
   const poly = fc?.polygon && fc.polygon.length >= 3 ? fc.polygon : outline;
   const customPoly = !!(fc?.polygon && fc.polygon.length >= 3);
-  const recessedGrid = resolveCeilingDownlights(room);
-  const fittedLights = recessedGrid.positions.length;
-  const downlights = fc?.downlights ?? CEILING_DOWNLIGHT_DEFAULTS;
-  const coveOn = (fc?.coveHeightMm ?? 0) > 0;
-  const concealed = fc?.coveProfile === 'concealed-upward';
-  const canConceal = canUseConcealedCove(room);
 
   const commit = (next: FalseCeiling) => setFalseCeiling(roomId, next);
 
@@ -86,28 +78,6 @@ export function FalseCeilingInspector() {
               <option value="panel-formed-concrete">Panel-formed concrete</option>
             </select>
           </div>
-          <NumberField
-            label="Recessed count"
-            value={lights}
-            onChange={(l) => patch({ lights: l })}
-            min={0}
-            max={64}
-            step={1}
-            unit=""
-          />
-
-          {fittedLights < lights && <p role="status">This ceiling fits {fittedLights} of {lights} recessed lights with clearance from edges and cabinets.</p>}
-          {recessedGrid.generated.length > 0 && <>
-            <SectionHeader title="Automatic downlights" />
-            <NumberField label="Output per downlight" value={downlights.lumens} unit="lm" min={0} max={3000} step={25}
-              onChange={lumens => patch({ downlights: { ...downlights, lumens } })} />
-            <NumberField label="Colour temperature" value={downlights.kelvin} unit="K" min={2200} max={6500} step={100}
-              onChange={kelvin => patch({ downlights: { ...downlights, kelvin } })} />
-            <NumberField label="Beam angle" value={downlights.beamDeg} unit="°" min={15} max={120}
-              onChange={beamDeg => patch({ downlights: { ...downlights, beamDeg } })} />
-            {fc?.downlights && <button type="button" onClick={() => patch({ downlights: undefined })}
-              className="ws-btn">Reset downlight settings</button>}
-          </>}
           <SectionHeader title="Polygon" />
           <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug -mt-1 mb-1">
             Custom ring overrides the wall outline (bulkhead over part of the room).
@@ -171,56 +141,104 @@ export function FalseCeilingInspector() {
               </fieldset>
             ))}
           </div>
-
-          <SectionHeader title="Cove strip" />
-          <ToggleField
-            label="Cove lights"
-            testId="false-ceiling-cove"
-            value={coveOn}
-            onChange={(v) => {
-              const z = ceilingMountZMm(wallH, drop);
-              const { ceiling } = applyCoveToggle(fc, v, poly, z);
-              commit(ceiling);
-            }}
-          />
-          {coveOn && (
-            <>
-              <label className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-0.5">
-                Cove profile
-                <select aria-label="Cove profile" className="ws-input" value={concealed ? 'concealed-upward' : 'exposed'}
-                  onChange={event => patch({ coveProfile: event.target.value === 'concealed-upward' ? 'concealed-upward' : undefined })}>
-                  <option value="exposed">Exposed strip</option>
-                  <option value="concealed-upward" disabled={!canConceal}>Concealed upward</option>
-                </select>
-              </label>
-              {!canConceal && <p className="text-xs text-[color:var(--muted-foreground)]">
-                Concealed lighting needs a partial ceiling panel with an open gap above it.
-              </p>}
-              {!(concealed && canConceal) && <NumberField
-                label="Cove height"
-                value={fc?.coveHeightMm ?? 80}
-                onChange={(coveHeightMm) => patch({ coveHeightMm })}
-                min={20}
-                max={500}
-                step={5}
-              />}
-              <NumberField
-                label="Cove inset"
-                value={fc?.coveInsetMm ?? 80}
-                onChange={(coveInsetMm) => patch({ coveInsetMm })}
-                min={0}
-                max={2000}
-                step={10}
-              />
-              <ColorField
-                label="Cove color"
-                value={fc?.coveColor ?? '#fff8e7'}
-                onChange={(coveColor) => patch({ coveColor })}
-              />
-            </>
-          )}
         </>
       )}
     </div>
+  );
+}
+
+export function CeilingLighting({ room }: { room: Space }) {
+  const setFalseCeiling = useDesignStore(s => s.setFalseCeiling);
+  const locked = useDesignStore(s => s.workflowLocked);
+  const fc = room.falseCeiling;
+  const drop = fc?.dropMm ?? 200;
+  const lights = fc?.lights ?? 0;
+  const wallH = room.walls.reduce((h, w) => Math.max(h, w.height ?? 0), 0) || 2700;
+  const outline = traceFalseCeilingPolygon(room);
+  const poly = fc?.polygon && fc.polygon.length >= 3 ? fc.polygon : outline;
+  const recessedGrid = resolveCeilingDownlights(room);
+  const fittedLights = recessedGrid.positions.length;
+  const downlights = fc?.downlights ?? CEILING_DOWNLIGHT_DEFAULTS;
+  const coveOn = (fc?.coveHeightMm ?? 0) > 0;
+  const concealed = fc?.coveProfile === 'concealed-upward';
+  const canConceal = canUseConcealedCove(room);
+  const commit = (next: FalseCeiling) => {
+    if (!locked) setFalseCeiling(room.id, next);
+  };
+  const patch = (p: Partial<FalseCeiling>) => {
+    commit(mergeFalseCeiling(fc, { enabled: true, ...p }));
+  };
+  return (
+    <fieldset disabled={locked} className="min-w-0 text-xs">
+      <NumberField
+        label="Recessed count"
+        value={lights}
+        onChange={(l) => patch({ lights: l })}
+        min={0}
+        max={64}
+        step={1}
+        unit=""
+      />
+
+      {fittedLights < lights && <p role="status">This ceiling fits {fittedLights} of {lights} recessed lights with clearance from edges and cabinets.</p>}
+      {recessedGrid.generated.length > 0 && <>
+        <SectionHeader title="Automatic downlights" />
+        <NumberField label="Output per downlight" value={downlights.lumens} unit="lm" min={0} max={3000} step={25}
+          onChange={lumens => patch({ downlights: { ...downlights, lumens } })} />
+        <NumberField label="Colour temperature" value={downlights.kelvin} unit="K" min={2200} max={6500} step={100}
+          onChange={kelvin => patch({ downlights: { ...downlights, kelvin } })} />
+        <NumberField label="Beam angle" value={downlights.beamDeg} unit="°" min={15} max={120}
+          onChange={beamDeg => patch({ downlights: { ...downlights, beamDeg } })} />
+        {fc?.downlights && <button type="button" onClick={() => patch({ downlights: undefined })}
+          className="ws-btn">Reset downlight settings</button>}
+      </>}
+      <SectionHeader title="Cove strip" />
+      <ToggleField
+        label="Cove lights"
+        testId="false-ceiling-cove"
+        value={coveOn}
+        onChange={(v) => {
+          const z = ceilingMountZMm(wallH, drop);
+          const { ceiling } = applyCoveToggle(fc, v, poly, z);
+          commit(ceiling);
+        }}
+      />
+      {coveOn && (
+        <>
+          <label className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-0.5">
+            Cove profile
+            <select aria-label="Cove profile" className="ws-input" value={concealed ? 'concealed-upward' : 'exposed'}
+              onChange={event => patch({ coveProfile: event.target.value === 'concealed-upward' ? 'concealed-upward' : undefined })}>
+              <option value="exposed">Exposed strip</option>
+              <option value="concealed-upward" disabled={!canConceal}>Concealed upward</option>
+            </select>
+          </label>
+          {!canConceal && <p className="text-xs text-[color:var(--muted-foreground)]">
+            Concealed lighting needs a partial ceiling panel with an open gap above it.
+          </p>}
+          {!(concealed && canConceal) && <NumberField
+            label="Cove height"
+            value={fc?.coveHeightMm ?? 80}
+            onChange={(coveHeightMm) => patch({ coveHeightMm })}
+            min={20}
+            max={500}
+            step={5}
+          />}
+          <NumberField
+            label="Cove inset"
+            value={fc?.coveInsetMm ?? 80}
+            onChange={(coveInsetMm) => patch({ coveInsetMm })}
+            min={0}
+            max={2000}
+            step={10}
+          />
+          <ColorField
+            label="Cove color"
+            value={fc?.coveColor ?? '#fff8e7'}
+            onChange={(coveColor) => patch({ coveColor })}
+          />
+        </>
+      )}
+    </fieldset>
   );
 }

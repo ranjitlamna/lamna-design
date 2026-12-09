@@ -36,7 +36,7 @@ export function CenterStage({ floatingMeasurements = true }: { floatingMeasureme
           <Suspense fallback={<LoadingState label="Loading 3D…" />}>
             <Preview3D />
           </Suspense>
-          <DaylightHUD />
+          <ViewOptionsHUD />
           <XrLaunchButton />
         </Pane>
       )}
@@ -97,7 +97,7 @@ export function CenterStage({ floatingMeasurements = true }: { floatingMeasureme
           <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 text-[11px] text-white bg-black/60 border border-white/20 px-3 py-1.5 rounded-md backdrop-blur-sm">
             Click canvas to capture · WASD to walk · Shift to run · Esc to release
           </div>
-          <DaylightHUD includeLightsToggle />
+          <ViewOptionsHUD />
           <XrLaunchButton />
         </Pane>
       )}
@@ -125,50 +125,13 @@ export function CenterStage({ floatingMeasurements = true }: { floatingMeasureme
     </div>
   );
 }
-
-/**
- * Day/night slider + lights toggle, anchored bottom-left of the 3D pane.
- * Driven by `useWorkspaceStore.daylightHour` (0-24) and `lightsOn`. The
- * `Preview3D` scene reads these and recomputes sun direction, ambient tint,
- * environment preset, and interior fixture brightness in real time.
- */
-function DaylightHUD({ includeLightsToggle = false }: { includeLightsToggle?: boolean }) {
-  const hour = useWorkspaceStore((s) => s.daylightHour);
-  const setHour = useWorkspaceStore((s) => s.setDaylightHour);
-  const lightsOn = useWorkspaceStore((s) => s.lightsOn);
-  const toggleLights = useWorkspaceStore((s) => s.toggleLights);
+function ViewOptionsHUD() {
   const qualityFx = useWorkspaceStore((s) => s.qualityFx);
   const setQualityFx = useWorkspaceStore((s) => s.setQualityFx);
   const explodedFactor = useWorkspaceStore((s) => s.explodedFactor);
   const setExplodedFactor = useWorkspaceStore((s) => s.setExplodedFactor);
-  const label = `${String(Math.floor(hour)).padStart(2, '0')}:${String(Math.round((hour % 1) * 60)).padStart(2, '0')}`;
-  const emoji = hour < 5 || hour > 21 ? '🌙' : hour < 7 ? '🌅' : hour < 18 ? '☀️' : hour < 19 ? '🌇' : '🌆';
   return (
     <div className="absolute bottom-3 left-3 z-10 flex items-center gap-2 rounded-md bg-black/60 backdrop-blur-sm border border-white/10 px-3 py-1.5 text-[11px] text-white">
-      <span className="text-base leading-none">{emoji}</span>
-      <input
-        type="range"
-        min={0}
-        max={24}
-        step={0.25}
-        value={hour}
-        onChange={(e) => setHour(Number(e.target.value))}
-        className="w-32 accent-amber-400"
-        title="Time of day"
-      />
-      <span className="font-mono w-10 text-right tabular-nums">{label}</span>
-      {includeLightsToggle && (
-        <button
-          type="button"
-          onClick={toggleLights}
-          className={`ml-1 px-2 py-0.5 rounded uppercase tracking-wider text-[10px] ${
-            lightsOn ? 'bg-amber-500 text-black' : 'bg-white/10 text-white/70 hover:bg-white/20'
-          }`}
-          title="Toggle interior fixtures (walkthrough only)"
-        >
-          Lights
-        </button>
-      )}
       <span className="ml-1 inline-flex items-center gap-1 border-l border-white/10 pl-2" title="Exploded assembly view (modules split into panels)">
         <span className="text-[10px] uppercase tracking-wider text-white/60">Explode</span>
         <input

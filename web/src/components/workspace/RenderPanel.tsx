@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import QRCode from 'qrcode';
-import { LockClosedIcon } from '@heroicons/react/24/outline';
+import { ChevronDownIcon, LockClosedIcon } from '@heroicons/react/24/outline';
 import { Vector2, Vector3 } from 'three';
 import { toast } from 'sonner';
 import { designApi } from '../../lib/api';
@@ -48,11 +48,16 @@ import { cabinetDetailView, furnishedLightingView, furnishedRoomView } from '../
 import { moduleDisplayName } from '../../lib/moduleDisplayName';
 import { architecturalHeadOutput, closedRoomBoundary, drawingUnitNumbers, furnitureLampSettings, placedFurnitureModel, productionRoom, refrigeratorWorktopConflicts, resolveCeilingDownlights, resolveRenderPassage, sunThroughWindow, surfaceAccessoryElevation } from '@lamna/parametric';
 import { ColorField, NumberField } from './inspector/Field';
-import { RenderAppearanceControls } from './RenderAppearanceControls';
+import { PreviewLighting, CabinetLighting } from './panels/ProjectLighting';
+import { CeilingLighting } from './inspector/FalseCeilingInspector';
+import { LightingPanel, SunControls } from './panels/LightingPanel';
+import { FixtureSpecification, RenderAppearanceControls } from './RenderAppearanceControls';
 import { RenderLaminateCoverage } from './RenderLaminateCoverage';
 import { RenderLegacyFinishes } from './RenderLegacyFinishes';
 
 interface Props {
+  inTray?: boolean;
+  lightingTab?: boolean;
   designId: string;
 }
 
@@ -66,11 +71,11 @@ function RoomPointFields({ label, point, onChange }: { label: string; point: Stu
 }
 
 type TimeOfDay = 'dawn' | 'noon' | 'dusk' | 'night';
-const TIME_OF_DAY_OPTIONS: { id: TimeOfDay; label: string; emoji: string }[] = [
-  { id: 'dawn', label: 'Dawn', emoji: '🌅' },
-  { id: 'noon', label: 'Noon', emoji: '☀️' },
-  { id: 'dusk', label: 'Dusk', emoji: '🌇' },
-  { id: 'night', label: 'Night', emoji: '🌙' },
+const TIME_OF_DAY_OPTIONS: { id: TimeOfDay; label: string }[] = [
+  { id: 'dawn', label: 'Dawn' },
+  { id: 'noon', label: 'Noon' },
+  { id: 'dusk', label: 'Dusk' },
+  { id: 'night', label: 'Night' },
 ];
 const ENVIRONMENTS = [
   ['', 'Project lighting'], ['park.hdr', 'Park daylight'], ['city.hdr', 'City daylight'],
@@ -149,8 +154,23 @@ function sunColorForPicker(color?: string) {
   return '#ffffff';
 }
 
-export function RenderPanel({ designId }: Props) {
+function RenderGroup({ title, children }: { title: ReactNode; children: ReactNode }) {
+  return (
+    <details className="group/setting border-t border-slate-200">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded px-1 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-blue-600">
+        {title}
+        <ChevronDownIcon aria-hidden="true" className="size-3.5 shrink-0 group-open/setting:rotate-180" />
+      </summary>
+      <div className="space-y-2 px-1 pb-3">{children}</div>
+    </details>
+  );
+}
+
+export function RenderPanel({ designId, inTray = false, lightingTab = false }: Props) {
+  const [standaloneLighting, setStandaloneLighting] = useState(false);
+  const lightingMode = inTray ? lightingTab : standaloneLighting;
   const isMobile = useMobileLayout();
+  const [fixturePick, setFixturePick] = useState('');
   const credits = useRenderCredits();
   const workerHealth = useRenderWorkerHealth();
   const jobs = useRenderJobs(designId);
@@ -211,7 +231,7 @@ export function RenderPanel({ designId }: Props) {
   const [backdropRotation, setBackdropRotation] = useState(0);
   const [backdropElevation, setBackdropElevation] = useState(0);
   const [highlightGlow, setHighlightGlow] = useState(0);
-  const environmentControl = useRef<HTMLSelectElement>(null);
+
   const [presentationFill, setPresentationFill] = useState(false);
   const [presentationFillPercent, setPresentationFillPercent] = useState(100);
   const [softbox, setSoftbox] = useState<RenderLightingInput['softbox']>();
@@ -616,31 +636,44 @@ export function RenderPanel({ designId }: Props) {
     }
   }, [applyLighting, applyRoomSetup, designId, roomId, savedSetup]);
 
-  const saveRoomSetup = async (framingOnly = false) => {
+  const saveRoomSetup = async (scope: 'all' | 'framing' | 'lighting' = 'all') => {
+    const framingOnly = scope === 'framing';
+    const lightingOnly = scope === 'lighting';
     if (!roomId || workflowLocked || savingRoomLighting) return;
-    if (invalidClip) {
+    if (!lightingOnly && invalidClip) {
       toast.error(clipError);
       return;
     }
-    if (invalidFocus) {
+    if (!lightingOnly && invalidFocus) {
       toast.error('Enter a focus distance between 0.25 and 50 m, or leave it blank for automatic focus.');
       return;
     }
     setSavingRoomLighting(true);
     try {
+      const camera = lightingOnly ? {
+        stillFocus: savedSetup?.stillFocus, stillFraming: savedSetup?.stillFraming,
+      } : {
+        stillFocus, stillFraming: { camera: cameraMode, format: stillFormat, keepVerticals, nearClipM },
+      };
+      // A first lighting save must not reload the saved framing over an unsaved camera.
+      if (lightingOnly) loadedRoom.current = { key: designId + '/' + roomId, saved: true };
       useDesignStore.getState().setRoomRenderSetup(roomId, {
         ...(framingOnly ? { engine: savedSetup?.engine ?? engine, sunSource: savedSetup?.sunSource ?? sunSource,
-          lighting: savedSetup?.lighting ?? {} } : { engine, sunSource, lighting: {
+          lighting: savedSetup?.lighting ?? {} } : { engine: lightingOnly && savedSetup ? savedSetup.engine : engine, sunSource, lighting: {
           ...renderSettings.lighting,
+          ...(lightingOnly && savedSetup && {
+            cyclesProof: savedSetup.lighting.cyclesProof,
+            cyclesDetail: savedSetup.lighting.cyclesDetail,
+            interiorProfile: savedSetup.lighting.interiorProfile,
+          }),
           // Store placement and output even when the room's presentation fill is switched off.
           ...(softbox && { softbox }),
           ...(presentationFillPercent !== 100 && { presentationFillPercent }),
         } }),
-        ...(stillFocus && { stillFocus }),
-        stillFraming: { camera: cameraMode, format: stillFormat, keepVerticals, ...(nearClipM !== undefined && { nearClipM }) },
+        ...camera,
       });
       await captureSnapshot(designId);
-      toast.success(framingOnly ? 'Room framing saved' : 'Room render settings saved');
+      toast.success(lightingOnly ? 'Room lighting saved' : framingOnly ? 'Room framing saved' : 'Room render settings saved');
     } catch (error) {
       toast.error(formatUserFacingError(error, 'Could not save room render settings'));
     } finally {
@@ -652,7 +685,7 @@ export function RenderPanel({ designId }: Props) {
     if (!job.payload?.lighting || !roomId) return;
     applyLighting(job.payload.lighting, job.payload.engine ?? 'eevee', roomId);
     softboxPowerSource.current = { jobId: job.id, watts: job.payload.softboxMeter?.watts ?? job.payload.lighting.softbox?.fixedPowerW };
-    environmentControl.current?.focus();
+
     toast.success('Lighting and engine applied to the current shot');
   };
 
@@ -709,7 +742,7 @@ export function RenderPanel({ designId }: Props) {
     }
   };
 
-  const sunPick = sunWindows.find(window => window.id === pickSunWindow);
+  const sunPick = lightingMode ? sunWindows.find(window => window.id === pickSunWindow) : undefined;
   const aimFromFrame = (event: MouseEvent<HTMLButtonElement>) => {
     if (!framingPreview || !roomId) return;
     const bounds = event.currentTarget.getBoundingClientRect();
@@ -922,7 +955,7 @@ export function RenderPanel({ designId }: Props) {
     !usingLocal && workerHealth.isSuccess && health && !health.photorealReady;
   const showCpuPreviewDefault =
     !usingLocal && workerHealth.isSuccess && health?.mode === 'cpu-preview' && !health.photorealReady;
-  const focusing = pickFocus && aperture > 0 && !showCpuPreviewDefault;
+  const focusing = !lightingMode && pickFocus && aperture > 0 && !showCpuPreviewDefault;
   const showPhotorealOnboarding =
     workerHealth.isSuccess &&
     health &&
@@ -934,525 +967,56 @@ export function RenderPanel({ designId }: Props) {
     !health.workerListening;
   const showFailureBanner = recentFailures >= 3;
 
-  return (
-    <section
-      className={`bg-white rounded-lg border border-slate-200 ${isMobile ? 'p-3 pb-20' : 'p-4'}`}
-      data-testid={isMobile ? 'render-panel-mobile' : 'render-panel'}
-    >
-      {refrigeratorClashes.map(item => <p key={item.id} role="status" className="mb-3 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
-        {placedFurnitureModel(item)?.name ?? 'Refrigerator'} overlaps a worktop. Check its position in the Outliner.
-      </p>)}
-      {activeRoom && misalignedWorktops.map(({ top, index, overlapMm, gapMm, fitTopZ }) =>
-        <div key={top.id} className="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
-          <span role="status">Worktop {index + 1} ({top.material}) sits {gapMm > 0
-            ? `${Math.round(gapMm)} mm above its supporting cabinets.`
-            : `${Math.round(overlapMm)} mm inside its supporting cabinets.`}</span>
-          <button type="button" className="ws-btn" disabled={workflowLocked}
-            aria-label={`Fit worktop ${index + 1} to cabinets`}
-            onClick={() => updateWorktop(activeRoom.id, top.id, { topZ: fitTopZ })}>
-            Fit to cabinets
-          </button>
-        </div>)}
-      {activeRoom && misalignedAccessories.map(({ item, clearanceMm }) => {
-        const name = placedFurnitureModel(item)?.name ?? 'Accessory';
-        return <div key={item.id} data-surface-contact={item.id} className="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
-          <span role="status">{name} sits {Math.round(Math.abs(clearanceMm) * 10) / 10} mm {clearanceMm > 0 ? 'above' : 'below'} its support.</span>
-          <button type="button" className="ws-btn" disabled={workflowLocked}
-            aria-label={`Rest ${name} on surface`}
-            onClick={() => {
-              const store = useDesignStore.getState();
-              const room = store.state.rooms.find(candidate => candidate.id === activeRoom.id);
-              const current = room?.decor?.find(candidate => candidate.id === item.id);
-              if (!room || !current || store.workflowLocked) return;
-              const z = surfaceAccessoryElevation(room, current);
-              if (z !== undefined) store.updateDecor(room.id, current.id, { z });
-            }}>
-            Rest on surface
-          </button>
-        </div>;
-      })}
-      {activeRoom && <RenderLaminateCoverage room={activeRoom} />}
-      {activeRoom && <RenderLegacyFinishes room={activeRoom} locked={workflowLocked} />}
-      <div className="mb-3 grid gap-2 rounded-md border border-slate-200 p-3 text-xs">
-        <label className="flex flex-wrap items-center gap-2">
-          Render stills on
-          <select className="ws-input max-w-52" value={renderDestination}
-            disabled={enqueue.isPending || clientRenderBusy}
-            onChange={event => setRenderDestination(event.target.value === 'local' ? 'local' : 'server')}>
-            <option value="server">Render server</option>
-            <option value="local">This computer</option>
-          </select>
-        </label>
-        {usingLocal && <>
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="flex flex-wrap items-center gap-2">
-              Worker pairing code
-              <input className="ws-input max-w-52" type="password" autoComplete="off" value={workerCode}
-                disabled={enqueue.isPending || clientRenderBusy || checkingLocal}
-                onChange={event => { setWorkerCode(event.target.value); setLocalHealth(undefined); }} />
-            </label>
-            <button type="button" className="ws-btn" disabled={checkingLocal || !workerCode.trim() || enqueue.isPending || clientRenderBusy}
-              onClick={() => void connectLocalWorker()}>{checkingLocal ? 'Checking…' : 'Connect worker'}</button>
-          </div>
-          <p role="status">{localHealth
-            ? `${localHealth.version} · Cycles ${localHealth.cyclesDevice.toUpperCase()}${localHealth.busy ? ' · Busy' : ' · Ready'}`
-            : 'Start the Lamna local render worker and enter the pairing code from its console.'}</p>
-          <p>Local HD, FHD, and 4K PNG stills use no render credits. Panoramas and Blender or EXR files use the render server.</p>
-        </>}
-      </div>
-      <div
-        className={`mb-3 rounded-md border p-3 text-[11px] ${
-          photorealDefault
-            ? 'border-emerald-300 bg-emerald-50 text-emerald-950'
-            : 'border-slate-300 bg-slate-50 text-slate-900'
-        }`}
-        data-testid="render-client-presentation-cta"
-      >
-        {photorealDefault ? (
-          <>
-            <p className="font-semibold text-emerald-900">Interior still</p>
-            <span className="sr-only" data-testid="render-eevee-still-cta">
-              HD still
-            </span>
-            <label className="mt-1 flex flex-wrap items-center gap-2">
-              Still quality
-              <select className="min-w-0 rounded border border-emerald-300 bg-white px-2 py-1"
-                value={engine === 'eevee' ? 'fast' : cyclesQuality}
-                onChange={event => {
-                  const quality = event.target.value;
-                  if (quality === 'fast') setEngine('eevee');
-                  else {
-                    if (engine === 'eevee') setEngine(preferredCyclesEngine);
-                    setCyclesQuality(quality === 'detailed' || quality === 'proof' ? quality : 'standard');
-                  }
-                  setActivePresetId(null);
-                }}>
-                <option value="fast">Fast · EEVEE</option>
-                <option value="proof">Lighting proof · Cycles, 12 samples</option>
-                <option value="standard">Path traced · Cycles</option>
-                <option value="detailed">High detail · Cycles, 256 samples</option>
-              </select>
-            </label>
-            {canKeepBlend && (
-              <label className="mt-2 flex items-center gap-2" title="Save the Cycles scene with its textures. Lamna applies still highlight roll-off when encoding the PNG.">
-                <input type="checkbox" checked={keepBlend} onChange={event => setKeepBlend(event.target.checked)} />
-                Keep Blender file
-              </label>
-            )}
-            {canKeepBlend && keepBlend && (
-              <label className="ml-5 mt-2 flex items-center gap-2" title="32-bit scene-linear beauty before denoising, compositing or grading. Requires Blender 5.1 or newer.">
-                <input type="checkbox" checked={keepSceneLinear} onChange={event => setKeepSceneLinear(event.target.checked)} />
-                Keep raw EXR
-              </label>
-            )}
-            {hasClearExteriorWindow && roomId && (
-              <button type="button" className="ws-btn mt-2"
-                aria-pressed={activePresetId === 'metered-daylight'}
-                onClick={() => {
-                  applyLighting(METERED_DAYLIGHT, preferredCyclesEngine, roomId, 'project');
-                  setActivePresetId('metered-daylight');
-                }}>
-                Use metered daylight
-              </button>
-            )}
-            {engine !== 'eevee' && (
-              <label className="mt-2 flex items-center gap-2">
-                <input type="checkbox" checked={photographicProfile}
-                  onChange={event => setPhotographicProfile(event.target.checked)} />
-                Photographic interior v1 · Preview
-              </label>
-            )}
-            <div className={`mt-2 flex flex-wrap gap-2 ${isMobile ? 'flex-col' : ''}`}>
-              <button
-                type="button"
-                disabled={clientRenderBusy || enqueue.isPending || !canAffordHd}
-                onClick={onHdStill}
-                className={`inline-flex rounded-md bg-emerald-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 ${isMobile ? 'w-full justify-center py-2.5 text-xs' : ''}`}
-                data-testid="render-hd-still-btn"
-              >
-                {clientRenderBusy ? 'Queueing…' : `HD still (${fmtCr(stillHdCost)})`}
-              </button>
-              <button
-                type="button"
-                disabled={enqueue.isPending || !canAffordFhd}
-                onClick={() => onEnqueue('still_fhd')}
-                className="inline-flex rounded-md border border-emerald-600 bg-white px-3 py-1.5 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
-              >
-                FHD ({fmtCr(stillFhdCost)})
-              </button>
-              <button
-                type="button"
-                disabled={enqueue.isPending || !canAffordStill}
-                onClick={() => onEnqueue('still_4k')}
-                className="inline-flex rounded-md border border-emerald-600 bg-white px-3 py-1.5 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
-              >
-                4K ({fmtCr(stillCost)})
-              </button>
-            </div>
-          </>
-        ) : (
-          <>
-            <p className="font-semibold text-slate-800">Preview — viewport grab</p>
-            <span className="sr-only" data-testid="render-ai-viewport-cta">
-              Preview
-            </span>
-            <p className="mt-0.5">
-              Saves the live 3D view. This is not an AI render. Photoreal HD / FHD / 4K needs{' '}
-              <code className="font-mono">BLENDER_PATH</code>.
-            </p>
-            <div className={`mt-2 flex flex-wrap gap-2 ${isMobile ? 'flex-col' : ''}`}>
-              <button
-                type="button"
-                disabled={aiRenderBusy}
-                onClick={() => onViewport('preview')}
-                className={`inline-flex rounded-md bg-slate-800 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-900 disabled:opacity-50 ${isMobile ? 'w-full justify-center py-2.5 text-xs' : ''}`}
-                data-testid="render-ai-viewport-btn"
-              >
-                {aiRenderBusy ? 'Capturing…' : 'Preview (free)'}
-              </button>
-            </div>
-          </>
-        )}
-        {renderSceneCount > 0 ? (
-          <button
-            type="button"
-            onClick={() => setRenderSlideshowOpen(true)}
-            className={`mt-2 inline-flex rounded-md border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-medium text-slate-800 hover:bg-slate-50 ${isMobile ? 'w-full justify-center py-2' : ''}`}
-            data-testid="render-scene-slideshow-open"
-          >
-            Present {renderSceneCount} render scene{renderSceneCount === 1 ? '' : 's'}
-          </button>
-        ) : null}
-      </div>
-      <div
-        className="mb-3 rounded-md border border-violet-200 bg-white p-3 text-[11px] text-violet-950"
-        data-testid={photorealDefault ? 'render-preview-enhance-row' : 'render-eevee-still-cta'}
-      >
-        <p className="font-semibold text-violet-900">Preview and AI enhance</p>
-        <p className="mt-0.5">
-          {enhanceReady
-            ? 'AI enhance charges only when the provider returns an image. The original stays next to the result.'
-            : 'AI enhance is off until RENDER_AI_ENHANCE, LAMNAPLUS_WEBHOOK_SECRET, and a provider other than sharp are set. No local tone fallback.'}
-        </p>
-        <div className={`mt-2 flex flex-wrap gap-2 ${isMobile ? 'flex-col' : ''}`}>
-          {photorealDefault ? (
-            <button
-              type="button"
-              disabled={aiRenderBusy}
-              onClick={() => onViewport('preview')}
-              className="inline-flex rounded-md border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
-              data-testid="render-ai-viewport-btn"
-            >
-              {aiRenderBusy ? 'Capturing…' : 'Preview (free)'}
-            </button>
-          ) : null}
-          <button
-            type="button"
-            disabled={aiRenderBusy || !enhanceReady || !canAffordAiViewport}
-            onClick={() => onViewport('enhance')}
-            title={
-              enhanceReady
-                ? undefined
-                : 'Needs RENDER_AI_ENHANCE, LAMNAPLUS_WEBHOOK_SECRET, and a provider other than sharp'
-            }
-            className="inline-flex rounded-md bg-violet-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-violet-800 disabled:opacity-50"
-            data-testid="render-ai-enhance-btn"
-          >
-            {enhanceReady ? `AI enhance (${fmtCr(aiViewportCost)})` : 'AI enhance unavailable'}
-          </button>
+  const framePreview = framingPreview?.room === activeRoom && framingPreview?.mode === cameraMode && framingPreview?.camera.nearClipM === nearClipM &&
+      framingPreview?.verticals === keepVerticals && framingPreview?.format === stillFormat && framingPreview?.view === savedView &&
+      framingPreview.backdrop === backdrop && framingPreview.backdropExposure === previewBackdropExposure &&
+      framingPreview.backdropRotation === backdropRotation && framingPreview.backdropElevation === backdropElevation && (
+      <figure>
+        <div className="relative mx-auto w-fit max-w-full">
+          <img src={framingPreview.url} alt="Still camera framing preview" className="block max-h-80 max-w-full rounded" />
+          {(focusing || (lightingMode && (sunPick || (presentationFill && softbox)))) && <button type="button" ref={aimPickerRef} className="absolute inset-0 cursor-crosshair rounded focus-visible:ring-2"
+            aria-label={focusing ? 'Focus on preview surface' : sunPick ? 'Aim sunlight at preview surface' : pickHighlight ? 'Place reflected highlight on preview surface' : 'Aim softbox at preview surface'} onClick={aimFromFrame}>
+            {!focusing && !sunPick && aimMarker && aimVisible && <span aria-hidden="true" className="pointer-events-none absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_black]"
+              style={{ left: `${(aimMarker.x + 1) * 50}%`, top: `${(1 - aimMarker.y) * 50}%` }} />}
+          </button>}
         </div>
-      </div>
-      {showPhotorealOnboarding ? (
-        <div
-          className="mb-3 rounded-md border border-emerald-300 bg-emerald-50 p-3 text-[11px] text-emerald-950 leading-snug"
-          data-testid="render-photoreal-ready-onboarding"
-        >
-          <p className="font-semibold text-emerald-900">
-            {health!.mode === 'cpu-preview' ? 'Sales renders ready (default path)' : 'Photoreal renders ready'}
-          </p>
-          <p className="mt-0.5">
-            {health!.mode === 'cpu-preview'
-              ? 'Preview above is a viewport grab, not AI. Install Blender for HD / FHD / 4K stills.'
-              : 'HD is the default still. FHD and 4K are on the credit ladder. 360° is separate.'}
-          </p>
+        <figcaption className="text-[11px] text-slate-500">
+          {focusing ? <>Pick a surface to keep sharp. Enter picks the centre. <button type="button" className="underline" onClick={() => setPickFocus(false)}>Cancel</button></> : sunPick ? <>Pick where sunlight through {sunPick.label.toLowerCase()} should land. Enter picks the centre. <button type="button" className="underline" onClick={() => setPickSunWindow(undefined)}>Cancel</button></> : pickHighlight && lightingMode && presentationFill && softbox ? <>Pick a reflective surface to place the softbox. Enter picks the centre. <button type="button" className="underline" onClick={() => setPickHighlight(false)}>Cancel</button></> : lightingMode && presentationFill && softbox ? 'Click a surface to aim the softbox. Enter picks the centre.' :
+            `Final lighting, reflections, finish detail${aperture > 0 ? ', and depth of field' : ''} are resolved during rendering.`}
+          {!focusing && !sunPick && presentationFill && roomAim && !aimVisible && ' The saved target is outside this view.'}
+        </figcaption>
+        {!lightingMode && !focusing && aperture > 0 && !showCpuPreviewDefault && <button type="button" className="ws-btn" onClick={() => {
+          setPickSunWindow(undefined);
+          setPickHighlight(false);
+          setPickFocus(true);
+        }}>Pick focus point</button>}
+      </figure>
+  );
+  const tabs = !inTray && (
+    <div className="mb-3 flex gap-2">
+      <button type="button" className="ws-btn" aria-pressed={!lightingMode} onClick={() => setStandaloneLighting(false)}>Render</button>
+      <button type="button" className="ws-btn" aria-pressed={lightingMode} onClick={() => setStandaloneLighting(true)}>Lighting</button>
+    </div>
+  );
+  const panelClass = 'bg-white p-3 text-slate-800 [&_.ws-btn]:rounded-md [&_.ws-btn]:border [&_.ws-btn]:border-slate-300 [&_.ws-btn]:px-2 [&_.ws-btn]:py-1 [&_.ws-btn]:text-[11px] [&_.ws-btn:hover]:bg-slate-50 [overflow-wrap:anywhere] [&_select]:max-w-full';
+  if (lightingMode) return (
+    <section key="lighting" className={panelClass} data-testid="lighting-panel">
+      {tabs}
+      <div className="mb-3 space-y-2 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <strong className="truncate">{activeRoom?.name ?? 'Room lighting'}</strong>
+          <button type="button" className="ws-btn shrink-0" disabled={!roomId || workflowLocked || savingRoomLighting}
+            onClick={() => void saveRoomSetup('lighting')}>{savingRoomLighting ? 'Saving…' : 'Save lighting'}</button>
         </div>
-      ) : null}
-      {showWorkerBanner ? (
-        <div
-          className={`mb-3 rounded-md border p-3 text-[11px] leading-snug ${
-            showCpuPreviewDefault
-              ? 'border-slate-300 bg-slate-50 text-slate-900'
-              : 'border-amber-300 bg-amber-50 text-amber-950'
-          }`}
-          data-testid={showCpuPreviewDefault ? 'render-cpu-preview-default' : 'render-worker-offline-banner'}
-        >
-          <p className={`font-semibold ${showCpuPreviewDefault ? 'text-slate-800' : 'text-amber-900'}`}>
-            {showCpuPreviewDefault ? 'Photoreal stills need Blender' : 'Photoreal render unavailable'}
-          </p>
-          <p className="mt-0.5">
-            {showCpuPreviewDefault
-              ? 'The button above saves a Preview of the 3D view. It is not an AI render. Set BLENDER_PATH for HD / FHD / 4K.'
-              : health!.message}
-          </p>
-          {!showCpuPreviewDefault && health!.setupSteps?.length ? (
-            <ol className="mt-2 list-decimal pl-4 space-y-0.5">
-              {health!.setupSteps.map((step) => (
-                <li key={step}>{step}</li>
-              ))}
-            </ol>
-          ) : null}
-          <p className="mt-2 text-[10px] text-amber-800">
-            See <span className="font-mono font-medium">docs/render-worker.md</span> in the repo for
-            Blender install paths (Windows / macOS / Linux).
-            {health!.blenderPath ? (
-              <>
-                {' '}
-                · detected Blender:{' '}
-                <code className="font-mono text-[10px]">{health!.blenderPath}</code>
-              </>
-            ) : null}
-          </p>
-        </div>
-      ) : null}
-      {showInlineFallbackBanner ? (
-        <details className="mb-3 rounded-md border border-blue-200 bg-blue-50 text-[11px] text-blue-950 leading-snug">
-          <summary className="cursor-pointer p-3 font-semibold text-blue-900 list-none">
-            Optional background worker (advanced)
-          </summary>
-          <div className="px-3 pb-3" data-testid="render-inline-fallback-banner">
-            <p className="mt-0.5">{health!.message}</p>
-            <p className="mt-1 text-[10px] text-blue-800">
-              Photoreal still runs inline in the API until{' '}
-              <code className="font-mono">npm run render:worker</code> is started.
-            </p>
-          </div>
-        </details>
-      ) : null}
-      {showFailureBanner && !showWorkerBanner ? (
-        <div className="mb-3 rounded-md border border-red-200 bg-red-50 p-3 text-[11px] text-red-900">
-          <p className="font-semibold">Recent renders failing</p>
-          <p className="mt-0.5">
-            Last {recentFailures} jobs failed. Check worker logs or retry after fixing{' '}
-            <code className="font-mono">BLENDER_PATH</code> / Redis.
-          </p>
-        </div>
-      ) : null}
-      <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
-        <SaveViewButton className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-50" />
-      </div>
-      <div className="rounded-md border border-amber-200 bg-amber-50/80 p-3 mb-3 text-[11px] text-slate-800 leading-snug">
-        <p className="font-medium text-slate-900">Bakes for AR + tours (BI-V4)</p>
-        <p className="mt-0.5 text-slate-600">
-          Queue a lighting bake for every room so phone AR and stitched tours have fresh panoramas / glb
-          sources. Uses the same bake jobs as the Bake views panel.
-        </p>
-        <button
-          type="button"
-          onClick={onBakeAllRooms}
-          disabled={bakeAll.isPending}
-          className="mt-2 inline-flex rounded border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-800 hover:bg-amber-100/50 disabled:opacity-50"
-        >
-          {bakeAll.isPending ? 'Queueing…' : 'Queue bakes for all rooms'}
-        </button>
-        {tours.length > 0 && (
-          <div className="mt-3 pt-2 border-t border-amber-200/80">
-            <p className="text-[10px] text-slate-500 mb-1">Public tour link (QR opens share-tour)</p>
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="text-[10px] text-slate-600">Tour</label>
-              <select
-                className="text-[11px] border border-slate-200 rounded px-1.5 py-0.5 bg-white max-w-[10rem]"
-                value={tourQr?.tourId ?? ''}
-                onChange={(e) => {
-                  const id = e.target.value;
-                  const t = tours.find((x) => x.id === id);
-                  if (t) void mintTourQr(t);
-                }}
-                disabled={createTourShare.isPending}
-              >
-                <option value="">— pick tour —</option>
-                {tours.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            {tourQr?.svg ? (
-              <div
-                className="mt-2 inline-block rounded border border-slate-200 bg-white p-1 [&_svg]:size-[140px]"
-                dangerouslySetInnerHTML={{ __html: tourQr.svg }}
-              />
-            ) : null}
-          </div>
-        )}
-      </div>
-      <div
-        className="rounded-md border border-blue-200 bg-gradient-to-b from-blue-50 to-white p-3 mb-3 text-[11px] text-slate-800 leading-snug"
-        data-testid="render-managed-tier"
-      >
-        <p className="font-medium text-slate-900">Render credits (this month, UTC)</p>
-        {!credits.data ? <p role="status">{credits.isLoading ? 'Loading render prices…' : 'Render prices unavailable.'}
-          {credits.isError && <button type="button" className="ml-2 underline" disabled={credits.isFetching}
-            onClick={() => void credits.refetch()}>Retry prices</button>}
-        </p> : <>
-        <p>
-          <span className="text-emerald-800">
-            {freeAtt} free
-          </span>
-          {paidAtt > 0 ? (
-            <span> + {paidAtt} from paid top-ups</span>
-          ) : null}
-          {` · ${spentM} credits used on still/pano/AI so far (plan: ${freeM} / month). `}
-          Wallet: <span className="font-mono font-medium">{balance}</span>
-          {freeRemaining > 0 ? (
-            <span className="text-emerald-700"> · {freeRemaining} free remaining</span>
-          ) : null}
-        </p>
-        <div
-          className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200"
-          data-testid="render-credits-meter"
-          title={`${spentM} / ${freeM} monthly free credits used`}
-        >
-          <div
-            className="h-full bg-emerald-600 transition-all"
-            style={{ width: `${Math.min(100, (spentM / Math.max(1, freeM)) * 100)}%` }}
-          />
-        </div>
-        <div className="mt-1 flex flex-wrap items-center gap-2">
-          <span className="text-slate-500">
-            AI viewport {fmtCr(pricing?.aiViewport)} · EEVEE 4K still {fmtCr(pricing?.still?.eevee)}.
-          </span>
-          <Link
-            to="/admin/billing"
-            className="inline-flex rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-800 hover:bg-slate-50"
-          >
-            Upgrade
-          </Link>
-        </div>
-        </>}
-      </div>
-      {pricing && (
-        <div className="mb-3 overflow-x-auto border border-slate-100 rounded text-[10px]">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="bg-slate-50 text-slate-500">
-                <th className="p-1.5 font-medium">Engine</th>
-                <th className="p-1.5 font-mono">Still 4K</th>
-                <th className="p-1.5 font-mono">Pano 4K</th>
-                <th className="p-1.5 font-mono">Pano 6K</th>
-                <th className="p-1.5 font-mono">Pano 8K</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(['eevee', 'cycles-gpu', 'cycles-cpu'] as const).map((eng) => (
-                <tr key={eng} className="border-t border-slate-100">
-                  <td className="p-1.5 text-slate-600">{eng}</td>
-                  <td className="p-1.5 font-mono">{fmtCr(pricing.still[eng])}</td>
-                  <td className="p-1.5 font-mono">{fmtCr(pricing.pano['4k'][eng])}</td>
-                  <td className="p-1.5 font-mono">{fmtCr(pricing.pano['6k'][eng])}</td>
-                  <td className="p-1.5 font-mono">{fmtCr(pricing.pano['8k'][eng])}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      <details className="mb-3 group" open={!isMobile}>
-        <summary className="cursor-pointer list-none flex items-center justify-between mb-3">
-          <h2 className="font-medium">Photoreal renders (Blender)</h2>
-          {isMobile ? (
-            <span className="text-[10px] text-slate-500 group-open:hidden">Expand advanced</span>
-          ) : null}
-        </summary>
-
-      <p className="text-[11px] text-slate-500 mb-2">
-        Cost preview — 4K still: <span className="font-medium text-slate-700">{fmtCr(stillCost)}</span>
-        {' · '}
-        {panoRes.toUpperCase()} pano: <span className="font-medium text-slate-700">{fmtCr(panoCost)}</span>
-      </p>
-
-      <div className="mb-3 rounded-md border border-violet-200 bg-violet-50/60 p-3 space-y-2" data-testid="render-style-reference">
-        <p className="text-[11px] font-medium text-violet-950">Style reference (AI enhance)</p>
-        <input
-          type="text"
-          value={stylePrompt}
-          onChange={(e) => setStylePrompt(e.target.value)}
-          placeholder="e.g. warm Scandinavian kitchen, soft daylight…"
-          className="w-full text-[11px] border border-violet-200 rounded px-2 py-1 bg-white"
-          data-testid="render-style-prompt"
-        />
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex cursor-pointer rounded border border-violet-300 bg-white px-2 py-1 text-[10px] hover:bg-violet-100/50">
-            {referenceImageDataUrl ? 'Change reference' : 'Upload reference image'}
-            <input
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              className="sr-only"
-              onChange={(e) => onReferenceFile(e.target.files?.[0] ?? null)}
-              data-testid="render-reference-upload"
-            />
-          </label>
-          {referenceImageDataUrl ? (
-            <>
-              <img
-                src={referenceImageDataUrl}
-                alt="Style reference"
-                className="h-10 w-14 object-cover rounded border border-violet-200"
-              />
-              <button
-                type="button"
-                className="text-[10px] text-violet-700 underline"
-                onClick={() => setReferenceImageDataUrl(null)}
-              >
-                Clear
-              </button>
-            </>
-          ) : (
-            <span className="text-[10px] text-violet-800/80">Optional mood board · max 400 KB</span>
-          )}
-        </div>
-      </div>
-
-      <div className="mb-3">
-        <p className="text-[11px] text-slate-500 mb-1">Interior Day and Evening Mood keep your selected engine and quality.</p>
-        <div className="flex flex-wrap gap-1">
-          {RENDER_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              data-testid={`render-preset-${preset.id}`}
-              onClick={() => applyPreset(preset)}
-              aria-pressed={activePresetId === preset.id}
-              className="rounded border border-slate-200 px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-50 aria-pressed:border-blue-600 aria-pressed:bg-blue-600 aria-pressed:text-white"
-              title={preset.id === 'client-presentation'
-                ? 'Path-traced daylight with balanced contrast and room lights on'
-                : preset.engine ? `${preset.label} · ${preset.engine} · ${preset.timeOfDay}`
-                  : `${preset.label} · uses the selected render engine`}
-            >
-              {preset.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <label className="mb-3 flex items-center gap-2 text-[11px] text-slate-600">
-        <input
-          type="checkbox"
-          checked={useProjectMaterials}
-          onChange={(e) => setUseProjectMaterials(e.target.checked)}
-          data-testid="render-use-project-materials"
-        />
-        Use project materials in AI enhance
-      </label>
-
-      <div className="mb-3 space-y-2">
+        <p className="font-medium">Time of day</p>
         <div className="flex items-center gap-1">
           {TIME_OF_DAY_OPTIONS.map((t) => (
             <button
               key={t.id}
+              aria-pressed={timeOfDay === t.id}
               type="button"
               onClick={() => {
+                useWorkspaceStore.getState().setDaylightHour({ dawn: 6, noon: 12, dusk: 18, night: 22 }[t.id]);
                 if (t.id === timeOfDay) return;
                 setActivePresetId(null);
                 previousExposure.current = {};
@@ -1490,7 +1054,6 @@ export function RenderPanel({ designId }: Props) {
               }`}
               title={`Render at ${t.label.toLowerCase()}`}
             >
-              <span className="mr-1">{t.emoji}</span>
               {t.label}
             </button>
           ))}
@@ -1509,121 +1072,304 @@ export function RenderPanel({ designId }: Props) {
             }}>Inspect opening</button>
           </div>)}
         {timeOfDay === 'night' && fixtureOutputPercent > 0 && activeRoom && !hasRoomLighting && (
-          <p className="text-[11px] text-slate-500">No architectural fixtures are on in {activeRoom.name}. Use Window → Lighting to add or switch them on.</p>
+          <p className="text-[11px] text-slate-500">No architectural fixtures are on in {activeRoom.name}. Add a fixture below or switch one on.</p>
         )}
-        <label className="block text-[11px] text-slate-500">
-          Still camera
-          <select aria-label="Still camera" className="ws-input" value={cameraMode} onChange={e => {
-            setStillCamera(e.target.value);
-            if (e.target.value === 'photo') setKeepVerticals(true);
-          }}>
-            <option value="viewport">Current designer view</option>
-            <option value="photo">Interior photograph</option>
-            <option value="furniture">Frame all furnishings</option>
-            <option value="lighting">Frame ceiling fixtures and furnishings</option>
-            {detailCabinets.length > 0 && <optgroup label="Cabinet close-ups">
-              {detailCabinets.map(module => <option key={module.id} value={`detail:${module.id}`}>
-                Unit {unitNumbers?.get(module.id)} · {moduleDisplayName(module)}
-              </option>)}
-            </optgroup>}
-            {savedViews.length > 0 && <optgroup label="Saved views">
-              {savedViews.map(view => <option key={view.id} value={`saved:${view.id}`}>{view.name}</option>)}
-            </optgroup>}
-          </select>
-        </label>
-        <label className="block text-[11px] text-slate-500">
-          Still format
-          <select aria-label="Still format" className="ws-input" value={stillFormat} onChange={event => setStillFormat(event.target.value as StillFormat)}>
-            <option value="landscape">Landscape (16:9)</option>
-            <option value="portrait" disabled={showCpuPreviewDefault}>Portrait (9:16)</option>
-            <option value="square" disabled={showCpuPreviewDefault}>Square (1:1)</option>
-          </select>
-        </label>
-        <label className="flex items-center gap-1.5 text-[11px] text-slate-500">
-          <input type="checkbox" checked={keepVerticals} onChange={e => setKeepVerticals(e.target.checked)} />
-          Keep verticals straight in stills
-        </label>
-        <label className="block text-[11px] text-slate-500">
-          Foreground clip (m)
-          <input type="number" min={.05} max={15} step="any" className="ws-input" value={foregroundClip}
-            onChange={event => setForegroundClip(event.target.value)} placeholder="Standard view"
-            aria-invalid={invalidClip} />
-          Hide part of the foreground in this still. Clipped objects still cast shadows and appear in reflections.
-        </label>
-        {!showCpuPreviewDefault && (
-          <div className="grid grid-cols-2 gap-2">
-            <label className="block text-[11px] text-slate-500">
-              Camera aperture
-              <select aria-label="Camera aperture" className="ws-input" value={aperture} onChange={e => {
-                setAperture(Number(e.target.value));
-                if (e.target.value === '0') setPickFocus(false);
+        <div className="border-y border-slate-200 py-1">
+          <NumberField label="Sky light strength" unit="×" value={hdriStrength ?? NATIVE_SKY_STRENGTH[timeOfDay]}
+            min={0} max={20} precision={3} step={.05} onChange={value => { setHdriStrength(value); setActivePresetId(null); }} />
+          {hdriStrength !== undefined && <button type="button" className="text-[11px] underline"
+            onClick={() => setHdriStrength(undefined)}>Reset sky strength</button>}
+        </div>
+        <p className="font-semibold">Artificial lighting</p>
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Room fixture shortcuts">
+          <button type="button" className="ws-btn aria-pressed:border-blue-600 aria-pressed:bg-blue-50" aria-pressed={fixtureOutputPercent === 0}
+            onClick={() => { setFixtureOutputPercent(0); setActivePresetId(null); }}>
+            {timeOfDay === 'night' ? 'Fixtures off' : 'Daylight only'}
+          </button>
+          <button type="button" className="ws-btn aria-pressed:border-blue-600 aria-pressed:bg-blue-50" aria-pressed={fixtureOutputPercent === 100}
+            onClick={() => { setFixtureOutputPercent(100); setActivePresetId(null); }}>
+            {timeOfDay === 'night' ? 'Use room lights' : 'Daylight + room lights'}
+          </button>
+        </div>
+        <NumberField label="Room light output" unit="%" value={fixtureOutputPercent} min={0} max={100}
+          precision={0} onChange={value => { setFixtureOutputPercent(value); setActivePresetId(null); }} />
+        <p className="text-[11px] text-slate-500">Scales fixtures that are switched on in the room for this render.</p>
+        {inTray ? <LightingPanel key={roomId} pick={fixturePick} setPick={setFixturePick} /> : activeRoom && (
+          <fieldset className="min-w-0 text-xs" disabled={workflowLocked}>
+            <FixtureSpecification room={activeRoom} pick={fixturePick} setPick={setFixturePick} />
+          </fieldset>
+        )}
+      </div>
+      <h3 className="pb-2 pt-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Advanced settings</h3>
+      {adjustableFixtures.length > 0 && <details className="my-2 rounded border border-slate-200 p-2">
+        <summary className="cursor-pointer text-xs font-medium">Individual fixture output</summary>
+        <div className="mt-2 space-y-2">
+          <p className="text-[11px] text-slate-500">Applies to this render and scales with the room light output.</p>
+          {adjustableFixtures.map(fixture => {
+            return <NumberField key={fixture.id} label={fixture.label}
+              unit="%" value={fixtureOutputOverrides[fixture.id] ?? 100} min={0} max={100} precision={0} onChange={output => {
+              setFixtureBalances(prev => ({ ...prev, [balanceKey]: { ...prev[balanceKey], [fixture.id]: output } }));
+              setActivePresetId(null);
+            }} />;
+          })}
+          {hasFixtureBalance && <button type="button" className="ws-btn" onClick={() =>
+            setFixtureBalances(prev => ({ ...prev, [balanceKey]: {} }))}>Reset fixture outputs</button>}
+        </div>
+      </details>}
+      {connectedRoom && connectedFixtures.length > 0 && <details className="my-2 rounded border border-slate-200 p-2">
+        <summary className="cursor-pointer text-xs font-medium">Connected room lights · {connectedRoom.name}</summary>
+        <div className="mt-2 space-y-2">
+          <p className="text-[11px] text-slate-500">Percent of each fixture's saved output for this Cycles still.</p>
+          {connectedFixtures.map(fixture => <NumberField key={fixture.id} label={fixture.label}
+            unit="%" value={connectedFixtureOutputOverrides[fixture.id] ?? 100} min={0} max={100} precision={0}
+            onChange={output => {
+              setFixtureBalances(prev => ({ ...prev, [connectedBalanceKey]: { ...prev[connectedBalanceKey], [fixture.id]: output } }));
+              setActivePresetId(null);
+            }} />)}
+          {hasConnectedFixtureBalance && <button type="button" className="ws-btn" onClick={() => {
+            setFixtureBalances(prev => ({ ...prev, [connectedBalanceKey]: {} }));
+            setActivePresetId(null);
+          }}>Reset connected room outputs</button>}
+        </div>
+      </details>}
+      <details className="rounded border border-slate-200 p-2">
+        <summary className="cursor-pointer text-xs font-medium">Soft fill & softbox{presentationFill && " · On"}</summary>
+        <div className="mt-2 space-y-2">
+          <label className="block text-[11px] text-slate-500">
+            <input type="checkbox" checked={presentationFill}
+              onChange={e => { setPresentationFill(e.target.checked); setPickHighlight(false); setActivePresetId(null); }} />{' '}
+            Add soft fill for presentation renders
+          </label>
+          {presentationFill && (
+            <>
+            {fillFurniture.length > 0 && <label className="block text-[11px] text-slate-500">
+              Place metered fill by furniture
+              <select className="ws-input" value="" onChange={event => {
+                const item = fillFurniture.find(candidate => candidate.id === event.target.value);
+                if (!activeRoom || !item) return;
+                try {
+                  const camera = savedView ? viewportPoseToBlenderCamera(savedView) : buildPayload('still_hd').camera;
+                  if (!camera) { toast.info('Choose a still camera before placing the fill.'); return; }
+                  const fill = furnitureFill(activeRoom, item, camera, timeOfDay === 'night');
+                  if (!fill) { toast.info('The softbox cannot fit on the visible side of this furniture.'); return; }
+                  softboxPowerSource.current = {};
+                  setSoftbox(fill);
+                  setPresentationFillPercent(15);
+                  setPickHighlight(false);
+                  setActivePresetId(null);
+                } catch (error) {
+                  toast.error(formatUserFacingError(error, 'Could not place furniture fill'));
+                }
               }}>
-                <option value={0}>Keep everything sharp</option>
-                {[1.4, 2, 2.8, 4, 5.6, 8, 11, 16].map(value =>
-                  <option key={value} value={value}>f/{value}</option>)}
+                <option value="">Choose a bed, sofa or chair</option>
+                {fillFurniture.map((item, index) => <option value={item.id} key={item.id}>
+                  {placedFurnitureModel(item)?.name} · {index + 1}
+                </option>)}
               </select>
+            </label>}
+            {diningTables.length > 0 && <label className="block text-[11px] text-slate-500">
+              Place fill by dining table
+              <select className="ws-input" value="" onChange={event => {
+                const table = diningTables.find(item => item.id === event.target.value);
+                if (!activeRoom || !table) return;
+                try {
+                  const camera = savedView ? viewportPoseToBlenderCamera(savedView) : buildPayload('still_hd').camera;
+                  if (!camera) { toast.info('Choose a still camera or open the 3D view to place dining fill.'); return; }
+                  const fill = diningFill(activeRoom, table, camera);
+                  if (!fill) { toast.info('There is too little room on this side of the table to place the fill.'); return; }
+                  setSoftbox(fill);
+                  setPickHighlight(false);
+                  setActivePresetId(null);
+                } catch (error) {
+                  toast.error(formatUserFacingError(error, 'Could not place dining fill'));
+                }
+              }}>
+                <option value="">Choose a table</option>
+                {diningTables.map((item, index) => <option value={item.id} key={item.id}>
+                  {placedFurnitureModel(item)?.name ?? 'Dining table'} · {index + 1}
+                </option>)}
+              </select>
+            </label>}
+            {softbox?.fixedPowerW == null && <NumberField label="Presentation fill strength" unit="%" value={presentationFillPercent} min={.01} max={200}
+              step={.1} precision={2} onChange={value => { setPresentationFillPercent(value); setActivePresetId(null); }} />}
+            <label className="block text-[11px] text-slate-500">
+              <input type="checkbox" checked={!!softbox} onChange={event => {
+                setSoftbox(event.target.checked ? { widthMm: 900, heightMm: 1600, sideMm: 0, forwardMm: 0, riseMm: 0, reflections: false, kelvin: timeOfDay === 'night' ? 3000 : 5600 } : undefined);
+                setPickHighlight(false);
+                setActivePresetId(null);
+              }} /> Custom rectangular softbox
             </label>
-            {aperture > 0 && (
-              <label className="block text-[11px] text-slate-500">
-                Focus distance (m)
-                <input type="number" min={.25} max={50} step={.01} className="ws-input"
-                  value={focusDistance} onChange={e => setFocusDistance(e.target.value)}
-                  placeholder="Auto · camera target" aria-invalid={invalidFocus} />
-              </label>
-            )}
+            {softbox && <fieldset className="space-y-1 rounded border border-slate-200 p-2">
+              <legend className="px-1 text-xs">Softbox placement</legend>
+              <p className="text-[11px] text-slate-500">Position the softbox in the room or relative to the camera. Pick a surface in the still preview to aim it.</p>
+              <button type="button" className="ws-btn" disabled={framingBusy} onClick={() => {
+                setPickFocus(false);
+                focusAimPicker.current = true;
+                setPickSunWindow(undefined);
+                setPickHighlight(false);
+                void onFramingPreview();
+              }}>Pick target in still preview</button>
+              <NumberField label="Highlight distance" unit="mm" value={highlightDistanceMm} min={100} max={10000} onChange={setHighlightDistanceMm} />
+              <button type="button" className="ws-btn" disabled={framingBusy}
+                title="Place the light along the camera’s reflected ray. Nearby surfaces can shorten the distance."
+                onClick={() => {
+                setPickFocus(false);
+                focusAimPicker.current = true;
+                setPickSunWindow(undefined);
+                setPickHighlight(true);
+                void onFramingPreview();
+              }}>Place reflected highlight</button>
+              {roomSource && roomAim && softbox.reflections && engine !== 'eevee' && softbox.ambientPercent == null &&
+                <button type="button" className="ws-btn" onClick={() => {
+                  if (softbox.fixedPowerW != null) softboxPowerSource.current = { watts: softbox.fixedPowerW };
+                  setSoftbox({ ...softbox, fixedPowerW: undefined, shadowFloorPercent: undefined,
+                    meterAtAim: true, ambientPercent: 75, spreadDeg: softbox.spreadDeg ?? 45 });
+                  setActivePresetId(null);
+                }} title="Meter the selected surface. Starts at 45° when no spread was set.">Meter highlight at target</button>}
+              {roomSource && roomAim && softbox.fixedPowerW != null && <button type="button" className="ws-btn"
+                title="Move to the entered highlight distance. Source size and power scale together to preserve the highlight at the target."
+                onClick={() => {
+                  const closer = shortenSoftboxDistance(softbox, highlightDistanceMm);
+                  if (!closer) { toast('Choose a shorter distance that keeps both source dimensions at least 50 mm.'); return; }
+                  setSoftbox(closer); setActivePresetId(null);
+                }}>Move closer and preserve highlight</button>}
+              {([
+                ['widthMm', 'Source width', 50, 10000], ['heightMm', 'Source height', 50, 10000],
+                ['sideMm', 'Right offset', -30000, 30000], ['forwardMm', 'Forward offset', -30000, 30000],
+                ['riseMm', 'Up offset', -30000, 30000],
+                ['aimSideMm', 'Aim right', -30000, 30000], ['aimForwardMm', 'Aim forward', -30000, 30000],
+                ['aimRiseMm', 'Aim up', -30000, 30000],
+              ] as const).filter(([key]) => key.startsWith('aim') ? !roomAim :
+                !roomSource || key === 'widthMm' || key === 'heightMm').map(([key, label, min, max]) => <NumberField key={key} label={label} unit="mm"
+                value={softbox[key] ?? 0} min={min} max={max} precision={0}
+                onChange={value => { setSoftbox({ ...softbox, [key]: value }); setActivePresetId(null); }} />)}
+              <NumberField label="Softbox temperature" unit="K" min={1800} max={12000} value={softbox.kelvin ?? 6500}
+                precision={0} onChange={kelvin => { setSoftbox({ ...softbox, kelvin }); setActivePresetId(null); }} />
+              <NumberField label="Rotate softbox about beam" unit="°" min={-180} max={180}
+                value={softbox.rollDeg ?? 0} onChange={rollDeg => { setSoftbox({ ...softbox, rollDeg }); setActivePresetId(null); }} />
+              <button type="button" className="ws-btn" onClick={() => {
+                const pose = getPreviewCameraPoseOrNull();
+                if (!pose) { toast('Open the 3D view to place the softbox at your viewpoint.'); return; }
+                const [x, y, z] = viewportPoseToBlenderCamera(pose).pos.map(v => Math.round(v * 1000));
+                if (z < 0 || z > 100000) { toast('Choose a viewpoint between floor level and 100 m high.'); return; }
+                setSoftbox({ ...softbox, roomPosition: { x, y, z } }); setActivePresetId(null);
+              }}>Place softbox at 3D viewpoint</button>
+              {roomSource && <>
+                <RoomPointFields label="Light" point={roomSource} onChange={roomPosition => {
+                  setSoftbox({ ...softbox, roomPosition }); setActivePresetId(null);
+                }} />
+                <button type="button" className="ws-btn" onClick={() => { setSoftbox({ ...softbox, roomPosition: undefined }); setActivePresetId(null); }}>Move softbox with camera</button>
+              </>}
+              {roomAim && <>
+                <RoomPointFields label="Target" point={roomAim} onChange={roomTarget => {
+                  setSoftbox({ ...softbox, roomTarget }); setActivePresetId(null);
+                }} />
+                <button type="button" className="ws-btn" onClick={() => { setSoftbox({ ...softbox, roomTarget: undefined }); setActivePresetId(null); }}>Use camera-relative aim</button>
+              </>}
+              {roomSource && roomAim && roomAim.z > roomSource.z && engine !== 'eevee' &&
+                <button type="button" className="ws-btn" title="Use a wide, low-power beam aimed at the selected surface."
+                  onClick={() => {
+                    softboxPowerSource.current = {};
+                    setSoftbox({
+                      ...softbox,
+                      widthMm: 1600,
+                      heightMm: 520,
+                      spreadDeg: 120,
+                      fixedPowerW: 3,
+                      ambientPercent: undefined,
+                      meterAtAim: undefined,
+                      shadowFloorPercent: undefined,
+                      reflections: true,
+                      reflectionPercent: undefined,
+                    });
+                    setActivePresetId(null);
+                  }}>Use broad bounce fill</button>}
+              {engine !== 'eevee' && <>
+                <NumberField label="Beam spread" unit="°" min={1} max={180} value={softbox.spreadDeg ?? 180}
+                  precision={0} onChange={spreadDeg => { setSoftbox({ ...softbox, spreadDeg }); setActivePresetId(null); }} />
+                <p className="text-[11px] text-slate-500">Narrow the beam to concentrate fill on the subject. At 180° the softbox lights the full hemisphere.</p>
+              </>}
+              <label className="block text-xs"><input type="checkbox" checked={softbox.ambientPercent != null}
+                onChange={event => {
+                  if (softbox.fixedPowerW != null) softboxPowerSource.current = { watts: softbox.fixedPowerW };
+                  setSoftbox({ ...softbox, fixedPowerW: undefined, shadowFloorPercent: undefined, ambientPercent: event.target.checked ? 12 : undefined }); setActivePresetId(null);
+                }} /> Meter fill against existing room light</label>
+              <label className="block text-xs"><input type="checkbox" checked={softbox.fixedPowerW != null}
+                onChange={event => {
+                  const watts = powerForSoftboxLock(softboxPowerSource.current, recentJobs);
+                  if (!event.target.checked) softboxPowerSource.current = { watts: softbox.fixedPowerW };
+                  else if (watts == null) toast('No softbox reading selected. Manual power starts at 10 W.');
+                  setSoftbox({ ...softbox, ambientPercent: undefined, shadowFloorPercent: undefined, fixedPowerW: event.target.checked ? watts ?? 10 : undefined });
+                  setActivePresetId(null);
+                }} /> Lock softbox power between renders</label>
+              {softbox.fixedPowerW != null && <NumberField label="Softbox radiant power" unit="W" min={.000001} max={100000}
+                step={.01} value={softbox.fixedPowerW} onChange={fixedPowerW => { setSoftbox({ ...softbox, fixedPowerW }); setActivePresetId(null); }} />}
+              {softbox.ambientPercent != null && <>
+                <label className="block text-xs"><input type="checkbox" checked={!!softbox.meterAtAim}
+                  onChange={event => { setSoftbox({ ...softbox, meterAtAim: event.target.checked, shadowFloorPercent: undefined }); setActivePresetId(null); }} /> Meter at the beam target</label>
+                <NumberField label="Fill relative to room light" unit="%" value={softbox.ambientPercent} min={.1} max={100} precision={1}
+                  onChange={ambientPercent => { setSoftbox({ ...softbox, ambientPercent }); setActivePresetId(null); }} />
+                <p className="text-[11px] text-slate-500">{softbox.meterAtAim ? 'Measures the visible surface around the aim point. Keep the target in the frame.' : 'Measures midtones across the central area of the frame.'} Interior stills use visible room surfaces. Manual strength applies if the fill cannot be measured.</p>
+                {softbox.meterAtAim && <label className="block text-xs"><input type="checkbox" checked={softbox.shadowFloorPercent != null}
+                  onChange={event => { setSoftbox({ ...softbox, shadowFloorPercent: event.target.checked ? 35 : undefined }); setActivePresetId(null); }} /> Lift dark surfaces toward room midtones</label>}
+                {softbox.meterAtAim && softbox.shadowFloorPercent != null && <NumberField label="Target brightness relative to room midtones" unit="%"
+                  value={softbox.shadowFloorPercent} min={10} max={75} precision={0}
+                  onChange={shadowFloorPercent => { setSoftbox({ ...softbox, shadowFloorPercent }); setActivePresetId(null); }} />}
+              </>}
+              <label className="block text-xs"><input type="checkbox" checked={softbox.reflections}
+                onChange={event => { setSoftbox({ ...softbox, reflections: event.target.checked }); setActivePresetId(null); }} /> Visible in reflections</label>
+              {softbox.reflections && <NumberField label="Reflection strength" unit="%" min={0} max={100} precision={0}
+                value={softbox.reflectionPercent ?? 100} onChange={reflectionPercent => {
+                  setSoftbox({ ...softbox, reflectionPercent }); setActivePresetId(null);
+                }} />}
+            </fieldset>}
+            </>
+          )}
+        </div>
+      </details>
+      {activeRoom?.falseCeiling?.enabled && <RenderGroup title="Ceiling lights & cove"><CeilingLighting room={activeRoom} /></RenderGroup>}
+      {activeRoom && <RenderGroup title="Cabinet LED strips"><CabinetLighting key={activeRoom.id} room={activeRoom} /></RenderGroup>}
+      <RenderGroup title="Lighting presets">
+        <div className="mb-3">
+          <p className="text-[11px] text-slate-500 mb-1">Interior Day and Evening Mood keep your selected engine and quality.</p>
+          <div className="flex flex-wrap gap-1">
+            {RENDER_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                data-testid={`render-preset-${preset.id}`}
+                onClick={() => applyPreset(preset)}
+                aria-pressed={activePresetId === preset.id}
+                className="rounded border border-slate-200 px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-50 aria-pressed:border-blue-600 aria-pressed:bg-blue-600 aria-pressed:text-white"
+                title={preset.id === 'client-presentation'
+                  ? 'Path-traced daylight with balanced contrast and room lights on'
+                  : preset.engine ? `${preset.label} · ${preset.engine} · ${preset.timeOfDay}`
+                    : `${preset.label} · uses the selected render engine`}
+              >
+                {preset.label}
+              </button>
+            ))}
           </div>
+        </div>
+        {hasClearExteriorWindow && roomId && (
+          <button type="button" className="ws-btn mt-2"
+            aria-pressed={activePresetId === 'metered-daylight'}
+            onClick={() => {
+              applyLighting(METERED_DAYLIGHT, preferredCyclesEngine, roomId, 'project');
+              setActivePresetId('metered-daylight');
+            }}>
+            Use metered daylight
+          </button>
         )}
-        <button type="button" className="ws-btn" onClick={onFramingPreview} disabled={framingBusy}>
-          {framingBusy ? 'Preparing framing…' : 'Preview still framing'}
-        </button>
-        {framingPreview?.room === activeRoom && framingPreview?.mode === cameraMode && framingPreview?.camera.nearClipM === nearClipM &&
-          framingPreview?.verticals === keepVerticals && framingPreview?.format === stillFormat && framingPreview?.view === savedView &&
-          framingPreview.backdrop === backdrop && framingPreview.backdropExposure === previewBackdropExposure &&
-          framingPreview.backdropRotation === backdropRotation && framingPreview.backdropElevation === backdropElevation && (
-          <figure>
-            <div className="relative mx-auto w-fit max-w-full">
-              <img src={framingPreview.url} alt="Still camera framing preview" className="block max-h-80 max-w-full rounded" />
-              {(focusing || sunPick || (presentationFill && softbox)) && <button type="button" ref={aimPickerRef} className="absolute inset-0 cursor-crosshair rounded focus-visible:ring-2"
-                aria-label={focusing ? 'Focus on preview surface' : sunPick ? 'Aim sunlight at preview surface' : pickHighlight ? 'Place reflected highlight on preview surface' : 'Aim softbox at preview surface'} onClick={aimFromFrame}>
-                {!focusing && !sunPick && aimMarker && aimVisible && <span aria-hidden="true" className="pointer-events-none absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_black]"
-                  style={{ left: `${(aimMarker.x + 1) * 50}%`, top: `${(1 - aimMarker.y) * 50}%` }} />}
-              </button>}
-            </div>
-            <figcaption className="text-[11px] text-slate-500">
-              {focusing ? <>Pick a surface to keep sharp. Enter picks the centre. <button type="button" className="underline" onClick={() => setPickFocus(false)}>Cancel</button></> : sunPick ? <>Pick where sunlight through {sunPick.label.toLowerCase()} should land. Enter picks the centre. <button type="button" className="underline" onClick={() => setPickSunWindow(undefined)}>Cancel</button></> : pickHighlight && presentationFill && softbox ? <>Pick a reflective surface to place the softbox. Enter picks the centre. <button type="button" className="underline" onClick={() => setPickHighlight(false)}>Cancel</button></> : presentationFill && softbox ? 'Click a surface to aim the softbox. Enter picks the centre.' :
-                `Final lighting, reflections, finish detail${aperture > 0 ? ', and depth of field' : ''} are resolved during rendering.`}
-              {!focusing && !sunPick && presentationFill && roomAim && !aimVisible && ' The saved target is outside this view.'}
-            </figcaption>
-            {!focusing && aperture > 0 && !showCpuPreviewDefault && <button type="button" className="ws-btn" onClick={() => {
-              setPickSunWindow(undefined);
-              setPickHighlight(false);
-              setPickFocus(true);
-            }}>Pick focus point</button>}
-          </figure>
-        )}
+      </RenderGroup>
+      <RenderGroup title="Environment & backdrop">
         <label className="block text-[11px] text-slate-500">
           Render environment
-          <select ref={environmentControl} aria-label="Render environment" className="ws-input" value={environment} onChange={e => setEnvironment(e.target.value)}>
+          <select aria-label="Render environment" className="ws-input" value={environment} onChange={e => setEnvironment(e.target.value)}>
             {ENVIRONMENTS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             {environment && !ENVIRONMENTS.some(([value]) => value === environment) && <option value={environment}>{environment}</option>}
           </select>
         </label>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className="ws-btn" disabled={!roomId || workflowLocked || savingRoomLighting}
-            onClick={() => void saveRoomSetup()}>{savingRoomLighting ? 'Saving…' : 'Save room render settings'}</button>
-          {(nearClipM !== undefined || savedSetup?.stillFraming?.nearClipM !== undefined) &&
-            <button type="button" className="ws-btn" disabled={!roomId || workflowLocked || savingRoomLighting}
-              onClick={() => void saveRoomSetup(true)}>Save framing only</button>}
-          {savedSetup && roomId && <button type="button" className="ws-btn"
-            onClick={() => applyRoomSetup(savedSetup, roomId)}>Restore room render settings</button>}
-        </div>
-        <label className="flex items-center gap-2 text-[11px] text-slate-500">
-          <input type="checkbox" checked={hdriStrength !== undefined}
-            onChange={event => setHdriStrength(event.target.checked ? NATIVE_SKY_STRENGTH[timeOfDay] : undefined)} />
-          Custom sky light strength
-        </label>
-        {hdriStrength !== undefined && <NumberField label="Sky light strength" unit="×" value={hdriStrength}
-          min={0} max={20} precision={3} step={.05} onChange={setHdriStrength} />}
         <NumberField label="Sky light rotation" unit="°" value={environmentRotation} min={0} max={360}
           onChange={v => { setEnvironmentRotation(v); setActivePresetId(null); }} />
         {environment && engine !== 'eevee' && (
@@ -1698,371 +1444,141 @@ export function RenderPanel({ designId }: Props) {
             Reflect exterior backdrop in Cycles stills
           </label>
         </>}
-        {timeOfDay !== 'night' && <div className="space-y-1">
-          <label className="block text-[11px] text-slate-500">
-            Direct sunlight
-            <select aria-label="Direct sunlight" className="ws-input" value={sunSource}
-              onChange={event => { setPickSunWindow(undefined); setSunSource(event.target.value as typeof sunSource); }}>
-              <option value="project">Use project sun</option>
-              <option value="custom">Set direction for this render</option>
-              <option value="diffuse">Turn off sun lamp</option>
-            </select>
-          </label>
-          {sunSource === 'diffuse' && environment && backdrop && (
-            <button type="button" className="ws-btn" onClick={() => {
-              setEnvironment('');
-              setHdriStrength(undefined);
-              setActivePresetId(null);
-            }}>
-              Use diffuse sky with this backdrop
-            </button>
-          )}
-          {sunSource === 'diffuse' && !environment && backdrop && engine !== 'eevee' &&
-            !(autoExposure && meterWhiteBalance) && (
-              <button type="button" className="ws-btn" onClick={() => {
-                if (!autoExposure) {
-                  previousExposure.current.manual = exposure;
-                  setExposure(CLIENT_PRESENTATION_RENDER.lighting.exposure);
-                  setAutoExposure(true);
-                }
-                setWhiteBalanceKelvin(undefined);
-                setMeterWhiteBalance(true);
-                setActivePresetId(null);
-              }}>
-                Meter diffuse exposure and white balance
-              </button>
-          )}
-          {sunSource === 'custom' && <>
-            {sunWindows.length > 0 && <label className="block text-[11px] text-slate-500">
-              Aim sunlight through a window
-              <select className="ws-input" value="" onChange={event => {
-                const option = event.target.selectedOptions[0];
-                const windowId = option?.dataset.windowId ?? event.target.value;
-                if (option?.dataset.pick) {
-                  setPickFocus(false);
-                  setPickHighlight(false);
-                  setPickSunWindow(windowId);
-                  focusAimPicker.current = true;
-                  void onFramingPreview();
-                  return;
-                }
-                setPickSunWindow(undefined);
-                let aim = sunWindows.find(window => window.id === windowId)?.aim;
-                if (option?.dataset.windowId && activeRoom) {
-                  const pose = getPreviewCameraPoseOrNull();
-                  if (!pose) { toast.error('Open the 3D view and frame the point to light.'); return; }
-                  const [x, depth, height] = viewportPoseToBlenderCamera(pose).target;
-                  aim = sunThroughWindow(activeRoom, windowId, { x: x * 1000, y: depth * 1000, height: height * 1000 });
-                  if (!aim) { toast.error('Choose a point inside the room, below the window centre, with a clear path through the opening.'); return; }
-                }
-                if (aim) { setCustomSun(sun => ({ ...sun, ...aim })); setActivePresetId(null); }
-              }}>
-                <option value="">Choose a window</option>
-                <optgroup label="Into the room">{sunWindows.map(window => (
-                  <option key={window.id} value={window.id}>{window.label}</option>
-                ))}</optgroup>
-                <optgroup label="Toward the 3D orbit target">{sunWindows.map(window => (
-                  <option key={window.id} value={'target:' + window.id} data-window-id={window.id}>{window.label} to orbit target</option>
-                ))}</optgroup>
-                <optgroup label="Pick a surface in the still preview">{sunWindows.map(window => (
-                  <option key={window.id} value={'pick:' + window.id} data-window-id={window.id} data-pick="true">{window.label} to picked surface</option>
-                ))}</optgroup>
+      </RenderGroup>
+      <RenderGroup title="Project sun & location"><SunControls /></RenderGroup>
+      {timeOfDay !== 'night' && (
+        <RenderGroup title="Sun & daylight">
+          <div className="space-y-1">
+            <label className="block text-[11px] text-slate-500">
+              Direct sunlight
+              <select aria-label="Direct sunlight" className="ws-input" value={sunSource}
+                onChange={event => { setPickSunWindow(undefined); setSunSource(event.target.value as typeof sunSource); }}>
+                <option value="project">Use project sun</option>
+                <option value="custom">Set direction for this render</option>
+                <option value="diffuse">Turn off sun lamp</option>
               </select>
-            </label>}
-            {sunFacesAwayFromWindows && <p className="text-[11px] text-slate-500">
-              The sun is on the back side of every window in this room. Use the window selector to aim it through a window.
-            </p>}
-            <NumberField label="Sun direction" unit="°" value={customSun.azimuthDeg} min={0} max={360}
-              onChange={azimuthDeg => setCustomSun(sun => ({ ...sun, azimuthDeg }))} />
-            <NumberField label="Sun height" unit="°" value={customSun.elevationDeg} min={0} max={89}
-              onChange={elevationDeg => setCustomSun(sun => ({ ...sun, elevationDeg }))} />
-            <NumberField label="Sun intensity" unit="" value={customSun.strength} min={0} max={50} step={0.1}
-              onChange={strength => setCustomSun(sun => ({ ...sun, strength }))} />
-            <ColorField label="Sun color" value={sunColorForPicker(customSun.color)}
-              onChange={color => {
-                setCustomSun(sun => ({ ...sun, color }));
+            </label>
+            {sunSource === 'diffuse' && environment && backdrop && (
+              <button type="button" className="ws-btn" onClick={() => {
+                setEnvironment('');
+                setHdriStrength(undefined);
                 setActivePresetId(null);
-              }} />
-          </>}
-          {sunSource !== 'diffuse' && (
-            <NumberField label="Sun size" unit="°" value={sunDiameterDeg} min={.53} max={10} step={.1}
-              precision={2} onChange={value => { setSunDiameterDeg(value); setActivePresetId(null); }} />
-          )}
-          {sunSource === 'project' && (
-            <NumberField label="Project sun output" unit="%" value={projectSunOutputPercent} min={0} max={100} step={1}
-              onChange={value => { setProjectSunOutputPercent(value); setActivePresetId(null); }} />
-          )}
-        </div>}
-        {timeOfDay !== 'night' && (
+              }}>
+                Use diffuse sky with this backdrop
+              </button>
+            )}
+            {sunSource === 'diffuse' && !environment && backdrop && engine !== 'eevee' &&
+              !(autoExposure && meterWhiteBalance) && (
+                <button type="button" className="ws-btn" onClick={() => {
+                  if (!autoExposure) {
+                    previousExposure.current.manual = exposure;
+                    setExposure(CLIENT_PRESENTATION_RENDER.lighting.exposure);
+                    setAutoExposure(true);
+                  }
+                  setWhiteBalanceKelvin(undefined);
+                  setMeterWhiteBalance(true);
+                  setActivePresetId(null);
+                }}>
+                  Meter diffuse exposure and white balance
+                </button>
+            )}
+            {sunSource === 'custom' && <>
+              {sunWindows.length > 0 && <label className="block text-[11px] text-slate-500">
+                Aim sunlight through a window
+                <select className="ws-input" value="" onChange={event => {
+                  const option = event.target.selectedOptions[0];
+                  const windowId = option?.dataset.windowId ?? event.target.value;
+                  if (option?.dataset.pick) {
+                    setPickFocus(false);
+                    setPickHighlight(false);
+                    setPickSunWindow(windowId);
+                    focusAimPicker.current = true;
+                    void onFramingPreview();
+                    return;
+                  }
+                  setPickSunWindow(undefined);
+                  let aim = sunWindows.find(window => window.id === windowId)?.aim;
+                  if (option?.dataset.windowId && activeRoom) {
+                    const pose = getPreviewCameraPoseOrNull();
+                    if (!pose) { toast.error('Open the 3D view and frame the point to light.'); return; }
+                    const [x, depth, height] = viewportPoseToBlenderCamera(pose).target;
+                    aim = sunThroughWindow(activeRoom, windowId, { x: x * 1000, y: depth * 1000, height: height * 1000 });
+                    if (!aim) { toast.error('Choose a point inside the room, below the window centre, with a clear path through the opening.'); return; }
+                  }
+                  if (aim) { setCustomSun(sun => ({ ...sun, ...aim })); setActivePresetId(null); }
+                }}>
+                  <option value="">Choose a window</option>
+                  <optgroup label="Into the room">{sunWindows.map(window => (
+                    <option key={window.id} value={window.id}>{window.label}</option>
+                  ))}</optgroup>
+                  <optgroup label="Toward the 3D orbit target">{sunWindows.map(window => (
+                    <option key={window.id} value={'target:' + window.id} data-window-id={window.id}>{window.label} to orbit target</option>
+                  ))}</optgroup>
+                  <optgroup label="Pick a surface in the still preview">{sunWindows.map(window => (
+                    <option key={window.id} value={'pick:' + window.id} data-window-id={window.id} data-pick="true">{window.label} to picked surface</option>
+                  ))}</optgroup>
+                </select>
+              </label>}
+              {sunFacesAwayFromWindows && <p className="text-[11px] text-slate-500">
+                The sun is on the back side of every window in this room. Use the window selector to aim it through a window.
+              </p>}
+              <NumberField label="Sun direction" unit="°" value={customSun.azimuthDeg} min={0} max={360}
+                onChange={azimuthDeg => setCustomSun(sun => ({ ...sun, azimuthDeg }))} />
+              <NumberField label="Sun height" unit="°" value={customSun.elevationDeg} min={0} max={89}
+                onChange={elevationDeg => setCustomSun(sun => ({ ...sun, elevationDeg }))} />
+              <NumberField label="Sun intensity" unit="" value={customSun.strength} min={0} max={50} step={0.1}
+                onChange={strength => setCustomSun(sun => ({ ...sun, strength }))} />
+              <ColorField label="Sun color" value={sunColorForPicker(customSun.color)}
+                onChange={color => {
+                  setCustomSun(sun => ({ ...sun, color }));
+                  setActivePresetId(null);
+                }} />
+            </>}
+            {sunSource !== 'diffuse' && (
+              <NumberField label="Sun size" unit="°" value={sunDiameterDeg} min={.53} max={10} step={.1}
+                precision={2} onChange={value => { setSunDiameterDeg(value); setActivePresetId(null); }} />
+            )}
+            {sunSource === 'project' && (
+              <NumberField label="Project sun output" unit="%" value={projectSunOutputPercent} min={0} max={100} step={1}
+                onChange={value => { setProjectSunOutputPercent(value); setActivePresetId(null); }} />
+            )}
+          </div>
           <label className="block text-[11px] text-slate-500">
             <input type="checkbox" checked={physicalWindowLight} onChange={event => {
               setPhysicalWindowLight(event.target.checked); setActivePresetId(null);
             }} />{' '}
             Use sky light through glazing
           </label>
-        )}
-        {timeOfDay !== 'night' && physicalWindowLight && environment && backdrop && engine !== 'eevee' && (
-          <>
-            <label className="block text-[11px] text-slate-500">
-              <input type="checkbox" checked={balanceDaylight} onChange={event => {
-                setBalanceDaylight(event.target.checked); setActivePresetId(null);
-              }} />{' '}Balance daylight and room fixtures
-            </label>
-            {balanceDaylight && <label className="block text-[11px] text-slate-500">
-              <input type="checkbox" checked={balanceDaylightPreserveSky} onChange={event => {
-                setBalanceDaylightPreserveSky(event.target.checked); setActivePresetId(null);
-              }} />{' '}Keep sky strength fixed
-            </label>}
-            {balanceDaylight && <NumberField label="Maximum fixture share" unit="%" min={15} max={75} step={1}
-              value={daylightFixtureSharePercent} onChange={value => {
-                setDaylightFixtureSharePercent(Math.round(value));
-                setActivePresetId(null);
-              }} />}
-            {!(balanceDaylight && meterWhiteBalance) && (
-              <button type="button" className="ws-btn" onClick={() => {
-                setBalanceDaylight(true);
-                setMeterWhiteBalance(true);
-                setWhiteBalanceKelvin(undefined);
-                setActivePresetId(null);
-              }}>Meter daylight and white balance</button>
-            )}
-          </>
-        )}
-        <label className="block text-[11px] text-slate-500">
-          <input type="checkbox" checked={presentationFill}
-            onChange={e => { setPresentationFill(e.target.checked); setPickHighlight(false); setActivePresetId(null); }} />{' '}
-          Add soft fill for presentation renders
-        </label>
-        {presentationFill && (
-          <>
-          {fillFurniture.length > 0 && <label className="block text-[11px] text-slate-500">
-            Place metered fill by furniture
-            <select className="ws-input" value="" onChange={event => {
-              const item = fillFurniture.find(candidate => candidate.id === event.target.value);
-              if (!activeRoom || !item) return;
-              try {
-                const camera = savedView ? viewportPoseToBlenderCamera(savedView) : buildPayload('still_hd').camera;
-                if (!camera) { toast.info('Choose a still camera before placing the fill.'); return; }
-                const fill = furnitureFill(activeRoom, item, camera, timeOfDay === 'night');
-                if (!fill) { toast.info('The softbox cannot fit on the visible side of this furniture.'); return; }
-                softboxPowerSource.current = {};
-                setSoftbox(fill);
-                setPresentationFillPercent(15);
-                setPickHighlight(false);
-                setActivePresetId(null);
-              } catch (error) {
-                toast.error(formatUserFacingError(error, 'Could not place furniture fill'));
-              }
-            }}>
-              <option value="">Choose a bed, sofa or chair</option>
-              {fillFurniture.map((item, index) => <option value={item.id} key={item.id}>
-                {placedFurnitureModel(item)?.name} · {index + 1}
-              </option>)}
-            </select>
-          </label>}
-          {diningTables.length > 0 && <label className="block text-[11px] text-slate-500">
-            Place fill by dining table
-            <select className="ws-input" value="" onChange={event => {
-              const table = diningTables.find(item => item.id === event.target.value);
-              if (!activeRoom || !table) return;
-              try {
-                const camera = savedView ? viewportPoseToBlenderCamera(savedView) : buildPayload('still_hd').camera;
-                if (!camera) { toast.info('Choose a still camera or open the 3D view to place dining fill.'); return; }
-                const fill = diningFill(activeRoom, table, camera);
-                if (!fill) { toast.info('There is too little room on this side of the table to place the fill.'); return; }
-                setSoftbox(fill);
-                setPickHighlight(false);
-                setActivePresetId(null);
-              } catch (error) {
-                toast.error(formatUserFacingError(error, 'Could not place dining fill'));
-              }
-            }}>
-              <option value="">Choose a table</option>
-              {diningTables.map((item, index) => <option value={item.id} key={item.id}>
-                {placedFurnitureModel(item)?.name ?? 'Dining table'} · {index + 1}
-              </option>)}
-            </select>
-          </label>}
-          {softbox?.fixedPowerW == null && <NumberField label="Presentation fill strength" unit="%" value={presentationFillPercent} min={.01} max={200}
-            step={.1} precision={2} onChange={value => { setPresentationFillPercent(value); setActivePresetId(null); }} />}
-          <label className="block text-[11px] text-slate-500">
-            <input type="checkbox" checked={!!softbox} onChange={event => {
-              setSoftbox(event.target.checked ? { widthMm: 900, heightMm: 1600, sideMm: 0, forwardMm: 0, riseMm: 0, reflections: false, kelvin: timeOfDay === 'night' ? 3000 : 5600 } : undefined);
-              setPickHighlight(false);
-              setActivePresetId(null);
-            }} /> Custom rectangular softbox
-          </label>
-          {softbox && <fieldset className="space-y-1 rounded border border-slate-200 p-2">
-            <legend className="px-1 text-xs">Softbox placement</legend>
-            <p className="text-[11px] text-slate-500">Position the softbox in the room or relative to the camera. Pick a surface in the still preview to aim it.</p>
-            <button type="button" className="ws-btn" disabled={framingBusy} onClick={() => {
-              setPickFocus(false);
-              focusAimPicker.current = true;
-              setPickSunWindow(undefined);
-              setPickHighlight(false);
-              void onFramingPreview();
-            }}>Pick target in still preview</button>
-            <NumberField label="Highlight distance" unit="mm" value={highlightDistanceMm} min={100} max={10000} onChange={setHighlightDistanceMm} />
-            <button type="button" className="ws-btn" disabled={framingBusy}
-              title="Place the light along the camera’s reflected ray. Nearby surfaces can shorten the distance."
-              onClick={() => {
-              setPickFocus(false);
-              focusAimPicker.current = true;
-              setPickSunWindow(undefined);
-              setPickHighlight(true);
-              void onFramingPreview();
-            }}>Place reflected highlight</button>
-            {roomSource && roomAim && softbox.reflections && engine !== 'eevee' && softbox.ambientPercent == null &&
-              <button type="button" className="ws-btn" onClick={() => {
-                if (softbox.fixedPowerW != null) softboxPowerSource.current = { watts: softbox.fixedPowerW };
-                setSoftbox({ ...softbox, fixedPowerW: undefined, shadowFloorPercent: undefined,
-                  meterAtAim: true, ambientPercent: 75, spreadDeg: softbox.spreadDeg ?? 45 });
-                setActivePresetId(null);
-              }} title="Meter the selected surface. Starts at 45° when no spread was set.">Meter highlight at target</button>}
-            {roomSource && roomAim && softbox.fixedPowerW != null && <button type="button" className="ws-btn"
-              title="Move to the entered highlight distance. Source size and power scale together to preserve the highlight at the target."
-              onClick={() => {
-                const closer = shortenSoftboxDistance(softbox, highlightDistanceMm);
-                if (!closer) { toast('Choose a shorter distance that keeps both source dimensions at least 50 mm.'); return; }
-                setSoftbox(closer); setActivePresetId(null);
-              }}>Move closer and preserve highlight</button>}
-            {([
-              ['widthMm', 'Source width', 50, 10000], ['heightMm', 'Source height', 50, 10000],
-              ['sideMm', 'Right offset', -30000, 30000], ['forwardMm', 'Forward offset', -30000, 30000],
-              ['riseMm', 'Up offset', -30000, 30000],
-              ['aimSideMm', 'Aim right', -30000, 30000], ['aimForwardMm', 'Aim forward', -30000, 30000],
-              ['aimRiseMm', 'Aim up', -30000, 30000],
-            ] as const).filter(([key]) => key.startsWith('aim') ? !roomAim :
-              !roomSource || key === 'widthMm' || key === 'heightMm').map(([key, label, min, max]) => <NumberField key={key} label={label} unit="mm"
-              value={softbox[key] ?? 0} min={min} max={max} precision={0}
-              onChange={value => { setSoftbox({ ...softbox, [key]: value }); setActivePresetId(null); }} />)}
-            <NumberField label="Softbox temperature" unit="K" min={1800} max={12000} value={softbox.kelvin ?? 6500}
-              precision={0} onChange={kelvin => { setSoftbox({ ...softbox, kelvin }); setActivePresetId(null); }} />
-            <NumberField label="Rotate softbox about beam" unit="°" min={-180} max={180}
-              value={softbox.rollDeg ?? 0} onChange={rollDeg => { setSoftbox({ ...softbox, rollDeg }); setActivePresetId(null); }} />
-            <button type="button" className="ws-btn" onClick={() => {
-              const pose = getPreviewCameraPoseOrNull();
-              if (!pose) { toast('Open the 3D view to place the softbox at your viewpoint.'); return; }
-              const [x, y, z] = viewportPoseToBlenderCamera(pose).pos.map(v => Math.round(v * 1000));
-              if (z < 0 || z > 100000) { toast('Choose a viewpoint between floor level and 100 m high.'); return; }
-              setSoftbox({ ...softbox, roomPosition: { x, y, z } }); setActivePresetId(null);
-            }}>Place softbox at 3D viewpoint</button>
-            {roomSource && <>
-              <RoomPointFields label="Light" point={roomSource} onChange={roomPosition => {
-                setSoftbox({ ...softbox, roomPosition }); setActivePresetId(null);
-              }} />
-              <button type="button" className="ws-btn" onClick={() => { setSoftbox({ ...softbox, roomPosition: undefined }); setActivePresetId(null); }}>Move softbox with camera</button>
-            </>}
-            {roomAim && <>
-              <RoomPointFields label="Target" point={roomAim} onChange={roomTarget => {
-                setSoftbox({ ...softbox, roomTarget }); setActivePresetId(null);
-              }} />
-              <button type="button" className="ws-btn" onClick={() => { setSoftbox({ ...softbox, roomTarget: undefined }); setActivePresetId(null); }}>Use camera-relative aim</button>
-            </>}
-            {roomSource && roomAim && roomAim.z > roomSource.z && engine !== 'eevee' &&
-              <button type="button" className="ws-btn" title="Use a wide, low-power beam aimed at the selected surface."
-                onClick={() => {
-                  softboxPowerSource.current = {};
-                  setSoftbox({
-                    ...softbox,
-                    widthMm: 1600,
-                    heightMm: 520,
-                    spreadDeg: 120,
-                    fixedPowerW: 3,
-                    ambientPercent: undefined,
-                    meterAtAim: undefined,
-                    shadowFloorPercent: undefined,
-                    reflections: true,
-                    reflectionPercent: undefined,
-                  });
+          {physicalWindowLight && environment && backdrop && engine !== 'eevee' && (
+            <>
+              <label className="block text-[11px] text-slate-500">
+                <input type="checkbox" checked={balanceDaylight} onChange={event => {
+                  setBalanceDaylight(event.target.checked); setActivePresetId(null);
+                }} />{' '}Balance daylight and room fixtures
+              </label>
+              {balanceDaylight && <label className="block text-[11px] text-slate-500">
+                <input type="checkbox" checked={balanceDaylightPreserveSky} onChange={event => {
+                  setBalanceDaylightPreserveSky(event.target.checked); setActivePresetId(null);
+                }} />{' '}Keep sky strength fixed
+              </label>}
+              {balanceDaylight && <NumberField label="Maximum fixture share" unit="%" min={15} max={75} step={1}
+                value={daylightFixtureSharePercent} onChange={value => {
+                  setDaylightFixtureSharePercent(Math.round(value));
                   setActivePresetId(null);
-                }}>Use broad bounce fill</button>}
-            {engine !== 'eevee' && <>
-              <NumberField label="Beam spread" unit="°" min={1} max={180} value={softbox.spreadDeg ?? 180}
-                precision={0} onChange={spreadDeg => { setSoftbox({ ...softbox, spreadDeg }); setActivePresetId(null); }} />
-              <p className="text-[11px] text-slate-500">Narrow the beam to concentrate fill on the subject. At 180° the softbox lights the full hemisphere.</p>
-            </>}
-            <label className="block text-xs"><input type="checkbox" checked={softbox.ambientPercent != null}
-              onChange={event => {
-                if (softbox.fixedPowerW != null) softboxPowerSource.current = { watts: softbox.fixedPowerW };
-                setSoftbox({ ...softbox, fixedPowerW: undefined, shadowFloorPercent: undefined, ambientPercent: event.target.checked ? 12 : undefined }); setActivePresetId(null);
-              }} /> Meter fill against existing room light</label>
-            <label className="block text-xs"><input type="checkbox" checked={softbox.fixedPowerW != null}
-              onChange={event => {
-                const watts = powerForSoftboxLock(softboxPowerSource.current, recentJobs);
-                if (!event.target.checked) softboxPowerSource.current = { watts: softbox.fixedPowerW };
-                else if (watts == null) toast('No softbox reading selected. Manual power starts at 10 W.');
-                setSoftbox({ ...softbox, ambientPercent: undefined, shadowFloorPercent: undefined, fixedPowerW: event.target.checked ? watts ?? 10 : undefined });
-                setActivePresetId(null);
-              }} /> Lock softbox power between renders</label>
-            {softbox.fixedPowerW != null && <NumberField label="Softbox radiant power" unit="W" min={.000001} max={100000}
-              step={.01} value={softbox.fixedPowerW} onChange={fixedPowerW => { setSoftbox({ ...softbox, fixedPowerW }); setActivePresetId(null); }} />}
-            {softbox.ambientPercent != null && <>
-              <label className="block text-xs"><input type="checkbox" checked={!!softbox.meterAtAim}
-                onChange={event => { setSoftbox({ ...softbox, meterAtAim: event.target.checked, shadowFloorPercent: undefined }); setActivePresetId(null); }} /> Meter at the beam target</label>
-              <NumberField label="Fill relative to room light" unit="%" value={softbox.ambientPercent} min={.1} max={100} precision={1}
-                onChange={ambientPercent => { setSoftbox({ ...softbox, ambientPercent }); setActivePresetId(null); }} />
-              <p className="text-[11px] text-slate-500">{softbox.meterAtAim ? 'Measures the visible surface around the aim point. Keep the target in the frame.' : 'Measures midtones across the central area of the frame.'} Interior stills use visible room surfaces. Manual strength applies if the fill cannot be measured.</p>
-              {softbox.meterAtAim && <label className="block text-xs"><input type="checkbox" checked={softbox.shadowFloorPercent != null}
-                onChange={event => { setSoftbox({ ...softbox, shadowFloorPercent: event.target.checked ? 35 : undefined }); setActivePresetId(null); }} /> Lift dark surfaces toward room midtones</label>}
-              {softbox.meterAtAim && softbox.shadowFloorPercent != null && <NumberField label="Target brightness relative to room midtones" unit="%"
-                value={softbox.shadowFloorPercent} min={10} max={75} precision={0}
-                onChange={shadowFloorPercent => { setSoftbox({ ...softbox, shadowFloorPercent }); setActivePresetId(null); }} />}
-            </>}
-            <label className="block text-xs"><input type="checkbox" checked={softbox.reflections}
-              onChange={event => { setSoftbox({ ...softbox, reflections: event.target.checked }); setActivePresetId(null); }} /> Visible in reflections</label>
-            {softbox.reflections && <NumberField label="Reflection strength" unit="%" min={0} max={100} precision={0}
-              value={softbox.reflectionPercent ?? 100} onChange={reflectionPercent => {
-                setSoftbox({ ...softbox, reflectionPercent }); setActivePresetId(null);
-              }} />}
-          </fieldset>}
-          </>
-        )}
-        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Room fixture shortcuts">
-          <button type="button" className="ws-btn aria-pressed:border-blue-600 aria-pressed:bg-blue-50" aria-pressed={fixtureOutputPercent === 0}
-            onClick={() => { setFixtureOutputPercent(0); setActivePresetId(null); }}>
-            {timeOfDay === 'night' ? 'Fixtures off' : 'Daylight only'}
-          </button>
-          <button type="button" className="ws-btn aria-pressed:border-blue-600 aria-pressed:bg-blue-50" aria-pressed={fixtureOutputPercent === 100}
-            onClick={() => { setFixtureOutputPercent(100); setActivePresetId(null); }}>
-            {timeOfDay === 'night' ? 'Use room lights' : 'Daylight + room lights'}
-          </button>
-        </div>
-        {activeRoom && <RenderAppearanceControls key={activeRoom.id} room={activeRoom} designId={designId} locked={workflowLocked} />}
-        <NumberField label="Room light output" unit="%" value={fixtureOutputPercent} min={0} max={100}
-          precision={0} onChange={value => { setFixtureOutputPercent(value); setActivePresetId(null); }} />
-        <p className="text-[11px] text-slate-500">Scales fixtures that are switched on in the room for this render.</p>
-        {adjustableFixtures.length > 0 && <details className="my-2 rounded border border-slate-200 p-2">
-          <summary className="cursor-pointer text-xs font-medium">Individual fixture output</summary>
-          <div className="mt-2 space-y-2">
-            <p className="text-[11px] text-slate-500">Applies to this render and scales with the room light output.</p>
-            {adjustableFixtures.map(fixture => {
-              return <NumberField key={fixture.id} label={fixture.label}
-                unit="%" value={fixtureOutputOverrides[fixture.id] ?? 100} min={0} max={100} precision={0} onChange={output => {
-                setFixtureBalances(prev => ({ ...prev, [balanceKey]: { ...prev[balanceKey], [fixture.id]: output } }));
-                setActivePresetId(null);
-              }} />;
-            })}
-            {hasFixtureBalance && <button type="button" className="ws-btn" onClick={() =>
-              setFixtureBalances(prev => ({ ...prev, [balanceKey]: {} }))}>Reset fixture outputs</button>}
-          </div>
-        </details>}
-        {connectedRoom && connectedFixtures.length > 0 && <details className="my-2 rounded border border-slate-200 p-2">
-          <summary className="cursor-pointer text-xs font-medium">Connected room lights · {connectedRoom.name}</summary>
-          <div className="mt-2 space-y-2">
-            <p className="text-[11px] text-slate-500">Percent of each fixture's saved output for this Cycles still.</p>
-            {connectedFixtures.map(fixture => <NumberField key={fixture.id} label={fixture.label}
-              unit="%" value={connectedFixtureOutputOverrides[fixture.id] ?? 100} min={0} max={100} precision={0}
-              onChange={output => {
-                setFixtureBalances(prev => ({ ...prev, [connectedBalanceKey]: { ...prev[connectedBalanceKey], [fixture.id]: output } }));
-                setActivePresetId(null);
-              }} />)}
-            {hasConnectedFixtureBalance && <button type="button" className="ws-btn" onClick={() => {
-              setFixtureBalances(prev => ({ ...prev, [connectedBalanceKey]: {} }));
-              setActivePresetId(null);
-            }}>Reset connected room outputs</button>}
-          </div>
-        </details>}
+                }} />}
+              {!(balanceDaylight && meterWhiteBalance) && (
+                <button type="button" className="ws-btn" onClick={() => {
+                  setBalanceDaylight(true);
+                  setMeterWhiteBalance(true);
+                  setWhiteBalanceKelvin(undefined);
+                  setActivePresetId(null);
+                }}>Meter daylight and white balance</button>
+              )}
+            </>
+          )}
+        </RenderGroup>
+      )}
+      <RenderGroup title="Exposure & white balance">
         <label className="block text-[11px] text-slate-500">
           <input type="checkbox" checked={autoExposure} onChange={event => {
             const auto = event.target.checked;
@@ -2160,54 +1676,6 @@ export function RenderPanel({ designId }: Props) {
             <p className="text-[11px] text-slate-500">Temperature adjusts warm and cool tones. Tint corrects green or magenta casts.</p>
           </>
         )}
-      </div>
-
-      <div className="mb-3">
-        <label className="block text-[11px] text-slate-500 mb-1">Engine</label>
-        <div className="flex gap-1">
-          {([
-            { id: 'eevee' as const, label: 'EEVEE', mult: '×1' },
-            { id: 'cycles-gpu' as const, label: 'Cycles GPU', mult: '×1.5' },
-            { id: 'cycles-cpu' as const, label: 'Cycles CPU', mult: '×2' },
-          ] as const).map((e) => {
-            const c = credits.data?.pricing?.still[e.id];
-            return (
-              <button
-                key={e.id}
-                type="button"
-                onClick={() => setEngine(e.id)}
-                className={`flex-1 text-[11px] py-1 rounded border ${
-                  engine === e.id
-                    ? 'bg-blue-600 border-blue-600 text-white'
-                    : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-                }`}
-                title={
-                  e.id === 'cycles-gpu'
-                    ? 'Path traced on a compatible GPU, or on CPU when the worker has no compatible GPU'
-                    : c !== undefined
-                      ? `4K still: ${fmtCr(c)}`
-                      : undefined
-                }
-              >
-                {e.label}{' '}
-                <span className="opacity-70">
-                  {e.mult}
-                  {c !== undefined ? ` · 4K: ${fmtCr(c)}` : ''}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-        {engine === 'cycles-gpu' && health?.cyclesDevice === 'cpu' && (
-          <p className="mt-2 text-[11px] text-slate-600" role="status">
-            GPU acceleration is unavailable for this render. Cycles will use the CPU, so stills may take longer.
-          </p>
-        )}
-        {engine === 'cycles-gpu' && health?.cyclesDevice === 'mixed' && (
-          <p className="mt-2 text-[11px] text-slate-600" role="status">
-            The render queue has GPU and CPU workers. This still may run on either device.
-          </p>
-        )}
         {engine === 'eevee' && <label className="mt-2 flex items-start gap-2 text-[11px] text-slate-600">
           <input type="checkbox" checked={eeveeIndirect} onChange={event => setEeveeIndirect(event.target.checked)} />
           <span>Bounced light and reflections <span className="text-slate-500">(slower)</span></span>
@@ -2215,452 +1683,1080 @@ export function RenderPanel({ designId }: Props) {
         {engine === 'eevee' && hasUploadedIes && <p className="mt-2 text-[11px] text-slate-600">
           Choose Cycles to render the uploaded IES distribution. EEVEE uses the fixture’s default light shape.
         </p>}
-        {engine !== 'eevee' && <label className="mt-2 flex items-start gap-2 text-[11px] text-slate-600">
-          <input type="checkbox" checked={cyclesDetail} onChange={event => {
-            setCyclesQuality(event.target.checked ? 'detailed' : 'standard');
-            setActivePresetId(null);
-          }} />
-          <span>High detail for stills <span className="text-slate-500">(slower, more light samples and bounces)</span></span>
-        </label>}
-      </div>
-
-      <div className="mb-3">
-        <label className="block text-[11px] text-slate-500 mb-1">Panorama resolution</label>
-        <div className="flex gap-1">
-          {(['4k', '6k', '8k'] as const).map((r) => (
-            <button
-              key={r}
-              type="button"
-              onClick={() => setPanoRes(r)}
-              className={`flex-1 text-[11px] py-1 rounded border ${
-                panoRes === r
-                  ? 'bg-blue-600 border-blue-600 text-white'
-                  : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-              }`}
-              title={`${r.toUpperCase()} equirectangular pano (cost scales linearly)`}
-            >
-              {r.toUpperCase()}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="flex flex-wrap gap-2 mb-4">
-        <button
-          type="button"
-          data-testid="render-still-hd"
-          onClick={() => onEnqueue('still_hd')}
-          disabled={enqueue.isPending || !canAffordHd}
-          className="flex-1 min-w-[6rem] text-sm px-3 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:bg-slate-300"
-        >
-          HD still <span className="text-xs opacity-80">({fmtCr(stillHdCost)})</span>
-        </button>
-        <button
-          type="button"
-          data-testid="render-still-fhd"
-          onClick={() => onEnqueue('still_fhd')}
-          disabled={enqueue.isPending || !canAffordFhd}
-          className="flex-1 min-w-[6rem] text-sm px-3 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:bg-slate-300"
-        >
-          FHD still <span className="text-xs opacity-80">({fmtCr(stillFhdCost)})</span>
-        </button>
-        <button
-          onClick={() => onEnqueue('still_4k')}
-          disabled={enqueue.isPending || !canAffordStill}
-          className="flex-1 text-sm px-3 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:bg-slate-300"
-          title={!canAffordStill && stillCost !== undefined && balance !== undefined ? `Need ${stillCost} credits (${balance} available)` : undefined}
-        >
-          4K still <span className="text-xs opacity-80">({fmtCr(stillCost)})</span>
-        </button>
-        <button
-          onClick={() => onEnqueue('panorama_360')}
-          disabled={enqueue.isPending || !canAffordPano}
-          className="flex-1 text-sm px-3 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:bg-slate-300"
-          title={!canAffordPano && panoCost !== undefined && balance !== undefined ? `Need ${panoCost} credits (${balance} available)` : undefined}
-        >
-          360° panorama <span className="text-xs opacity-80">({fmtCr(panoCost)})</span>
-        </button>
-      </div>
-      </details>
-
-      <h3 className="text-xs uppercase text-slate-500 mb-1">Recent jobs</h3>
-      {jobs.isLoading ? (
-        <p className="text-sm text-slate-400">Loading...</p>
-      ) : (jobs.data ?? []).length === 0 ? (
-        <p className="text-sm text-slate-400">No render jobs yet.</p>
-      ) : (
-        <ul className="space-y-1 max-h-56 overflow-auto">
-          {(jobs.data ?? []).map((j) => (
-            <li
-              key={j.id}
-              className="flex flex-col gap-1 text-xs border border-slate-100 rounded px-2 py-1.5"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-mono text-slate-500 truncate" title={j.id}>
-                  {j.kind === 'ai_viewport'
-                    ? j.payload?.intent === 'enhance'
-                      ? 'AI enhance'
-                      : 'Preview'
-                    : j.kind}{' '}
-                  · {new Date(j.createdAt).toLocaleString()}
-                  {j.payload?.lighting?.whiteBalanceKelvin && ` · WB ${j.payload.lighting.whiteBalanceKelvin} K`}
-                  {j.payload?.lighting?.whiteBalanceKelvin && j.payload.lighting.whiteBalanceTint != null &&
-                    ` · Tint ${j.payload.lighting.whiteBalanceTint}`}
-                  {j.payload?.resolvedWhiteBalance &&
-                    <span data-testid="render-resolved-white-balance">
-                      {' · Auto WB '}{j.payload.resolvedWhiteBalance.kelvin} K · Tint {j.payload.resolvedWhiteBalance.tint}
-                    </span>}
-                  {j.payload?.lighting?.tone && ` · ${j.payload.lighting.tone} contrast`}
-                  {j.payload?.meteredExposure !== undefined &&
-                    <span data-testid="render-metered-exposure"> · Auto exposure {j.payload.meteredExposure.toFixed(2)} EV</span>}
-                  {j.payload?.resolvedDaylightBalance &&
-                    <span data-testid="render-resolved-daylight-balance">
-                      {' · Sky '}{j.payload.resolvedDaylightBalance.hdriStrength.toFixed(2)}×
-                      {' · Room lights '}{j.payload.resolvedDaylightBalance.fixtureOutputPercent}%
-                    </span>}
-                  {j.status === 'done' && j.payload?.lighting?.balanceDaylight &&
-                    !j.payload.resolvedDaylightBalance && ' · Daylight balance unavailable'}
-                  {j.payload?.softboxMeter &&
-                    <span data-testid="render-metered-softbox"> · Softbox {j.payload.softboxMeter.watts.toLocaleString(undefined, { maximumSignificantDigits: 3 })} W ({j.payload.softboxMeter.mode === 'manual' ? 'manual fallback' : j.payload.softboxMeter.mode})</span>}
-                  {j.status === 'done' && j.kind.startsWith('still_') && j.payload?.lighting?.autoExposure &&
-                    !j.payload.previewFallback && j.payload.meteredExposure === undefined && ' · Auto exposure unavailable'}
-                  {j.payload?.lighting?.sunDiameterDeg && ` · ${j.payload.lighting.sunDiameterDeg}° sun`}
-                  {j.payload?.lighting?.cyclesDetail && j.kind !== 'panorama_360' && ` · High detail`}
-                  {j.payload?.lighting?.cyclesProof && !j.payload.lighting.cyclesDetail && j.kind.startsWith('still_') && ' · Lighting proof'}
-                  {j.status === 'done' && j.payload?.renderCompute && (
-                    <span data-testid="render-compute">
-                      {' · '}{j.payload.renderCompute === 'eevee' ? 'EEVEE' : j.payload.renderCompute === 'cycles-gpu'
-                        ? 'Cycles GPU' : j.payload.engine === 'cycles-gpu' ? 'Cycles CPU fallback' : 'Cycles CPU'}
-                    </span>
-                  )}
-                  {j.payload?.engine === 'eevee' && j.payload?.lighting?.eeveeIndirect !== undefined &&
-                    (j.payload.lighting.eeveeIndirect ? ' · Bounced light' : ' · Direct light')}
-                  {j.payload?.cameraBookmarkName && ` · ${j.payload.cameraBookmarkName}`}
-                  {j.payload?.stillFocus && ` · f/${j.payload.stillFocus.apertureFStop} · ${j.payload.stillFocus.distanceM == null ? 'Auto focus' : `${j.payload.stillFocus.distanceM} m focus`}`}
-                  {j.payload?.designRevision != null && ` · Revision ${j.payload.designRevision}`}
-                  {!j.payload?.resolvedDaylightBalance && j.payload?.lighting?.fixtureOutputPercent != null && j.payload.lighting.fixtureOutputPercent < 100 &&
-                    ` · Room lights ${j.payload.lighting.fixtureOutputPercent}%`}
-                </span>
-                <div className="flex flex-wrap items-center gap-1">
-                  {j.status === 'done' && roomId && j.payload?.roomId === roomId && timeOfDay !== 'night' &&
-                    j.payload.lighting?.timeOfDay === timeOfDay && j.payload.lighting.hdri === environment &&
-                    j.payload.lighting.backdropHdri === backdrop && j.payload.resolvedDaylightBalance &&
-                    j.payload.resolvedWhiteBalance && (
-                    <button type="button" className="ws-btn" onClick={() => {
-                      const { resolvedDaylightBalance: levels, resolvedWhiteBalance: white } = j.payload ?? {};
-                      if (!levels || !white) return;
-                      setHdriStrength(levels.hdriStrength);
-                      setDayFixtureOutput(levels.fixtureOutputPercent);
-                      setWhiteBalanceKelvin(white.kelvin);
-                      setWhiteBalanceTint(white.tint);
-                      setBalanceDaylight(false);
-                      setMeterWhiteBalance(false);
-                      const ev = j.payload?.meteredExposure;
-                      if (ev !== undefined && Number.isFinite(ev)) {
-                        if (autoExposure) previousExposure.current.compensation = exposure;
-                        previousExposure.current.manual = ev;
-                        setAutoExposure(false);
-                        setExposure(ev);
+      {recentJobs.some(j => j.status === 'done' && j.payload?.lighting && !j.payload.previewFallback) && (
+        <RenderGroup title="Lighting from past renders">
+          {recentJobs.filter(j => j.status === 'done' && j.payload?.lighting && !j.payload.previewFallback).map(j => (
+            <div key={j.id} className="space-y-1 border-b border-slate-200 pb-2 text-xs">
+              <p>{new Date(j.createdAt).toLocaleString()} · {j.payload?.lighting?.timeOfDay} · {j.kind}</p>
+              <div className="flex flex-wrap gap-1">
+                {j.status === 'done' && !j.payload?.previewFallback && j.payload?.lighting &&
+                  (j.kind === 'still_hd' || j.kind === 'still_fhd' || j.kind === 'still_4k') && (
+                  <button type="button" className="px-2 py-0.5 rounded border border-slate-300 hover:bg-slate-50"
+                    data-testid="render-use-lighting" onClick={() => applyJobLighting(j)}
+                    title="Apply this lighting and engine to the current shot">
+                    Use lighting
+                  </button>
+                )}
+                {j.status === 'done' && j.kind.startsWith('still_') && roomId && j.payload?.roomId === roomId &&
+                  engine !== 'eevee' && !j.payload.previewFallback && backdrop && j.payload.lighting?.backdropHdri === backdrop &&
+                  !j.payload.lighting.independentBackdropExposure && !j.payload.lighting.protectBackdropHighlights &&
+                  j.payload.meteredExposure != null && Number.isFinite(j.payload.meteredExposure) && (
+                  <button type="button" className="ws-btn" data-testid="render-use-fixed-backdrop-exposure"
+                    onClick={() => {
+                      const lighting = j.payload!.lighting!;
+                      const effectiveEv = (lighting.backdropExposure ?? 0) + j.payload!.meteredExposure!;
+                      setBackdropExposure(Math.max(-BACKDROP_EXPOSURE_LIMIT_EV, Math.min(BACKDROP_EXPOSURE_LIMIT_EV, effectiveEv)));
+                      setIndependentBackdropExposure(true);
+                      setActivePresetId(null);
+                    }}>Set fixed backdrop from this still</button>
+                )}
+                {j.status === 'done' && roomId && j.payload?.roomId === roomId && timeOfDay !== 'night' &&
+                  j.payload.lighting?.timeOfDay === timeOfDay && j.payload.lighting.hdri === environment &&
+                  j.payload.lighting.backdropHdri === backdrop && j.payload.resolvedDaylightBalance &&
+                  j.payload.resolvedWhiteBalance && (
+                  <button type="button" className="ws-btn" onClick={() => {
+                    const { resolvedDaylightBalance: levels, resolvedWhiteBalance: white } = j.payload ?? {};
+                    if (!levels || !white) return;
+                    setHdriStrength(levels.hdriStrength);
+                    setDayFixtureOutput(levels.fixtureOutputPercent);
+                    setWhiteBalanceKelvin(white.kelvin);
+                    setWhiteBalanceTint(white.tint);
+                    setBalanceDaylight(false);
+                    setMeterWhiteBalance(false);
+                    const ev = j.payload?.meteredExposure;
+                    if (ev !== undefined && Number.isFinite(ev)) {
+                      if (autoExposure) previousExposure.current.compensation = exposure;
+                      previousExposure.current.manual = ev;
+                      setAutoExposure(false);
+                      setExposure(ev);
+                    }
+                    setActivePresetId(null);
+                  }}>Use measured daylight setup</button>
+                )}
+                {j.status === 'done' && roomId && j.payload?.roomId === roomId && timeOfDay !== 'night' &&
+                  j.payload.lighting?.hdri === environment && j.payload.resolvedDaylightBalance && (
+                  <button type="button" className="ws-btn" onClick={() => {
+                    const levels = j.payload?.resolvedDaylightBalance;
+                    if (!levels) return;
+                    setHdriStrength(levels.hdriStrength);
+                    setDayFixtureOutput(levels.fixtureOutputPercent);
+                    setBalanceDaylight(false);
+                    setActivePresetId(null);
+                  }}>Use balanced light levels</button>
+                )}
+                {j.status === 'done' && roomId && j.payload?.roomId === roomId &&
+                  (j.payload.lighting?.meterWhiteBalance ? j.payload.lighting.timeOfDay === timeOfDay : timeOfDay === 'night') &&
+                  j.payload.resolvedWhiteBalance && (
+                  <button type="button" className="ws-btn" onClick={() => {
+                    const balance = j.payload?.resolvedWhiteBalance;
+                    if (!balance) return;
+                    setWhiteBalanceKelvin(balance.kelvin);
+                    setWhiteBalanceTint(balance.tint);
+                    setMeterWhiteBalance(false);
+                    setActivePresetId(null);
+                  }}>Use white balance</button>
+                )}
+                {j.status === 'done' && j.kind.startsWith('still_') && j.payload?.lighting?.autoExposure &&
+                  !j.payload.previewFallback && j.payload.roomId === roomId && roomId &&
+                  j.payload.meteredExposure != null && Number.isFinite(j.payload.meteredExposure) && (
+                  <button type="button" className="ws-btn" data-testid="render-lock-metered-exposure"
+                    aria-label={'Use measured exposure ' + j.payload.meteredExposure.toFixed(2) + ' EV'}
+                    title="Use this measured EV and keep the still's night highlight roll-off"
+                    onClick={() => {
+                      const ev = j.payload!.meteredExposure!;
+                      if (autoExposure) previousExposure.current.compensation = exposure;
+                      previousExposure.current.manual = ev;
+                      if (timeOfDay === 'night' && j.payload?.lighting?.timeOfDay === 'night') {
+                        setNightHighlightRolloff(j.payload.lighting.nightHighlightRolloff ?? true);
                       }
-                      setActivePresetId(null);
-                    }}>Use measured daylight setup</button>
-                  )}
-                  {j.status === 'done' && roomId && j.payload?.roomId === roomId && timeOfDay !== 'night' &&
-                    j.payload.lighting?.hdri === environment && j.payload.resolvedDaylightBalance && (
-                    <button type="button" className="ws-btn" onClick={() => {
-                      const levels = j.payload?.resolvedDaylightBalance;
-                      if (!levels) return;
-                      setHdriStrength(levels.hdriStrength);
-                      setDayFixtureOutput(levels.fixtureOutputPercent);
-                      setBalanceDaylight(false);
-                      setActivePresetId(null);
-                    }}>Use balanced light levels</button>
-                  )}
-                  {j.status === 'done' && roomId && j.payload?.roomId === roomId &&
-                    (j.payload.lighting?.meterWhiteBalance ? j.payload.lighting.timeOfDay === timeOfDay : timeOfDay === 'night') &&
-                    j.payload.resolvedWhiteBalance && (
-                    <button type="button" className="ws-btn" onClick={() => {
-                      const balance = j.payload?.resolvedWhiteBalance;
-                      if (!balance) return;
-                      setWhiteBalanceKelvin(balance.kelvin);
-                      setWhiteBalanceTint(balance.tint);
-                      setMeterWhiteBalance(false);
-                      setActivePresetId(null);
-                    }}>Use white balance</button>
-                  )}
-                  {j.status === 'done' && j.kind.startsWith('still_') && j.payload?.lighting?.autoExposure &&
-                    !j.payload.previewFallback && j.payload.roomId === roomId && roomId &&
-                    j.payload.meteredExposure != null && Number.isFinite(j.payload.meteredExposure) && (
-                    <button type="button" className="ws-btn" data-testid="render-lock-metered-exposure"
-                      aria-label={'Use measured exposure ' + j.payload.meteredExposure.toFixed(2) + ' EV'}
-                      title="Use this measured EV and keep the still's night highlight roll-off"
-                      onClick={() => {
-                        const ev = j.payload!.meteredExposure!;
-                        if (autoExposure) previousExposure.current.compensation = exposure;
-                        previousExposure.current.manual = ev;
-                        if (timeOfDay === 'night' && j.payload?.lighting?.timeOfDay === 'night') {
-                          setNightHighlightRolloff(j.payload.lighting.nightHighlightRolloff ?? true);
-                        }
-                        setAutoExposure(false); setExposure(ev); setActivePresetId(null);
-                        toast.success('Manual exposure set to ' + ev.toFixed(2) + ' EV');
-                      }}><LockClosedIcon className="size-4" /></button>
-                  )}
-                  <span
-                    className={`px-2 py-0.5 rounded ${STATUS_TONE[j.status] ?? ''}`}
-                    title={j.status === 'failed' && j.error ? j.error : undefined}
-                  >
-                    {j.status}
+                      setAutoExposure(false); setExposure(ev); setActivePresetId(null);
+                      toast.success('Manual exposure set to ' + ev.toFixed(2) + ' EV');
+                    }}><LockClosedIcon className="size-4" /></button>
+                )}
+              </div>
+            </div>
+          ))}
+        </RenderGroup>
+      )}
+      </RenderGroup>
+      {activeRoom && <RenderGroup title="3D preview & walkthrough"><PreviewLighting room={activeRoom} /></RenderGroup>}
+      {framePreview && (sunPick || (presentationFill && softbox)) && framePreview}
+    </section>
+  );
+  return (
+    <section key="render" className={panelClass}
+      data-testid={isMobile ? 'render-panel-mobile' : 'render-panel'}
+    >
+      {tabs}
+      <div className="mb-3 space-y-2 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <strong className="truncate">{activeRoom?.name ?? 'Interior still'}</strong>
+          {!usingLocal && balance !== undefined && <span className="shrink-0 text-[11px] text-slate-500">{balance} credits</span>}
+        </div>
+        <label className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-2">
+          Render stills on
+          <select className="ws-input w-full min-w-0" value={renderDestination}
+            disabled={enqueue.isPending || clientRenderBusy}
+            onChange={event => setRenderDestination(event.target.value === 'local' ? 'local' : 'server')}>
+            <option value="server">Render server</option>
+            <option value="local">This computer</option>
+          </select>
+        </label>
+        {usingLocal && <>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex flex-wrap items-center gap-2">
+              Worker pairing code
+              <input className="ws-input max-w-52" type="password" autoComplete="off" value={workerCode}
+                disabled={enqueue.isPending || clientRenderBusy || checkingLocal}
+                onChange={event => { setWorkerCode(event.target.value); setLocalHealth(undefined); }} />
+            </label>
+            <button type="button" className="ws-btn" disabled={checkingLocal || !workerCode.trim() || enqueue.isPending || clientRenderBusy}
+              onClick={() => void connectLocalWorker()}>{checkingLocal ? 'Checking…' : 'Connect worker'}</button>
+          </div>
+          <p role="status">{localHealth
+            ? `${localHealth.version} · Cycles ${localHealth.cyclesDevice.toUpperCase()}${localHealth.busy ? ' · Busy' : ' · Ready'}`
+            : 'Start the Lamna local render worker and enter the pairing code from its console.'}</p>
+          <p>Local HD, FHD, and 4K PNG stills use no render credits. Panoramas and Blender or EXR files use the render server.</p>
+        </>}
+        <label className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-2">
+          Still camera
+          <select aria-label="Still camera" className="ws-input w-full min-w-0" value={cameraMode} onChange={e => {
+            setStillCamera(e.target.value);
+            if (e.target.value === 'photo') setKeepVerticals(true);
+          }}>
+            <option value="viewport">Current designer view</option>
+            <option value="photo">Interior photograph</option>
+            <option value="furniture">Frame all furnishings</option>
+            <option value="lighting">Fixtures & furnishings</option>
+            {detailCabinets.length > 0 && <optgroup label="Cabinet close-ups">
+              {detailCabinets.map(module => <option key={module.id} value={`detail:${module.id}`}>
+                Unit {unitNumbers?.get(module.id)} · {moduleDisplayName(module)}
+              </option>)}
+            </optgroup>}
+            {savedViews.length > 0 && <optgroup label="Saved views">
+              {savedViews.map(view => <option key={view.id} value={`saved:${view.id}`}>{view.name}</option>)}
+            </optgroup>}
+          </select>
+        </label>
+        <label className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-2">
+          Still format
+          <select aria-label="Still format" className="ws-input w-full min-w-0" value={stillFormat} onChange={event => setStillFormat(event.target.value as StillFormat)}>
+            <option value="landscape">Landscape (16:9)</option>
+            <option value="portrait" disabled={showCpuPreviewDefault}>Portrait (9:16)</option>
+            <option value="square" disabled={showCpuPreviewDefault}>Square (1:1)</option>
+          </select>
+        </label>
+        {photorealDefault && (
+          <label className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-2">
+            Still quality
+            <select className="ws-input w-full min-w-0"
+              value={engine === 'eevee' ? 'fast' : cyclesQuality}
+              onChange={event => {
+                const quality = event.target.value;
+                if (quality === 'fast') setEngine('eevee');
+                else {
+                  if (engine === 'eevee') setEngine(preferredCyclesEngine);
+                  setCyclesQuality(quality === 'detailed' || quality === 'proof' ? quality : 'standard');
+                }
+                setActivePresetId(null);
+              }}>
+              <option value="fast">Fast · EEVEE</option>
+              <option value="proof" title="12 samples">Lighting proof · Cycles</option>
+              <option value="standard">Path traced · Cycles</option>
+              <option value="detailed" title="256 samples">High detail · Cycles</option>
+            </select>
+          </label>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium hover:bg-slate-50" onClick={onFramingPreview} disabled={framingBusy}>
+            {framingBusy ? 'Preparing framing…' : 'Preview still framing'}
+          </button>
+          <SaveViewButton className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-50" />
+        </div>
+        {framePreview}
+      </div>
+      {refrigeratorClashes.map(item => <p key={item.id} role="status" className="mb-3 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
+        {placedFurnitureModel(item)?.name ?? 'Refrigerator'} overlaps a worktop. Check its position in the Outliner.
+      </p>)}
+      {activeRoom && misalignedWorktops.map(({ top, index, overlapMm, gapMm, fitTopZ }) =>
+        <div key={top.id} className="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
+          <span role="status">Worktop {index + 1} ({top.material}) sits {gapMm > 0
+            ? `${Math.round(gapMm)} mm above its supporting cabinets.`
+            : `${Math.round(overlapMm)} mm inside its supporting cabinets.`}</span>
+          <button type="button" className="ws-btn" disabled={workflowLocked}
+            aria-label={`Fit worktop ${index + 1} to cabinets`}
+            onClick={() => updateWorktop(activeRoom.id, top.id, { topZ: fitTopZ })}>
+            Fit to cabinets
+          </button>
+        </div>)}
+      {activeRoom && misalignedAccessories.map(({ item, clearanceMm }) => {
+        const name = placedFurnitureModel(item)?.name ?? 'Accessory';
+        return <div key={item.id} data-surface-contact={item.id} className="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
+          <span role="status">{name} sits {Math.round(Math.abs(clearanceMm) * 10) / 10} mm {clearanceMm > 0 ? 'above' : 'below'} its support.</span>
+          <button type="button" className="ws-btn" disabled={workflowLocked}
+            aria-label={`Rest ${name} on surface`}
+            onClick={() => {
+              const store = useDesignStore.getState();
+              const room = store.state.rooms.find(candidate => candidate.id === activeRoom.id);
+              const current = room?.decor?.find(candidate => candidate.id === item.id);
+              if (!room || !current || store.workflowLocked) return;
+              const z = surfaceAccessoryElevation(room, current);
+              if (z !== undefined) store.updateDecor(room.id, current.id, { z });
+            }}>
+            Rest on surface
+          </button>
+        </div>;
+      })}
+      {activeRoom && <RenderLaminateCoverage room={activeRoom} />}
+      {activeRoom && <RenderLegacyFinishes room={activeRoom} locked={workflowLocked} />}
+      <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px]" data-testid="render-client-presentation-cta">
+        {photorealDefault ? (
+          <>
+            <p className="font-semibold text-slate-700">Render still</p>
+            <span className="sr-only" data-testid="render-eevee-still-cta">
+              HD still
+            </span>
+            <div className="mt-2 flex flex-wrap gap-1.5 [&_button]:grow [&_button]:justify-center [&_button]:px-2">
+              <button
+                type="button"
+                disabled={clientRenderBusy || enqueue.isPending || !canAffordHd}
+                onClick={onHdStill}
+                className={`inline-flex rounded-md bg-emerald-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 ${isMobile ? 'w-full justify-center py-2.5 text-xs' : ''}`}
+                data-testid="render-hd-still-btn"
+              >
+                {clientRenderBusy ? 'Queueing…' : `HD still (${fmtCr(stillHdCost)})`}
+              </button>
+              <button
+                type="button"
+                disabled={clientRenderBusy || enqueue.isPending || !canAffordFhd}
+                onClick={() => onEnqueue('still_fhd')}
+                className="inline-flex rounded-md border border-emerald-600 bg-white px-3 py-1.5 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
+              >
+                FHD ({fmtCr(stillFhdCost)})
+              </button>
+              <button
+                type="button"
+                disabled={clientRenderBusy || enqueue.isPending || !canAffordStill}
+                onClick={() => onEnqueue('still_4k')}
+                className="inline-flex rounded-md border border-emerald-600 bg-white px-3 py-1.5 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
+              >
+                4K ({fmtCr(stillCost)})
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="font-semibold text-slate-800">Preview — viewport grab</p>
+            <span className="sr-only" data-testid="render-ai-viewport-cta">
+              Preview
+            </span>
+            <p className="mt-0.5">
+              Capture the live 3D view for free. Check worker setup for photoreal stills.
+            </p>
+            <div className={`mt-2 flex flex-wrap gap-2 ${isMobile ? 'flex-col' : ''}`}>
+              <button
+                type="button"
+                disabled={aiRenderBusy}
+                onClick={() => onViewport('preview')}
+                className={`inline-flex rounded-md bg-slate-800 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-900 disabled:opacity-50 ${isMobile ? 'w-full justify-center py-2.5 text-xs' : ''}`}
+                data-testid="render-ai-viewport-btn"
+              >
+                {aiRenderBusy ? 'Capturing…' : 'Preview (free)'}
+              </button>
+            </div>
+          </>
+        )}
+        {renderSceneCount > 0 ? (
+          <button
+            type="button"
+            onClick={() => setRenderSlideshowOpen(true)}
+            className={`mt-2 inline-flex rounded-md border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-medium text-slate-800 hover:bg-slate-50 ${isMobile ? 'w-full justify-center py-2' : ''}`}
+            data-testid="render-scene-slideshow-open"
+          >
+            Present {renderSceneCount} render scene{renderSceneCount === 1 ? '' : 's'}
+          </button>
+        ) : null}
+      </div>
+      {showFailureBanner && !showWorkerBanner ? (
+        <div className="mb-3 rounded-md border border-red-200 bg-red-50 p-3 text-[11px] text-red-900">
+          <p className="font-semibold">Recent renders failing</p>
+          <p className="mt-0.5">
+            Last {recentFailures} jobs failed. Check worker logs or retry after fixing{' '}
+            <code className="font-mono">BLENDER_PATH</code> / Redis.
+          </p>
+        </div>
+      ) : null}
+      <RenderGroup title={`Recent jobs (${recentJobs.length})${recentJobs[0] ? " · " + recentJobs[0].status : ""}`}>
+        {jobs.isLoading ? (
+          <p className="text-sm text-slate-400">Loading...</p>
+        ) : (jobs.data ?? []).length === 0 ? (
+          <p className="text-sm text-slate-400">No render jobs yet.</p>
+        ) : (
+          <ul className="space-y-1 max-h-56 overflow-auto">
+            {(jobs.data ?? []).map((j) => (
+              <li
+                key={j.id}
+                className="flex flex-col gap-1 text-xs border border-slate-100 rounded px-2 py-1.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-slate-500 truncate" title={j.id}>
+                    {j.kind === 'ai_viewport'
+                      ? j.payload?.intent === 'enhance'
+                        ? 'AI enhance'
+                        : 'Preview'
+                      : j.kind}{' '}
+                    · {new Date(j.createdAt).toLocaleString()}
+                    {j.payload?.lighting?.whiteBalanceKelvin && ` · WB ${j.payload.lighting.whiteBalanceKelvin} K`}
+                    {j.payload?.lighting?.whiteBalanceKelvin && j.payload.lighting.whiteBalanceTint != null &&
+                      ` · Tint ${j.payload.lighting.whiteBalanceTint}`}
+                    {j.payload?.resolvedWhiteBalance &&
+                      <span data-testid="render-resolved-white-balance">
+                        {' · Auto WB '}{j.payload.resolvedWhiteBalance.kelvin} K · Tint {j.payload.resolvedWhiteBalance.tint}
+                      </span>}
+                    {j.payload?.lighting?.tone && ` · ${j.payload.lighting.tone} contrast`}
+                    {j.payload?.meteredExposure !== undefined &&
+                      <span data-testid="render-metered-exposure"> · Auto exposure {j.payload.meteredExposure.toFixed(2)} EV</span>}
+                    {j.payload?.resolvedDaylightBalance &&
+                      <span data-testid="render-resolved-daylight-balance">
+                        {' · Sky '}{j.payload.resolvedDaylightBalance.hdriStrength.toFixed(2)}×
+                        {' · Room lights '}{j.payload.resolvedDaylightBalance.fixtureOutputPercent}%
+                      </span>}
+                    {j.status === 'done' && j.payload?.lighting?.balanceDaylight &&
+                      !j.payload.resolvedDaylightBalance && ' · Daylight balance unavailable'}
+                    {j.payload?.softboxMeter &&
+                      <span data-testid="render-metered-softbox"> · Softbox {j.payload.softboxMeter.watts.toLocaleString(undefined, { maximumSignificantDigits: 3 })} W ({j.payload.softboxMeter.mode === 'manual' ? 'manual fallback' : j.payload.softboxMeter.mode})</span>}
+                    {j.status === 'done' && j.kind.startsWith('still_') && j.payload?.lighting?.autoExposure &&
+                      !j.payload.previewFallback && j.payload.meteredExposure === undefined && ' · Auto exposure unavailable'}
+                    {j.payload?.lighting?.sunDiameterDeg && ` · ${j.payload.lighting.sunDiameterDeg}° sun`}
+                    {j.payload?.lighting?.cyclesDetail && j.kind !== 'panorama_360' && ` · High detail`}
+                    {j.payload?.lighting?.cyclesProof && !j.payload.lighting.cyclesDetail && j.kind.startsWith('still_') && ' · Lighting proof'}
+                    {j.status === 'done' && j.payload?.renderCompute && (
+                      <span data-testid="render-compute">
+                        {' · '}{j.payload.renderCompute === 'eevee' ? 'EEVEE' : j.payload.renderCompute === 'cycles-gpu'
+                          ? 'Cycles GPU' : j.payload.engine === 'cycles-gpu' ? 'Cycles CPU fallback' : 'Cycles CPU'}
+                      </span>
+                    )}
+                    {j.payload?.engine === 'eevee' && j.payload?.lighting?.eeveeIndirect !== undefined &&
+                      (j.payload.lighting.eeveeIndirect ? ' · Bounced light' : ' · Direct light')}
+                    {j.payload?.cameraBookmarkName && ` · ${j.payload.cameraBookmarkName}`}
+                    {j.payload?.stillFocus && ` · f/${j.payload.stillFocus.apertureFStop} · ${j.payload.stillFocus.distanceM == null ? 'Auto focus' : `${j.payload.stillFocus.distanceM} m focus`}`}
+                    {j.payload?.designRevision != null && ` · Revision ${j.payload.designRevision}`}
+                    {!j.payload?.resolvedDaylightBalance && j.payload?.lighting?.fixtureOutputPercent != null && j.payload.lighting.fixtureOutputPercent < 100 &&
+                      ` · Room lights ${j.payload.lighting.fixtureOutputPercent}%`}
                   </span>
-                  {j.status === 'running' && j.payload?.nativeProgress && (
-                    <span className="text-slate-600" role="status" data-testid="native-render-progress">
-                      {j.payload.nativeProgress.phase === 'sampling'
-                        ? `Samples ${j.payload.nativeProgress.completed} of up to ${j.payload.nativeProgress.limit}`
-                        : { preparing: 'Preparing scene', rendering: 'Rendering image', saving: 'Finishing image' }[j.payload.nativeProgress.phase]}
-                    </span>
-                  )}
-                  {j.payload?.cabinetMapsRefreshed && (
-                    <div className="basis-full break-words text-amber-800" data-testid="render-refreshed-cabinet-maps">
-                      Cabinet textures were refreshed from the current library. The source still predates saved texture snapshots.
-                    </div>
-                  )}
-                  {!!j.payload?.unavailableSwatches?.length && (
-                    <div className="basis-full break-words text-amber-800" data-testid="render-unavailable-swatches">
-                      Catalogue photo unavailable for this render: {j.payload.unavailableSwatches.map(
-                        ({ id, name }) => name ? `${name} (#${id})` : `#${id}`,
-                      ).join(', ')}. Finish appearance is approximate.
-                      {j.status === 'done' && !j.payload.previewFallback && j.payload.designVersionId && j.payload.roomId &&
-                        j.payload.camera && (j.kind === 'still_hd' || j.kind === 'still_fhd' || j.kind === 'still_4k') && (
-                        <span className="flex flex-wrap items-center gap-1">
-                          {j.payload.unavailableSwatches.length > 1 &&
-                            <select className="ws-input max-w-full" aria-label="Missing finish to recover"
-                              value={recoveryTargets[j.id] ?? ''} onChange={e => {
-                                const id = e.target.value ? Number(e.target.value) : undefined;
-                                setRecoveryTargets(prev => ({ ...prev, [j.id]: id }));
-                              }}>
-                              <option value="">All missing finishes</option>
-                              {j.payload.unavailableSwatches.map(({ id, name }) =>
-                                <option key={id} value={id}>{name ? `${name} (#${id})` : `#${id}`}</option>)}
-                            </select>}
-                          <button type="button" className="ws-input" data-testid="render-recover-finishes"
-                            disabled={enqueue.isPending || !credits.data || !canAfford(stillPrice(j.kind, j.payload.engine ?? 'eevee'))}
-                            title="Render this saved revision with the selected photos. No charge if a selected photo is still missing."
-                            onClick={() => void renderSavedShot(j, { recoverMissingSwatches: true })}>
-                            Recover finishes{credits.data && ` · ${fmtCr(stillPrice(j.kind, j.payload.engine ?? 'eevee'))}`}
-                          </button>
-                        </span>
-                      )}
-                    </div>
-                  )}
-                  {j.payload?.previewFallback ? (
-                    <span className="text-[10px] text-amber-700" title={j.payload.note}>
-                      Preview
-                    </span>
-                  ) : null}
-                  {j.outputUrl && (
-                    <>
-                      <a
-                        href={j.outputUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-blue-600 hover:underline"
-                      >
-                        {j.payload?.aiEnhance?.enhanced ? 'Enhanced' : 'Open'}
-                      </a>
-                      <a
-                        href={j.outputUrl}
-                        download={`render-${j.id.slice(-8)}.png`}
-                        className="text-slate-600 hover:underline"
-                        data-testid="render-download"
-                      >
-                        Download
-                      </a>
-                      {j.status === 'done' && j.payload?.shotBlend && (
-                        <a href={designApi.getUri({ url: `/render/${encodeURIComponent(j.id)}/export.blend` })}
-                          className="text-slate-600 hover:underline">
-                          Download Blender file
-                        </a>
-                      )}
-                      {j.status === 'done' && j.payload?.shotExr && (
-                        <a href={designApi.getUri({ url: `/render/${encodeURIComponent(j.id)}/export.exr` })}
-                          className="text-slate-600 hover:underline">
-                          Download raw EXR
-                        </a>
-                      )}
-                    </>
-                  )}
-                  {j.payload?.aiEnhance?.originalOutputUrl && j.payload.aiEnhance.enhanced && (
-                    <a
-                      href={j.payload.aiEnhance.originalOutputUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-slate-500 hover:underline"
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span
+                      className={`px-2 py-0.5 rounded ${STATUS_TONE[j.status] ?? ''}`}
+                      title={j.status === 'failed' && j.error ? j.error : undefined}
                     >
-                      Raw
-                    </a>
-                  )}
-                  {j.status === 'done' && !j.payload?.previewFallback && j.payload?.roomId && j.payload.camera &&
-                    (j.kind === 'still_hd' || j.kind === 'still_fhd' || j.kind === 'still_4k') && (
-                      <button
-                        type="button"
-                        className="px-2 py-0.5 rounded border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-                        data-testid="render-latest-revision"
-                        disabled={enqueue.isPending || !canAfford(stillPrice(j.kind, j.payload.engine ?? 'eevee'))}
-                        title="Use this camera, room and lighting with the latest design revision. Standard render credits apply."
-                        onClick={() => void renderSavedShot(j)}
-                      >
-                        Render latest{credits.data && ` · ${fmtCr(stillPrice(j.kind, j.payload.engine ?? 'eevee'))}`}
-                      </button>
+                      {j.status}
+                    </span>
+                    {j.status === 'running' && j.payload?.nativeProgress && (
+                      <span className="text-slate-600" role="status" data-testid="native-render-progress">
+                        {j.payload.nativeProgress.phase === 'sampling'
+                          ? `Samples ${j.payload.nativeProgress.completed} of up to ${j.payload.nativeProgress.limit}`
+                          : { preparing: 'Preparing scene', rendering: 'Rendering image', saving: 'Finishing image' }[j.payload.nativeProgress.phase]}
+                      </span>
                     )}
-                  {photorealDefault && j.status === 'done' && !j.payload?.previewFallback && j.payload?.designVersionId &&
-                    (j.payload.engine ?? 'eevee') === 'eevee' && j.payload.roomId && j.payload.camera &&
-                    (j.kind === 'still_hd' || j.kind === 'still_fhd' || j.kind === 'still_4k') && (
-                      <button type="button" className="px-2 py-0.5 rounded border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-                        data-testid="render-original-cycles"
-                        disabled={enqueue.isPending || !canAfford(stillPrice(j.kind, preferredCyclesEngine))}
-                        title="Path trace this saved revision with the original camera and lighting"
-                        onClick={() => void renderSavedShot(j, { engine: preferredCyclesEngine })}>
-                        Render in Cycles{credits.data && ` · ${fmtCr(stillPrice(j.kind, preferredCyclesEngine))}`}
-                      </button>
+                    {j.payload?.cabinetMapsRefreshed && (
+                      <div className="basis-full break-words text-amber-800" data-testid="render-refreshed-cabinet-maps">
+                        Cabinet textures were refreshed from the current library. The source still predates saved texture snapshots.
+                      </div>
                     )}
-                  {photorealDefault && j.status === 'done' && !j.payload?.previewFallback && j.payload?.designVersionId &&
-                    j.payload.roomId && j.payload.camera && j.payload.engine && j.payload.engine !== 'eevee' &&
-                    j.payload.lighting?.cyclesProof && !j.payload.lighting.cyclesDetail &&
-                    (j.kind === 'still_hd' || j.kind === 'still_fhd' || j.kind === 'still_4k') && (
+                    {!!j.payload?.unavailableSwatches?.length && (
+                      <div className="basis-full break-words text-amber-800" data-testid="render-unavailable-swatches">
+                        Catalogue photo unavailable for this render: {j.payload.unavailableSwatches.map(
+                          ({ id, name }) => name ? `${name} (#${id})` : `#${id}`,
+                        ).join(', ')}. Finish appearance is approximate.
+                        {j.status === 'done' && !j.payload.previewFallback && j.payload.designVersionId && j.payload.roomId &&
+                          j.payload.camera && (j.kind === 'still_hd' || j.kind === 'still_fhd' || j.kind === 'still_4k') && (
+                          <span className="flex flex-wrap items-center gap-1">
+                            {j.payload.unavailableSwatches.length > 1 &&
+                              <select className="ws-input max-w-full" aria-label="Missing finish to recover"
+                                value={recoveryTargets[j.id] ?? ''} onChange={e => {
+                                  const id = e.target.value ? Number(e.target.value) : undefined;
+                                  setRecoveryTargets(prev => ({ ...prev, [j.id]: id }));
+                                }}>
+                                <option value="">All missing finishes</option>
+                                {j.payload.unavailableSwatches.map(({ id, name }) =>
+                                  <option key={id} value={id}>{name ? `${name} (#${id})` : `#${id}`}</option>)}
+                              </select>}
+                            <button type="button" className="ws-input" data-testid="render-recover-finishes"
+                              disabled={enqueue.isPending || !credits.data || !canAfford(stillPrice(j.kind, j.payload.engine ?? 'eevee'))}
+                              title="Render this saved revision with the selected photos. No charge if a selected photo is still missing."
+                              onClick={() => void renderSavedShot(j, { recoverMissingSwatches: true })}>
+                              Recover finishes{credits.data && ` · ${fmtCr(stillPrice(j.kind, j.payload.engine ?? 'eevee'))}`}
+                            </button>
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {j.payload?.previewFallback ? (
+                      <span className="text-[10px] text-amber-700" title={j.payload.note}>
+                        Preview
+                      </span>
+                    ) : null}
+                    {j.outputUrl && (
                       <>
-                        <button type="button" className="px-2 py-0.5 rounded border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-                          data-testid="render-proof-final"
-                          disabled={enqueue.isPending || !canAfford(stillPrice(j.kind, j.payload.engine))}
-                          title="Render the same revision and camera in High Detail with the proof's recorded lighting and white balance"
-                          onClick={() => void renderSavedShot(j, { finalizeLightingProof: true })}>
-                          Render High Detail{credits.data && ` · ${fmtCr(stillPrice(j.kind, j.payload.engine))}`}
-                        </button>
-                        <button type="button" className="px-2 py-0.5 rounded border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-                          data-testid="render-proof-final-capture"
-                          disabled={enqueue.isPending || !canAfford(stillPrice(j.kind, j.payload.engine))}
-                          title="Keep the packed Blender scene and scene-linear EXR from the same High Detail render"
-                          onClick={() => void renderSavedShot(j, { finalizeLightingProof: true, captureArtifacts: true })}>
-                          High Detail + Blender and EXR{credits.data && ` · ${fmtCr(stillPrice(j.kind, j.payload.engine))}`}
-                        </button>
+                        <a
+                          href={j.outputUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-blue-600 hover:underline"
+                        >
+                          {j.payload?.aiEnhance?.enhanced ? 'Enhanced' : 'Open'}
+                        </a>
+                        <a
+                          href={j.outputUrl}
+                          download={`render-${j.id.slice(-8)}.png`}
+                          className="text-slate-600 hover:underline"
+                          data-testid="render-download"
+                        >
+                          Download
+                        </a>
+                        {j.status === 'done' && j.payload?.shotBlend && (
+                          <a href={designApi.getUri({ url: `/render/${encodeURIComponent(j.id)}/export.blend` })}
+                            className="text-slate-600 hover:underline">
+                            Download Blender file
+                          </a>
+                        )}
+                        {j.status === 'done' && j.payload?.shotExr && (
+                          <a href={designApi.getUri({ url: `/render/${encodeURIComponent(j.id)}/export.exr` })}
+                            className="text-slate-600 hover:underline">
+                            Download raw EXR
+                          </a>
+                        )}
                       </>
                     )}
-                  {j.status === 'done' && !j.payload?.previewFallback && j.payload?.lighting &&
-                    (j.kind === 'still_hd' || j.kind === 'still_fhd' || j.kind === 'still_4k') && (
-                    <button type="button" className="px-2 py-0.5 rounded border border-slate-300 hover:bg-slate-50"
-                      data-testid="render-use-lighting" onClick={() => applyJobLighting(j)}
-                      title="Apply this lighting and engine to the current shot">
-                      Use lighting
-                    </button>
-                  )}
-                  {j.status === 'done' && j.kind.startsWith('still_') && roomId && j.payload?.roomId === roomId &&
-                    engine !== 'eevee' && !j.payload.previewFallback && backdrop && j.payload.lighting?.backdropHdri === backdrop &&
-                    !j.payload.lighting.independentBackdropExposure && !j.payload.lighting.protectBackdropHighlights &&
-                    j.payload.meteredExposure != null && Number.isFinite(j.payload.meteredExposure) && (
-                    <button type="button" className="ws-btn" data-testid="render-use-fixed-backdrop-exposure"
-                      onClick={() => {
-                        const lighting = j.payload!.lighting!;
-                        const effectiveEv = (lighting.backdropExposure ?? 0) + j.payload!.meteredExposure!;
-                        setBackdropExposure(Math.max(-BACKDROP_EXPOSURE_LIMIT_EV, Math.min(BACKDROP_EXPOSURE_LIMIT_EV, effectiveEv)));
-                        setIndependentBackdropExposure(true);
-                        setActivePresetId(null);
-                      }}>Set fixed backdrop from this still</button>
-                  )}
-                  {j.payload?.destination === 'local' && j.status === 'running' && (
-                    <button type="button" className="ws-btn" disabled={checkingResult || !workerCode.trim()}
-                      onClick={() => {
-                        setCheckingResult(true);
-                        void finishLocalRender(j.id, workerCode).then(() => toast.success('Local render saved to this project'))
-                          .catch(error => toast.error(formatUserFacingError(error, 'Could not collect the local render')))
-                          .finally(() => { setCheckingResult(false); void jobs.refetch(); });
-                      }}>Check local result</button>
-                  )}
-                  {j.status === 'failed' && j.kind !== 'ai_viewport' && (
-                    <button
-                      type="button"
-                      disabled={retryJob.isPending || !j.payload}
-                      onClick={() => onRetryFailed(j.id)}
-                      className="px-2 py-0.5 rounded border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-                      title={
-                        j.payload
-                          ? 'Re-run with stored job settings (credits charged again)'
-                          : 'Legacy job — no stored payload; enqueue a new render from the controls above'
-                      }
-                    >
-                      {j.payload?.destination === 'local' ? 'Retry on render server' : 'Retry'}
-                    </button>
-                  )}
-                  {j.status === 'done' && !j.payload?.previewFallback && j.payload?.sourceStillId && j.outputUrl && (
-                    <button type="button" className="px-2 py-0.5 rounded border border-slate-300 hover:bg-slate-50"
-                      data-testid="render-compare-revisions" onClick={() => setCompareStill({ shot: j })}>
-                      Compare revisions
-                    </button>
-                  )}
-                  {(comparableStills.get(stillKeys.get(j.id) ?? '')?.length ?? 0) > 1 && (
-                    <button type="button" className="px-2 py-0.5 rounded border border-slate-300 hover:bg-slate-50"
-                      data-testid="render-compare-lighting" onClick={() => setCompareStill({ shot: j,
-                        alternatives: comparableStills.get(stillKeys.get(j.id) ?? '')?.filter(other => other.id !== j.id),
-                      })}>
-                      Compare lighting
-                    </button>
-                  )}
+                    {j.payload?.aiEnhance?.originalOutputUrl && j.payload.aiEnhance.enhanced && (
+                      <a
+                        href={j.payload.aiEnhance.originalOutputUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-slate-500 hover:underline"
+                      >
+                        Raw
+                      </a>
+                    )}
+                    {j.status === 'done' && !j.payload?.previewFallback && j.payload?.roomId && j.payload.camera &&
+                      (j.kind === 'still_hd' || j.kind === 'still_fhd' || j.kind === 'still_4k') && (
+                        <button
+                          type="button"
+                          className="px-2 py-0.5 rounded border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                          data-testid="render-latest-revision"
+                          disabled={enqueue.isPending || !canAfford(stillPrice(j.kind, j.payload.engine ?? 'eevee'))}
+                          title="Use this camera, room and lighting with the latest design revision. Standard render credits apply."
+                          onClick={() => void renderSavedShot(j)}
+                        >
+                          Render latest{credits.data && ` · ${fmtCr(stillPrice(j.kind, j.payload.engine ?? 'eevee'))}`}
+                        </button>
+                      )}
+                    {photorealDefault && j.status === 'done' && !j.payload?.previewFallback && j.payload?.designVersionId &&
+                      (j.payload.engine ?? 'eevee') === 'eevee' && j.payload.roomId && j.payload.camera &&
+                      (j.kind === 'still_hd' || j.kind === 'still_fhd' || j.kind === 'still_4k') && (
+                        <button type="button" className="px-2 py-0.5 rounded border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                          data-testid="render-original-cycles"
+                          disabled={enqueue.isPending || !canAfford(stillPrice(j.kind, preferredCyclesEngine))}
+                          title="Path trace this saved revision with the original camera and lighting"
+                          onClick={() => void renderSavedShot(j, { engine: preferredCyclesEngine })}>
+                          Render in Cycles{credits.data && ` · ${fmtCr(stillPrice(j.kind, preferredCyclesEngine))}`}
+                        </button>
+                      )}
+                    {photorealDefault && j.status === 'done' && !j.payload?.previewFallback && j.payload?.designVersionId &&
+                      j.payload.roomId && j.payload.camera && j.payload.engine && j.payload.engine !== 'eevee' &&
+                      j.payload.lighting?.cyclesProof && !j.payload.lighting.cyclesDetail &&
+                      (j.kind === 'still_hd' || j.kind === 'still_fhd' || j.kind === 'still_4k') && (
+                        <>
+                          <button type="button" className="px-2 py-0.5 rounded border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                            data-testid="render-proof-final"
+                            disabled={enqueue.isPending || !canAfford(stillPrice(j.kind, j.payload.engine))}
+                            title="Render the same revision and camera in High Detail with the proof's recorded lighting and white balance"
+                            onClick={() => void renderSavedShot(j, { finalizeLightingProof: true })}>
+                            Render High Detail{credits.data && ` · ${fmtCr(stillPrice(j.kind, j.payload.engine))}`}
+                          </button>
+                          <button type="button" className="px-2 py-0.5 rounded border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                            data-testid="render-proof-final-capture"
+                            disabled={enqueue.isPending || !canAfford(stillPrice(j.kind, j.payload.engine))}
+                            title="Keep the packed Blender scene and scene-linear EXR from the same High Detail render"
+                            onClick={() => void renderSavedShot(j, { finalizeLightingProof: true, captureArtifacts: true })}>
+                            High Detail + Blender and EXR{credits.data && ` · ${fmtCr(stillPrice(j.kind, j.payload.engine))}`}
+                          </button>
+                        </>
+                      )}
+                    {j.payload?.destination === 'local' && j.status === 'running' && (
+                      <button type="button" className="ws-btn" disabled={checkingResult || !workerCode.trim()}
+                        onClick={() => {
+                          setCheckingResult(true);
+                          void finishLocalRender(j.id, workerCode).then(() => toast.success('Local render saved to this project'))
+                            .catch(error => toast.error(formatUserFacingError(error, 'Could not collect the local render')))
+                            .finally(() => { setCheckingResult(false); void jobs.refetch(); });
+                        }}>Check local result</button>
+                    )}
+                    {j.status === 'failed' && j.kind !== 'ai_viewport' && (
+                      <button
+                        type="button"
+                        disabled={retryJob.isPending || !j.payload}
+                        onClick={() => onRetryFailed(j.id)}
+                        className="px-2 py-0.5 rounded border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                        title={
+                          j.payload
+                            ? 'Re-run with stored job settings (credits charged again)'
+                            : 'Legacy job — no stored payload; enqueue a new render from the controls above'
+                        }
+                      >
+                        {j.payload?.destination === 'local' ? 'Retry on render server' : 'Retry'}
+                      </button>
+                    )}
+                    {j.status === 'done' && !j.payload?.previewFallback && j.payload?.sourceStillId && j.outputUrl && (
+                      <button type="button" className="px-2 py-0.5 rounded border border-slate-300 hover:bg-slate-50"
+                        data-testid="render-compare-revisions" onClick={() => setCompareStill({ shot: j })}>
+                        Compare revisions
+                      </button>
+                    )}
+                    {(comparableStills.get(stillKeys.get(j.id) ?? '')?.length ?? 0) > 1 && (
+                      <button type="button" className="px-2 py-0.5 rounded border border-slate-300 hover:bg-slate-50"
+                        data-testid="render-compare-lighting" onClick={() => setCompareStill({ shot: j,
+                          alternatives: comparableStills.get(stillKeys.get(j.id) ?? '')?.filter(other => other.id !== j.id),
+                        })}>
+                        Compare lighting
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-              {j.payload?.aiEnhance?.enhanced && j.outputUrl && j.payload.aiEnhance.originalOutputUrl ? (
-                <div className="flex gap-1 items-center">
-                  <img
-                    src={j.payload.aiEnhance.originalOutputUrl}
-                    alt="Raw render"
-                    className="h-14 w-20 object-cover rounded border border-slate-200"
-                    title="Blender raw"
+                {j.payload?.aiEnhance?.enhanced && j.outputUrl && j.payload.aiEnhance.originalOutputUrl ? (
+                  <div className="flex gap-1 items-center">
+                    <img
+                      src={j.payload.aiEnhance.originalOutputUrl}
+                      alt="Raw render"
+                      className="h-14 w-20 object-cover rounded border border-slate-200"
+                      title="Blender raw"
+                    />
+                    <span className="text-slate-400">→</span>
+                    <img
+                      src={j.outputUrl}
+                      alt="AI enhanced"
+                      className="h-14 w-20 object-cover rounded border border-emerald-300"
+                      title={`Enhanced (${j.payload.aiEnhance.note ?? 'ai'})`}
+                    />
+                  </div>
+                ) : null}
+                {j.status === 'done' && j.kind === 'still_4k' && j.outputUrl ? (
+                  <>
+                    <RenderModelCompare renderUrl={j.outputUrl} compact />
+                    <RenderRefineBlock
+                    job={j}
+                    onRefine={(maskBase64, prompt) =>
+                      refineJob.mutate(
+                        { jobId: j.id, maskBase64, prompt },
+                        {
+                          onSuccess: () => toast.success('Refine preview ready'),
+                          onError: () => toast.error('Refine failed'),
+                        }
+                      )
+                    }
+                    onAccept={(accept) =>
+                      acceptRefine.mutate(
+                        { jobId: j.id, accept },
+                        {
+                          onSuccess: () =>
+                            toast.success(accept ? 'Refined render accepted' : 'Refine discarded'),
+                          onError: () => toast.error('Could not update refine'),
+                        }
+                      )
+                    }
+                    busy={refineJob.isPending || acceptRefine.isPending}
                   />
-                  <span className="text-slate-400">→</span>
-                  <img
-                    src={j.outputUrl}
-                    alt="AI enhanced"
-                    className="h-14 w-20 object-cover rounded border border-emerald-300"
-                    title={`Enhanced (${j.payload.aiEnhance.note ?? 'ai'})`}
-                  />
-                </div>
-              ) : null}
-              {j.status === 'done' && j.kind === 'still_4k' && j.outputUrl ? (
-                <>
-                  <RenderModelCompare renderUrl={j.outputUrl} compact />
-                  <RenderRefineBlock
-                  job={j}
-                  onRefine={(maskBase64, prompt) =>
-                    refineJob.mutate(
-                      { jobId: j.id, maskBase64, prompt },
-                      {
-                        onSuccess: () => toast.success('Refine preview ready'),
-                        onError: () => toast.error('Refine failed'),
-                      }
-                    )
+                  </>
+                ) : null}
+                {j.status === 'failed' && j.error ? (
+                  <p className="text-[10px] text-red-700 leading-snug line-clamp-3" title={j.error}>
+                    {j.error}
+                  </p>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </RenderGroup>
+      <RenderGroup title="Saved room settings">
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="ws-btn" disabled={!roomId || workflowLocked || savingRoomLighting}
+            onClick={() => void saveRoomSetup()}>{savingRoomLighting ? 'Saving…' : 'Save room render settings'}</button>
+          {(nearClipM !== undefined || savedSetup?.stillFraming?.nearClipM !== undefined) &&
+            <button type="button" className="ws-btn" disabled={!roomId || workflowLocked || savingRoomLighting}
+              onClick={() => void saveRoomSetup('framing')}>Save framing only</button>}
+          {savedSetup && roomId && <button type="button" className="ws-btn"
+            onClick={() => applyRoomSetup(savedSetup, roomId)}>Restore room render settings</button>}
+        </div>
+      </RenderGroup>
+      {activeRoom && <RenderAppearanceControls key={activeRoom.id} room={activeRoom} designId={designId} locked={workflowLocked} />}
+      <h3 className="pb-2 pt-4 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Advanced settings</h3>
+      {(invalidClip || invalidFocus) && (
+        <p role="alert" className="pb-2 text-xs text-red-700">
+          Check Camera &amp; focus. {invalidClip ? clipError : 'Enter a focus distance between 0.25 and 50 m, or leave it blank.'}
+        </p>
+      )}
+      <RenderGroup title="Camera & focus">
+        <label className="flex items-center gap-1.5 text-[11px] text-slate-500">
+          <input type="checkbox" checked={keepVerticals} onChange={e => setKeepVerticals(e.target.checked)} />
+          Keep verticals straight in stills
+        </label>
+        <label className="block text-[11px] text-slate-500">
+          Foreground clip (m)
+          <input type="number" min={.05} max={15} step="any" className="ws-input" value={foregroundClip}
+            onChange={event => setForegroundClip(event.target.value)} placeholder="Standard view"
+            aria-invalid={invalidClip} />
+          Hide part of the foreground in this still. Clipped objects still cast shadows and appear in reflections.
+        </label>
+        {!showCpuPreviewDefault && (
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block text-[11px] text-slate-500">
+              Camera aperture
+              <select aria-label="Camera aperture" className="ws-input" value={aperture} onChange={e => {
+                setAperture(Number(e.target.value));
+                if (e.target.value === '0') setPickFocus(false);
+              }}>
+                <option value={0}>Keep everything sharp</option>
+                {[1.4, 2, 2.8, 4, 5.6, 8, 11, 16].map(value =>
+                  <option key={value} value={value}>f/{value}</option>)}
+              </select>
+            </label>
+            {aperture > 0 && (
+              <label className="block text-[11px] text-slate-500">
+                Focus distance (m)
+                <input type="number" min={.25} max={50} step={.01} className="ws-input"
+                  value={focusDistance} onChange={e => setFocusDistance(e.target.value)}
+                  placeholder="Auto · camera target" aria-invalid={invalidFocus} />
+              </label>
+            )}
+          </div>
+        )}
+      </RenderGroup>
+      <RenderGroup title="Engine & output files">
+        <div className="mb-3">
+          <label className="block text-[11px] text-slate-500 mb-1">Engine</label>
+          <div className="flex gap-1">
+            {([
+              { id: 'eevee' as const, label: 'EEVEE', mult: '×1' },
+              { id: 'cycles-gpu' as const, label: 'Cycles GPU', mult: '×1.5' },
+              { id: 'cycles-cpu' as const, label: 'Cycles CPU', mult: '×2' },
+            ] as const).map((e) => {
+              const c = usingLocal ? undefined : credits.data?.pricing?.still[e.id];
+              return (
+                <button
+                  key={e.id}
+                  type="button"
+                  onClick={() => setEngine(e.id)}
+                  className={`flex-1 text-[11px] py-1 rounded border ${
+                    engine === e.id
+                      ? 'bg-blue-600 border-blue-600 text-white'
+                      : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
+                  title={
+                    e.id === 'cycles-gpu'
+                      ? 'Path traced on a compatible GPU, or on CPU when the worker has no compatible GPU'
+                      : c !== undefined
+                        ? `4K still: ${fmtCr(c)}`
+                        : undefined
                   }
-                  onAccept={(accept) =>
-                    acceptRefine.mutate(
-                      { jobId: j.id, accept },
-                      {
-                        onSuccess: () =>
-                          toast.success(accept ? 'Refined render accepted' : 'Refine discarded'),
-                        onError: () => toast.error('Could not update refine'),
-                      }
-                    )
-                  }
-                  busy={refineJob.isPending || acceptRefine.isPending}
+                >
+                  {e.label}{' '}
+                  <span className="opacity-70">
+                    {e.mult}
+                    {c !== undefined ? ` · 4K: ${fmtCr(c)}` : ''}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          {!usingLocal && engine === 'cycles-gpu' && health?.cyclesDevice === 'cpu' && (
+            <p className="mt-2 text-[11px] text-slate-600" role="status">
+              GPU acceleration is unavailable for this render. Cycles will use the CPU, so stills may take longer.
+            </p>
+          )}
+          {!usingLocal && engine === 'cycles-gpu' && health?.cyclesDevice === 'mixed' && (
+            <p className="mt-2 text-[11px] text-slate-600" role="status">
+              The render queue has GPU and CPU workers. This still may run on either device.
+            </p>
+          )}
+          {engine !== 'eevee' && <label className="mt-2 flex items-start gap-2 text-[11px] text-slate-600">
+            <input type="checkbox" checked={cyclesDetail} onChange={event => {
+              setCyclesQuality(event.target.checked ? 'detailed' : 'standard');
+              setActivePresetId(null);
+            }} />
+            <span>High detail for stills <span className="text-slate-500">(slower, more light samples and bounces)</span></span>
+          </label>}
+        </div>
+        {canKeepBlend && (
+          <label className="mt-2 flex items-center gap-2" title="Save the Cycles scene with its textures. Lamna applies still highlight roll-off when encoding the PNG.">
+            <input type="checkbox" checked={keepBlend} onChange={event => setKeepBlend(event.target.checked)} />
+            Keep Blender file
+          </label>
+        )}
+        {canKeepBlend && keepBlend && (
+          <label className="ml-5 mt-2 flex items-center gap-2" title="32-bit scene-linear beauty before denoising, compositing or grading. Requires Blender 5.1 or newer.">
+            <input type="checkbox" checked={keepSceneLinear} onChange={event => setKeepSceneLinear(event.target.checked)} />
+            Keep raw EXR
+          </label>
+        )}
+        {engine !== 'eevee' && (
+          <label className="mt-2 flex items-center gap-2">
+            <input type="checkbox" checked={photographicProfile}
+              onChange={event => setPhotographicProfile(event.target.checked)} />
+            Photographic interior v1 · Preview
+          </label>
+        )}
+        {!photorealDefault && (
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              data-testid="render-still-hd"
+              onClick={() => onEnqueue('still_hd')}
+              disabled={enqueue.isPending || !canAffordHd}
+              className="flex-1 min-w-[6rem] text-sm px-3 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:bg-slate-300"
+            >
+              HD still <span className="text-xs opacity-80">({fmtCr(stillHdCost)})</span>
+            </button>
+            <button
+              type="button"
+              data-testid="render-still-fhd"
+              onClick={() => onEnqueue('still_fhd')}
+              disabled={enqueue.isPending || !canAffordFhd}
+              className="flex-1 min-w-[6rem] text-sm px-3 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:bg-slate-300"
+            >
+              FHD still <span className="text-xs opacity-80">({fmtCr(stillFhdCost)})</span>
+            </button>
+            <button
+              onClick={() => onEnqueue('still_4k')}
+              disabled={enqueue.isPending || !canAffordStill}
+              className="flex-1 text-sm px-3 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:bg-slate-300"
+              title={!canAffordStill && stillCost !== undefined && balance !== undefined ? `Need ${stillCost} credits (${balance} available)` : undefined}
+            >
+              4K still <span className="text-xs opacity-80">({fmtCr(stillCost)})</span>
+            </button>
+          </div>
+        )}
+      </RenderGroup>
+      <h3 className="pb-2 pt-4 text-[10px] font-semibold uppercase tracking-wider text-slate-500">More options</h3>
+      <RenderGroup title="Preview & AI enhancement">
+        <div
+          className="mb-3 rounded-md border border-violet-200 bg-white p-3 text-[11px] text-violet-950"
+          data-testid={photorealDefault ? 'render-preview-enhance-row' : 'render-eevee-still-cta'}
+        >
+          <p className="font-semibold text-violet-900">Preview and AI enhance</p>
+          <p className="mt-0.5">
+            {enhanceReady
+              ? 'AI enhance charges only when the provider returns an image. The original stays next to the result.'
+              : 'AI enhance is off until RENDER_AI_ENHANCE, LAMNAPLUS_WEBHOOK_SECRET, and a provider other than sharp are set. No local tone fallback.'}
+          </p>
+          <div className={`mt-2 flex flex-wrap gap-2 ${isMobile ? 'flex-col' : ''}`}>
+            {photorealDefault ? (
+              <button
+                type="button"
+                disabled={aiRenderBusy}
+                onClick={() => onViewport('preview')}
+                className="inline-flex rounded-md border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+                data-testid="render-ai-viewport-btn"
+              >
+                {aiRenderBusy ? 'Capturing…' : 'Preview (free)'}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              disabled={aiRenderBusy || !enhanceReady || !canAffordAiViewport}
+              onClick={() => onViewport('enhance')}
+              title={
+                enhanceReady
+                  ? undefined
+                  : 'Needs RENDER_AI_ENHANCE, LAMNAPLUS_WEBHOOK_SECRET, and a provider other than sharp'
+              }
+              className="inline-flex rounded-md bg-violet-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-violet-800 disabled:opacity-50"
+              data-testid="render-ai-enhance-btn"
+            >
+              {enhanceReady ? `AI enhance (${fmtCr(aiViewportCost)})` : 'AI enhance unavailable'}
+            </button>
+          </div>
+        </div>
+        <div className="mb-3 rounded-md border border-violet-200 bg-violet-50/60 p-3 space-y-2" data-testid="render-style-reference">
+          <p className="text-[11px] font-medium text-violet-950">Style reference (AI enhance)</p>
+          <input
+            type="text"
+            value={stylePrompt}
+            onChange={(e) => setStylePrompt(e.target.value)}
+            placeholder="e.g. warm Scandinavian kitchen, soft daylight…"
+            className="w-full text-[11px] border border-violet-200 rounded px-2 py-1 bg-white"
+            data-testid="render-style-prompt"
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex cursor-pointer rounded border border-violet-300 bg-white px-2 py-1 text-[10px] hover:bg-violet-100/50">
+              {referenceImageDataUrl ? 'Change reference' : 'Upload reference image'}
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="sr-only"
+                onChange={(e) => onReferenceFile(e.target.files?.[0] ?? null)}
+                data-testid="render-reference-upload"
+              />
+            </label>
+            {referenceImageDataUrl ? (
+              <>
+                <img
+                  src={referenceImageDataUrl}
+                  alt="Style reference"
+                  className="h-10 w-14 object-cover rounded border border-violet-200"
                 />
+                <button
+                  type="button"
+                  className="text-[10px] text-violet-700 underline"
+                  onClick={() => setReferenceImageDataUrl(null)}
+                >
+                  Clear
+                </button>
+              </>
+            ) : (
+              <span className="text-[10px] text-violet-800/80">Optional mood board · max 400 KB</span>
+            )}
+          </div>
+        </div>
+        <label className="mb-3 flex items-center gap-2 text-[11px] text-slate-600">
+          <input
+            type="checkbox"
+            checked={useProjectMaterials}
+            onChange={(e) => setUseProjectMaterials(e.target.checked)}
+            data-testid="render-use-project-materials"
+          />
+          Use project materials in AI enhance
+        </label>
+      </RenderGroup>
+      <RenderGroup title="360° panoramas & tours">
+        <p className="text-xs text-slate-600">Panoramas run on the render server.</p>
+        <div className="mb-3">
+          <label className="block text-[11px] text-slate-500 mb-1">Panorama resolution</label>
+          <div className="flex gap-1">
+            {(['4k', '6k', '8k'] as const).map((r) => (
+              <button
+                key={r}
+                type="button"
+                onClick={() => setPanoRes(r)}
+                className={`flex-1 text-[11px] py-1 rounded border ${
+                  panoRes === r
+                    ? 'bg-blue-600 border-blue-600 text-white'
+                    : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+                title={`${r.toUpperCase()} equirectangular pano (cost scales linearly)`}
+              >
+                {r.toUpperCase()}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2 mb-4">
+          <button
+            onClick={() => onEnqueue('panorama_360')}
+            disabled={enqueue.isPending || !canAffordPano}
+            className="flex-1 text-sm px-3 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:bg-slate-300"
+            title={!canAffordPano && panoCost !== undefined && balance !== undefined ? `Need ${panoCost} credits (${balance} available)` : undefined}
+          >
+            360° panorama <span className="text-xs opacity-80">({fmtCr(panoCost)})</span>
+          </button>
+        </div>
+        <div className="rounded-md border border-amber-200 bg-amber-50/80 p-3 mb-3 text-[11px] text-slate-800 leading-snug">
+          <p className="font-medium text-slate-900">Bakes for AR + tours (BI-V4)</p>
+          <p className="mt-0.5 text-slate-600">
+            Queue a lighting bake for every room so phone AR and stitched tours have fresh panoramas / glb
+            sources. Uses the same bake jobs as the Bake views panel.
+          </p>
+          <button
+            type="button"
+            onClick={onBakeAllRooms}
+            disabled={bakeAll.isPending}
+            className="mt-2 inline-flex rounded border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-800 hover:bg-amber-100/50 disabled:opacity-50"
+          >
+            {bakeAll.isPending ? 'Queueing…' : 'Queue bakes for all rooms'}
+          </button>
+          {tours.length > 0 && (
+            <div className="mt-3 pt-2 border-t border-amber-200/80">
+              <p className="text-[10px] text-slate-500 mb-1">Public tour link (QR opens share-tour)</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="text-[10px] text-slate-600">Tour</label>
+                <select
+                  className="text-[11px] border border-slate-200 rounded px-1.5 py-0.5 bg-white max-w-[10rem]"
+                  value={tourQr?.tourId ?? ''}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    const t = tours.find((x) => x.id === id);
+                    if (t) void mintTourQr(t);
+                  }}
+                  disabled={createTourShare.isPending}
+                >
+                  <option value="">— pick tour —</option>
+                  {tours.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {tourQr?.svg ? (
+                <div
+                  className="mt-2 inline-block rounded border border-slate-200 bg-white p-1 [&_svg]:size-[140px]"
+                  dangerouslySetInnerHTML={{ __html: tourQr.svg }}
+                />
+              ) : null}
+            </div>
+          )}
+        </div>
+      </RenderGroup>
+      <RenderGroup title="Credits & pricing">
+        <p className="text-[11px] text-slate-500 mb-2">
+          Cost preview — 4K still: <span className="font-medium text-slate-700">{fmtCr(stillCost)}</span>
+          {' · '}
+          {panoRes.toUpperCase()} pano: <span className="font-medium text-slate-700">{fmtCr(panoCost)}</span>
+        </p>
+        <div
+          className="rounded-md border border-blue-200 bg-gradient-to-b from-blue-50 to-white p-3 mb-3 text-[11px] text-slate-800 leading-snug"
+          data-testid="render-managed-tier"
+        >
+          <p className="font-medium text-slate-900">Render credits (this month, UTC)</p>
+          {!credits.data ? <p role="status">{credits.isLoading ? 'Loading render prices…' : 'Render prices unavailable.'}
+            {credits.isError && <button type="button" className="ml-2 underline" disabled={credits.isFetching}
+              onClick={() => void credits.refetch()}>Retry prices</button>}
+          </p> : <>
+          <p>
+            <span className="text-emerald-800">
+              {freeAtt} free
+            </span>
+            {paidAtt > 0 ? (
+              <span> + {paidAtt} from paid top-ups</span>
+            ) : null}
+            {` · ${spentM} credits used on still/pano/AI so far (plan: ${freeM} / month). `}
+            Wallet: <span className="font-mono font-medium">{balance}</span>
+            {freeRemaining > 0 ? (
+              <span className="text-emerald-700"> · {freeRemaining} free remaining</span>
+            ) : null}
+          </p>
+          <div
+            className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200"
+            data-testid="render-credits-meter"
+            title={`${spentM} / ${freeM} monthly free credits used`}
+          >
+            <div
+              className="h-full bg-emerald-600 transition-all"
+              style={{ width: `${Math.min(100, (spentM / Math.max(1, freeM)) * 100)}%` }}
+            />
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <span className="text-slate-500">
+              AI viewport {fmtCr(pricing?.aiViewport)} · EEVEE 4K still {fmtCr(pricing?.still?.eevee)}.
+            </span>
+            <Link
+              to="/admin/billing"
+              className="inline-flex rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-800 hover:bg-slate-50"
+            >
+              Upgrade
+            </Link>
+          </div>
+          </>}
+        </div>
+        {pricing && (
+          <div className="mb-3 overflow-x-auto border border-slate-100 rounded text-[10px]">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-50 text-slate-500">
+                  <th className="p-1.5 font-medium">Engine</th>
+                  <th className="p-1.5 font-mono">Still 4K</th>
+                  <th className="p-1.5 font-mono">Pano 4K</th>
+                  <th className="p-1.5 font-mono">Pano 6K</th>
+                  <th className="p-1.5 font-mono">Pano 8K</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(['eevee', 'cycles-gpu', 'cycles-cpu'] as const).map((eng) => (
+                  <tr key={eng} className="border-t border-slate-100">
+                    <td className="p-1.5 text-slate-600">{eng}</td>
+                    <td className="p-1.5 font-mono">{fmtCr(pricing.still[eng])}</td>
+                    <td className="p-1.5 font-mono">{fmtCr(pricing.pano['4k'][eng])}</td>
+                    <td className="p-1.5 font-mono">{fmtCr(pricing.pano['6k'][eng])}</td>
+                    <td className="p-1.5 font-mono">{fmtCr(pricing.pano['8k'][eng])}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </RenderGroup>
+      <RenderGroup title="Worker setup & status">
+        {showPhotorealOnboarding ? (
+          <div
+            className="mb-3 rounded-md border border-emerald-300 bg-emerald-50 p-3 text-[11px] text-emerald-950 leading-snug"
+            data-testid="render-photoreal-ready-onboarding"
+          >
+            <p className="font-semibold text-emerald-900">
+              {health!.mode === 'cpu-preview' ? 'Sales renders ready (default path)' : 'Photoreal renders ready'}
+            </p>
+            <p className="mt-0.5">
+              {health!.mode === 'cpu-preview'
+                ? 'Preview above is a viewport grab, not AI. Install Blender for HD / FHD / 4K stills.'
+                : 'HD is the default still. FHD and 4K are on the credit ladder. 360° is separate.'}
+            </p>
+          </div>
+        ) : null}
+        {showWorkerBanner ? (
+          <div
+            className={`mb-3 rounded-md border p-3 text-[11px] leading-snug ${
+              showCpuPreviewDefault
+                ? 'border-slate-300 bg-slate-50 text-slate-900'
+                : 'border-amber-300 bg-amber-50 text-amber-950'
+            }`}
+            data-testid={showCpuPreviewDefault ? 'render-cpu-preview-default' : 'render-worker-offline-banner'}
+          >
+            <p className={`font-semibold ${showCpuPreviewDefault ? 'text-slate-800' : 'text-amber-900'}`}>
+              {showCpuPreviewDefault ? 'Photoreal stills need Blender' : 'Photoreal render unavailable'}
+            </p>
+            <p className="mt-0.5">
+              {showCpuPreviewDefault
+                ? 'Preview saves the current 3D view. Set BLENDER_PATH for HD / FHD / 4K.'
+                : health!.message}
+            </p>
+            {!showCpuPreviewDefault && health!.setupSteps?.length ? (
+              <ol className="mt-2 list-decimal pl-4 space-y-0.5">
+                {health!.setupSteps.map((step) => (
+                  <li key={step}>{step}</li>
+                ))}
+              </ol>
+            ) : null}
+            <p className="mt-2 text-[10px] text-amber-800">
+              See <span className="font-mono font-medium">docs/render-worker.md</span> in the repo for
+              Blender install paths (Windows / macOS / Linux).
+              {health!.blenderPath ? (
+                <>
+                  {' '}
+                  · detected Blender:{' '}
+                  <code className="font-mono text-[10px]">{health!.blenderPath}</code>
                 </>
               ) : null}
-              {j.status === 'failed' && j.error ? (
-                <p className="text-[10px] text-red-700 leading-snug line-clamp-3" title={j.error}>
-                  {j.error}
-                </p>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      )}
+            </p>
+          </div>
+        ) : null}
+        {showInlineFallbackBanner ? (
+          <details className="mb-3 rounded-md border border-blue-200 bg-blue-50 text-[11px] text-blue-950 leading-snug">
+            <summary className="cursor-pointer p-3 font-semibold text-blue-900 list-none">
+              Optional background worker (advanced)
+            </summary>
+            <div className="px-3 pb-3" data-testid="render-inline-fallback-banner">
+              <p className="mt-0.5">{health!.message}</p>
+              <p className="mt-1 text-[10px] text-blue-800">
+                Photoreal still runs inline in the API until{' '}
+                <code className="font-mono">npm run render:worker</code> is started.
+              </p>
+            </div>
+          </details>
+        ) : null}
+      </RenderGroup>
       {compareStill && <RenderRevisionCompare key={compareStill.shot.id} revised={compareStill.shot}
         alternatives={compareStill.alternatives} onClose={() => setCompareStill(undefined)} />}
-      {isMobile ? (
+      {isMobile && !inTray ? (
         <div
           className="fixed bottom-0 left-0 right-0 z-40 border-t border-violet-200 bg-white/95 p-3 backdrop-blur sm:hidden"
           data-testid="render-panel-mobile-sticky"

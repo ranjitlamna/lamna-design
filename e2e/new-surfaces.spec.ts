@@ -96,11 +96,14 @@ test.describe('post-04-20 surfaces', () => {
       .toBe(true);
   });
 
-  test('day/night HUD slider is mounted in the 3D pane', async ({ page }) => {
+  test('preview time is available only in Lighting', async ({ page }) => {
     await login(page);
     await openWalkthroughDesign(page);
     await page.getByRole('button', { name: '3D (2)', exact: true }).click();
     const slider = page.locator('input[type="range"][title="Time of day"]');
+    await expect(slider).toBeHidden();
+    await page.getByTestId('lighting-tray-tab').click();
+    await page.getByText('3D preview & walkthrough', { exact: true }).click();
     await expect(slider).toBeVisible({ timeout: 10_000 });
     await slider.fill('20');
     await expect(page.getByText(/20:00|20:15/)).toBeVisible();

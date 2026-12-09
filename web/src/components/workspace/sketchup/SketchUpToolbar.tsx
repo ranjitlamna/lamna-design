@@ -9,7 +9,6 @@ import {
   Cog6ToothIcon,
   EllipsisHorizontalIcon,
   ChatBubbleLeftEllipsisIcon,
-  ListBulletIcon,
   MagnifyingGlassIcon,
   PaintBrushIcon,
   PhotoIcon,
@@ -214,13 +213,6 @@ export function SketchUpToolbar({ renderShell, sceneControls }: SketchUpToolbarP
     openPanel(panelId, opts);
   };
 
-  const expandTraySection = (section: SketchUpTraySection) => {
-    closeMenu();
-    const st = useWorkspaceStore.getState();
-    if (st.trayCollapsed) st.setTrayCollapsed(false);
-    if (!st.trayOpenSections.includes(section)) st.toggleTraySection(section);
-  };
-
   const goManufacturing = () => {
     closeMenu();
     if (designId) navigate(`/manufacturing/${designId}`);
@@ -237,6 +229,7 @@ export function SketchUpToolbar({ renderShell, sceneControls }: SketchUpToolbarP
       toast.error('Save the design before rendering.');
       return;
     }
+    if (aiRenderBusy) return;
     setAiRenderBusy(true);
     void runClientRenderFlow({
       designId,
@@ -592,12 +585,6 @@ export function SketchUpToolbar({ renderShell, sceneControls }: SketchUpToolbarP
               onClick={() => openDockPanel('rooms', { toggle: false })}
             />
             <ToolbarMenuAction
-              label="Lighting"
-              hint="fixtures · daylight"
-              testId="sketchup-lighting-panel"
-              onClick={() => openDockPanel('lighting', { toggle: false })}
-            />
-            <ToolbarMenuAction
               icon={<BuildingOffice2Icon className="size-3.5" />}
               label="Floors"
               hint="slab · height"
@@ -616,7 +603,7 @@ export function SketchUpToolbar({ renderShell, sceneControls }: SketchUpToolbarP
               label="Materials"
               hint="albedo"
               testId="sketchup-materials-panel"
-              onClick={() => expandTraySection('materials')}
+              onClick={() => openDockPanel('materials', { toggle: false })}
             />
           </ToolbarMenu>
         ) : null}
@@ -694,7 +681,7 @@ export function SketchUpToolbar({ renderShell, sceneControls }: SketchUpToolbarP
             <ToolbarMenuAction
               icon={<PhotoIcon className="size-3.5" />}
               label="Render settings"
-              hint="camera, lighting and engine"
+              hint="camera, quality and output"
               testId="sketchup-render-settings"
               onClick={() => openDockPanel('render', { toggle: false })}
             />
@@ -851,15 +838,3 @@ function ToolbarMenuAction({
 }
 
 export type SketchUpTraySection = 'construction' | 'fronts' | 'geometry' | 'entity' | 'materials' | 'tags' | 'scenes' | 'outliner' | 'components';
-
-export const TRAY_TABS: { id: SketchUpTraySection; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: 'entity', label: 'Entity Info', Icon: ListBulletIcon },
-  { id: 'construction', label: 'Construction', Icon: SuComponent },
-  { id: 'fronts', label: 'Fronts & Hardware', Icon: ListBulletIcon },
-  { id: 'materials', label: 'Materials', Icon: SwatchIcon },
-  { id: 'geometry', label: 'Geometry & Position', Icon: SuComponent },
-  { id: 'tags', label: 'Tags', Icon: TagIcon },
-  { id: 'scenes', label: 'Scenes', Icon: PhotoIcon },
-  { id: 'outliner', label: 'Outliner', Icon: ListBulletIcon },
-  { id: 'components', label: 'Components', Icon: SuComponent },
-];

@@ -24,6 +24,8 @@ interface PanelHostProps {
   children?: ReactNode;
   /** Hide collapse / popout / move buttons. */
   minimal?: boolean;
+  /** A dedicated rail supplies the toggle and replaces the generic dock menu. */
+  onDismiss?: () => void;
 }
 
 /**
@@ -33,7 +35,7 @@ interface PanelHostProps {
  * Reads the dock slot from the workspace store so the same panel can be
  * collapsed/popped-out without prop-drilling.
  */
-export function PanelHost({ panelId, children, minimal = false }: PanelHostProps) {
+export function PanelHost({ panelId, children, minimal = false, onDismiss }: PanelHostProps) {
   const slot = useWorkspace((s) => s.layout.slots[panelId]);
   const setCollapsed = useWorkspaceStore((s) => s.setPanelCollapsed);
   const setVisible = useWorkspaceStore((s) => s.setPanelVisible);
@@ -73,7 +75,7 @@ export function PanelHost({ panelId, children, minimal = false }: PanelHostProps
   }
 
   const { title, icon: Icon } = descriptor;
-  const collapsed = slot?.collapsed ?? false;
+  const collapsed = !onDismiss && slot?.collapsed;
   const Body = descriptor.Component;
   const inhabitedZones: DockZone[] = ['left', 'right', 'bottom', 'floating'];
 
@@ -84,7 +86,12 @@ export function PanelHost({ panelId, children, minimal = false }: PanelHostProps
         <span className="flex-1 truncate" title={title}>
           {title}
         </span>
-        {!minimal && (
+        {onDismiss ? (
+          <button type="button" aria-label={`Close ${title} tray`} onClick={onDismiss}
+            className="rounded p-1 hover:bg-[color:var(--muted)]">
+            <XMarkIcon className="size-4" />
+          </button>
+        ) : !minimal && (
           <div className="flex items-center gap-0.5 text-[color:var(--muted-foreground)]">
             <button
               type="button"
@@ -192,7 +199,7 @@ export function PanelHost({ panelId, children, minimal = false }: PanelHostProps
           </div>
         )}
       </header>
-      {!collapsed && <div className="ws-panel-body">{children ?? <Body />}</div>}
+      {!collapsed && <div className="ws-panel-body">{children ?? <Body panelId={panelId} />}</div>}
     </div>
   );
 }

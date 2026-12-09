@@ -626,7 +626,7 @@ export function CatalogPanel() {
   };
 
   return (
-    <div className="h-full min-h-0 flex flex-col">
+    <div className="catalog-panel h-full min-h-0 flex flex-col">
       {/* Inline glyphs are rendered alongside catalog cards via DoorStyleGlyph */}
       {/* Top-level tabs: Modular Furniture / Appliances / Decor */}
       <div className="flex shrink-0 flex-col gap-2 border-b border-[color:var(--border)] bg-[color:var(--muted)]/40 px-3 py-2 sm:flex-row sm:flex-wrap sm:items-center">
@@ -710,14 +710,15 @@ export function CatalogPanel() {
             </button>
           </>
         )}
-        <div className="relative w-full min-w-[140px] max-w-xs sm:ml-auto sm:w-48">
+        <div className="catalog-search relative w-full min-w-[140px] max-w-xs sm:ml-auto sm:w-48">
           <MagnifyingGlassIcon className="absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-[color:var(--muted-foreground)]" />
           <input
             type="text"
+            aria-label="Search components"
             placeholder="Search…"
             value={filter}
             onChange={(e) => { setFilter(e.target.value); setLaminatePage(1); }}
-            className="ws-input h-7 w-full pl-7 text-xs"
+            className="ws-input h-7 w-full text-xs"
           />
         </div>
         {!selectedRoomId && (
@@ -851,7 +852,7 @@ export function CatalogPanel() {
           />
         </div>
       )}
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+      <div className="catalog-results flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
         {showSharedLaminates && <>
           {sharedLaminates.isLoading && <p className="p-2 text-xs">Loading LamnaPlus laminates…</p>}
           {sharedLaminates.isError && <p className="p-2 text-xs" role="status">LamnaPlus laminate catalogue is unavailable.</p>}

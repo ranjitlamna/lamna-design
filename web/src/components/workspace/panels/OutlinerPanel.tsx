@@ -141,7 +141,7 @@ export function OutlinerPanel() {
     });
 
   return (
-    <div className="p-1 text-[11px] max-h-[320px] overflow-y-auto">
+    <div className="outliner-tree p-1 text-[11px] max-h-[320px] overflow-y-auto">
       {floors.map((floor) => (
         <div key={floor.id ?? '__active__'} className="mb-1">
           <div className="px-1 py-0.5 font-semibold text-[color:var(--muted-foreground)]">{floor.label}</div>

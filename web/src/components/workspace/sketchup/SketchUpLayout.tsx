@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { Activity, useState, type ReactNode } from 'react';
 import { ChevronLeftIcon, ChevronRightIcon } from '@heroicons/react/24/outline';
 import { SketchUpToolbar } from './SketchUpToolbar';
 import { MeasurementHUD } from '../overlays/MeasurementHUD';
@@ -61,6 +61,24 @@ function SketchUpDockColumn({ panelId }: { panelId: PanelId }) {
   );
 }
 
+type StudioTab = 'lighting' | 'render';
+
+// One host keeps the working camera and lighting together when the tab changes.
+function StudioTray({ tab, onClose }: { tab: StudioTab | null; onClose: () => void }) {
+  const [lastTab, setLastTab] = useState(tab);
+  if (tab && tab !== lastTab) setLastTab(tab);
+  const active = tab ?? lastTab;
+  if (!active) return null;
+  return (
+    <Activity mode={tab ? 'visible' : 'hidden'}>
+      <aside id={`lamna-${active}-panel`} className="lamna-editor-dock lamna-studio-tray"
+        aria-label={active === 'lighting' ? 'Lighting settings' : 'Render settings'}>
+        <PanelHost panelId={active} onDismiss={onClose} />
+      </aside>
+    </Activity>
+  );
+}
+
 interface SketchUpLayoutProps {
   topBar: (controls: ReactNode) => ReactNode;
   center: ReactNode;
@@ -77,6 +95,11 @@ export function SketchUpLayout({ topBar, center }: SketchUpLayoutProps) {
   const trayCollapsed = useWorkspace(s => s.trayCollapsed);
   const openPanel = useWorkspaceStore(s => s.openPanel);
   const setTrayCollapsed = useWorkspaceStore(s => s.setTrayCollapsed);
+  const studioTab = dockPanel === 'render' || dockPanel === 'lighting' ? dockPanel : null;
+  const toggleStudio = (tab: StudioTab) => {
+    setTrayCollapsed(true);
+    openPanel(tab, { toggle: studioTab === tab });
+  };
   const inspectorOpen = !trayCollapsed && !dockPanel;
   const toggleInspector = () => {
     if (inspectorOpen) setTrayCollapsed(true);
@@ -100,7 +123,8 @@ export function SketchUpLayout({ topBar, center }: SketchUpLayoutProps) {
               <RenderCompareOverlay />
               <RenderSceneSlideshowHost />
             </main>
-            {dockPanel ? <SketchUpDockColumn panelId={dockPanel} /> : <SketchUpTray />}
+            {!studioTab && (dockPanel ? <SketchUpDockColumn panelId={dockPanel} /> : <SketchUpTray />)}
+            <StudioTray tab={studioTab} onClose={() => studioTab && toggleStudio(studioTab)} />
             <div className="lamna-inspector-rail">
               <button
                 type="button"
@@ -114,6 +138,19 @@ export function SketchUpLayout({ topBar, center }: SketchUpLayoutProps) {
                 {inspectorOpen ? <ChevronRightIcon aria-hidden="true" /> : <ChevronLeftIcon aria-hidden="true" />}
                 <span>Inspector</span>
               </button>
+              {(['lighting', 'render'] as const).map(tab => {
+                const open = studioTab === tab;
+                return (
+                  <button key={tab} type="button" className="lamna-inspector-tab"
+                    data-testid={`${tab}-tray-tab`} aria-expanded={open}
+                    aria-controls={open ? `lamna-${tab}-panel` : undefined}
+                    title={`${open ? 'Collapse' : 'Open'} ${tab} tray`}
+                    onClick={() => toggleStudio(tab)}>
+                    {open ? <ChevronRightIcon aria-hidden="true" /> : <ChevronLeftIcon aria-hidden="true" />}
+                    <span>{tab === 'lighting' ? 'Lighting' : 'Render'}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
           <SketchUpStatusBar />

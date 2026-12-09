@@ -42,15 +42,57 @@ test.describe('Infurnia P2 Design surfaces (D6/K2/K3/K5)', () => {
     await setupWalkthroughDesignMocks(page);
   });
 
+  test('Inspector expands one section in place and keeps the original header order', async ({ page }) => {
+    await login(page);
+    await openWalkthroughDesign(page);
+    await page.getByRole('button', { name: 'Inspector', exact: true }).click();
+    const tray = page.getByLabel('Inspector panel', { exact: true });
+    const header = (id: string) => tray.getByTestId('sketchup-tray-' + id);
+    await expect(header('entity')).toHaveAttribute('aria-expanded', 'true');
+    await header('outliner').click();
+    await page.getByTestId('outliner-module-mod-1').click();
+    await expect(header('construction')).toBeVisible();
+    const order = ['entity', 'construction', 'fronts', 'materials', 'geometry', 'tags', 'scenes', 'outliner', 'components'];
+    for (const [width, height] of [[1024, 600], [1920, 1080]]) {
+      await page.setViewportSize({ width, height });
+      for (const id of order) {
+        await header(id).focus();
+        await header(id).press('Enter');
+        await expect(header(id)).toHaveAttribute('aria-expanded', 'true');
+        await expect(tray.locator('.design-tray-body:visible')).toHaveCount(1);
+        const { ids, gaps, overflow } = await tray.evaluate(node => {
+          const headings = Array.from(node.querySelectorAll('.lamna-section-heading'));
+          const active = node.querySelector('[aria-expanded="true"].lamna-section-heading')!;
+          const body = document.getElementById(active.getAttribute('aria-controls')!)!;
+          body.scrollTop = body.scrollHeight;
+          const bounds = node.getBoundingClientRect();
+          const rows = headings.flatMap(h => h === active ? [h, body] : [h]);
+          const gaps = rows.map((row, i) => row.getBoundingClientRect().top -
+            (i ? rows[i - 1].getBoundingClientRect().bottom : bounds.top));
+          gaps.push(bounds.bottom - rows[rows.length - 1].getBoundingClientRect().bottom);
+          return { ids: headings.map(h => h.id), gaps, overflow: body.scrollWidth - body.clientWidth };
+        });
+        expect(ids).toEqual(order.map(key => 'inspector-heading-' + key));
+        for (const gap of gaps) expect(Math.abs(gap)).toBeLessThan(1);
+        expect(overflow).toBe(0);
+      }
+    }
+    await header('components').click();
+    await expect(tray.locator('.design-tray-body:visible')).toHaveCount(0);
+  });
+
   test('D6 false-ceiling toggle in room inspector', async ({ page }) => {
     await login(page);
     await openWalkthroughDesign(page);
     await page.getByRole('button', { name: /Plan \(1\)/i }).click();
+    await page.getByRole('button', { name: 'Inspector', exact: true }).click();
     const toggle = page.getByTestId('false-ceiling-enabled');
     await expect(toggle).toBeVisible({ timeout: 10_000 });
     await toggle.click();
     await expect(page.getByTestId('false-ceiling-edit')).toBeVisible({ timeout: 5_000 });
     await page.getByTestId('false-ceiling-edit').click();
+    await page.getByTestId('lighting-tray-tab').click();
+    await page.getByText('Ceiling lights & cove', { exact: true }).click();
     const cove = page.getByTestId('false-ceiling-cove');
     await expect(cove).toBeVisible({ timeout: 5_000 });
     await cove.click();
@@ -172,16 +214,20 @@ test.describe('Infurnia P2 Design surfaces (D6/K2/K3/K5)', () => {
     const saved = await mockPersistedDesign(page, WALKTHROUGH_DESIGN_ID, state);
     await login(page);
     await openWalkthroughDesign(page);
+    await page.getByRole('button', { name: 'Inspector', exact: true }).click();
     const tray = page.getByTestId('sketchup-tray-outliner');
     if (await tray.getAttribute('aria-expanded') === 'false') await tray.click();
     await page.getByTestId('outliner-module-mod-1').click();
+    await page.getByTestId('sketchup-tray-fronts').click();
     await page.getByRole('combobox', { name: 'Fitting', exact: true }).selectOption('MCM90G-L-AT');
     await expect(page.getByText(/530–540 mm clear depth/)).toBeVisible();
     const apply = page.getByRole('button', { name: 'Apply fitting', exact: true });
     await expect(apply).toBeDisabled();
+    await page.getByTestId('sketchup-tray-entity').click();
     const depth = page.getByRole('spinbutton', { name: 'Depth mm', exact: true });
     await depth.fill('550');
     await depth.press('Tab');
+    await page.getByTestId('sketchup-tray-fronts').click();
     await expect(apply).toBeEnabled();
     await apply.click();
     await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -389,6 +435,8 @@ test.describe('Infurnia P2 Design surfaces (D6/K2/K3/K5)', () => {
     await login(page);
     await openWalkthroughDesign(page);
     const selectPanel = async () => {
+      const inspector = page.getByRole('button', { name: 'Inspector', exact: true });
+      if (await inspector.getAttribute('aria-expanded') === 'false') await inspector.click();
       const tray = page.getByTestId('sketchup-tray-outliner');
       if (await tray.getAttribute('aria-expanded') === 'false') await tray.click();
       await page.getByTestId('outliner-module-mod-1').click();
@@ -402,6 +450,7 @@ test.describe('Infurnia P2 Design surfaces (D6/K2/K3/K5)', () => {
     const entityPanel = entity.locator('..');
     await expect(entityPanel.getByRole('combobox', { name: 'Select panel', exact: true })).toHaveCount(0);
     await expect(entityPanel.getByRole('group', { name: 'Panel materials' })).toHaveCount(0);
+    await openCabinetMaterials(page);
     const fields = page.getByRole('group', { name: 'Panel materials' });
     await fields.getByRole('combobox', { name: 'Core material' }).selectOption('BWP Plywood');
     await fields.getByRole('combobox', { name: 'Inner laminate', exact: true }).fill('Internal');

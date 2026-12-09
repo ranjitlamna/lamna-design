@@ -16,8 +16,8 @@ export interface PanelDescriptor {
   title: string;
   /** Heroicon component or any ReactNode, used in headers + tabs. */
   icon: ComponentType<{ className?: string }>;
-  /** Lazy-loaded body component. Receives no props — consume stores directly. */
-  Component: ComponentType;
+  /** Lazy-loaded body component. Shared bodies use the panel ID to choose the active view. */
+  Component: ComponentType | ComponentType<{ panelId: PanelId }>;
   /** Default min size in px when docked. */
   minSize?: number;
   /** Title shown in the command palette when toggling. */
@@ -56,5 +56,5 @@ export function PanelBody({ id }: { id: PanelId }): ReactNode {
   const d = panelRegistry.get(id);
   if (!d) return null;
   const C = d.Component;
-  return <C />;
+  return <C panelId={id} />;
 }

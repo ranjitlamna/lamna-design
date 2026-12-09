@@ -15,8 +15,6 @@ export function WorldSitePanel() {
   const world = useDesignStore((s) => s.state.world);
   const patchWorld = useDesignStore((s) => s.patchWorld);
   const setWorld = useDesignStore((s) => s.setWorld);
-  const setSun = useDesignStore((s) => s.setSun);
-  const sun = useDesignStore((s) => s.state.sun);
   const displayLengthUnit = useWorkspaceStore((s) => s.displayLengthUnit);
   const setDisplayLengthUnit = useWorkspaceStore((s) => s.setDisplayLengthUnit);
   const [geoMode, setGeoMode] = useState<'wgs84' | 'mm'>('wgs84');
@@ -224,25 +222,6 @@ export function WorldSitePanel() {
           </select>
         </label>
 
-        <button
-          type="button"
-          onClick={() => {
-            if (world?.lat == null && world?.lon == null) return;
-            setSun({
-              lat: world?.lat ?? sun?.lat ?? 28.6,
-              lon: world?.lon ?? sun?.lon ?? 77.2,
-              hour: sun?.hour ?? 12,
-              dayOfYear: sun?.dayOfYear ?? 80,
-              northRotationDeg: world?.northRotationDeg ?? sun?.northRotationDeg ?? 0,
-              skyIntensity: sun?.skyIntensity ?? 1,
-              enabled: sun?.enabled ?? true,
-            });
-          }}
-          disabled={world?.lat == null && world?.lon == null}
-          className="w-full rounded border border-[color:var(--border)] px-2 py-1.5 text-[11px] hover:bg-[color:var(--muted)] disabled:opacity-40"
-        >
-          Copy geo + north → Sun (daylight panel)
-        </button>
         <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug">
           Server Blender stills / panos merge the same fields automatically: when <code className="text-[10px]">sun</code>{' '}
           omits lat/lon or north, values from <code className="text-[10px]">world</code> fill in before computing sun angles.

@@ -3,7 +3,7 @@ import { useDesignMaterials, type DesignMaterial } from '../../../hooks/useMater
 import { useOptionalDesignId } from '../dock/DesignContext';
 import { toast } from 'sonner';
 import { closedRoomBoundary, drawingSetoutDatum, floorFinishFallbackColor, isArcWall, ROOM_CEILING_PAINT_COLOR, servicePointPlate, wallLength, wallPointAtDistance } from '@lamna/parametric';
-import { RoomLightingPresetSchema, TileFinishSchema, type Module } from '@lamna/types';
+import { TileFinishSchema, type Module } from '@lamna/types';
 import { autoDimensionRoom, DEFAULT_STYLEPACKS, getStylepack, rectangleLockTargets, roomSheetDims, stylepackModulePatch } from '@lamna/parametric';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
@@ -35,7 +35,6 @@ export function RoomInspector() {
   const setRoomServicePoints = useDesignStore((s) => s.setRoomServicePoints);
   const [serviceWall, setServiceWall] = useState('');
   useEffect(() => setServiceWall(''), [roomId]);
-  const setRoomIbl = useDesignStore((s) => s.setRoomIbl);
   const setWallPaint = useDesignStore((s) => s.setWallPaint);
   const setFalseCeiling = useDesignStore((s) => s.setFalseCeiling);
   const replaceRoomLinearDimensions = useDesignStore((s) => s.replaceRoomLinearDimensions);
@@ -319,25 +318,6 @@ export function RoomInspector() {
           ))}
         </select>
       </label>
-      <label className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-0.5">
-        <span className="text-[11px] text-[color:var(--muted-foreground)]">Preview lighting</span>
-        <select aria-label="Preview lighting" className="ws-input h-7 text-[11px] w-[112px]" value={room.ibl?.presetOverride ?? ''}
-          onChange={e => setRoomIbl(roomId, { ...room.ibl,
-            presetOverride: e.target.value ? RoomLightingPresetSchema.parse(e.target.value) : undefined })}>
-          <option value="">Room default</option>
-          {RoomLightingPresetSchema.options.map(preset =>
-            <option key={preset} value={preset}>{preset[0]!.toUpperCase() + preset.slice(1)}</option>)}
-        </select>
-      </label>
-      <NumberField
-        label="IBL intensity"
-        value={room.ibl?.intensity ?? 1}
-        onChange={(intensity) => setRoomIbl(roomId, { ...(room.ibl ?? {}), intensity })}
-        min={0}
-        max={3}
-        step={0.1}
-        unit=""
-      />
       <ColorField
         label="Wall paint (all)"
         value={room.wallTreatments?.find((t) => t.paintColor)?.paintColor ?? '#e2e8f0'}
@@ -502,7 +482,7 @@ export function RoomInspector() {
           onClick={() => select({ kind: 'falseCeiling', id: roomId, parentId: roomId })}
           className="my-1 inline-flex w-full items-center justify-center gap-1 rounded-md border border-[color:var(--border)] bg-[color:var(--card)] px-2 py-1.5 text-[11px] font-medium hover:bg-[color:var(--muted)]"
         >
-          Edit polygon &amp; cove
+          Edit ceiling geometry
         </button>
       )}
     </div>

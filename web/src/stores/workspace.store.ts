@@ -476,7 +476,7 @@ export interface WorkspaceState {
   trayCollapsed: boolean;
   /** Right-dock visibility is session-only in the compact shell. */
   compactDockActive: boolean;
-  /** Open Default Tray sections in SketchUp layout (persisted). */
+  /** Zero or one active Inspector section. Keep the array for saved workspace compatibility. */
   trayOpenSections: string[];
 
   setKeymap: (profile: KeymapProfile, options?: { preserveLayout?: boolean }) => void;
@@ -992,7 +992,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       trayWidth: 280,
       trayCollapsed: true,
       compactDockActive: false,
-      trayOpenSections: ['entity', 'scenes'],
+      trayOpenSections: ['entity'],
 
       setKeymap: (profile, options) => set((s) => ({
         keymap: profile,
@@ -1018,16 +1018,9 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       setTrayWidth: (w) => set({ trayWidth: Math.max(200, Math.min(480, w)) }),
       setTrayCollapsed: (on) => set({ trayCollapsed: on }),
       toggleTrayCollapsed: () => set((s) => ({ trayCollapsed: !s.trayCollapsed })),
-      setTrayOpenSections: (sections) => set({ trayOpenSections: sections }),
+      setTrayOpenSections: (sections) => set({ trayOpenSections: sections.slice(-1) }),
       toggleTraySection: (section) =>
-        set((s) => {
-          const has = s.trayOpenSections.includes(section);
-          return {
-            trayOpenSections: has
-              ? s.trayOpenSections.filter((x) => x !== section)
-              : [...s.trayOpenSections, section],
-          };
-        }),
+        set((s) => ({ trayOpenSections: s.trayOpenSections[0] === section ? [] : [section] })),
       setVcbDraft: (draft) => set({ vcbDraft: draft }),
       setOrbitNavActive: (on) => set({ orbitNavActive: on }),
       setOrbitFpsHud: (sample) => set({ orbitFpsHud: sample }),
@@ -1383,9 +1376,8 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         const traySection = FIXED_TRAY_SECTIONS[id];
         if (traySection) {
           set(s => {
-            const isOpen = !s.trayCollapsed && s.trayOpenSections.includes(traySection);
-            const others = s.trayOpenSections.filter(section => section !== traySection);
-            return { trayCollapsed: false, compactDockActive: false, trayOpenSections: toggle && isOpen ? others : [...others, traySection] };
+            const isOpen = !s.trayCollapsed && !s.compactDockActive && s.trayOpenSections[0] === traySection;
+            return { trayCollapsed: false, compactDockActive: false, trayOpenSections: toggle && isOpen ? [] : [traySection] };
           });
         }
         if (WIDE_PANEL_IDS.has(id)) {
@@ -1492,7 +1484,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
     }),
     {
       name: 'lamna.workspace.layout',
-      version: 23,
+      version: 24,
       storage: createJSONStorage(() => localStorage),
       // v1 → v2: added `lamnaplus` panel slot.
       // v2 → v3: PanelRail introduced — wholesale replace the persisted
@@ -1603,9 +1595,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
           s.editorLayout = 'sketchup';
           if (s.viewMode === 'plan' || s.viewMode === 'split') s.viewMode = '3d';
         }
-        if (fromVersion < 17) {
-          s.trayOpenSections = Array.isArray(s.trayOpenSections) ? s.trayOpenSections : ['entity', 'scenes'];
-        }
+
         if (fromVersion < 18 && s.layout?.slots) {
           const extra: Partial<Record<PanelId, DockSlot>> = {
             scenes: { zone: 'right', collapsed: false, visible: false, order: 30 },
@@ -1649,6 +1639,11 @@ export const useWorkspaceStore = create<WorkspaceState>()(
             visible: true,
             collapsed: s.layout.slots.materials.collapsed ?? false,
           };
+        }
+        if (fromVersion < 24) {
+          // Previously multiple sections could be expanded. Prefer Entity Info for the old default.
+          const sections = s.trayOpenSections;
+          s.trayOpenSections = !Array.isArray(sections) || sections.includes('entity') ? ['entity'] : sections.slice(-1);
         }
         return s;
       },

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDownIcon, ChevronRightIcon } from '@heroicons/react/24/outline';
+import { Activity, useEffect, useRef, useState } from 'react';
+import { ChevronDownIcon, ChevronRightIcon, InformationCircleIcon, ArrowsPointingOutIcon, WrenchScrewdriverIcon, ListBulletIcon, SwatchIcon, TagIcon, PhotoIcon } from '@heroicons/react/24/outline';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspace, useWorkspaceStore } from '../../../stores/workspace.store';
 import { panelRegistry } from '../dock/PanelRegistry';
@@ -10,10 +10,23 @@ import {
   saveSceneOrToast,
   updateSceneFromCurrentView,
 } from '../../../lib/previewCameraBookmark';
-import { TRAY_TABS, type SketchUpTraySection } from './SketchUpToolbar';
+import type { SketchUpTraySection } from './SketchUpToolbar';
+import { SuComponent } from './sketchupIcons';
 
 import { ModuleInspector, type ModuleSection } from '../inspector/ModuleInspector';
 import { resolveModuleInDesign } from '../../../lib/resolveModuleSelection';
+
+const TRAY_TABS: { id: SketchUpTraySection; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
+  { id: 'entity', label: 'Entity Info', Icon: InformationCircleIcon },
+  { id: 'construction', label: 'Construction', Icon: SuComponent },
+  { id: 'fronts', label: 'Fronts & Hardware', Icon: WrenchScrewdriverIcon },
+  { id: 'materials', label: 'Materials', Icon: SwatchIcon },
+  { id: 'geometry', label: 'Geometry & Position', Icon: ArrowsPointingOutIcon },
+  { id: 'tags', label: 'Tags', Icon: TagIcon },
+  { id: 'scenes', label: 'Scenes', Icon: PhotoIcon },
+  { id: 'outliner', label: 'Outliner', Icon: ListBulletIcon },
+  { id: 'components', label: 'Components', Icon: SuComponent },
+];
 
 const SECTION_PANEL: Record<SketchUpTraySection, PanelId> = {
   entity: 'inspector',
@@ -72,7 +85,7 @@ export function SceneTabs() {
       >
         {rooms.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
       </select>}
-      {bookmarks.map((b, i) =>
+      {bookmarks.map(b =>
         renaming?.id === b.id ? (
           <input
             key={b.id}
@@ -183,31 +196,12 @@ function SceneMenuItem({
   );
 }
 
-/**
- * SketchUp-style "Default Tray": stacked collapsible sections (Entity Info,
- * Materials, Tags, Scenes, …) rather than tabs. Multiple sections can be
- * open at once, exactly like SketchUp's tray.
- */
+/** Expand in place so keyboard and visual order stay fixed. */
 export function SketchUpTray() {
-  const trayOpenSections = useWorkspace((s) => s.trayOpenSections);
-  const toggleTraySection = useWorkspaceStore((s) => s.toggleTraySection);
-  const open = useMemo(
-    () => new Set<SketchUpTraySection>(trayOpenSections as SketchUpTraySection[]),
-    [trayOpenSections]
-  );
-  const trayWidth = useWorkspace((s) => s.trayWidth);
-  const trayCollapsed = useWorkspace((s) => s.trayCollapsed);
-  const activeTool = useWorkspace((s) => s.activeTool);
-  const trayScroll = useRef<HTMLDivElement>(null);
-  const componentsSection = useRef<HTMLElement>(null);
-
-  useEffect(() => {
-    const tray = trayScroll.current;
-    const section = componentsSection.current;
-    if (activeTool !== 'furnish' || !open.has('components') || !tray || !section) return;
-    tray.scrollTop += section.getBoundingClientRect().top - tray.getBoundingClientRect().top;
-  }, [activeTool, open, trayCollapsed]);
-
+  const requested = useWorkspace(s => s.trayOpenSections[0]);
+  const setSections = useWorkspaceStore(s => s.setTrayOpenSections);
+  const trayWidth = useWorkspace(s => s.trayWidth);
+  const trayCollapsed = useWorkspace(s => s.trayCollapsed);
   const selection = useWorkspace(s => s.selection);
   const multiple = useWorkspace(s => s.selectionMulti.length > 1);
   const cabinet = useDesignStore(s => {
@@ -217,52 +211,65 @@ export function SketchUpTray() {
   const tabs = TRAY_TABS.filter(t => cabinet || !['construction', 'fronts', 'geometry'].includes(t.id));
   const summaries: Partial<Record<SketchUpTraySection, string>> = cabinet ? {
     entity: [cabinet.width, cabinet.height, cabinet.depth].join(' × ') + ' mm',
-    construction: cabinet.shelves + ' shelves · ' + cabinet.drawers + ' drawers',
+    construction: cabinet.shelves + (cabinet.shelves === 1 ? ' shelf' : ' shelves') + ' · ' + cabinet.drawers + (cabinet.drawers === 1 ? ' drawer' : ' drawers'),
     materials: cabinet.materialRule?.carcassCore || cabinet.material,
     fronts: cabinet.catalogAccessoryRefs?.find(ref => ref.hardwareSku)?.hardwareSku,
-    geometry: 'X ' + cabinet.x + ' · Y ' + cabinet.y + ' mm',
+    geometry: 'X ' + cabinet.x + ' · Y ' + cabinet.y,
   } : {};
-  const toggleSection = (id: SketchUpTraySection) => toggleTraySection(id);
+  const active = requested && !tabs.some(t => t.id === requested) ? 'entity' : requested;
+  useEffect(() => {
+    // A room or multi-selection has no cabinet-only controls.
+    if (active !== requested && active) setSections([active]);
+  }, [active, requested, setSections]);
 
   if (trayCollapsed) return null;
 
   return (
     <aside id="lamna-inspector-panel" className="lamna-inspector" aria-label="Inspector panel" style={{ '--lamna-tray-width': `${trayWidth}px` } as React.CSSProperties}>
-        <div ref={trayScroll} className="flex-1 min-h-0 overflow-y-auto">
-          <div className="border-b border-[color:var(--border)] px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--muted-foreground)]">
-            Inspector
-          </div>
-          {tabs.map((t) => {
-            const isOpen = open.has(t.id);
-            const panelId = SECTION_PANEL[t.id];
-            const panel = panelRegistry.get(panelId);
-            if (!panel) return null;
-            return (
-              <section key={t.id} ref={t.id === 'components' ? componentsSection : undefined} className="border-b border-[color:var(--border)]">
-                <button
-                  type="button"
-                  data-testid={`sketchup-tray-${t.id}`}
-                  onClick={() => toggleSection(t.id)}
-                  className="flex w-full items-center gap-1.5 bg-[color:var(--muted)]/60 px-2 py-1.5 text-left text-[11px] font-semibold hover:bg-[color:var(--muted)]"
-                  aria-expanded={isOpen}
-                >
-                  {isOpen ? (
-                    <ChevronDownIcon className="size-3 shrink-0" />
-                  ) : (
-                    <ChevronRightIcon className="size-3 shrink-0" />
-                  )}
-                  <t.Icon className="size-3.5 shrink-0 text-[color:var(--muted-foreground)]" />
-                  {t.label}{!isOpen && summaries[t.id] && <span className="ml-auto truncate text-[10px] font-normal">{summaries[t.id]}</span>}
-                </button>
-                {isOpen ? (
-                  <div className="design-tray-body max-h-[340px] overflow-y-auto bg-[color:var(--background)]">
-                    {cabinet && panelId === 'inspector' ? <ModuleInspector key={cabinet.id} section={t.id as ModuleSection} /> : <PanelBody id={panelId} />}
-                  </div>
-                ) : null}
-              </section>
-            );
-          })}
-        </div>
+      {tabs.map(({ id, label, Icon }) => {
+        const isOpen = id === active;
+        const panelId = SECTION_PANEL[id];
+        const draftKey = panelId === 'inspector' || id === 'materials' ? cabinet?.id : undefined;
+        if (!panelRegistry.get(panelId)) return null;
+        const Chevron = isOpen ? ChevronDownIcon : ChevronRightIcon;
+        const summary = summaries[id];
+        return (
+          <section key={id} className={isOpen ? 'flex min-h-36 flex-1 flex-col' : 'shrink-0'}>
+            <button
+              type="button"
+              id={`inspector-heading-${id}`}
+              data-testid={`sketchup-tray-${id}`}
+              onClick={() => setSections(isOpen ? [] : [id])}
+              className="lamna-section-heading"
+              aria-expanded={isOpen}
+              aria-controls={isOpen ? `inspector-body-${id}` : undefined}
+            >
+              <Icon className="size-3.5 shrink-0" />
+              <span className="shrink-0">{label}</span>
+              {!isOpen && summary && <span className="lamna-section-summary truncate text-[10px] font-normal text-[color:var(--muted-foreground)]" title={summary}>{summary}</span>}
+              <Chevron className="ml-auto size-3.5 shrink-0" />
+            </button>
+            <SectionContent key={draftKey} open={isOpen} keepDraft={!!draftKey}>
+              <div
+                id={`inspector-body-${id}`}
+                role="region"
+                aria-labelledby={`inspector-heading-${id}`}
+                className="design-tray-body min-h-0 flex-1 overflow-auto overscroll-contain"
+              >
+                {cabinet && panelId === 'inspector' ? <ModuleInspector section={id as ModuleSection} /> : <PanelBody id={panelId} />}
+              </div>
+            </SectionContent>
+          </section>
+        );
+      })}
     </aside>
   );
+}
+
+/** Preserve an in-progress fitting or finish while checking cabinet dimensions. */
+function SectionContent({ open, keepDraft, children }: { open: boolean; keepDraft: boolean; children: React.ReactNode }) {
+  const [visited, setVisited] = useState(false);
+  if (open && !visited) setVisited(true);
+  if (!open && !(visited && keepDraft)) return null;
+  return <Activity mode={open ? 'visible' : 'hidden'}>{children}</Activity>;
 }

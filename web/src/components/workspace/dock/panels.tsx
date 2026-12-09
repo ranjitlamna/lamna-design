@@ -58,7 +58,7 @@ import { QuotePanel } from '../panels/QuotePanel';
 import { StylepacksPanel } from '../panels/StylepacksPanel';
 import { SharePanel } from '../panels/SharePanel';
 import { StructurePanel } from '../panels/StructurePanel';
-import { LightingPanel } from '../panels/LightingPanel';
+import type { PanelId } from '../../../stores/workspace.store';
 import { PhotometricReportPanel } from '../panels/PhotometricReportPanel';
 import { SheetsPanel } from '../panels/SheetsPanel';
 import { OutputsHubPanel } from '../panels/OutputsHubPanel';
@@ -315,8 +315,8 @@ export function registerWorkspacePanels() {
     id: 'lighting',
     title: 'Lighting',
     icon: LightBulbIcon,
-    Component: LightingPanel,
-    description: 'Place light fixtures driven by IES presets',
+    Component: RenderPanelHosted,
+    description: 'Daylight, artificial lights, exposure and preview',
   });
 
   panelRegistry.register({
@@ -416,7 +416,7 @@ export function registerWorkspacePanels() {
   });
 }
 
-function RenderPanelHosted() {
+function RenderPanelHosted({ panelId }: { panelId?: PanelId }) {
   const designId = useOptionalDesignId();
   if (!designId) {
     return (
@@ -425,6 +425,6 @@ function RenderPanelHosted() {
       </p>
     );
   }
-  return <RenderPanel designId={designId} />;
+  return <RenderPanel key={designId} designId={designId} inTray lightingTab={panelId === 'lighting'} />;
 }
 

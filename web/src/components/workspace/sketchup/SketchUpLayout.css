@@ -113,6 +113,8 @@
 
 .lamna-inspector-rail {
   display: flex;
+  flex-direction: column;
+  overflow-y: auto;
   flex: 0 0 var(--lamna-inspector-rail-width);
   align-items: flex-start;
   border-left: 1px solid var(--border);
@@ -133,6 +135,23 @@
 
 .lamna-inspector-tab span { writing-mode: vertical-rl; }
 .lamna-inspector-tab svg { width: 13px; height: 13px; }
+.lamna-studio-tray .ws-panel {
+  flex: 1;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.lamna-studio-tray .lamna-room-fixtures .inspector-field:has(select) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+}
+.lamna-studio-tray .lamna-room-fixtures .inspector-field span {
+  overflow-wrap: normal;
+}
+.lamna-studio-tray .lamna-room-fixtures .inspector-field input {
+  flex: 1;
+}
+.lamna-inspector-tab[aria-expanded="true"] { box-shadow: inset 2px 0 var(--primary); }
 .lamna-inspector-tab:hover,
 .lamna-inspector-tab[aria-expanded="true"] { background: var(--muted); }
 .lamna-inspector-tab:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
@@ -148,7 +167,48 @@
 }
 .lamna-inspector {
   width: min(var(--lamna-tray-width), 38vw);
+  overflow-y: auto;
 }
+.lamna-section-heading {
+  display: flex;
+  flex: none;
+  width: 100%;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px;
+  height: clamp(28px, 4vh, 35px);
+  font-size: 11px;
+  font-weight: 600;
+  border-top: 1px solid var(--border);
+}
+.lamna-section-summary { margin-left: auto; }
+.lamna-section-summary + svg { margin-left: 0; }
+.lamna-section-heading:hover { background: var(--muted); }
+.lamna-section-heading:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.lamna-section-heading[aria-expanded="true"] {
+  border-top: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--muted);
+  box-shadow: inset 3px 0 var(--primary);
+  font-size: 12px;
+}
+
+/* Use one scroll surface, even when filters alone fill a short tray. */
+.lamna-inspector .catalog-panel { height: auto; }
+.lamna-inspector .catalog-results { flex: none; overflow: visible; }
+.lamna-inspector .catalog-search { width: 100%; max-width: none; }
+.catalog-search > .ws-input { padding-left: 28px; }
+.lamna-inspector .outliner-tree { max-height: none; overflow: visible; }
+
+/* Fitting names and finish options need more space than a numeric field. */
+.lamna-inspector .design-tray-body label.tray-wide-field:has(> select.ws-input) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.lamna-inspector .design-tray-body label.tray-wide-field > select.ws-input {
+  grid-column: 1;
+  grid-row: 2;
+}
+
 .lamna-editor-dock {
   width: clamp(270px, 31vw, 380px);
 }

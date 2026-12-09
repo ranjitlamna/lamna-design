@@ -48,7 +48,7 @@ export function ComponentFittingPicker({ module, onChange }: { module: Module; o
       {' · '}<a href={wireBottleSource} target="_blank" rel="noreferrer" className="underline">Manufacturer range</a>
     </p>}
     {options.length > 0 && <>
-      <label className="block text-xs">Fitting
+      <label className="block text-xs tray-wide-field">Fitting
         <select aria-label="Fitting" className="ws-input mt-1 w-full" value={selected ? fittingKey(selected) : ''} onChange={event => setCandidate(event.target.value)}>
           <option value="">Choose fitting</option>
           {options.map(option => <option key={fittingKey(option)} value={fittingKey(option)}>{option.label}</option>)}

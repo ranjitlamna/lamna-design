@@ -1,7 +1,8 @@
 import { toast } from 'sonner';
+import { FixtureSpecification } from '../RenderAppearanceControls';
 import { useState } from 'react';
 import { usePlaceLight } from '../../../hooks/usePlaceLight';
-import { LightBulbIcon, PlusIcon, TrashIcon } from '@heroicons/react/24/outline';
+import { PlusIcon, TrashIcon } from '@heroicons/react/24/outline';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
 import { LUX_LEGEND, LIGHTING_CATALOG, architecturalLightGeometry, architecturalLightTarget, fixtureBeamDegrees, furnitureLampSettings, furnitureModelFit, supportsPendantGlobeFinish, supportsPendantPhotometry, isDirectionalLinearProfile, isHangingFixture, luxRampColor, placedFurnitureModel } from '@lamna/parametric';
@@ -32,7 +33,8 @@ const opticalProfiles = [
  * The Blender render worker reads these via `toBlenderLights()` and substitutes
  * the matching `.ies` profile when one is bundled (see `server/scripts/ies/`).
  */
-export function LightingPanel() {
+export function LightingPanel({ pick, setPick }: { pick: string; setPick: (id: string) => void }) {
+  const [kind, setKind] = useState<LightFixture['kind']>('recessed');
   const room = useDesignStore((s) => s.state.rooms.find((r) => r.id === s.selectedRoomId) ?? s.state.rooms[0]);
   const addLight = usePlaceLight();
   const updateLight = useDesignStore((s) => s.updateLight);
@@ -69,17 +71,18 @@ export function LightingPanel() {
     apply(target);
   };
 
+  const placeFixture = async (fixture: LightFixture) => {
+    if (workflowLocked) return;
+    if (await addLight(room.id, fixture)) setPick('fixture:' + fixture.id);
+  };
   const onAdd = (kind: LightFixture['kind']) => {
-    addLight(
-      room.id,
-      makeFixture({
-        id: newId('light'),
-        kind,
-        ...initialFixturePosition(room),
-        ...(kind === 'recessed' && { z: falseCeilingHeightMm(room) }),
-        ...(kind === 'rectangular-area' && { z: Math.max(0, falseCeilingHeightMm(room) - 100) }),
-      })
-    );
+    void placeFixture(makeFixture({
+      id: newId('light'),
+      kind,
+      ...initialFixturePosition(room),
+      ...(kind === 'recessed' && { z: falseCeilingHeightMm(room) }),
+      ...(kind === 'rectangular-area' && { z: Math.max(0, falseCeilingHeightMm(room) - 100) }),
+    }));
   };
 
   const addGrid = async () => {
@@ -125,13 +128,8 @@ export function LightingPanel() {
     }
   };
 
-  return (
-    <div className="h-full flex flex-col text-xs">
-      <header className="border-b border-[color:var(--border)] px-3 py-2 flex items-center gap-2">
-        <LightBulbIcon className="size-3.5" />
-        <span className="font-semibold">Lighting</span>
-      </header>
-      <SunControls />
+  const placementTools = (
+    <>
       <HeatmapToggle />
       <div className="flex flex-wrap items-end gap-2 border-b border-[color:var(--border)] p-2">
         <label className="min-w-0 text-xs">Downlights in grid
@@ -153,66 +151,51 @@ export function LightingPanel() {
           {placingStrips ? 'Placing strips…' : 'Place worktop task strips'}
         </button>
       </div>
-      <div className="border-b border-[color:var(--border)] p-2 flex flex-wrap gap-1">
-        {KINDS.map((k) => (
+    </>
+  );
+  const catalogue = (
+    <div className="border-b border-[color:var(--border)] p-2 max-h-40 overflow-y-auto space-y-1">
+      <p className="text-[10px] text-[color:var(--muted-foreground)]">Click to add at room centre or drag onto the plan. Drop task strips over a cabinet to fit them to its underside.</p>
+      <div className="flex flex-col gap-0.5">
+        {LIGHTING_CATALOG.map((row) => {
+          const photometrics = {
+            ...row, lumens: row.lumens ?? 800, kelvin: row.kelvin ?? 3000,
+            mountZ: row.mountZ ?? (row.style ? undefined : row.kind === 'recessed' ? falseCeilingHeightMm(room) : 2700),
+          };
+          return (
           <button
-            key={k}
+            key={row.id}
             type="button"
-            onClick={() => onAdd(k)}
-            className="inline-flex items-center gap-1 rounded-md border border-[color:var(--border)] px-1.5 py-0.5 text-[10px] hover:bg-[color:var(--muted)]"
+            draggable={!workflowLocked}
+            onDragStart={event => {
+              event.dataTransfer.setData('application/x-lamna-catalog-item', JSON.stringify({ name: row.label, photometrics }));
+              event.dataTransfer.effectAllowed = 'copy';
+            }}
+            disabled={workflowLocked}
+            onClick={() => void placeFixture(catalogueLightAt(photometrics, initialFixturePosition(room), room))}
+            className="cursor-grab text-left rounded border border-[color:var(--border)] px-1.5 py-1 hover:bg-[color:var(--muted)]"
           >
-            <PlusIcon className="size-3" />
-            {k}
+            <span className="text-[10px] font-medium text-[color:var(--foreground)]">{row.label}</span>
+            <span className="block text-[9px] text-[color:var(--muted-foreground)] tabular-nums">
+              {row.kind}
+              {row.iesPreset ? ` · ${row.iesPreset}` : ''}
+              {row.lumens ? ` · ${row.lumens} lm` : ''}
+              {row.beamDeg ? ` · ${row.beamDeg}°` : ''}
+              {row.kelvin ? ` · ${row.kelvin} K` : ''}
+            </span>
           </button>
-        ))}
-        <button type="button" className="ws-btn" disabled={workflowLocked} onClick={() => onAdd('rectangular-area')}>
-          Add rectangular area light
-        </button>
+          );
+        })}
       </div>
-      <div className="border-b border-[color:var(--border)] p-2 max-h-40 overflow-y-auto space-y-1">
-        <p className="text-[10px] text-[color:var(--muted-foreground)]">Click to add at room centre or drag onto the plan. Drop task strips over a cabinet to fit them to its underside.</p>
-        <div className="flex flex-col gap-0.5">
-          {LIGHTING_CATALOG.map((row) => {
-            const photometrics = {
-              ...row, lumens: row.lumens ?? 800, kelvin: row.kelvin ?? 3000,
-              mountZ: row.mountZ ?? (row.style ? undefined : row.kind === 'recessed' ? falseCeilingHeightMm(room) : 2700),
-            };
-            return (
-            <button
-              key={row.id}
-              type="button"
-              draggable
-              onDragStart={event => {
-                event.dataTransfer.setData('application/x-lamna-catalog-item', JSON.stringify({ name: row.label, photometrics }));
-                event.dataTransfer.effectAllowed = 'copy';
-              }}
-              onClick={() => addLight(room.id, catalogueLightAt(photometrics, initialFixturePosition(room), room))}
-              className="cursor-grab text-left rounded border border-[color:var(--border)] px-1.5 py-1 hover:bg-[color:var(--muted)]"
-            >
-              <span className="text-[10px] font-medium text-[color:var(--foreground)]">{row.label}</span>
-              <span className="block text-[9px] text-[color:var(--muted-foreground)] tabular-nums">
-                {row.kind}
-                {row.iesPreset ? ` · ${row.iesPreset}` : ''}
-                {row.lumens ? ` · ${row.lumens} lm` : ''}
-                {row.beamDeg ? ` · ${row.beamDeg}°` : ''}
-                {row.kelvin ? ` · ${row.kelvin} K` : ''}
-              </span>
-            </button>
-            );
-          })}
-        </div>
-      </div>
+    </div>
+  );
+  const fixtureControls = (selected: string) => (
       <ul className="flex-1 overflow-auto divide-y divide-[color:var(--border)]">
         {room.decor?.map(item => {
+          if (selected !== 'lamp:' + item.id) return null;
           const lamp = furnitureLampSettings(item);
           if (!lamp) return null;
-          const name = placedFurnitureModel(item)?.name ?? 'Lamp';
           return <li key={item.id} className="p-2 space-y-1">
-            <label className="flex items-center gap-2 font-medium">
-              <input type="checkbox" aria-label={name + ' power'} checked={lamp.on}
-                onChange={e => updateDecor(room.id, item.id, { lamp: { ...lamp, on: e.target.checked } })} />
-              {name}
-            </label>
             <NumberField label="Lamp X" value={item.position.x}
               onChange={x => updateDecor(room.id, item.id, { position: { ...item.position, x } })} />
             <NumberField label="Lamp Y" value={item.position.y}
@@ -232,10 +215,6 @@ export function LightingPanel() {
               onChange={z => updateDecor(room.id, item.id, { z })} />
             <NumberField label="Lamp rotation" unit="°" min={-360} max={360} value={item.orientation ?? 0}
               onChange={orientation => updateDecor(room.id, item.id, { orientation })} />
-            <NumberField label="Lamp output" unit="lm" value={lamp.lumens} min={1} max={5000}
-              onChange={lumens => updateDecor(room.id, item.id, { lamp: { ...lamp, lumens } })} />
-            <NumberField label="Colour temperature" unit="K" value={lamp.kelvin} min={1800} max={6500}
-              onChange={kelvin => updateDecor(room.id, item.id, { lamp: { ...lamp, kelvin } })} />
             {supportsPendantGlobeFinish(item) && <Field label="Globe finish">
               <select className="ws-input" value={lamp.globeFinish ?? 'opal'} disabled={workflowLocked}
                 onChange={event => {
@@ -282,15 +261,12 @@ export function LightingPanel() {
           </li>
         ) : (
           (room.lights ?? []).map((l) => {
+            if (selected !== 'fixture:' + l.id) return null;
             const area = l.rectangularEmitter;
             if (area) {
               return <li key={l.id} className="p-2 space-y-2" aria-label="Rectangular area light">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-medium">Rectangular area light{l.drawingNumber ? ` · L-${String(l.drawingNumber).padStart(2, '0')}` : ''}</span>
-                  <label className="inline-flex items-center gap-1 text-xs">
-                    <input type="checkbox" aria-label="Area light on" disabled={workflowLocked} checked={l.on !== false}
-                      onChange={event => updateLight(room.id, l.id, { on: event.target.checked })} /> On
-                  </label>
                   <button type="button" className="ws-btn" disabled={workflowLocked} aria-label="Remove rectangular area light"
                     onClick={() => removeLight(room.id, l.id)}><TrashIcon className="size-3" /></button>
                 </div>
@@ -305,10 +281,6 @@ export function LightingPanel() {
                   value={area[key]} min={min} max={max} disabled={workflowLocked}
                   onChange={value => updateLight(room.id, l.id, { rectangularEmitter: { ...area, [key]: value } })} />)}
                 <p className="text-[11px] text-[color:var(--muted-foreground)]">At 0° azimuth the light aims along plan +X. Elevation −90° points down and +90° points up. Roll turns the rectangle around its aim.</p>
-                <NumberField label="Light output" unit="lm" value={l.lumens ?? 1200} min={1} max={50000} disabled={workflowLocked}
-                  onChange={lumens => updateLight(room.id, l.id, { lumens })} />
-                <NumberField label="Colour temperature" unit="K" value={l.kelvin ?? 3500} min={1500} max={8000} disabled={workflowLocked}
-                  onChange={kelvin => updateLight(room.id, l.id, { kelvin })} />
               </li>;
             }
             const geometry = architecturalLightGeometry(l);
@@ -325,13 +297,12 @@ export function LightingPanel() {
             return (
               <li key={l.id} className="p-2 space-y-1">
                 <div className="flex items-center gap-2">
-                  {l.drawingNumber && <span className="font-mono">L-{String(l.drawingNumber).padStart(2, '0')}</span>}
-                  <span className="text-[11px] font-medium min-w-0 break-words flex-1">{LIGHTING_CATALOG.find(row => row.style && row.style === l.style)?.label ?? l.kind}</span>
+                  {!geometry?.area && <span className="shrink-0 text-[11px]">IES preset</span>}
                   {!geometry?.area && <select
                     value={l.iesPreset ?? ''}
                     onChange={(e) => updateLight(room.id, l.id, { iesPreset: (e.target.value || undefined) as LightFixture['iesPreset'] })}
                     aria-label="IES preset"
-                    className="ws-input h-6 text-[11px] min-w-0 max-w-28"
+                    className="ws-input min-w-0 flex-1"
                   >
                     <option value="">Fixture distribution</option>
                     {Object.keys(LIGHT_DEFAULTS).map((p) => (
@@ -340,15 +311,6 @@ export function LightingPanel() {
                       </option>
                     ))}
                   </select>}
-                  <button
-                    type="button"
-                    onClick={() => updateLight(room.id, l.id, { on: l.on === false })}
-                    className={`px-1.5 py-0.5 text-[10px] uppercase tracking-wider rounded ${
-                      l.on === false ? 'bg-[color:var(--muted)] text-[color:var(--muted-foreground)]' : 'bg-amber-500 text-black'
-                    }`}
-                  >
-                    {l.on === false ? 'off' : 'on'}
-                  </button>
                   <button
                     type="button"
                     onClick={() => removeLight(room.id, l.id)}
@@ -371,16 +333,6 @@ export function LightingPanel() {
                     value={l.beamDeg ?? (geometry ? 36 : fixtureBeamDegrees(l) ?? def.beamDeg)}
                     onChange={(v) => updateLight(room.id, l.id, { beamDeg: v })}
                   />}
-                  <NumField
-                    label="lm"
-                    value={l.lumens ?? def.lumens}
-                    onChange={(v) => updateLight(room.id, l.id, { lumens: v })}
-                  />
-                  <NumField
-                    label="K"
-                    value={l.kelvin ?? def.kelvin}
-                    onChange={(v) => updateLight(room.id, l.id, { kelvin: v })}
-                  />
                   {l.length !== undefined && <NumField label="Length mm" value={l.length} readOnly={!!l.panelMount} onChange={v => {
                     if (v > 0) updateLight(room.id, l.id, { length: v });
                   }} />}
@@ -509,8 +461,39 @@ export function LightingPanel() {
           })
         )}
       </ul>
-    </div>
   );
+  return (
+    <fieldset disabled={workflowLocked} className="lamna-room-fixtures min-w-0 space-y-2 text-xs">
+      <legend className="pt-2 font-semibold">Room fixtures</legend>
+      <p className="text-[11px] text-slate-500">Fixture changes apply to the design. New lights start at the room centre.</p>
+      <div className="flex items-center gap-2">
+        <span className="text-[11px]">New</span>
+        <select aria-label="Fixture type" className="ws-input min-w-0 flex-1 capitalize" value={kind}
+          onChange={event => setKind(event.target.value as LightFixture['kind'])}>
+          {KINDS.map(k => <option key={k} value={k}>{k.replaceAll('-', ' ')}</option>)}
+          <option value="rectangular-area">Rectangular area</option>
+        </select>
+        <button type="button" className="ws-btn inline-flex items-center gap-1" onClick={() => onAdd(kind)}>
+          <PlusIcon className="size-3" /> Add light
+        </button>
+      </div>
+      <FixtureSpecification room={room} pick={pick} setPick={setPick}>
+        {id => <details key={'advanced:' + id} className="rounded border border-slate-200 p-2">
+          <summary className="cursor-pointer font-medium">Position & advanced fixture settings</summary>
+          {fixtureControls(id)}
+        </details>}
+      </FixtureSpecification>
+      <details className="rounded border border-slate-200 p-2">
+        <summary className="cursor-pointer font-medium">Fixture catalogue</summary>
+        {catalogue}
+      </details>
+      <details className="rounded border border-slate-200 p-2">
+        <summary className="cursor-pointer font-medium">Grids, task strips & light analysis</summary>
+        {placementTools}
+      </details>
+    </fieldset>
+  );
+
 }
 
 async function readProfileFile(file: File, typeCOnly = false): Promise<string | undefined> {
@@ -560,7 +543,7 @@ function IesUrlField({ value, recessed, onChange }: { value: string; recessed: b
           readOnly={value.startsWith('data:')}
           placeholder="Preview URL or upload .ies" title="Upload an IES file to include its distribution in the Cycles render."
           onChange={(e) => onChange(e.target.value)}
-          className="ws-input h-6 text-[10px] flex-1"
+          className="ws-input h-6 min-w-0 text-[10px] flex-1"
         />
         <label className="px-1.5 py-0.5 text-[10px] uppercase tracking-wider rounded border border-[color:var(--border)] cursor-pointer hover:bg-[color:var(--muted)]">
           Upload
@@ -634,24 +617,26 @@ function HeatmapToggle() {
   );
 }
 
-function SunControls() {
+export function SunControls() {
+  const world = useDesignStore(s => s.state.world);
+  const locked = useDesignStore(s => s.workflowLocked);
   const sun = useDesignStore((s) => s.state.sun);
   const setSun = useDesignStore((s) => s.setSun);
   const cur = sun ?? {
-    lat: 28.6,
-    lon: 77.2,
+    lat: world?.lat ?? 28.6,
+    lon: world?.lon ?? 77.2,
     hour: 12,
     dayOfYear: 80,
-    northRotationDeg: 0,
+    northRotationDeg: world?.northRotationDeg ?? 0,
     skyIntensity: 1,
     enabled: true,
   };
-  const patch = (p: Partial<typeof cur>) => setSun({ ...cur, ...p });
+  const patch = (p: Partial<typeof cur>) => !locked && setSun({ ...cur, ...p });
   return (
     <div className="border-b border-[color:var(--border)] p-2 space-y-1">
       <div className="flex items-center justify-between">
         <span className="text-[10px] uppercase tracking-wider text-[color:var(--muted-foreground)]">
-          Sun &amp; daylight
+          Solar position
         </span>
         <label className="inline-flex items-center gap-1 text-[10px]">
           <input
@@ -662,13 +647,18 @@ function SunControls() {
           enabled
         </label>
       </div>
+      <button type="button" className="ws-btn" disabled={locked || !world}
+        onClick={() => patch({ lat: world?.lat ?? cur.lat, lon: world?.lon ?? cur.lon,
+          northRotationDeg: world?.northRotationDeg ?? cur.northRotationDeg })}>
+        Use project coordinates and north
+      </button>
       <div className="grid grid-cols-3 gap-1">
-        <NumField label="Lat" value={cur.lat} onChange={(v) => patch({ lat: v })} />
-        <NumField label="Lon" value={cur.lon} onChange={(v) => patch({ lon: v })} />
-        <NumField label="N°" value={cur.northRotationDeg} onChange={(v) => patch({ northRotationDeg: v })} />
+        <NumField label="Latitude" value={cur.lat} onChange={(v) => patch({ lat: v })} />
+        <NumField label="Longitude" value={cur.lon} onChange={(v) => patch({ lon: v })} />
+        <NumField label="North °" value={cur.northRotationDeg} onChange={(v) => patch({ northRotationDeg: v })} />
         <NumField label="Hour" value={cur.hour} onChange={(v) => patch({ hour: v })} />
-        <NumField label="DOY" value={cur.dayOfYear} onChange={(v) => patch({ dayOfYear: v })} />
-        <NumField label="Sky×" value={cur.skyIntensity} onChange={(v) => patch({ skyIntensity: v })} />
+        <NumField label="Day of year" value={cur.dayOfYear} onChange={(v) => patch({ dayOfYear: v })} />
+        <NumField label="Sky ×" value={cur.skyIntensity} onChange={(v) => patch({ skyIntensity: v })} />
       </div>
     </div>
   );

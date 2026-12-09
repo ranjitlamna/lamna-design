@@ -45,7 +45,7 @@ export function PanelMaterialsFields({ value, thickness, isShutter, onChange }: 
 
   return <fieldset className="space-y-2 rounded border p-2 text-xs" disabled={saving}>
     <legend>Panel materials</legend>
-    <label className="block">Core material
+    <label className="block tray-wide-field">Core material
       <select className="ws-input w-full" value={value.core ?? ''} onChange={event => onChange({ core: event.target.value || undefined })}>
         <option value="">Use cabinet core</option>
         {value.core && !coreOptions.some(core => core === value.core) && <option>{value.core}</option>}
@@ -54,7 +54,7 @@ export function PanelMaterialsFields({ value, thickness, isShutter, onChange }: 
     </label>
     <LaminatePicker purpose="external" label="Outer laminate" value={value.outer} onChange={outer => onChange({ outer, edgeBandCode: settings.data?.bands.find(band => band.laminate.id === (outer ?? value.inner)?.id)?.code ?? null })} />
     <LaminatePicker purpose="internal" label="Inner laminate" value={value.inner} onChange={inner => onChange({ inner, edgeBandCode: value.outer ? value.edgeBandCode : settings.data?.bands.find(band => band.laminate.id === inner?.id)?.code ?? null })} />
-    <label className="block">Edge banding
+    <label className="block tray-wide-field">Edge banding
       <select aria-label="Edge banding" className="ws-input w-full" value={value.edgeBandCode ?? ''} onChange={event => onChange({ edgeBandCode: event.target.value || null })}>
         <option value="">None</option>
         {value.edgeBandCode && !bands.some(band => band.code === value.edgeBandCode) && <option>{value.edgeBandCode}</option>}
