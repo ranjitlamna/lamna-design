@@ -3,7 +3,7 @@ import { useDesignMaterials, type DesignMaterial } from '../../../hooks/useMater
 import { useOptionalDesignId } from '../dock/DesignContext';
 import { toast } from 'sonner';
 import { closedRoomBoundary, drawingSetoutDatum, floorFinishFallbackColor, isArcWall, ROOM_CEILING_PAINT_COLOR, servicePointPlate, wallLength, wallPointAtDistance } from '@lamna/parametric';
-import { TileFinishSchema, type Module } from '@lamna/types';
+import { TileFinishSchema, WindowFrameSheenSchema, type Module } from '@lamna/types';
 import { autoDimensionRoom, DEFAULT_STYLEPACKS, getStylepack, rectangleLockTargets, roomSheetDims, stylepackModulePatch } from '@lamna/parametric';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
@@ -33,6 +33,7 @@ export function RoomInspector() {
   const setRoomWallSkirting = useDesignStore((s) => s.setRoomWallSkirting);
   const setRoomStructurePaint = useDesignStore((s) => s.setRoomStructurePaint);
   const setRoomWindowFrameColor = useDesignStore((s) => s.setRoomWindowFrameColor);
+  const setRoomWindowFrameSheen = useDesignStore((s) => s.setRoomWindowFrameSheen);
   const setRoomServicePoints = useDesignStore((s) => s.setRoomServicePoints);
   const [serviceWall, setServiceWall] = useState('');
   useEffect(() => setServiceWall(''), [roomId]);
@@ -211,6 +212,15 @@ export function RoomInspector() {
             onChange={event => setRoomWindowFrameColor(roomId, event.target.value === 'custom' ? '#515558' : undefined)}>
             <option value="default">Default</option>
             <option value="custom">Custom colour</option>
+          </select>
+        </Field>
+        <Field label="Window frame sheen">
+          <select aria-label="Window frame sheen" className="ws-input" value={room.windowFrameSheen ?? ''}
+            onChange={event => setRoomWindowFrameSheen(roomId, WindowFrameSheenSchema.optional().parse(event.target.value || undefined))}>
+            <option value="">Default</option>
+            <option value="matte">Matte</option>
+            <option value="satin">Satin</option>
+            <option value="gloss">Gloss</option>
           </select>
         </Field>
         {room.windowFrameColor && <ColorField label="Window frame colour" value={room.windowFrameColor}

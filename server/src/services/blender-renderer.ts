@@ -353,6 +353,7 @@ export function projectStateToScene(
     if (typeof r.id === 'string') visited.add(r.id);
     const trim: BlenderModule[] = [];
     const windowFrameColor = SpaceSchema.shape.windowFrameColor.safeParse(r.windowFrameColor);
+    const windowFrameSheen = SpaceSchema.shape.windowFrameSheen.safeParse(r.windowFrameSheen);
     const wallTreatments = Array.isArray(r.wallTreatments)
       ? (r.wallTreatments as WallTreatment[]).filter(treatment => !treatment.hidden) : [];
     const wallSource = Array.isArray(r.walls) ? r.walls as Wall[] : [];
@@ -380,7 +381,8 @@ export function projectStateToScene(
           const treatments = wallTreatments.filter(t => t.wallId === wall.id);
           const treatment = treatments.find(t => !t.shapeMask);
           const doors = Array.isArray(r.doors) ? r.doors : [], windows = Array.isArray(r.windows) ? r.windows : [];
-          trim.push(...openingTrim(wall, doors, windows, windowFrameColor.success ? windowFrameColor.data : undefined));
+          trim.push(...openingTrim(wall, doors, windows, windowFrameColor.success ? windowFrameColor.data : undefined,
+            windowFrameSheen.success ? windowFrameSheen.data : undefined));
           if (!wall.hidden) {
             for (const door of doors) if (!door.hidden && door.wallId === wall.id) trim.push(...doorPresentationParts(wall, door));
             for (const win of windows) if (!win.hidden && win.wallId === wall.id) {

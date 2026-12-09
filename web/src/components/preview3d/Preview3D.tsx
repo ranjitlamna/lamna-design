@@ -3026,10 +3026,11 @@ function poseFor(d: DecorPlacement, index: number, aabb: RoomAabb, tallest: Retu
  */
 function OpeningTrimLayer({ room }: { room: Space }) {
   const parts = useMemo(() => [...roomSkirting(room), ...roomServicePointPlates(room), ...room.walls.flatMap(wall =>
-    openingTrim(wall, room.doors ?? [], room.windows ?? [], room.windowFrameColor))], [room]);
+    openingTrim(wall, room.doors ?? [], room.windows ?? [], room.windowFrameColor, room.windowFrameSheen))], [room]);
   return <group>{parts.map(p => (
     <mesh key={p.key} name={p.key} position={[(p.x + p.width/2)*M, p.y*M, (p.z + p.depth/2)*M]}
-      rotation={[0, -p.rotation*Math.PI/180, 0]} material={mat(p.color)} castShadow receiveShadow>
+      rotation={[0, -p.rotation*Math.PI/180, 0]}
+      material={mat(p.color, 'roughness' in p && typeof p.roughness === 'number' ? { roughness: p.roughness } : undefined)} castShadow receiveShadow>
       <boxGeometry args={[p.width*M, p.height*M, p.depth*M]} />
     </mesh>
   ))}</group>;

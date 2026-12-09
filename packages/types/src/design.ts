@@ -919,6 +919,8 @@ const WallSideTreatmentSchema = z.object({
 });
 export type WallSideTreatment = z.infer<typeof WallSideTreatmentSchema>;
 
+export const WindowFrameSheenSchema = z.enum(['matte', 'satin', 'gloss']);
+
 export const WallPaintSheenSchema = z.enum(['matte', 'eggshell', 'satin', 'limewash', 'fine-plaster']);
 export type WallPaintSheen = z.infer<typeof WallPaintSheenSchema>;
 
@@ -2059,6 +2061,7 @@ export const SpaceSchema = z.object({
   floorFinishSheen: TileFinishSchema.optional(),
   structurePaintColor: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
   windowFrameColor: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
+  windowFrameSheen: WindowFrameSheenSchema.optional(),
   wallSkirting: z.object({
     heightMm: z.number().min(0).max(300),
     color: z.string().regex(/^#[0-9a-f]{6}$/i),

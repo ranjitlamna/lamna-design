@@ -96,6 +96,14 @@ describe('opening geometry', () => {
       ? { ...part, color: '#515558' } : part));
     expect(painted.filter(part => part.color === '#515558')).toHaveLength(5);
   });
+  it('applies window sheen to the frame with the glass, seal and trim geometry unchanged', () => {
+    const win = { ...door, id: 'win', position: 1600, width: 1000, height: 800, sillHeight: 900 };
+    const stock = openingTrim(wall, [door], [win], '#515558');
+    const gloss = openingTrim(wall, [door], [win], '#515558', 'gloss');
+    expect(gloss).toEqual(stock.map(part => /^win-(left|right|head|bottom-rail|top-rail)$/.test(part.key)
+      ? { ...part, roughness: .22 } : part));
+    expect(gloss.filter(part => part.roughness !== undefined)).toHaveLength(5);
+  });
   it('carries door thickness and window sill into both presentation views on a rotated wall', () => {
     const host = { ...wall, end: { x: 0, y: 4000 } };
     const leaf = openingInfill(host, { ...door, thickness: 35 }, 'door');

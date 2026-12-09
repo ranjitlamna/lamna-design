@@ -100,9 +100,10 @@ export function doorPresentationParts(wall: Wall, door: Door): DoorPresentationP
 }
 
 /** Jambs, heads and sills use the same plan stations as their openings. */
-export function openingTrim(wall: Wall, doors: NonNullable<Space['doors']>, windows: NonNullable<Space['windows']>, windowFrameColor?: Space['windowFrameColor']) {
-  const parts: Array<{ key: string; x: number; z: number; y: number; width: number; depth: number; height: number; rotation: number; color: string }> = [];
+export function openingTrim(wall: Wall, doors: NonNullable<Space['doors']>, windows: NonNullable<Space['windows']>, windowFrameColor?: Space['windowFrameColor'], windowFrameSheen?: Space['windowFrameSheen']) {
+  const parts: Array<{ key: string; x: number; z: number; y: number; width: number; depth: number; height: number; rotation: number; color: string; roughness?: number }> = [];
   if (wall.hidden) return parts;
+  const frameRoughness = windowFrameSheen && { matte: .72, satin: .4, gloss: .22 }[windowFrameSheen];
   const continuousTrim = new Map<string, (typeof parts)[number]>();
   const straight = !isArcWall(wall);
   const holes = [...doors.map(o => ({ o, sill: 0, projection: 0, window: false })),
@@ -117,7 +118,10 @@ export function openingTrim(wall: Wall, doors: NonNullable<Space['doors']>, wind
     if (depth === null) continue;
     const push = (name: string, cx: number, cz: number, y: number, width: number, height: number, d: number, color: string) => {
       if (Math.min(width,height,d) <= 0) return;
-      const part = { key: o.id+'-'+name, x: cx-width/2, z: cz-d/2, y, width, height, depth: d, rotation, color };
+      const roughness = window && frameRoughness !== undefined && (name === 'left' || name === 'right' || name === 'head' || name.endsWith('-rail'))
+        ? frameRoughness : undefined;
+      const part = { key: o.id+'-'+name, x: cx-width/2, z: cz-d/2, y, width, height, depth: d, rotation, color,
+        ...(roughness !== undefined && { roughness }) };
       if (straight && ['left', 'right', 'head', 'sill'].includes(name)) {
         // Adjacent windows can share a jamb or a length of casing. Two boxes
         // in the same plane produce black patches at the joins in Cycles.

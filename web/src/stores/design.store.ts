@@ -184,6 +184,7 @@ export interface DesignStore {
   setRoomWallSkirting: (id: string, skirting: Space['wallSkirting']) => void;
   setRoomStructurePaint: (id: string, color: Space['structurePaintColor']) => void;
   setRoomWindowFrameColor: (id: string, color: Space['windowFrameColor']) => void;
+  setRoomWindowFrameSheen: (id: string, sheen: Space['windowFrameSheen']) => void;
   setRoomServicePoints: (id: string, points: NonNullable<Space['servicePoints']>) => void;
   addModule: (roomId: string, module: Module) => void;
   /** BI-X3 deepen — batch-add AI modules in one undo step. */
@@ -840,6 +841,15 @@ export const useDesignStore = create<DesignStore>()(
           if (!room || room.windowFrameColor === color) return;
           if (color) room.windowFrameColor = color;
           else delete room.windowFrameColor;
+          s.revision += 1;
+        }),
+
+      setRoomWindowFrameSheen: (id, sheen) =>
+        set((s) => {
+          const room = s.state.rooms.find(room => room.id === id);
+          if (!room || room.windowFrameSheen === sheen) return;
+          if (sheen) room.windowFrameSheen = sheen;
+          else delete room.windowFrameSheen;
           s.revision += 1;
         }),
 
