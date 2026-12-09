@@ -502,7 +502,7 @@ def add_rug_stitches(name, part, w, d, h, location):
     thread.materials.append(make_pbr_material(thread.name, part['color'], .89, sheen=.3))
 
 
-def sheer_pore_visibility(nodes, links):
+def fabric_pore_visibility(nodes, links, thickness_ratio):
     """Overlap of circular pore openings as an oblique ray crosses the weave."""
     geometry = nodes.new('ShaderNodeNewGeometry')
     incidence = nodes.new('ShaderNodeVectorMath')
@@ -522,9 +522,8 @@ def sheer_pore_visibility(nodes, links):
 
     cosine = scalar('MINIMUM', scalar('ABSOLUTE', incidence.outputs['Value']), 1)
     angle = scalar('ARCCOSINE', scalar('MAXIMUM', cosine, .001))
-    # Representative optical thickness relative to pore diameter for the
-    # built-in sheer. Bound the offset to the point where overlap reaches zero.
-    shift = scalar('MINIMUM', scalar('MULTIPLY', scalar('TANGENT', angle), .28), 1)
+    # Bound the offset to the point where the aperture overlap reaches zero.
+    shift = scalar('MINIMUM', scalar('MULTIPLY', scalar('TANGENT', angle), thickness_ratio), 1)
     arc = scalar('ARCCOSINE', shift)
     chord = scalar('MULTIPLY', shift, scalar('SINE', arc))
     return scalar('MULTIPLY', scalar('SUBTRACT', arc, chord), 2 / math.pi)
@@ -969,11 +968,14 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                     opening.operation = 'MULTIPLY'
                     links.new(gaps.outputs[0], opening.inputs[0])
                     links.new(hem_factor, opening.inputs[1])
-                    if curtain_fabric == 'sheer' and bpy.context.scene.render.engine == 'CYCLES':
+                    if bpy.context.scene.render.engine == 'CYCLES':
                         angular_opening = nodes.new('ShaderNodeMath')
                         angular_opening.operation = 'MULTIPLY'
                         links.new(opening.outputs[0], angular_opening.inputs[0])
-                        links.new(sheer_pore_visibility(nodes, links), angular_opening.inputs[1])
+                        # Approximate relative pore diameters from the face-on openings.
+                        # Linen has smaller pores, so oblique rays lose sight of the exit sooner.
+                        thickness_ratio = .28 * math.sqrt(.28 / openness[0])
+                        links.new(fabric_pore_visibility(nodes, links, thickness_ratio), angular_opening.inputs[1])
                         opening = angular_opening
                     transparent = nodes.new('ShaderNodeBsdfTransparent')
                 outputs = [(nodes.get('Material Output'), scatter)]

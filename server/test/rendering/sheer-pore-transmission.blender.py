@@ -1,4 +1,4 @@
-"""Measure the relative transmittance of the sheer pore model in Cycles shadow rays."""
+"""Measure the relative transmittance of sheer and linen pores in Cycles shadow rays."""
 from math import cos, radians, sin
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -36,12 +36,10 @@ material = bpy.data.materials.new('Sheer pore test')
 material.use_nodes = True
 cloth.data.materials.append(material)
 nodes, links = material.node_tree.nodes, material.node_tree.links
-pore = native['sheer_pore_visibility'](nodes, links)
 clear = nodes.new('ShaderNodeBsdfTransparent')
 absorbing = nodes.new('ShaderNodeBsdfDiffuse')
 absorbing.inputs['Color'].default_value = (0, 0, 0, 1)
 blend = nodes.new('ShaderNodeMixShader')
-links.new(pore, blend.inputs[0])
 links.new(absorbing.outputs[0], blend.inputs[1])
 links.new(clear.outputs[0], blend.inputs[2])
 links.new(blend.outputs[0], nodes.get('Material Output').inputs['Surface'])
@@ -52,19 +50,23 @@ sun.data.energy = 3
 sun.data.angle = 0
 
 with TemporaryDirectory() as folder:
-    for degrees, expected in ((0, 1), (60, .40765), (80, 0)):
-        angle = radians(degrees)
-        direction = Vector((sin(angle), 0, cos(angle)))
-        sun.rotation_euler = (-direction).to_track_quat('-Z', 'Y').to_euler()
-        measurements = []
-        for covered in (False, True):
-            cloth.hide_render = not covered
-            scene.render.filepath = str(Path(folder) / f'{degrees}-{covered}.exr')
-            bpy.ops.render.render(write_still=True)
-            image = bpy.data.images.load(scene.render.filepath)
-            measurements.append(sum(image.pixels[:][0::4]))
-            bpy.data.images.remove(image)
-        ratio = measurements[1] / measurements[0]
-        assert abs(ratio - expected) < .02, (degrees, ratio, expected)
+    for ratio, samples in ((.28, ((0, 1), (60, .40765), (80, 0))),
+                           (.28 * (.28 / .055)**.5, ((0, 1), (45, .252), (60, 0)))):
+        pore = native['fabric_pore_visibility'](nodes, links, ratio)
+        links.new(pore, blend.inputs[0])
+        for degrees, expected in samples:
+            angle = radians(degrees)
+            direction = Vector((sin(angle), 0, cos(angle)))
+            sun.rotation_euler = (-direction).to_track_quat('-Z', 'Y').to_euler()
+            measurements = []
+            for covered in (False, True):
+                cloth.hide_render = not covered
+                scene.render.filepath = str(Path(folder) / f'{degrees}-{covered}.exr')
+                bpy.ops.render.render(write_still=True)
+                image = bpy.data.images.load(scene.render.filepath)
+                measurements.append(sum(image.pixels[:][0::4]))
+                bpy.data.images.remove(image)
+            ratio = measurements[1] / measurements[0]
+            assert abs(ratio - expected) < .02, (degrees, ratio, expected)
 
-print('Sheer pore transmission follows the expected shadow response.')
+print('Sheer and linen pores follow the expected shadow response.')
