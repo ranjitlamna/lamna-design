@@ -232,6 +232,7 @@ const PlacementDefaultsInner = z
       .optional(),
     decorKind: CatalogItemSchema.shape.decorKind,
     supplierVariants: CatalogItemSchema.shape.supplierVariants,
+    supplierSupportGrid: CatalogItemSchema.shape.supplierSupportGrid,
     defaultDrawerHeight: CatalogItemSchema.shape.defaultDrawerHeight,
     purchasingStatus: z.enum(['qualified', 'unresolved', 'retired']).optional(),
   })
@@ -333,6 +334,7 @@ function parsePlacementDefaultsJson(raw: string | undefined): string | null {
   return JSON.stringify({
     ...(r.data.defaultDrawerHeight !== undefined && { defaultDrawerHeight: r.data.defaultDrawerHeight }),
     ...(r.data.decorKind && { decorKind: r.data.decorKind }),
+    ...(r.data.decorKind === 'sofa' && r.data.supplierSupportGrid && { supplierSupportGrid: r.data.supplierSupportGrid }),
     ...(hasFf ? { defaultFaceFinish: ff } : {}),
     ...(hasEb ? { defaultEdgeBands: eb } : {}),
     ...(purchasingStatus ? { purchasingStatus } : {}),
@@ -448,6 +450,7 @@ function catalogRowToApi(row: any) {
         if (r.data.defaultDrawerHeight !== undefined) out.defaultDrawerHeight = r.data.defaultDrawerHeight;
         if (r.data.supplierVariants) out.supplierVariants = r.data.supplierVariants;
         if (r.data.decorKind) out.decorKind = r.data.decorKind;
+        if (r.data.decorKind === 'sofa' && r.data.supplierSupportGrid) out.supplierSupportGrid = r.data.supplierSupportGrid;
         if (r.data.purchasingStatus) out.purchasingStatus = r.data.purchasingStatus;
       }
     } catch {

@@ -1,3 +1,4 @@
+import { SUPPLIER_SUPPORT_COLUMNS, SUPPLIER_SUPPORT_ROWS } from '@lamna/types';
 import { Box3, Group, LoadingManager, Mesh, MeshPhongMaterial, MeshStandardMaterial, Scene, Texture, Vector3, type Material, type Object3D } from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { MTLLoader } from 'three/examples/jsm/loaders/MTLLoader.js';
@@ -69,6 +70,77 @@ function disposeObject(root: Scene | Group): void {
   }
 }
 
+/** Sample the highest mesh surface over the fitted model's plan footprint. */
+export function furnitureSupportGrid(root: Group): string | undefined {
+  const bounds = new Box3().setFromObject(root, true);
+  const size = bounds.getSize(new Vector3());
+  if (![size.x, size.y, size.z].every(value => Number.isFinite(value) && value > 0)) return;
+  const columns = SUPPLIER_SUPPORT_COLUMNS, rows = SUPPLIER_SUPPORT_ROWS;
+  const heights = new Uint16Array(columns * rows);
+  const a = new Vector3(), b = new Vector3(), c = new Vector3();
+  root.traverse(object => {
+    if (!(object instanceof Mesh)) return;
+    const vertices = object.geometry.getAttribute('position');
+    if (!vertices) return;
+    const indices = object.geometry.getIndex();
+    const project = (vertex: Vector3, index: number) => {
+      const i = indices ? indices.getX(index) : index;
+      vertex.set(vertices.getX(i), vertices.getY(i), vertices.getZ(i)).applyMatrix4(object.matrixWorld);
+      vertex.sub(bounds.min);
+      vertex.x *= (columns - 1) / size.x;
+      vertex.z *= (rows - 1) / size.z;
+      vertex.y /= size.y;
+    };
+    for (let i = 0; i + 2 < (indices?.count ?? vertices.count); i += 3) {
+      project(a, i);
+      project(b, i + 1);
+      project(c, i + 2);
+      const left = Math.max(0, Math.ceil(Math.min(a.x, b.x, c.x) - 1e-7));
+      const right = Math.min(columns - 1, Math.floor(Math.max(a.x, b.x, c.x) + 1e-7));
+      const back = Math.max(0, Math.ceil(Math.min(a.z, b.z, c.z) - 1e-7));
+      const front = Math.min(rows - 1, Math.floor(Math.max(a.z, b.z, c.z) + 1e-7));
+      const bx = b.x - a.x, bz = b.z - a.z, cx = c.x - a.x, cz = c.z - a.z;
+      const area = bx * cz - bz * cx;
+      if (Math.abs(area) < 1e-10) continue;
+      for (let z = back; z <= front; z++) for (let x = left; x <= right; x++) {
+        const u = ((x - a.x) * cz - (z - a.z) * cx) / area;
+        const v = (bx * (z - a.z) - bz * (x - a.x)) / area;
+        if (u < -1e-7 || v < -1e-7 || u + v > 1 + 1e-7) continue;
+        const y = (1 - u - v) * a.y + u * b.y + v * c.y;
+        const value = Math.max(1, Math.min(65535, Math.round(y * 65535)));
+        const offset = z * columns + x;
+        heights[offset] = Math.max(heights[offset]!, value);
+      }
+    }
+  });
+  if (!heights.some(value => value > 0)) return;
+  const bytes = new Uint8Array(2 * heights.length);
+  const packed = new DataView(bytes.buffer);
+  heights.forEach((value, index) => packed.setUint16(2 * index, value, true));
+  return btoa(String.fromCharCode(...bytes));
+}
+
+export async function sampleCatalogSofa(file: File): Promise<string | undefined> {
+  if (!file.name.toLowerCase().endsWith('.glb')) return;
+  const manager = new LoadingManager();
+  manager.setURLModifier(url => {
+    if (url.startsWith('blob:') || url.startsWith('data:')) return url;
+    throw new Error('Embed the textures and geometry in a single GLB before importing.');
+  });
+  const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
+  try {
+    const model = await new GLTFLoader(manager).parseAsync(await file.arrayBuffer(), '');
+    try {
+      if (countTriangles(model.scene) > CATALOG_MODEL_MAX_TRIANGLES) return;
+      return furnitureSupportGrid(model.scene);
+    } finally {
+      for (const scene of model.scenes) disposeObject(scene);
+    }
+  } catch {
+    // Let the normal catalog upload validate the asset and preserve existing import behavior.
+    return;
+  }
+}
 /** Retain the mesh scene and its embedded data. Lamna supplies the presentation cameras and lights. */
 export function staticSketchUpScene(buffer: ArrayBuffer): ArrayBuffer {
   const view = new DataView(buffer);

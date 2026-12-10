@@ -1,7 +1,9 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { Mesh, MeshStandardMaterial } from 'three';
+import { BoxGeometry, Group, Mesh, MeshStandardMaterial } from 'three';
+import { SUPPLIER_SUPPORT_COLUMNS, SUPPLIER_SUPPORT_ROWS } from '@lamna/types';
 import {
+  furnitureSupportGrid,
   prepareCatalogModelFile,
   parseObjWithMaterials,
   CATALOG_MODEL_MAX_BYTES,
@@ -99,4 +101,24 @@ it('strips exported viewpoints and source lights while keeping node transforms, 
   expect(parsed.materials).toEqual(scene.materials);
   expect([...new Uint8Array(result).slice(-12)]).toEqual([...bytes.slice(-12)]);
   expect(header.getUint32(8,true)).toBe(result.byteLength);
+});
+
+it('samples nested sofa geometry with distinct seat heights and clear space', () => {
+  const sofa = new Group();
+  const raisedSide = new Group();
+  raisedSide.position.set(1, .25, 0);
+  const raised = new Mesh(new BoxGeometry(.8, 1.5, 2));
+  raised.position.y = .75;
+  raisedSide.add(raised);
+  const seat = new Mesh(new BoxGeometry(.8, 1, 2));
+  seat.position.set(-1, .5, 0);
+  sofa.add(seat, raisedSide);
+  const grid = furnitureSupportGrid(sofa);
+  expect(grid).toHaveLength(3432);
+  const rows = SUPPLIER_SUPPORT_ROWS, cols = SUPPLIER_SUPPORT_COLUMNS;
+  const values = Buffer.from(grid!, 'base64');
+  const at = (column: number) => values.readUInt16LE(2 * (Math.floor(rows / 2) * cols + column));
+  expect(at(1) / 65535).toBeCloseTo(1 / 1.75);
+  expect(at(Math.floor(cols / 2))).toBe(0);
+  expect(at(cols - 2)).toBe(65535);
 });

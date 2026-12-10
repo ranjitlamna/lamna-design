@@ -1713,6 +1713,12 @@ export type SheetViewport = z.infer<typeof SheetViewportSchema>;
  * `Module` because decor doesn't participate in the cutlist; it just
  * carries a catalog reference + transform.
  */
+export const SUPPLIER_SUPPORT_COLUMNS = 39;
+export const SUPPLIER_SUPPORT_ROWS = 33;
+// One little-endian uint16 per sample. Zero means no surface beneath the ray.
+const supplierSupportGrid = z.string()
+  .length(SUPPLIER_SUPPORT_COLUMNS * SUPPLIER_SUPPORT_ROWS * 8 / 3)
+  .regex(/^[A-Za-z0-9+/]+$/).optional();
 const supplierVariants = z.array(z.string().min(1).max(120)).max(64).optional();
 const decorKindSchema = z.enum(['sofa', 'bed', 'dining', 'chair', 'rug', 'plant', 'art', 'appliance']);
 export const CurtainFabricSchema = z.enum(['linen', 'sheer', 'dim-out']);
@@ -1739,6 +1745,7 @@ export const DecorInstanceSchema = z.object({
   supplierVariant: z.string().min(1).max(120).optional(),
   catalogModel: z.object({
     variants: supplierVariants,
+    supplierSupportGrid,
     name: safeName, category: z.string().max(60).optional(), decorKind: decorKindSchema,
     skuCode: z.string().max(80).optional(),
     modelUrl: FurnitureModelUrlSchema.optional(),
@@ -2628,6 +2635,7 @@ export const CatalogItemSchema = z.object({
    */
   decorKind: decorKindSchema.optional(),
   supplierVariants,
+  supplierSupportGrid,
   /** BI-C4 — `default` = platform / built-ins; `vendor` = merged hardware vendor JSON. */
   scope: CatalogScopeSchema.optional(),
   /** BI-C4 — custom-module SKU promoted to org-wide (admin). */

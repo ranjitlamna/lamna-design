@@ -182,6 +182,7 @@ export function snapshotFurnitureModel(item: CatalogItem): DecorInstance['catalo
   return { name: item.name, decorKind: item.decorKind,
     ...(item.category && {category: item.category}), ...(item.skuCode && {skuCode: item.skuCode}),
     ...(item.supplierVariants && {variants: item.supplierVariants}),
+    ...(item.decorKind === 'sofa' && item.supplierSupportGrid && { supplierSupportGrid: item.supplierSupportGrid }),
     ...(item.modelUrl && FurnitureModelUrlSchema.safeParse(item.modelUrl).success && { modelUrl: item.modelUrl }),
     defaultWidth: item.defaultWidth, defaultDepth: item.defaultDepth, defaultHeight: item.defaultHeight };
 }

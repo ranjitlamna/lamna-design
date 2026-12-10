@@ -1,14 +1,24 @@
-import type { DecorInstance } from '@lamna/types';
+import { SUPPLIER_SUPPORT_COLUMNS, SUPPLIER_SUPPORT_ROWS, type DecorInstance } from '@lamna/types';
 import { bedLinenMesh, type LinenMesh } from './bedLinen.js';
 import { catalogFurnitureParts, furnitureModelFit, furnitureModelUrl, placedFurnitureModel, type FurniturePart } from './furniture.js';
 import { velvetSofaHeight } from './velvetSofaHeight.js';
 import { residentialSupportHeight } from './residentialSupport.js';
 import { beddingAccessoryFeet, beddingFootprintSize } from './beddingAccessoryFeet.js';
 
+const supplierSurfaces = new WeakMap<NonNullable<DecorInstance['catalogModel']>, string>();
+function decodedSupplierSurface(model: NonNullable<DecorInstance['catalogModel']>, grid: string) {
+  const cached = supplierSurfaces.get(model);
+  if (cached !== undefined) return cached;
+  const decoded = atob(grid);
+  supplierSurfaces.set(model, decoded);
+  return decoded;
+}
+
 /** Height in world millimetres on the scanned upholstery at a point on the plan. */
 export function sofaSurfaceHeight(sofa: DecorInstance, x: number, z: number): number | undefined {
   if (sofa.catalogItemId.startsWith('built-in:decor:studio-sofa-')) return residentialSupportHeight(sofa,x,z);
-  if (furnitureModelUrl(sofa) !== '/furniture/velvet-sofa.glb') return;
+  const imported = sofa.catalogModel?.decorKind === 'sofa' ? sofa.catalogModel.supplierSupportGrid : undefined;
+  if (!imported && furnitureModelUrl(sofa) !== '/furniture/velvet-sofa.glb') return;
   const model = placedFurnitureModel(sofa);
   if (!model) return;
   const angle = sofa.orientation * Math.PI / 180, cos = Math.cos(angle), sin = Math.sin(angle);
@@ -16,15 +26,22 @@ export function sofaSurfaceHeight(sofa: DecorInstance, x: number, z: number): nu
   const u = (dx*cos-dz*sin)/(model.defaultWidth*sofa.scale*(sofa.sizeFactors?.width ?? 1))+.5;
   const v = (dx*sin+dz*cos)/(model.defaultDepth*sofa.scale*(sofa.sizeFactors?.depth ?? 1))+.5;
   if (u < 0 || u > 1 || v < 0 || v > 1) return;
-  const lastRow = velvetSofaHeight.length - 1, lastCol = velvetSofaHeight[0]!.length - 1;
+  const lastRow = (imported ? SUPPLIER_SUPPORT_ROWS : velvetSofaHeight.length) - 1;
+  const lastCol = (imported ? SUPPLIER_SUPPORT_COLUMNS : velvetSofaHeight[0]!.length) - 1;
   const col = u*lastCol, row = v*lastRow;
   const i = Math.min(lastCol-1,Math.floor(col)), j = Math.min(lastRow-1,Math.floor(row));
-  const heights = [velvetSofaHeight[j]![i]!, velvetSofaHeight[j]![i+1]!, velvetSofaHeight[j+1]![i]!, velvetSofaHeight[j+1]![i+1]!];
+  const values = imported ? decodedSupplierSurface(sofa.catalogModel!, imported) : undefined;
+  const sample = (x: number, z: number) => {
+    if (!values) return velvetSofaHeight[z]![x]!;
+    const index = 2 * (z * SUPPLIER_SUPPORT_COLUMNS + x);
+    return (values.charCodeAt(index) + 256 * values.charCodeAt(index + 1)) || -1;
+  };
+  const heights = [sample(i, j), sample(i + 1, j), sample(i, j + 1), sample(i + 1, j + 1)];
   const weights = [(1-col+i)*(1-row+j), (col-i)*(1-row+j), (1-col+i)*(row-j), (col-i)*(row-j)];
   let height=0, weight=0;
   heights.forEach((value,index) => { if (value >= 0) { height += value*weights[index]!; weight += weights[index]!; } });
   if (weight < .1) return;
-  return sofa.z + height/weight/255*model.defaultHeight*sofa.scale*(sofa.sizeFactors?.height ?? 1);
+  return sofa.z + height/weight/(imported ? 65535 : 255)*model.defaultHeight*sofa.scale*(sofa.sizeFactors?.height ?? 1);
 }
 
 type SurfaceHeight = (x: number, z: number) => number | undefined;

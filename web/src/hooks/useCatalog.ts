@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { designApi } from '../lib/api';
-import { prepareCatalogModelFile } from '../lib/catalogModelUpload';
+import { prepareCatalogModelFile, sampleCatalogSofa } from '../lib/catalogModelUpload';
 import type { CatalogItem, CatalogScope } from '@lamna/types';
 
 function enc(s: string): string {
@@ -335,7 +335,17 @@ export function useUploadCatalogItem() {
       fd.append('defaultThick', String(input.defaultThick));
       fd.append('defaultShelves', String(input.defaultShelves ?? 0));
       fd.append('defaultDrawers', String(input.defaultDrawers ?? 0));
-      if (input.placementDefaults) fd.append('placementDefaults', input.placementDefaults);
+      if (input.placementDefaults) {
+        let defaults = input.placementDefaults;
+        if (modelFile) {
+          const placement = JSON.parse(defaults);
+          if (placement?.decorKind === 'sofa') {
+            const supplierSupportGrid = await sampleCatalogSofa(modelFile);
+            if (supplierSupportGrid) defaults = JSON.stringify({ ...placement, supplierSupportGrid });
+          }
+        }
+        fd.append('placementDefaults', defaults);
+      }
       if (input.category?.trim()) fd.append('category', input.category.trim());
       if (input.domain?.trim()) fd.append('domain', input.domain.trim());
       if (input.brandId?.trim()) fd.append('brandId', input.brandId.trim());
