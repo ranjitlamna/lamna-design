@@ -28,6 +28,7 @@ export const RenderLightingSchema = z
     removeSkySun: z.boolean().optional(),
     highlightGlow: z.number().int().min(0).max(100).optional(),
     cyclesDetail: z.boolean().optional(),
+    refractedShadows: z.boolean().optional(),
     cyclesProof: z.boolean().optional(),
     physicalWindowLight: z.boolean().optional(),
     balanceDaylight: z.boolean().optional(),

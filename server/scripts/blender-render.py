@@ -1579,6 +1579,50 @@ def shade_catalog_duvet_hem(obj):
     mesh.normals_split_custom_set(normals)
 
 
+def is_refractive_shadow_caster(obj):
+    """Recognize closed, smooth dielectric solids imported from a supplier mesh."""
+    if obj.type!='MESH' or not obj.data.vertices or not obj.data.materials:
+        return False
+    for index in {face.material_index for face in obj.data.polygons}:
+        material=obj.data.materials[index]
+        if not material or not material.node_tree:
+            return False
+        output=next((node for node in material.node_tree.nodes if node.type=='OUTPUT_MATERIAL' and node.is_active_output),None)
+        if not output or not output.inputs['Surface'].is_linked or output.inputs['Volume'].is_linked:
+            return False
+        shader=output.inputs['Surface'].links[0].from_node
+        if shader.type!='BSDF_PRINCIPLED':
+            return False
+        inputs=shader.inputs
+        if any(inputs[key].is_linked for key in ('Transmission Weight','Metallic','Roughness','Alpha')):
+            return False
+        if (inputs['Transmission Weight'].default_value<.95 or inputs['Metallic'].default_value>.01
+                or inputs['Roughness'].default_value>.15 or inputs['Alpha'].default_value<.999):
+            return False
+    import bmesh
+    mesh=bmesh.new()
+    try:
+        mesh.from_mesh(obj.data)
+        bmesh.ops.remove_doubles(mesh,verts=list(mesh.verts),dist=1e-7)
+        return len(mesh.edges)>0 and all(e.is_manifold for e in mesh.edges) and mesh.calc_volume(signed=True)>0
+    finally:
+        mesh.free()
+
+def enable_refracted_shadows(scene):
+    casters = [obj for obj in scene.objects if obj.get('lamna_refractive_shadow_caster')]
+    if not casters:
+        return
+    for obj in casters:
+        obj.cycles.is_caustics_caster = True
+    caster_set = set(casters)
+    for obj in scene.objects:
+        if obj.type == 'MESH' and obj not in caster_set and obj.visible_shadow:
+            obj.cycles.is_caustics_receiver = True
+        elif obj.type == 'LIGHT' and obj.data.type in {'AREA', 'POINT', 'SPOT', 'SUN'}:
+            obj.data.cycles.is_caustics_light = True
+    print(f'[lamna-refracted-shadows] {len(casters)} glass meshes', flush=True)
+
+
 def import_supplier(item, lamp_output=1):
     """Use self-contained GLB data and preserve the supplier's local transforms and material slots."""
     import struct
@@ -1626,6 +1670,10 @@ def import_supplier(item, lamp_output=1):
                 bpy.ops.import_scene.gltf(filepath=model['file'])
         imported = set(bpy.data.objects) - previous
         meshes = [obj for obj in imported if obj.type == 'MESH' and obj.data.vertices]
+        if bpy.context.scene.get('lamna_refracted_shadows') and 'KHR_materials_transmission' in doc.get('extensionsUsed', ()):
+            for obj in meshes:
+                if is_refractive_shadow_caster(obj):
+                    obj['lamna_refractive_shadow_caster'] = True
         if model.get('catalogId', '').startswith('built-in:decor:studio-bed-'):
             for obj in meshes:
                 shade_catalog_duvet_hem(obj)
@@ -5997,7 +6045,12 @@ def prepare_native_scene(scene_data, args):
             raise RatedGlazingError('Rated clear glazing requires the native Cycles renderer.')
         if args.kind != 'panorama_360':
             configure_highlight_glow(bpy.context.scene, lighting.get('highlightGlow'))
-    use_ies = args.save_blend or bpy.context.scene.render.engine == 'CYCLES'
+    scene = bpy.context.scene
+    refracted_shadows = (lighting.get('refractedShadows') and args.kind != 'panorama_360'
+                         and scene.render.engine == 'CYCLES')
+    if refracted_shadows:
+        scene['lamna_refracted_shadows'] = True
+    use_ies = args.save_blend or scene.render.engine == 'CYCLES'
     rw, rd, rh = build_scene(scene_data, use_ies=use_ies)
     camera = scene_data.get('camera') or {}
     interior_eevee_daylight = (
@@ -6037,6 +6090,8 @@ def prepare_native_scene(scene_data, args):
         add_frosted_sky_transfer([room, *connected_rooms], camera, lighting)
     if not fill and not has_skylight:
         add_default_lighting_if_empty(scene_data, rw, rd, rh)
+    if refracted_shadows:
+        enable_refracted_shadows(scene)
     add_camera(args.kind, rw, rd, rh, camera, (room.get('minX', 0)/1000, room.get('minZ', 0)/1000), scene_data.get('stillFocus'))
     return backdrop_strength, shoulder, rh
 

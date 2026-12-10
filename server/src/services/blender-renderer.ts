@@ -273,6 +273,7 @@ export interface BlenderLighting {
   removeSkySun?: boolean;
   highlightGlow?: number;
   cyclesDetail?: boolean;
+  refractedShadows?: boolean;
   cyclesProof?: boolean;
   interiorProfile?: 'photographic-v1';
   physicalWindowLight?: boolean;

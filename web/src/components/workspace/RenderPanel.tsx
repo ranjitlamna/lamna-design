@@ -300,6 +300,7 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
   const selectedEngine = engineChoice ?? (usingLocal || health?.photorealReady ? preferredCyclesEngine : 'eevee');
   const engine = usingLocal && selectedEngine !== 'eevee' ? preferredCyclesEngine : selectedEngine;
   const [cyclesQuality, setCyclesQuality] = useState<'standard' | 'detailed' | 'proof'>('standard');
+  const [refractedShadows, setRefractedShadows] = useState<boolean>();
   const [keepBlend, setKeepBlend] = useState(false);
   const [keepSceneLinear, setKeepSceneLinear] = useState(false);
   const canKeepBlend = !usingLocal && engine !== 'eevee' && (cyclesQuality === 'proof' || cyclesQuality === 'detailed');
@@ -441,6 +442,7 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
       ...(timeOfDay !== 'night' && sunSource !== 'diffuse' && sunDiameterDeg !== .53 && { sunDiameterDeg }),
       ...(timeOfDay !== 'night' && sunSource === 'project' && projectSunOutputPercent !== 100 && { projectSunOutputPercent }),
       ...(engine !== 'eevee' && cyclesDetail && { cyclesDetail }),
+      ...(engine !== 'eevee' && refractedShadows !== undefined && { refractedShadows }),
       ...(engine !== 'eevee' && cyclesQuality === 'proof' && { cyclesProof: true }),
       ...(engine !== 'eevee' && photographicProfile && { interiorProfile: 'photographic-v1' as const }),
       // An explicitly neutral night sky differs from the legacy night HDRI default.
@@ -449,6 +451,13 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
     ...(stylePrompt.trim() ? { stylePrompt: stylePrompt.trim() } : {}),
     ...(referenceImageDataUrl ? { referenceImageDataUrl } : {}),
   };
+  const refractedShadowsControl = engine !== 'eevee' && (
+    <label className="mt-2 flex items-start gap-2 text-[11px] text-slate-600">
+      <input type="checkbox" aria-label="Refracted glass shadows" checked={refractedShadows ?? false}
+        onChange={event => setRefractedShadows(event.target.checked)} />
+      <span>Refracted glass shadows <span className="text-slate-500">(can take longer)</span></span>
+    </label>
+  );
   const stillFocus = aperture > 0 ? {
     apertureFStop: aperture,
     ...(focusDistance && { distanceM: Number(focusDistance) }),
@@ -542,6 +551,7 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
     setTimeOfDay(time);
     setEngine(selectedEngine);
     setCyclesQuality(lighting.cyclesDetail ? 'detailed' : lighting.cyclesProof ? 'proof' : 'standard');
+    setRefractedShadows(lighting.refractedShadows);
     setPhotographicProfile(lighting.interiorProfile === 'photographic-v1');
     setEnvironment(lighting.hdri ?? (time === 'night' ? 'night.hdr' : ''));
     setHdriStrength(lighting.hdriStrength);
@@ -1873,6 +1883,7 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
           </button>
           <SaveViewButton className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-50" />
         </div>
+        {refractedShadowsControl}
         {framePreview}
       </div>
       {refrigeratorClashes.map(item => <p key={item.id} role="status" className="mb-3 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
@@ -2387,6 +2398,7 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
             <span>High detail for stills <span className="text-slate-500">(slower, more light samples and bounces)</span></span>
           </label>}
         </div>
+        {refractedShadowsControl}
         {canKeepBlend && (
           <label className="mt-2 flex items-center gap-2" title="Save the Cycles scene with its textures. Lamna applies still highlight roll-off when encoding the PNG.">
             <input type="checkbox" checked={keepBlend} onChange={event => setKeepBlend(event.target.checked)} />
