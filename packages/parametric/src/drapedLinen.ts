@@ -194,11 +194,21 @@ export function drapedLinenMesh(part: FurniturePart, decor: readonly DecorInstan
   let surface: SurfaceHeight | undefined;
   let layeredThrow = false;
   let bedSurface: SurfaceHeight | undefined;
-  let bedFootprint: { halfWidth: number; halfDepth: number; x: number; y: number; yaw: number } | undefined;
+  let hangingFootprint: { halfWidth: number; halfDepth: number; x: number; y: number; yaw: number } | undefined;
   for (const item of decor) {
     const seat = sofaSurfaceHeight(item, cx, cz);
     if (seat !== undefined && Math.abs(seat - intendedHeight) < 160) {
       surface = (x, z) => sofaSurfaceHeight(item, x, z);
+      if (part.linen === 'throw' && part.beddingDrape === 'hanging') {
+        const fit = furnitureModelFit(item);
+        if (fit) hangingFootprint = {
+          halfWidth: fit.width / 2,
+          halfDepth: fit.depth / 2,
+          x: item.position.x,
+          y: item.position.y,
+          yaw: item.orientation * Math.PI / 180,
+        };
+      }
       break;
     }
     const model = placedFurnitureModel(item);
@@ -215,7 +225,7 @@ export function drapedLinenMesh(part: FurniturePart, decor: readonly DecorInstan
       layeredThrow = part.linen === 'throw';
       surface = layeredThrow ? layeredBedSurface(heightAt, decor) : heightAt;
       if (part.beddingDrape === 'hanging') {
-        bedFootprint = {
+        hangingFootprint = {
           halfWidth: model.defaultWidth * item.scale * (item.sizeFactors?.width ?? 1) / 2,
           halfDepth: model.defaultDepth * item.scale * (item.sizeFactors?.depth ?? 1) / 2,
           x: item.position.x,
@@ -249,15 +259,16 @@ export function drapedLinenMesh(part: FurniturePart, decor: readonly DecorInstan
     const wx = cx+cos*x+sin*z, wz = cz+cos*z-sin*x;
     let top = surface(wx,wz);
     if (top === undefined) {
-      // The built-in hem is shallow. Fabric extending beyond the bed falls
-      // from the edge of its last support, with room for the underlying frame.
-      if (bedSurface) {
+      // The built-in hem is shallow. Unsupported fabric falls
+      // from the edge of its last support, with room for the furniture frame.
+      if (bedSurface || hangingFootprint) {
+        const supportAt = bedSurface ?? surface;
         let inside = 0;
         let outside = 1;
-        let edge = bedSurface(cx, cz)!;
+        let edge = supportAt(cx, cz)!;
         for (let step = 0; step < 8; step++) {
           const t = (inside + outside) / 2;
-          const height = bedSurface(cx + t * (wx - cx), cz + t * (wz - cz));
+          const height = supportAt(cx + t * (wx - cx), cz + t * (wz - cz));
           if (height === undefined) outside = t;
           else {
             inside = t;
@@ -267,27 +278,27 @@ export function drapedLinenMesh(part: FurniturePart, decor: readonly DecorInstan
         const distance = Math.hypot(x, z);
         const overhang = (1 - inside) * distance;
         const thickness = (positions[i+1]! - positions[i+1+bottomSkinStart]!) * h;
-        // Bend the unsupported length around the mattress before it hangs.
+        // Bend the unsupported length around the furniture before it hangs.
         // Keeping its full horizontal span as well as its drop stretches the
         // mesh into a rigid-looking ramp.
         const bending = Math.max(0, overhang - radius);
         let fall = bending * .95;
-        if (bedFootprint) {
-          const c = Math.cos(bedFootprint.yaw), s = Math.sin(bedFootprint.yaw);
-          const deltaX = cx - bedFootprint.x, deltaY = cz - bedFootprint.y;
+        if (hangingFootprint) {
+          const c = Math.cos(hangingFootprint.yaw), s = Math.sin(hangingFootprint.yaw);
+          const deltaX = cx - hangingFootprint.x, deltaY = cz - hangingFootprint.y;
           const fromX = c * deltaX - s * deltaY, fromZ = s * deltaX + c * deltaY;
           const stepX = c * (wx - cx) - s * (wz - cz), stepZ = s * (wx - cx) + c * (wz - cz);
-          const exitX = stepX === 0 ? Infinity : (Math.sign(stepX) * bedFootprint.halfWidth - fromX) / stepX;
-          const exitZ = stepZ === 0 ? Infinity : (Math.sign(stepZ) * bedFootprint.halfDepth - fromZ) / stepZ;
+          const exitX = stepX === 0 ? Infinity : (Math.sign(stepX) * hangingFootprint.halfWidth - fromX) / stepX;
+          const exitZ = stepZ === 0 ? Infinity : (Math.sign(stepZ) * hangingFootprint.halfDepth - fromZ) / stepZ;
           // The duvet's sampled top can end before the frame. Keep the
           // vertical skirt outside the frame, even over a rounded corner.
-          const frameExit = Math.max(inside, Math.min(exitX, exitZ));
-          const bendRadius = 34;
-          const freeLength = Math.max(0, (1 - frameExit) * distance - radius);
+          const furnitureExit = Math.max(inside, Math.min(exitX, exitZ));
+          const bendRadius = bedSurface ? 34 : 52;
+          const freeLength = Math.max(0, (1 - furnitureExit) * distance - radius);
           const angle = Math.min(Math.PI / 2, freeLength / bendRadius);
           fall = bendRadius * (1 - Math.cos(angle)) + Math.max(0, freeLength - bendRadius * angle);
           const floorRun = Math.max(0, fall - edge + 2);
-          const horizontal = frameExit * distance + radius + bendRadius * Math.sin(angle) + floorRun;
+          const horizontal = furnitureExit * distance + radius + bendRadius * Math.sin(angle) + floorRun;
           if (distance > 0 && horizontal < distance) {
             hanging.set(i, Math.max(0, angle - floorRun / bendRadius));
             const scale = horizontal / distance;
@@ -348,13 +359,22 @@ export function drapedLinenMesh(part: FurniturePart, decor: readonly DecorInstan
   // A bed throw spans a broader, continuous surface. Spread the lift over more
   // vertices so the transition to an unsupported edge does not form a sharp kink.
   const slope = layeredThrow ? 1.35 : part.linen === 'throw' ? 2.4 : 1.55;
-  const sweeps = layeredThrow ? 5 : 2;
+  const sweeps = layeredThrow || (hangingFootprint && !bedSurface) ? 5 : 2;
   const relax = (a: number, b: number) => {
     // The free hem may hang vertically. Tension across the supporting surface
     // must not flatten successive rows of that hanging section.
-    if (hanging.has(a) && hanging.has(b)) return;
+    const hangingEdge = hanging.has(a) && hanging.has(b);
+    if (hangingEdge && bedSurface) return;
     const dx = (positions[a]!-positions[b]!)*w, dz = (positions[a+2]!-positions[b+2]!)*d;
-    const lift = positions[b+1]! - slope*Math.hypot(dx,dz)/h - positions[a+1]!;
+    let allowedRise = slope * Math.hypot(dx, dz);
+    if (hangingEdge) {
+      // A curved sofa arm can stop supporting one row before its neighbour.
+      // Bound the drop across those rows using the fabric's original length.
+      const flatX = (mesh.positions[a]! - mesh.positions[b]!) * w;
+      const flatZ = (mesh.positions[a+2]! - mesh.positions[b+2]!) * d;
+      allowedRise = 1.15 * Math.hypot(flatX, flatZ);
+    }
+    const lift = positions[b+1]! - allowedRise/h - positions[a+1]!;
     if (lift > 0) {
       positions[a+1] = positions[a+1]!+lift;
       positions[a+1+bottomSkinStart] = positions[a+1+bottomSkinStart]!+lift;

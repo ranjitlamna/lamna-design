@@ -436,6 +436,39 @@ it('drapes across the bundled sofa arm without changing the standalone throw mes
   expect(drapedLinenMesh(part, [])).toBeUndefined();
 });
 
+it('hangs a throw over a sofa arm without stretching the free hem across adjacent rows', () => {
+  const sofa = { ...placeCatalogDecor(entry('studio-sofa-cloud'), room, point, 'sofa'), scale: 1.04 };
+  const position = { x: point.x + 1055, y: point.y + 330 };
+  const linen = { ...placeCatalogDecor(entry('acc-throw'), { ...room, decor: [sofa] }, position, 'throw'),
+    z: 457, orientation: 15, scale: .7 };
+  const part = catalogFurnitureParts(linen)[0]!;
+  const fitted = drapedLinenMesh(part, [sofa])!;
+  const hanging = drapedLinenMesh({ ...part, beddingDrape: 'hanging' }, [sofa])!;
+  const original = bedLinenMesh('throw');
+  const [width, height, depth] = part.size;
+  const lowerHem = (mesh: typeof fitted) => {
+    let lower = Infinity;
+    for (let i = 1; i < mesh.positions.length / 2; i += 3) lower = Math.min(lower, mesh.positions[i]!);
+    return lower * height + part.center[1];
+  };
+  expect(lowerHem(hanging)).toBeLessThan(lowerHem(fitted) - 100);
+  const edgeLength = (mesh: typeof fitted, a: number, b: number) => Math.hypot(
+    (mesh.positions[3 * a]! - mesh.positions[3 * b]!) * width,
+    (mesh.positions[3 * a + 1]! - mesh.positions[3 * b + 1]!) * height,
+    (mesh.positions[3 * a + 2]! - mesh.positions[3 * b + 2]!) * depth,
+  );
+  let maxStretch = 0;
+  for (let i = 0; i < original.indices.length; i += 3) {
+    const face = original.indices.slice(i, i + 3);
+    if (face.some(vertex => 6 * (vertex + 1) > original.positions.length)) continue;
+    for (let v = 0; v < 3; v++) {
+      const a = face[v]!, b = face[(v + 1) % 3]!;
+      maxStretch = Math.max(maxStretch, edgeLength(hanging, a, b) / edgeLength(original, a, b));
+    }
+  }
+  expect(maxStretch).toBeLessThan(3);
+});
+
 it('fits a throw over a bed and the quilt resting on it', () => {
   const bed = { ...placeCatalogDecor(entry('bed-king'), room, point, 'bed'), orientation: 38 };
   const quilt = { ...placeCatalogDecor(entry('acc-quilt'), room, point, 'quilt'), z: bed.z + 605, orientation: 38 };

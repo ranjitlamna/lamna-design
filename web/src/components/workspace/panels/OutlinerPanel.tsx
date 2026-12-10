@@ -335,8 +335,8 @@ export function OutlinerPanel() {
                           }}>Fit to nearby window</button>
                         </>}
                         {!modelUrl && /^built-in:decor:acc-(?:quilt|throw)$/.test(item.catalogItemId) &&
-                          <Field label="Bed edge drape">
-                            <select aria-label="Bed edge drape" className="ws-input" value={item.beddingDrape ?? 'fitted'} disabled={workflowLocked}
+                          <Field label="Edge drape">
+                            <select aria-label="Edge drape" className="ws-input" value={item.beddingDrape ?? 'fitted'} disabled={workflowLocked}
                               onChange={event => useDesignStore.getState().updateDecor(room.id, item.id, {
                                 beddingDrape: event.target.value === 'hanging' ? 'hanging' : undefined,
                               })}>
