@@ -2170,7 +2170,7 @@ function RectangularFloorTilingMesh({ tiling, roomFinish }: FloorTilingProps) {
 }
 
 function useRectangularCeramicMaterial(
-  tile?: Pick<FloorTiling, 'tileWidth' | 'tileHeight' | 'grout' | 'groutColor' | 'color' | 'finish' | 'surfaceMaterial' | 'stoneRepeatMm' | 'woodRepeatMm' | 'roomFinishRepeat'>,
+  tile?: Pick<FloorTiling, 'tileWidth' | 'tileHeight' | 'grout' | 'groutColor' | 'color' | 'finish' | 'surfaceMaterial' | 'stoneRepeatMm' | 'woodGrain' | 'woodRepeatMm' | 'roomFinishRepeat'>,
   courses = 1,
   roomFinish?: FloorTilingProps['roomFinish'],
 ) {
@@ -2191,16 +2191,18 @@ function useRectangularCeramicMaterial(
   const stone = worktopMarbleTexture(tile?.surfaceMaterial ?? '');
   const concrete = tile?.surfaceMaterial === 'concrete-paver';
   const oak = tile?.surfaceMaterial === 'natural-oak';
+  const plainOak = oak && tile?.woodGrain === 'plain';
   const repeat = oak ? tile?.woodRepeatMm ?? 1800
     : tile?.stoneRepeatMm ?? (concrete ? 4000 : worktopDefaultRepeatMm(stone));
   const roomKey = roomColor ? JSON.stringify([photo, cataloguePhoto?.uuid, roomRoughness, roomNormal, repeatX, repeatY, mirror]) : '';
-  const cacheKey = color && `ceramicTile|${color}|${pitchX}x${pitchY}|${gap}|${courses}|${groutColor}|${roughness}|${stone ?? (concrete ? 'concrete' : oak ? 'oak' : '')}|${repeat}|${roomKey}`;
+  const cacheKey = color && `ceramicTile|${color}|${pitchX}x${pitchY}|${gap}|${courses}|${groutColor}|${roughness}|${stone ?? (concrete ? 'concrete' : oak ? 'oak' : '')}|${repeat}|${roomKey}|${plainOak}`;
   const matRef = useMemo(() => {
     if (!cacheKey || !color) return undefined;
     let m = getCachedMaterial(cacheKey);
     if (!m && oak) {
+      const texturePrefix = plainOak ? '/tile-surfaces/oak-front-' : '/tile-surfaces/oak-';
       m = oakFloorMaterial({ color, groutColor, pitchX, pitchY, gap, courses, repeat, roughness, sealed: !roomColor,
-        texture: suffix => loadTex('/tile-surfaces/oak-' + suffix + '.jpg', suffix === 'color', 1) });
+        plainGrain: plainOak, texture: suffix => loadTex(texturePrefix + suffix + '.jpg', suffix === 'color', 1) });
       setCachedMaterial(cacheKey, m);
     }
     if (!m && (stone || concrete || roomColor)) {
@@ -2267,7 +2269,7 @@ function useRectangularCeramicMaterial(
       setCachedMaterial(cacheKey, m);
     }
     return m;
-  }, [cacheKey, color, gap, pitchX, pitchY, courses, groutColor, roughness, stone, concrete, oak, repeat,
+  }, [cacheKey, color, gap, pitchX, pitchY, courses, groutColor, roughness, stone, concrete, oak, plainOak, repeat,
     cataloguePhoto, photo, roomColor, roomRoughness, roomNormal, repeatX, repeatY, mirror]);
   useEffect(() => {
     if (!cacheKey) return;

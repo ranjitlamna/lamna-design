@@ -3,13 +3,14 @@ import { floorTileNoise } from './floorTileNoise';
 
 export function oakFloorMaterial(options: {
   color: string; groutColor: string; pitchX: number; pitchY: number; gap: number; courses: number;
-  repeat: number; roughness: number; sealed: boolean; texture: (suffix: string) => THREE.Texture;
+  repeat: number; roughness: number; sealed: boolean; plainGrain: boolean; texture: (suffix: string) => THREE.Texture;
 }) {
-  const { color, groutColor, pitchX, pitchY, gap, courses, repeat, roughness, sealed, texture } = options;
+  const { color, groutColor, pitchX, pitchY, gap, courses, repeat, roughness, sealed, plainGrain, texture } = options;
   const [clearcoat, clearcoatRoughness] = roughness < .2 ? [.55, .14]
     : roughness > .5 ? [0, .27] : [.24, .27];
   const material = new THREE.MeshPhysicalMaterial({ color, map: texture('color'),
     normalMap: texture('normal'), roughnessMap: texture('roughness'), clearcoat: sealed ? clearcoat : 0, clearcoatRoughness });
+  material.customProgramCacheKey = () => plainGrain ? 'oak-floor-plain' : 'oak-floor-cathedral';
   material.onBeforeCompile = shader => {
     shader.uniforms.boardPitch = { value: new THREE.Vector2(pitchX, pitchY) };
     shader.uniforms.boardCourses = { value: courses };
@@ -31,16 +32,18 @@ export function oakFloorMaterial(options: {
       vec2 physical = ((fract(cell)-.5)*signUV+.5)*boardPitch;
       bool wide = boardPitch.x >= boardPitch.y;
       vec2 oakUv = (wide ? physical.yx : physical)/sampleWidth + vec2(blue,green);
+      ${plainGrain ? 'oakUv = vec2(oakUv.y, -oakUv.x);' : ''}
       vec2 edges = (.5-abs(fract(cell)-.5))*boardPitch;
       float distanceToJoint = min(edges.x,edges.y);
       float face = jointWidth <= 0. ? 1. : smoothstep(jointWidth*.5,jointWidth*.5+1.,distanceToJoint);
       // Use the same linear scan normalization as the native floor shader.
-      vec3 grain = texture2D(map,oakUv).rgb / vec3(.361,.212,.099);
+      vec3 grain = texture2D(map,oakUv).rgb / vec3(${plainGrain ? '.391736,.255862,.165814' : '.361,.212,.099'});
       diffuseColor.rgb = mix(jointColor, diffuseColor.rgb * grain * (.89 * (.82+.36*red)), face);
     `).replace('#include <roughnessmap_fragment>', `
       float roughnessFactor = mix(.8,oakRoughness.x+oakRoughness.y*texture2D(roughnessMap,oakUv).g,face);
     `).replace('#include <normal_fragment_maps>', `
       vec3 grainNormal = texture2D(normalMap,oakUv).xyz*2.-1.;
+      ${plainGrain ? 'grainNormal.xy = vec2(-grainNormal.y, grainNormal.x);' : ''}
       grainNormal.xy = (wide ? grainNormal.yx : grainNormal.xy)*signUV;
       normal = normalize(tbn * normalize(mix(vec3(0.,0.,1.),grainNormal,face)));
     `).replace('#include <lights_physical_fragment>', THREE.ShaderChunk.lights_physical_fragment.replace(

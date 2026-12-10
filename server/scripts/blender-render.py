@@ -2826,6 +2826,7 @@ def tile_surface_material(tile):
     grout_color = tile.get('groutColor', '#898681')
     surface = tile.get('surfaceMaterial', 'ceramic')
     oak = surface == 'natural-oak'
+    plain_oak = oak and tile.get('woodGrain') == 'plain'
     concrete = surface == 'concrete-paver'
     directional_sheen = tile.get('woodSheenPercent', 0) / 100 if oak else 0
     stone = MARBLE_MAPS.get(surface.replace('-', ' '))
@@ -2838,7 +2839,7 @@ def tile_surface_material(tile):
     elif stone or concrete:
         default_repeat = 4000 if concrete else 1200 if stone == 'travertine-beige' else 1000
         repeat = tile.get('stoneRepeatMm', default_repeat)
-    key = ('floor-tile', surface, repeat, directional_sheen, tile['color'], pitch_x, pitch_y, gap, pattern, finish, grout_color,
+    key = ('floor-tile', surface, plain_oak, repeat, directional_sheen, tile['color'], pitch_x, pitch_y, gap, pattern, finish, grout_color,
            photo_bounds, mirrored, *(room_finish.get(field) for field in ('color', 'albedo', 'roughnessMap', 'normalMap')))
     if key in material_cache:
         return material_cache[key]
@@ -2925,20 +2926,36 @@ def tile_surface_material(tile):
         links.new(math_node('ADD', math_node('MULTIPLY', along, max(pitch_x, pitch_y) / repeat),
                             channels.outputs['Green']), wood.inputs['Y'])
         uv = wood.outputs[0]
-        scanned_color = surface_map(mat, 'oak-color.jpg', uv, color_space='sRGB')
+        scan = 'oak-front' if plain_oak else 'oak'
+        if plain_oak:
+            # The plain scan runs along U. Sample it in the floor's V-aligned grain frame.
+            rotate_scan = nodes.new('ShaderNodeVectorRotate')
+            rotate_scan.rotation_type = 'Z_AXIS'
+            rotate_scan.inputs['Angle'].default_value = -math.pi / 2
+            links.new(uv, rotate_scan.inputs['Vector'])
+            uv = rotate_scan.outputs['Vector']
+        scanned_color = surface_map(mat, scan + '-color.jpg', uv, color_space='sRGB')
         # Remap the scan's tangent axes into the tiling UV frame. The scan
         # runs along V even on horizontal boards, and alternate cuts rotate 180°.
         components = nodes.new('ShaderNodeSeparateXYZ')
-        links.new(surface_map(mat, 'oak-normal.jpg', uv), components.inputs[0])
+        links.new(surface_map(mat, scan + '-normal.jpg', uv), components.inputs[0])
         tangent_color = nodes.new('ShaderNodeCombineXYZ')
         sign = math_node('SUBTRACT', 1, math_node('MULTIPLY', 2, steps))
-        for dest, source in [('X', 'Y' if long_x else 'X'), ('Y', 'X' if long_x else 'Y')]:
-            value = math_node('SUBTRACT', components.outputs[source], .5)
+        # Rotate the sampled normal back into the floor grain frame before
+        # applying the board orientation and its seeded half turn.
+        across_normal = components.outputs['X']
+        along_normal = components.outputs['Y']
+        if plain_oak:
+            across_normal = math_node('SUBTRACT', 1, components.outputs['Y'])
+            along_normal = components.outputs['X']
+        axes = (along_normal, across_normal) if long_x else (across_normal, along_normal)
+        for dest, source in zip(('X', 'Y'), axes):
+            value = math_node('SUBTRACT', source, .5)
             links.new(math_node('ADD', .5, math_node('MULTIPLY', sign, value)), tangent_color.inputs[dest])
         links.new(components.outputs['Z'], tangent_color.inputs['Z'])
         pores = nodes.new('ShaderNodeNormalMap')
         links.new(tangent_color.outputs[0], pores.inputs['Color'])
-        rough_map = surface_map(mat, 'oak-roughness.jpg', uv)
+        rough_map = surface_map(mat, scan + '-roughness.jpg', uv)
         anisotropy = bsdf.inputs.get('Anisotropic') or bsdf.inputs.get('Anisotropic IOR Level')
         if directional_sheen and anisotropy is not None:
             # The UV frame follows the laid board, including rotated and
@@ -2953,7 +2970,7 @@ def tile_surface_material(tile):
         # variation through the growth rings, knots and lighter sapwood.
         normalized = nodes.new('ShaderNodeVectorMath')
         normalized.operation = 'DIVIDE'
-        normalized.inputs[1].default_value = (.361, .212, .099)
+        normalized.inputs[1].default_value = (.391736, .255862, .165814) if plain_oak else (.361, .212, .099)
         links.new(scanned_color, normalized.inputs[0])
         board_color = nodes.new('ShaderNodeVectorMath')
         board_color.operation = 'SCALE'

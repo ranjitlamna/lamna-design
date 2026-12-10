@@ -63,6 +63,13 @@ export function TilingInspector({ wallId }: { wallId: string }) {
         value={floor.stoneRepeatMm ?? (floor.surfaceMaterial === 'concrete-paver' ? 4000 : worktopDefaultRepeatMm(worktopMarbleTexture(floor.surfaceMaterial ?? '')))}
         onChange={stoneRepeatMm => updateFloor(roomId, wallId, { stoneRepeatMm })} />}
       {floor.surfaceMaterial === 'natural-oak' && <>
+        <label className="block text-xs">Oak grain
+          <select aria-label="Oak grain" className="ws-input" value={floor.woodGrain ?? 'cathedral'}
+            onChange={event => updateFloor(roomId, wallId, { woodGrain: event.target.value === 'plain' ? 'plain' : undefined })}>
+            <option value="cathedral">Cathedral grain</option>
+            <option value="plain">Plain grain</option>
+          </select>
+        </label>
         <NumberField label="Oak sample size" unit="mm" min={50} max={10000}
           value={floor.woodRepeatMm ?? 1800} onChange={woodRepeatMm => updateFloor(roomId, wallId, { woodRepeatMm })} />
         <NumberField label="Oak directional sheen in renders" unit="%" min={0} max={100} precision={0}

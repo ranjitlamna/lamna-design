@@ -1061,6 +1061,7 @@ export const FloorTilingSchema = TileSurfaceSchema.extend({
   /** Layout pattern. Defaults to `'grid'` when absent. */
   pattern: TilingPatternSchema.optional(),
   surfaceMaterial: FloorSurfaceMaterialSchema.optional(),
+  woodGrain: z.literal('plain').optional(),
   woodRepeatMm: z.number().min(50).max(10000).optional(),
   woodSheenPercent: z.number().int().min(0).max(100).optional(),
   /** Physical repeat of the selected room photo, independently of tile size. */
