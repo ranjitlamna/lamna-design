@@ -1524,8 +1524,20 @@ def light_supplier_bulbs(meshes, optics, output):
         return
     area_per_source = emitting_area / max(1, len(optics['centers']))
     strength = architectural_aperture_strength(power, area_per_source or 4 * math.pi * radius**2, output, color)
-    for _, bulb in bulb_materials.values():
-        bulb.inputs['Emission Strength'].default_value = strength
+    for material, bulb in bulb_materials.values():
+        emission = bulb.inputs['Emission Strength']
+        emission.default_value = strength
+        nodes, links = material.node_tree.nodes, material.node_tree.links
+        path = nodes.new('ShaderNodeLightPath')
+        visible = nodes.new('ShaderNodeMath')
+        visible.operation = 'LESS_THAN'
+        visible.inputs[1].default_value = .5
+        links.new(path.outputs['Diffuse Depth'], visible.inputs[0])
+        radiance = nodes.new('ShaderNodeMath')
+        radiance.operation = 'MULTIPLY'
+        radiance.inputs[1].default_value = strength
+        links.new(visible.outputs[0], radiance.inputs[0])
+        links.new(radiance.outputs[0], emission)
     for center in optics['centers']:
         emitter = bpy.data.lights.new('Catalogue lamp bulb', 'POINT')
         set_fixture_output(emitter, color, power * output, True)
