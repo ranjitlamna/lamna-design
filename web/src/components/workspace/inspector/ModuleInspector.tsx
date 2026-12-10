@@ -19,6 +19,7 @@ import {
   isBlindCorner,
   classicalShakerFace,
   verticalGrooveFace,
+  groovedMassingProfile,
   resolveCabinetStack,
   setShutterRegionFinish,
   mergeShutterSplit,
@@ -742,6 +743,15 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
       {mod.type === 'massing' ? (
         <>
           <SectionHeader title="Massing (3D)" />
+          {!mod.massingProfile && !mod.importMeshGeometry && mod.width >= 100 && mod.depth >= 12 && (
+            <button
+              type="button"
+              className="rounded border border-[color:var(--border)] px-2 py-0.5 text-xs"
+              onClick={() => set({ massingProfile: groovedMassingProfile(mod.width, mod.depth) })}
+            >
+              Groove front face
+            </button>
+          )}
           <label className="flex items-center gap-2 text-xs">
             <input type="checkbox" checked={mod.massingRoughness !== undefined}
               onChange={(event) => set({ massingRoughness: event.target.checked ? 0.45 : undefined })} />

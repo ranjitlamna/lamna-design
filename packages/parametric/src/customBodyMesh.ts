@@ -117,6 +117,33 @@ export function meshCornerNormals({ positions, index }: CustomBodyMesh, angleDeg
   return normals;
 }
 
+/** An extrudable box outline with a row of bevelled vertical channels on +Z. */
+export function groovedMassingProfile(width: number, depth: number): Module['massingProfile'] {
+  if (width < 100 || depth < 12) return undefined;
+  const halfWidth = width / 2;
+  const halfDepth = depth / 2;
+  const count = Math.min(40, Math.max(3, Math.floor(width / 32) - 1));
+  const pitch = width / (count + 1);
+  const halfOpening = Math.min(7, pitch / 4);
+  const halfBottom = halfOpening - 2.5;
+  const uvPoints = [
+    { u: -halfWidth, v: -halfDepth },
+    { u: halfWidth, v: -halfDepth },
+    { u: halfWidth, v: halfDepth },
+  ];
+  for (let index = count; index > 0; index--) {
+    const centre = -halfWidth + index * pitch;
+    uvPoints.push(
+      { u: centre + halfOpening, v: halfDepth },
+      { u: centre + halfBottom, v: halfDepth - 4 },
+      { u: centre - halfBottom, v: halfDepth - 4 },
+      { u: centre - halfOpening, v: halfDepth },
+    );
+  }
+  uvPoints.push({ u: -halfWidth, v: halfDepth });
+  return { kind: 'polygon', uvPoints };
+}
+
 /** Module-local metres in the editor's Y-up frame. The profile is drawn in plan X/Z. */
 export function customBodyMesh(mod: Module): RenderBodyMesh | undefined {
   if (mod.importMeshGeometry) return mod.importMeshGeometry;

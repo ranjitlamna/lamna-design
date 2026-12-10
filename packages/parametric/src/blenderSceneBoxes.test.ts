@@ -4,7 +4,7 @@ import { cabinetRoughnessMapRange, laminateSampleUv } from './materialAppearance
 import { roomFrontGrain } from './roomFrontGrain.js';
 import type { Module, WardrobeInternal } from '@lamna/types';
 import { cabinetPullParts, looseRecordToModule, moduleToBlenderBoxes } from './blenderSceneBoxes.js';
-import { customBodyCornerUvMetres, meshCornerNormals } from './customBodyMesh.js';
+import { customBodyCornerUvMetres, groovedMassingProfile, meshCornerNormals } from './customBodyMesh.js';
 
 const base: Module = {
   id: 'm1',
@@ -687,6 +687,21 @@ describe('moduleToBlenderBoxes', () => {
     expect(box!.geometry!.positions).not.toEqual(mass.importMeshGeometry.positions);
     expect(box!.geometry!.index).toEqual(mass.importMeshGeometry.index);
     expect(moduleToBlenderBoxes({ ...mass, outerLaminate: undefined })[0]!.geometry!.cornerUvMetres).toBeUndefined();
+  });
+
+  it('exports an oak mass with front grooves inside the original envelope', () => {
+    const width = 1866;
+    const depth = 24;
+    const massingProfile = groovedMassingProfile(width, depth)!;
+    expect(massingProfile.uvPoints).toHaveLength(164);
+    expect(massingProfile.uvPoints.filter(p => p.v === depth / 2 - 4)).toHaveLength(80);
+    const mass = { ...base, type: 'massing' as const, width, depth, height: 881, material: 'Natural Oak' };
+    const [flat] = moduleToBlenderBoxes(mass);
+    const [grooved] = moduleToBlenderBoxes({ ...mass, massingProfile });
+    expect([grooved!.width, grooved!.height, grooved!.depth, grooved!.materialName])
+      .toEqual([flat!.width, flat!.height, flat!.depth, flat!.materialName]);
+    expect(grooved!.geometry!.positions.length).toBeGreaterThan(flat!.geometry!.positions.length);
+    expect(groovedMassingProfile(1866, 8)).toBeUndefined();
   });
 
   it('keeps stock veneer coordinates and smooth side normals on a rotated curved massing body', () => {
