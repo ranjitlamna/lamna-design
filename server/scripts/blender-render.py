@@ -1591,6 +1591,23 @@ def shade_catalog_duvet_hem(obj):
         if any(abs(a.x - b.x) < 1e-6 and abs(a.y - b.y) < 1e-6 and abs(a.z - b.z) > 1e-6
                for a, b in zip(vertices, vertices[1:] + vertices[:1])):
             hem.append(face)
+    if not hem and (uv_layer := mesh.uv_layers.active) is not None:
+        # Baked drapes preserve the sewing coordinates on both sides of the
+        # thickness edge, even where that edge tilts out of the vertical.
+        uv = uv_layer.uv
+        for face in mesh.polygons:
+            material = mesh.materials[face.material_index]
+            if not material or not material.name.startswith('Washed linen') or face.area <= 1e-10:
+                continue
+            loops = list(face.loop_indices)
+            for first, second in zip(loops, loops[1:] + loops[:1]):
+                if (uv[first].vector - uv[second].vector).length > 1e-7:
+                    continue
+                a = mesh.vertices[mesh.loops[first].vertex_index].co
+                b = mesh.vertices[mesh.loops[second].vertex_index].co
+                if (a - b).length > 1e-7:
+                    hem.append(face)
+                    break
     if not hem:
         return
     summed = {}
