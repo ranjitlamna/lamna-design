@@ -105,6 +105,7 @@ export function cabinetPanelSurface(name: string, sheen?: PanelSheen, laminateMa
 function namedMaterialColor(lower: string): string | undefined {
   if (/^#[0-9a-f]{6}$/.test(lower)) return lower;
   if (lower === 'ss-finish') return swatches.steel!;
+  if (lower.replace(/[\s_-]+/g, ' ') === 'beige travertine') return '#a59982';
   const words = lower.split(/[^a-z0-9]+/);
   const match = words.find(word => ['white', 'black', 'ivory', 'grey', 'gray'].includes(word))
     ?? words.find(word => Object.hasOwn(swatches, word));

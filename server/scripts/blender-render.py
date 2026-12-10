@@ -749,11 +749,17 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                 links.new(bump.outputs['Normal'], recess.inputs['Normal'])
                 links.new(recess.outputs['Normal'], bsdf.inputs['Normal'])
         marble = MARBLE_MAPS.get(re.sub(r'[\s_-]+', ' ', finish.strip().lower()))
-        if marble == 'travertine-beige' and not plan_mapping:
-            marble = None
         if marble and (not albedo_path or not os.path.isfile(albedo_path)):
             position = stone_coordinates(mat, panel_uv, plan_rotation, plan_repeat, slab_top, smooth_return=smooth_slab_return)
-            apply_marble_maps(mat, bsdf, marble, roughness, position, not panel_uv and slab_top is None, stone_tint, stone_relief_percent)
+            box_projection = not panel_uv and slab_top is None
+            if marble == 'travertine-beige' and box_projection and not plan_mapping:
+                # Box projection samples all three axes, including the vertical panel faces.
+                scale = mat.node_tree.nodes.new('ShaderNodeVectorMath')
+                scale.operation = 'SCALE'
+                scale.inputs['Scale'].default_value = 1 / 1.2
+                mat.node_tree.links.new(position, scale.inputs[0])
+                position = scale.outputs[0]
+            apply_marble_maps(mat, bsdf, marble, roughness, position, box_projection, stone_tint, stone_relief_percent)
         if finish == 'engineered-quartz':
             nodes, links = mat.node_tree.nodes, mat.node_tree.links
             if plan_mapping and panel_uv and slab_top is not None and (plan_rotation or plan_repeat != (1000, 1000)):

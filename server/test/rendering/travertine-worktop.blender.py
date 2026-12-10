@@ -33,3 +33,19 @@ for fields, expected in (({}, (1 / 1.2, 1 / 1.2, 1)), (
     assert bump.inputs['Height'].links[0].from_node == images['travertine-recovered-height.png']
     assert isclose(bump.inputs['Distance'].default_value,
                    .000133 * fields.get('stoneReliefPercent', 100) / 100, abs_tol=1e-9)
+
+
+panel = worker['add_box']('Stone panel', (.9, .02, .9), (1.4, .3, .45), finish='Beige Travertine')
+nodes = panel.data.materials[0].node_tree.nodes
+images = {node.image.name: node for node in nodes if node.type == 'TEX_IMAGE'}
+assert set(images) == {'travertine-beige-color.jpg', 'travertine-beige-roughness.jpg',
+                       'travertine-recovered-height.png'}
+for node in images.values():
+    assert node.projection == 'BOX'
+    scale = node.inputs['Vector'].links[0].from_node
+    assert scale.operation == 'SCALE'
+    assert isclose(scale.inputs['Scale'].default_value, 1 / 1.2, rel_tol=1e-6)
+
+laminate = worker['add_box']('Catalogue board', (.9, .02, .9), (1.4, .3, .45),
+                             finish='Beige Travertine', laminate_master_id=123)
+assert not any(node.type == 'TEX_IMAGE' for node in laminate.data.materials[0].node_tree.nodes)
