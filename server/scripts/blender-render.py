@@ -3778,7 +3778,29 @@ def window_glazing(finish):
         magnitude = nodes.new('ShaderNodeMath')
         magnitude.operation = 'ABSOLUTE'
         links.new(cosine.outputs['Value'], magnitude.inputs[0])
-        if cycles and not coated:
+        if cycles and coated:
+            response = nodes.new('ShaderNodeValToRGB')
+            response.label = 'Coated window sheet transmission'
+            for index, interface in enumerate(CABINET_AR_INTERFACE_REFLECTANCE):
+                elements = response.color_ramp.elements
+                entry = elements[-1 if index else 0] if index in (0, 20) else elements.new(index / 20)
+                entry.color = (*(pane_transmittance(channel, 1) for channel in interface), 1)
+            links.new(magnitude.outputs[0], response.inputs['Fac'])
+            transmission = response.outputs['Color']
+            links.new(transmission, pass_through.inputs['Color'])
+            reflectance = nodes.new('ShaderNodeVectorMath')
+            reflectance.operation = 'SUBTRACT'
+            reflectance.inputs[0].default_value = (1, 1, 1)
+            links.new(transmission, reflectance.inputs[1])
+            links.new(reflectance.outputs['Vector'], reflection.inputs['Color'])
+            transport = nodes.new('ShaderNodeAddShader')
+            links.new(pass_through.outputs[0], transport.inputs[0])
+            links.new(reflection.outputs[0], transport.inputs[1])
+            links.new(transport.outputs[0], mix.inputs[1])
+            links.new(ray.outputs['Is Shadow Ray'], mix.inputs[0])
+            links.new(mix.outputs[0], nodes.get('Material Output').inputs['Surface'])
+            return mat
+        if cycles:
             def sheet_reflection(incidence):
                 # Use the same lossless slab as cabinet glass. The cabinet
                 # visibility ray crosses two faces while the window is a sheet.

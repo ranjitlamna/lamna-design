@@ -393,26 +393,44 @@ assert frosted.node_tree.get_output_node('EEVEE').target == 'ALL'
 # The native shader uses the same angular response for optical transport
 # and direct-light visibility. The EEVEE material above retains its probe path.
 clear.name = 'Clear window glazing preview test'
-for finish in ('clear', 'anti-reflective'):
-    native_clear = renderer.window_glazing(finish)
-    visibility = native_clear.node_tree.get_output_node('CYCLES').inputs['Surface'].links[0].from_node
-    assert visibility.inputs[0].links[0].from_socket.name == 'Is Shadow Ray'
-    optics = visibility.inputs[1].links[0].from_node
-    shadow = visibility.inputs[2].links[0].from_node
-    assert shadow.name == 'Window shadow transmission'
-    direct_fraction = shadow.inputs['Color'].links[0].from_node
-    assert direct_fraction.operation == 'SUBTRACT' and direct_fraction.inputs[0].default_value == 1
-    reflectance = optics.inputs[0].links[0].from_socket
-    assert direct_fraction.inputs[1].links[0].from_socket == reflectance
-    assert tuple(optics.inputs[2].links[0].from_node.inputs['Color'].default_value) == (1, 1, 1, 1)
-    if finish == 'clear':
-        ramp = reflectance.node.inputs['Color'].links[0].from_node.color_ramp
-        assert math.isclose(ramp.evaluate(1)[0], 1 / 13, abs_tol=1e-6)
-        assert math.isclose(ramp.evaluate(.5)[0], .15187159, abs_tol=1e-6)
-        assert math.isclose(ramp.evaluate(0)[0], 1, abs_tol=1e-6)
-    else:
-        assert math.isclose(reflectance.node.inputs[2].default_value, .009, abs_tol=1e-6)
-    bpy.data.materials.remove(native_clear)
+native_clear = renderer.window_glazing('clear')
+visibility = native_clear.node_tree.get_output_node('CYCLES').inputs['Surface'].links[0].from_node
+assert visibility.inputs[0].links[0].from_socket.name == 'Is Shadow Ray'
+optics = visibility.inputs[1].links[0].from_node
+shadow = visibility.inputs[2].links[0].from_node
+assert shadow.name == 'Window shadow transmission'
+direct_fraction = shadow.inputs['Color'].links[0].from_node
+assert direct_fraction.operation == 'SUBTRACT' and direct_fraction.inputs[0].default_value == 1
+reflectance = optics.inputs[0].links[0].from_socket
+assert direct_fraction.inputs[1].links[0].from_socket == reflectance
+assert tuple(optics.inputs[2].links[0].from_node.inputs['Color'].default_value) == (1, 1, 1, 1)
+ramp = reflectance.node.inputs['Color'].links[0].from_node.color_ramp
+assert math.isclose(ramp.evaluate(1)[0], 1 / 13, abs_tol=1e-6)
+assert math.isclose(ramp.evaluate(.5)[0], .15187159, abs_tol=1e-6)
+assert math.isclose(ramp.evaluate(0)[0], 1, abs_tol=1e-6)
+bpy.data.materials.remove(native_clear)
+
+coated = renderer.window_glazing('anti-reflective')
+visibility = coated.node_tree.get_output_node('CYCLES').inputs['Surface'].links[0].from_node
+assert visibility.inputs[0].links[0].from_socket.name == 'Is Shadow Ray'
+optics = visibility.inputs[1].links[0].from_node
+assert optics.type == 'ADD_SHADER'
+direct = visibility.inputs[2].links[0].from_node
+assert direct.type == 'BSDF_TRANSPARENT'
+assert optics.inputs[0].links[0].from_node == direct
+fraction = direct.inputs['Color'].links[0].from_socket
+reflection = optics.inputs[1].links[0].from_node
+assert reflection.type == 'BSDF_GLOSSY'
+reflectance = reflection.inputs['Color'].links[0].from_node
+assert reflectance.operation == 'SUBTRACT'
+assert reflectance.inputs[1].links[0].from_socket == fraction
+ramp = fraction.node.color_ramp
+for incidence in (0, .5, 1):
+    table = renderer.CABINET_AR_INTERFACE_REFLECTANCE[round(20 * incidence)]
+    wanted = [renderer.pane_transmittance(channel, 1) for channel in table]
+    for actual, expected in zip(ramp.evaluate(incidence)[:3], wanted):
+        assert math.isclose(actual, expected, abs_tol=1e-6)
+bpy.data.materials.remove(coated)
 clear.name = 'Clear window glazing'
 
 # Keep the ordinary glazing shader when there is no Sun. With sunlight,
