@@ -1,4 +1,4 @@
-import type { ModuleStyle } from '@lamna/types';
+import type { CabinetGlassCoating, ModuleStyle } from '@lamna/types';
 import type { PanelSolid } from './panelsOf.js';
 import type { RenderBodyMesh } from './customBodyMesh.js';
 
@@ -7,6 +7,10 @@ export const DEFAULT_CABINET_GLASS_ROUGHNESS = .055;
 export const DEFAULT_CABINET_GLASS_REED_DEPTH_MM = 1.5;
 export const CABINET_GLASS_AR_FILM_IOR = Math.sqrt(1.5);
 export const CABINET_GLASS_AR_FILM_NM = 550 / (4 * CABINET_GLASS_AR_FILM_IOR);
+export const CABINET_GLASS_FILM_IOR: Record<CabinetGlassCoating, number> = {
+  'anti-reflective': CABINET_GLASS_AR_FILM_IOR,
+  'low-reflection': 1.38,
+};
 const cabinetGlassFrameFinishes = {
   'powder-coated-black': { color: '#303234', roughness: .48, metalness: 0, radiusMm: .6 },
   'satin-brass': { color: '#d9b77a', roughness: .32, metalness: 1, radiusMm: .6 },
@@ -66,7 +70,7 @@ export function reededGlassMesh([width, height, depth]: PanelSolid['boxSize'], r
 export function cabinetGlassParts(front: PanelSolid, style?: GlassStyle): {
   glass: FrontBox; frame: FrontBox[]; frameFinish: typeof GLASS_FRAME_FINISH; reeded?: boolean;
   roughness?: number;
-  antiReflective?: true;
+  coating?: CabinetGlassCoating;
   reedDepthMm?: number;
   tint?: typeof CABINET_GLASS_TINTS[keyof typeof CABINET_GLASS_TINTS];
 } | undefined {
@@ -77,7 +81,7 @@ export function cabinetGlassParts(front: PanelSolid, style?: GlassStyle): {
   const reeded = style.glassTexture === 'reeded' && front.thicknessAxis[2] && !front.shape;
   const frameFinish = style.glassFrameFinish ? cabinetGlassFrameFinishes[style.glassFrameFinish] : GLASS_FRAME_FINISH;
   const appearance = { frameFinish, ...(tint && { tint }), ...(reeded && { reeded: true, reedDepthMm: style.glassReedDepthMm }),
-    ...(!reeded && !front.shape && front.thicknessAxis[2] && style.glassCoating === 'anti-reflective' && { antiReflective: true as const }),
+    ...(!reeded && !front.shape && front.thicknessAxis[2] && style.glassCoating && { coating: style.glassCoating }),
     ...(style.glassRoughness !== undefined && { roughness: style.glassRoughness }) };
   if (!member || Math.min(width, height) < 2 * member + 30 || !front.thicknessAxis[2] || front.shape) {
     const paneDepth = front.thicknessAxis[2] && !front.shape

@@ -50,12 +50,30 @@ assert np.isclose(polished.node_tree.nodes.get('Principled BSDF').inputs['Roughn
 assert np.isclose(clear_surface.inputs['Roughness'].default_value, .055)
 clear_color = np.array(clear_surface.inputs['Base Color'].default_value[:3])
 assert not clear.node_tree.nodes.get('Material Output').inputs['Volume'].is_linked
-coated = glass(anti_reflective=True)
+coated = glass(coating='anti-reflective')
 coated_surface = coated.node_tree.nodes.get('Principled BSDF')
 assert coated != clear
 assert coated_surface.inputs['IOR'].default_value == clear_surface.inputs['IOR'].default_value
 assert np.isclose(coated_surface.inputs['Thin Film Thickness'].default_value, native['CABINET_AR_FILM_NM'])
-assert glass(parallel=False, anti_reflective=True) == glass(parallel=False)
+assert glass(parallel=False, coating='anti-reflective') == glass(parallel=False)
+low_reflection = glass(coating='low-reflection')
+low_surface = low_reflection.node_tree.nodes.get('Principled BSDF')
+assert low_reflection not in (clear, coated)
+assert low_surface.inputs['IOR'].default_value == clear_surface.inputs['IOR'].default_value
+assert np.isclose(low_surface.inputs['Thin Film IOR'].default_value, 1.38)
+assert np.isclose(low_surface.inputs['Thin Film Thickness'].default_value, 550 / (4 * 1.38))
+assert glass(parallel=False, coating='low-reflection') == glass(parallel=False)
+assert glass(etched=True, coating='low-reflection') == glass(etched=True)
+
+def direct_green(material, ramp_label):
+    ramp = next(node.color_ramp for node in material.node_tree.nodes if node.label == ramp_label)
+    return ramp.elements[-1].color[1] ** 2
+
+clear_green = direct_green(clear, 'Clear glass direct transmission per face')
+coated_green = direct_green(coated, 'Coated glass direct transmission per face')
+low_green = direct_green(low_reflection, 'Coated glass direct transmission per face')
+assert clear_green < low_green < coated_green
+assert np.isclose(low_green, .966, atol=.003)
 slabs = []
 for x, thickness in ((-1.35, .005), (-.45, .005), (.45, .010), (1.35, .015)):
     bpy.ops.mesh.primitive_cube_add(size=1, location=(x, 0, 0))
@@ -89,7 +107,7 @@ with tempfile.TemporaryDirectory() as folder:
             assert np.allclose(measured, expected, atol=.03), (color, length, measured, expected)
 
     slabs[0].data.materials[0] = coated
-    slabs[1].data.materials[0] = glass(tint='#dbdee2', anti_reflective=True)
+    slabs[1].data.materials[0] = glass(tint='#dbdee2', coating='anti-reflective')
     scene.render.filepath = str(Path(folder) / 'coated.exr')
     bpy.ops.render.render(write_still=True)
     image = bpy.data.images.load(scene.render.filepath, check_existing=False)
@@ -106,4 +124,4 @@ native['build_scene']({'rooms': [{'modules': [
     {'x': 100, 'z': 100, 'y': 800, 'width': 500, 'depth': 5, 'height': 1200,
      'cabinetGlass': True, 'cabinetGlassCoating': 'anti-reflective', 'cabinetGlassTint': '#dbdee2'},
 ]}]})
-assert bpy.data.objects['Mod0'].data.materials[0] == glass(tint='#dbdee2', anti_reflective=True)
+assert bpy.data.objects['Mod0'].data.materials[0] == glass(tint='#dbdee2', coating='anti-reflective')

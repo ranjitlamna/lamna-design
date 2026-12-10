@@ -1,4 +1,4 @@
-import type { Module, ModuleStyle, WardrobeInternal } from '@lamna/types';
+import type { CabinetGlassCoating, Module, ModuleStyle, WardrobeInternal } from '@lamna/types';
 import { ModuleSchema } from '@lamna/types';
 import {
   moduleCarcassCenterYMm,
@@ -26,7 +26,7 @@ export interface BlenderSceneBox {
   wardrobeRail?: true;
   cabinetGlassTint?: string;
   cabinetGlassRoughness?: number;
-  cabinetGlassCoating?: 'anti-reflective';
+  cabinetGlassCoating?: CabinetGlassCoating;
   automaticCountertop?: true;
   photoAnchor?: [number, number];
   oakStockUvOrigin?: [number, number];
@@ -309,7 +309,7 @@ export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Pu
     }
     const glass = renderSavedFronts ? cabinetGlassParts(s, style) : undefined;
     const glassRoughness = glass?.roughness === undefined ? {} : { cabinetGlassRoughness: glass.roughness };
-    const glassCoating = glass?.antiReflective ? { cabinetGlassCoating: 'anti-reflective' as const } : {};
+    const glassCoating = glass?.coating ? { cabinetGlassCoating: glass.coating } : {};
     if (glass?.frame.length) {
       const partAt = ({ size, offset }: typeof glass.glass, material: string) => solidToBox(mod, {
         origin: [s.origin[0] + offset[0], s.origin[1] + offset[1], s.origin[2] + offset[2]],

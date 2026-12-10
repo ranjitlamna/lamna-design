@@ -189,12 +189,12 @@ describe('moduleToBlenderBoxes', () => {
     expect(panelsOf(unit, undefined, { style: reeded })).toEqual(panelsOf(unit, undefined, { style: smooth }));
   });
 
-  it('adds anti-reflection only to the optical finish of a smooth pane', () => {
+  it.each(['anti-reflective', 'low-reflection'] as const)('adds %s only to the optical finish of a smooth pane', (profile) => {
     const style = { doorStyle: 'glass' as const, glassFrameWidthMm: 24, glassTint: 'bronze' as const };
-    const coating = { glassCoating: 'anti-reflective' as const };
+    const coating = { glassCoating: profile };
     const baseline = moduleToBlenderBoxes(base, style);
     expect(moduleToBlenderBoxes(base, { ...style, ...coating })).toEqual(baseline.map(part =>
-      part.cabinetGlass ? { ...part, cabinetGlassCoating: 'anti-reflective' } : part));
+      part.cabinetGlass ? { ...part, cabinetGlassCoating: profile } : part));
     const reeded = { ...style, glassTexture: 'reeded' as const };
     expect(moduleToBlenderBoxes(base, { ...reeded, ...coating })).toEqual(moduleToBlenderBoxes(base, reeded));
   });

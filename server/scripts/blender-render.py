@@ -3507,6 +3507,37 @@ CABINET_AR_INTERFACE_REFLECTANCE = (
 )
 
 
+# Blender Cycles calibration for a quarter-wave film at index 1.38.
+CABINET_LOW_REFLECTION_FILM_IOR = 1.38
+CABINET_LOW_REFLECTION_INTERFACE_REFLECTANCE = (
+    (1, 1, 1),
+    (0.73652, 0.73251, 0.72729),
+    (0.55003, 0.54391, 0.53583),
+    (0.41152, 0.40441, 0.39501),
+    (0.31077, 0.30337, 0.29361),
+    (0.23600, 0.22869, 0.21911),
+    (0.18049, 0.17348, 0.16443),
+    (0.13851, 0.13193, 0.12362),
+    (0.10730, 0.10120, 0.09366),
+    (0.08400, 0.07840, 0.07170),
+    (0.06642, 0.06129, 0.05538),
+    (0.05342, 0.04870, 0.04349),
+    (0.04377, 0.03939, 0.03479),
+    (0.03659, 0.03257, 0.02862),
+    (0.03128, 0.02756, 0.02418),
+    (0.02740, 0.02392, 0.02105),
+    (0.02461, 0.02136, 0.01898),
+    (0.02259, 0.01956, 0.01767),
+    (0.02119, 0.01836, 0.01697),
+    (0.02024, 0.01762, 0.01675),
+    (0.01966, 0.01724, 0.01690),
+)
+CABINET_GLASS_COATINGS = {
+    'anti-reflective': (CABINET_AR_FILM_IOR, CABINET_AR_INTERFACE_REFLECTANCE),
+    'low-reflection': (CABINET_LOW_REFLECTION_FILM_IOR, CABINET_LOW_REFLECTION_INTERFACE_REFLECTANCE),
+}
+
+
 def pane_transmittance(reflectance, single_pass):
     reflected = reflectance * single_pass
     denominator = (1 - reflected) * (1 + reflected)
@@ -3541,7 +3572,7 @@ def angular_glazing_response(nodes, links, cosine, evaluate, label):
     return curve.outputs['Color']
 
 
-def cabinet_shadow_color(nodes, links, ior, tint=None, thickness_mm=5, parallel=True, anti_reflective=False):
+def cabinet_shadow_color(nodes, links, ior, tint=None, thickness_mm=5, parallel=True, coating_reflectance=None):
     geometry = nodes.new('ShaderNodeNewGeometry')
     angle = nodes.new('ShaderNodeVectorMath')
     angle.operation = 'DOT_PRODUCT'
@@ -3552,14 +3583,14 @@ def cabinet_shadow_color(nodes, links, ior, tint=None, thickness_mm=5, parallel=
     cosine = nodes.new('ShaderNodeMath')
     cosine.operation = 'ABSOLUTE'
     links.new(angle.outputs['Value'], cosine.inputs[0])
-    if tint is None and not anti_reflective:
+    if tint is None and coating_reflectance is None:
         evaluate = parallel_pane_shadow_weight if parallel else cabinet_shadow_transmittance
         return angular_glazing_response(nodes, links, cosine.outputs[0],
             lambda incidence: evaluate(incidence, ior), 'Clear glass direct transmission per face')
     # The visibility ray is straight, but the absorbed energy depends on how
     # far the refracted beam travels inside a parallel glass pane.
     curve = nodes.new('ShaderNodeValToRGB')
-    curve.label = 'Coated glass direct transmission per face' if anti_reflective else 'Tinted glass direct transmission per face'
+    curve.label = 'Coated glass direct transmission per face' if coating_reflectance is not None else 'Tinted glass direct transmission per face'
     tint = tint or (1, 1, 1)
     for index in range(21):
         incidence = index / 20
@@ -3568,8 +3599,8 @@ def cabinet_shadow_color(nodes, links, ior, tint=None, thickness_mm=5, parallel=
         element = (curve.color_ramp.elements[-1 if index else 0] if index in (0, 20)
                    else curve.color_ramp.elements.new(incidence))
         bulk = [channel ** (2 * tint_path) for channel in tint]
-        if anti_reflective:
-            reflection = CABINET_AR_INTERFACE_REFLECTANCE[index]
+        if coating_reflectance is not None:
+            reflection = coating_reflectance[index]
             element.color = (*(math.sqrt(pane_transmittance(r, t)) for r, t in zip(reflection, bulk)), 1)
         else:
             element.color = (*(parallel_pane_shadow_weight(incidence, ior, t) for t in bulk), 1)
@@ -3577,7 +3608,7 @@ def cabinet_shadow_color(nodes, links, ior, tint=None, thickness_mm=5, parallel=
     return curve.outputs['Color']
 
 
-def cabinet_glazing(etched=False, tint=None, thickness_mm=5, parallel=True, roughness=None, anti_reflective=False):
+def cabinet_glazing(etched=False, tint=None, thickness_mm=5, parallel=True, roughness=None, coating=None):
     name = 'Etched pendant glass' if etched else 'Clear cabinet glass'
     if tint:
         name = f'Tinted cabinet glass {tint} {thickness_mm:g} {parallel}'
@@ -3585,9 +3616,9 @@ def cabinet_glazing(etched=False, tint=None, thickness_mm=5, parallel=True, roug
         name += ' shaped'
     if roughness is not None:
         name += f' roughness {roughness:g}'
-    anti_reflective = anti_reflective and parallel and not etched
-    if anti_reflective:
-        name += ' anti-reflective'
+    film = CABINET_GLASS_COATINGS.get(coating) if parallel and not etched else None
+    if film is not None:
+        name += f' {coating}'
     existing = bpy.data.materials.get(name)
     if existing is not None:
         return existing
@@ -3595,10 +3626,11 @@ def cabinet_glazing(etched=False, tint=None, thickness_mm=5, parallel=True, roug
     material.use_nodes = True
     nodes, links = material.node_tree.nodes, material.node_tree.links
     surface = nodes.get('Principled BSDF')
-    anti_reflective = anti_reflective and 'Thin Film Thickness' in surface.inputs
-    if anti_reflective:
-        surface.inputs['Thin Film IOR'].default_value = CABINET_AR_FILM_IOR
-        surface.inputs['Thin Film Thickness'].default_value = CABINET_AR_FILM_NM
+    coating_reflectance = None
+    if film is not None and 'Thin Film Thickness' in surface.inputs:
+        film_ior, coating_reflectance = film
+        surface.inputs['Thin Film IOR'].default_value = film_ior
+        surface.inputs['Thin Film Thickness'].default_value = 550 / (4 * film_ior)
     surface.inputs['Transmission Weight'].default_value = 1
     surface.inputs['IOR'].default_value = 1.5
     surface.inputs['Roughness'].default_value = roughness if roughness is not None else .24 if etched else .055
@@ -3646,7 +3678,7 @@ def cabinet_glazing(etched=False, tint=None, thickness_mm=5, parallel=True, roug
             transmission.inputs['Color'].default_value = (*(.96 * channel for channel in pass_through), 1)
         else:
             direct_tint = hex_to_rgba(tint)[:3] if tint and parallel else None
-            color = cabinet_shadow_color(nodes, links, surface.inputs['IOR'].default_value, direct_tint, thickness_mm, parallel, anti_reflective)
+            color = cabinet_shadow_color(nodes, links, surface.inputs['IOR'].default_value, direct_tint, thickness_mm, parallel, coating_reflectance)
             links.new(color, transmission.inputs['Color'])
         ray = nodes.new('ShaderNodeLightPath')
         mix = nodes.new('ShaderNodeMixShader')
@@ -4074,7 +4106,7 @@ def build_scene(scene, use_ies=True):
             box.data.materials.append(cabinet_glazing(
                 tint=m.get('cabinetGlassTint'), thickness_mm=m['depth'],
                 roughness=m.get('cabinetGlassRoughness'),
-                anti_reflective=m.get('cabinetGlassCoating') == 'anti-reflective'))
+                coating=m.get('cabinetGlassCoating')))
 
         if m.get('kind') == 'window':
             box['lamna_window_glazing'] = True

@@ -878,8 +878,10 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
               <span className="text-xs">Glass coating</span>
               <select aria-label="Glass coating" className="ws-input w-full" value={style.glassCoating ?? 'uncoated'}
                 onChange={event => setModuleStyle(roomId, { ...style,
-                  glassCoating: event.target.value === 'anti-reflective' ? 'anti-reflective' : undefined })}>
+                  glassCoating: event.target.value === 'uncoated' ? undefined
+                    : event.target.value === 'low-reflection' ? 'low-reflection' : 'anti-reflective' })}>
                 <option value="uncoated">Uncoated</option>
+                <option value="low-reflection">Low reflection</option>
                 <option value="anti-reflective">Anti-reflective</option>
               </select>
             </label>}

@@ -21,7 +21,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
-import type { LightFixture, RenderLightingInput, Space, Wall, WallTreatment, WindowOpening, Worktop } from '@lamna/types';
+import type { CabinetGlassCoating, LightFixture, RenderLightingInput, Space, Wall, WallTreatment, WindowOpening, Worktop } from '@lamna/types';
 import { automaticWorktopForDisplay, moduleCarcassCenterYMm, modulePlanCenter, worktopReplacesAutomaticTop, openingInfill, openingTrim, displayWorktopTopZ, stockSurface, edgeBandStockSurface, colorForMaterialName, wallSolidChords, wallFinishSlices, wallPaintRoughness, type WallFinishSlice, blenderSunFromDesignState, looseRecordToModule, moduleToBlenderBoxes, roomServicePointPlates } from '@lamna/parametric';
 import { wardrobeLedStrip } from '@lamna/parametric';
 import { prisma } from '../db.js';
@@ -71,7 +71,7 @@ interface BlenderModule {
   wardrobeRail?: true;
   cabinetGlassTint?: string;
   cabinetGlassRoughness?: number;
-  cabinetGlassCoating?: 'anti-reflective';
+  cabinetGlassCoating?: CabinetGlassCoating;
   automaticCountertop?: true;
   kind?: 'door' | 'window';
   glazing?: WindowOpening['glazing'];

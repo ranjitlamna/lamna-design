@@ -1342,6 +1342,9 @@ export const LeafSchema = z.object({
 });
 export type Leaf = z.infer<typeof LeafSchema>;
 
+export const CabinetGlassCoatingSchema = z.enum(['anti-reflective', 'low-reflection']);
+export type CabinetGlassCoating = z.infer<typeof CabinetGlassCoatingSchema>;
+
 export const ModuleStyleSchema = z.object({
   moduleId: idString,
   doorStyle: DoorStyleSchema,
@@ -1349,7 +1352,7 @@ export const ModuleStyleSchema = z.object({
   glassFrameWidthMm: z.number().min(12).max(60).optional(),
   glassThicknessMm: z.number().min(3).max(12).optional(),
   glassRoughness: z.number().min(.005).max(.15).optional(),
-  glassCoating: z.literal('anti-reflective').optional(),
+  glassCoating: CabinetGlassCoatingSchema.optional(),
   glassFrameFinish: z.enum(['powder-coated-black', 'satin-brass']).optional(),
   /** Optional optical tint for presentation glass fronts. Omission preserves clear glass. */
   glassTint: z.enum(['smoke', 'bronze']).optional(),
