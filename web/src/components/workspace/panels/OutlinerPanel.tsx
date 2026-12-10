@@ -11,7 +11,7 @@ import { moduleDisplayName } from '../../../lib/moduleDisplayName';
 import { snapshotFurnitureModel, placedFurnitureModel, builtInFurnitureModelUrl, furnitureModelUrl, furnitureFinishVariants, hasApplianceFinishOptions, hasEditableUpholstery, supportsSupplierUpholstery, supportsSupplierFabricColor, furnishingMark, sectionalKind, drawingUnitLabel, drawingUnitNumbers } from '@lamna/parametric';
 import { CurtainFabricSchema, HatchPatternSchema, RugPileSchema, type DraftPolyline } from '@lamna/types';
 import { ColorField, Field, NumberField } from '../inspector/Field';
-import { beddingAccessoryElevation, cabinetShelfSupports, canRestOnBedding, canRestOnSurface, diningChairOrientation, insetBasinWorktopOpening, refitCurtainToWindow, refrigeratorWorktopConflicts, rugSupportElevation, surfaceAccessoryElevation, supportsFurnitureWoodGrain, wardrobeGarmentPlacement, worktopPlumbingElevation } from '@lamna/parametric';
+import { beddingAccessoryElevation, cabinetShelfSupports, canRestOnBedding, canRestOnSurface, diningChairOrientation, insetBasinWorktopOpening, refitCurtainToWindow, refrigeratorWorktopConflicts, rugSupportElevation, surfaceAccessoryElevation, supportsDiningTableEdge, supportsFurnitureWoodGrain, wardrobeGarmentPlacement, worktopPlumbingElevation } from '@lamna/parametric';
 import { DEFAULT_DUVET_THROW_COLOR, relaxedBedModelUrl, roundedSofaModelUrl, supplierThrowUpholstery, supportsBedFrameFinish, supportsDuvetStyle } from '@lamna/parametric';
 
 const hatchNames = { solid: 'Solid', hatch_45: 'Diagonal', cross_hatch: 'Crosshatch', dot: 'Dots', concrete: 'Concrete', sand: 'Sand', tile: 'Tile' };
@@ -402,6 +402,10 @@ export function OutlinerPanel() {
                             <option value="chevron">Chevron flatweave</option>
                           </select>
                         </Field>}
+                        {supportsDiningTableEdge(item) && <NumberField label="Table edge radius"
+                          value={item.tableEdgeRadiusMm ?? 0} unit="mm" min={0} max={18} step={1}
+                          disabled={workflowLocked}
+                          onChange={value => useDesignStore.getState().updateDecor(room.id, item.id, { tableEdgeRadiusMm: value || undefined })} />}
                         <Field label="Finish reference">
                           <input className="ws-input" value={item.finishReference ?? ''} maxLength={160}
                             placeholder="Supplier / sample code" onChange={e => updateFinish({ finishReference: e.target.value || undefined })} />

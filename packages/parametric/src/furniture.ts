@@ -431,6 +431,10 @@ export function supportsFurnitureWoodGrain(item: DecorInstance) {
   return placedFurnitureModel(item)?.decorKind === 'dining' && !furnitureModelUrl(item);
 }
 
+export function supportsDiningTableEdge(item: DecorInstance) {
+  return /^built-in:decor:dining-(2|4|6|8|10|extendable)$/.test(item.catalogItemId) && !furnitureModelUrl(item);
+}
+
 export function supportsDuvetStyle(item: DecorInstance) {
   return (!item.catalogModel?.modelUrl && !!relaxedBedModelUrl(item.catalogItemId)) || supportsBedFrameFinish(item);
 }
@@ -658,6 +662,9 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
           box(x * w * .28, (h - 45) / 2, z * d * .28, 45, h - 45, 45, leg);
       } else legs(h - 45, 45);
       box(0, h - 22.5, 0, w, 45, d, item.tint ?? wood, .6, round ? 'cylinder' : 'box');
+      if (item.tableEdgeRadiusMm && supportsDiningTableEdge(item)) {
+        parts.at(-1)!.cornerRadiusMm = item.tableEdgeRadiusMm * Math.min(sx, sy, sz);
+      }
       setTopFinish();
       break;
     }

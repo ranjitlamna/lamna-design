@@ -37,6 +37,19 @@ it('retains wood grain on a stained tabletop without changing its shape or legs'
     index === roundParts.length - 1 ? { ...part, finish: 'stained-teak-veneer' } : part));
 });
 
+it('applies the saved table edge to the rectangular top and preserves its footprint', () => {
+  const table = { id: 'table', catalogItemId: 'built-in:decor:dining-6',
+    position: { x: 1500, y: 1200 }, z: 0, orientation: 90, scale: 1, tint: '#857568', keepWoodGrain: true,
+    sizeFactors: { width: .8, height: 1, depth: 1.2 } };
+  const square = catalogFurnitureParts(table);
+  const eased = catalogFurnitureParts({ ...table, tableEdgeRadiusMm: 11 });
+  expect(eased).toEqual(square.map((part, index) => index === square.length - 1
+    ? { ...part, cornerRadiusMm: 11 * .8 } : part));
+  expect(catalogFurnitureOutline({ ...table, tableEdgeRadiusMm: 11 })).toEqual(catalogFurnitureOutline(table));
+  const round = { ...table, catalogItemId: 'built-in:decor:dining-6-round' };
+  expect(catalogFurnitureParts({ ...round, tableEdgeRadiusMm: 11 })).toEqual(catalogFurnitureParts(round));
+});
+
 it('keeps the six fitted chandelier bulbs at the scaled and rotated mesh positions', () => {
   const lamp = { id: 'light', catalogItemId: 'built-in:decor:lt-chandelier-classic',
     position: { x: 1900, y: 1200 }, z: 1700, orientation: 0, scale: 1.1,
