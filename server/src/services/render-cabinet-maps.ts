@@ -14,9 +14,10 @@ const mapFiles = z.object({
 });
 export const CabinetMapSnapshotSchema = z.record(mapFiles);
 export type CabinetMapSnapshot = z.infer<typeof CabinetMapSnapshotSchema>;
+export type CabinetMapIdentityVersion = 1 | 2;
 export class CabinetMaterialBindingError extends Error {}
 
-export function cabinetMaterialMapKey(name: string | undefined, id: string | undefined, version?: 1) {
+export function cabinetMaterialMapKey(name: string | undefined, id: string | undefined, version?: CabinetMapIdentityVersion) {
   if (!version) return name;
   if (id) return `id:${id}`;
   return name && `name:${name}`;
@@ -79,7 +80,7 @@ export async function snapshotLaminateMaps(orgId: string, parts: BlenderScene['r
   return result;
 }
 
-export async function snapshotCabinetMaps(orgId: string, parts: BlenderScene['rooms'][number]['modules'], version?: 1): Promise<CabinetMapSnapshot> {
+export async function snapshotCabinetMaps(orgId: string, parts: BlenderScene['rooms'][number]['modules'], version?: CabinetMapIdentityVersion): Promise<CabinetMapSnapshot> {
   const names = new Set<string>();
   const ids = new Set<string>();
   const collect = (name: string | undefined, id: string | undefined) => {

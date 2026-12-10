@@ -427,6 +427,7 @@ export function looseRecordToModule(m: Record<string, unknown>): Module {
   const type = typeof m.type === 'string' ? m.type : 'base';
   const edgeBands = m.edgeBands === undefined ? undefined : ModuleSchema.shape.edgeBands.safeParse(m.edgeBands);
   const worktopCutout = m.worktopCutout === undefined ? undefined : ModuleSchema.shape.worktopCutout.safeParse(m.worktopCutout);
+  const localMaterialId = ModuleSchema.shape.localMaterialId.safeParse(m.localMaterialId);
   return {
     id: String(m.id ?? 'mod'),
     ...(edgeBands?.success ? { edgeBands: edgeBands.data } : {}),
@@ -448,6 +449,7 @@ export function looseRecordToModule(m: Record<string, unknown>): Module {
       ? m.shutterWidthMm : undefined,
     material: typeof m.material === 'string' ? m.material : 'White Laminate',
     outerLaminate: m.outerLaminate as Module['outerLaminate'],
+    ...(localMaterialId.success && localMaterialId.data && { localMaterialId: localMaterialId.data }),
     mountBottomMm: typeof m.mountBottomMm === 'number' ? m.mountBottomMm : undefined,
     orientation: Number(m.orientation ?? m.rotation ?? 0),
     catalogItemId: typeof m.catalogItemId === 'string' ? m.catalogItemId : undefined,

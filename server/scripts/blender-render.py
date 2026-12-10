@@ -2204,6 +2204,11 @@ def add_custom_body(name, module, location, laminate_mappings=None, material=Non
         for loop in mesh.loops:
             i = 2 * loop.index
             uv_layer.data[loop.index].uv = (.5 + corner_uv[i] / span[0], .5 + corner_uv[i + 1] / span[1])
+    elif module.get('localMaterialId') and not uv and corner_uv and len(corner_uv) == 2 * len(mesh.loops):
+        uv_layer = mesh.uv_layers.new(name='Local material UV')
+        for loop in mesh.loops:
+            i = 2 * loop.index
+            uv_layer.data[loop.index].uv = (.5 + corner_uv[i], .5 + corner_uv[i + 1])
     elif stock_veneer:
         uv_layer = mesh.uv_layers.new(name='Veneer UV')
         for loop in mesh.loops:

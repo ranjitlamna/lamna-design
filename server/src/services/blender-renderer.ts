@@ -38,7 +38,7 @@ import { findMaterialAlbedoUrl, fsPathFromUploadUrl } from '../lib/materialAlbed
 import { findCabinetSurfaceMap } from '../lib/cabinetSurfaceMap.js';
 import { DOWNWARD_GLOBE_IES, supportsPendantGlobeFinish } from '@lamna/parametric';
 import { CabinetMapSnapshotSchema, LaminateMapCoverageSchema, LaminateMapRecoveredIdsSchema, LaminateMapSnapshotSchema, WorktopMapSnapshotSchema, cabinetMaterialMapKey, verifyPinnedCabinetMaps,
-  type CabinetMapSnapshot, type LaminateMapCoverage, type LaminateMapSnapshot, type WorktopMapSnapshot } from './render-cabinet-maps.js';
+  type CabinetMapIdentityVersion, type CabinetMapSnapshot, type LaminateMapCoverage, type LaminateMapSnapshot, type WorktopMapSnapshot } from './render-cabinet-maps.js';
 import { LIGHT_DEFAULTS, productionSelection, tileJointOrigin, patternedFloorTiles, closedRoomBoundary, roomSkirting, kelvinToRgbHex, falseCeilingHeightMm, falseCeilingPolygon, ceilingCoveEdges, resolveCeilingDownlights, COVE_LIGHT_ID_PREFIX, hasManagedCeilingCove, canUseConcealedCove, CONCEALED_COVE_GEOMETRY, floorFinishFallbackColor, floorFinishRoughness, cabinetRoughnessMapRange } from '@lamna/parametric';
 import { doorPresentationParts, rectangularLightFrame } from '@lamna/parametric';
 import { collectFloorRollouts, resolveRenderPassage, type RenderPassage } from '@lamna/parametric';
@@ -336,6 +336,7 @@ export function projectStateToScene(
   useSavedFronts = true,
   legacySkirtingFinish = false,
   ceilingGridVersion: 0 | 1 | 2 = 2,
+  useModuleMaterialIds = true,
 ): BlenderScene {
   let parsed: unknown;
   try {
@@ -424,7 +425,7 @@ export function projectStateToScene(
       ? (r.modules as Array<Record<string, unknown>>).flatMap((m) => {
           if (m.hidden || m.excludedFromProduction) return [];
           const planY = Number(m.y ?? m.z ?? 0);
-          const mod = looseRecordToModule({ ...m, y: planY });
+          const mod = looseRecordToModule({ ...m, y: planY, localMaterialId: useModuleMaterialIds ? m.localMaterialId : undefined });
           const style = moduleStyles.find((s) => s.moduleId === mod.id);
           const center = modulePlanCenter(mod);
           if (Array.isArray(m.catalogAccessoryRefs)) {
@@ -914,7 +915,7 @@ function cabinetBackSharesOuter(part: BlenderModule) {
 }
 
 /** Empty snapshot means no uploaded maps, even if the live library now has them. */
-export function applyPinnedCabinetMaps(scene: BlenderScene, snapshot: CabinetMapSnapshot, version?: 1) {
+export function applyPinnedCabinetMaps(scene: BlenderScene, snapshot: CabinetMapSnapshot, version?: CabinetMapIdentityVersion) {
   const filesFor = (name?: string, id?: string) => {
     const key = cabinetMaterialMapKey(name, id, version);
     return key && Object.hasOwn(snapshot, key) ? snapshot[key] : undefined;
@@ -1039,9 +1040,10 @@ async function loadLatestDesignState(designId: string): Promise<string | null> {
 async function sceneFromState(
   designId: string, state: string | null, photographicFronts = false,
   useSavedFronts = true, legacySkirtingFinish = false, ceilingGridVersion: 0 | 1 | 2 = 2,
+  useModuleMaterialIds = true,
 ): Promise<BlenderScene | null> {
   if (!state) return null;
-  const scene = projectStateToScene(state, undefined, photographicFronts, useSavedFronts, legacySkirtingFinish, ceilingGridVersion);
+  const scene = projectStateToScene(state, undefined, photographicFronts, useSavedFronts, legacySkirtingFinish, ceilingGridVersion, useModuleMaterialIds);
   const designRow = await prisma.design.findUnique({
     where: { id: designId },
     select: { orgId: true },
@@ -1249,10 +1251,11 @@ export async function prepareNativeRender(params: NativeRenderParams) {
   const settings = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : undefined;
   const files = settings?.catalogueSwatches;
   if (files && typeof files === 'object' && !Array.isArray(files)) await verifyPinnedCataloguePhotos(files);
+  const materialIdentityVersion = settings?.cabinetMapIdentityVersion;
   const scene = await sceneFromState(params.designId, await loadPinnedDesignState(params.designId, designVersionId),
     params.lighting?.interiorProfile === 'photographic-v1', settings?.doorPresentationVersion === 1,
     settings?.skirtingFinishVersion !== 1,
-    settings?.ceilingGridVersion === 2 ? 2 : settings?.ceilingGridVersion === 1 ? 1 : 0);
+    settings?.ceilingGridVersion === 2 ? 2 : settings?.ceilingGridVersion === 1 ? 1 : 0, materialIdentityVersion === 2);
   if (!scene) throw new Error(`No DesignVersion for design ${params.designId}`);
   if (settings?.cabinetPullBrushVersion !== 1) {
     // Historical proofs keep the material frame approved in their first still.
@@ -1267,7 +1270,7 @@ export async function prepareNativeRender(params: NativeRenderParams) {
   if (settings?.cabinetMapSnapshot !== undefined) {
     const snapshot = CabinetMapSnapshotSchema.parse(settings.cabinetMapSnapshot);
     await verifyPinnedCabinetMaps(snapshot);
-    applyPinnedCabinetMaps(scene, snapshot, settings.cabinetMapIdentityVersion === 1 ? 1 : undefined);
+    applyPinnedCabinetMaps(scene, snapshot, materialIdentityVersion === 1 || materialIdentityVersion === 2 ? materialIdentityVersion : undefined);
   }
   if (files && typeof files === 'object' && !Array.isArray(files)) {
     const spans = CataloguePhotoSpanSnapshotSchema.optional().parse(settings?.cataloguePhotoSpans);

@@ -5077,7 +5077,8 @@ function ModuleMesh({
         g.dispose();
         g = smooth;
       }
-      if (customFinish || stockVeneer) {
+      const projectLocalMaterial = mod.localMaterialId && bodyPbr?.albedo && !bodyMesh.uv;
+      if (customFinish || stockVeneer || projectLocalMaterial) {
         if (g.index) {
           const unrolled = g.toNonIndexed();
           g.dispose();
@@ -5094,13 +5095,13 @@ function ModuleMesh({
           }
           g.setAttribute('uv', new THREE.BufferAttribute(coordinates, 2));
         } else {
-          g.setAttribute('uv1', new THREE.Float32BufferAttribute(metres.map(value => .5 + value), 2));
+          g.setAttribute(customFinish ? 'uv1' : 'uv', new THREE.Float32BufferAttribute(metres.map(value => .5 + value), 2));
         }
       }
       return g;
     }
     return new THREE.BoxGeometry(w, bodyH, d);
-  }, [bodyMesh, customFinish, stockVeneer, bodySmoothAngle, mod, w, bodyH, d]);
+  }, [bodyMesh, bodyPbr?.albedo, customFinish, stockVeneer, bodySmoothAngle, mod, w, bodyH, d]);
 
   const getCarcassBaseGeometry = useCallback(() => {
     if (bodyMesh) {

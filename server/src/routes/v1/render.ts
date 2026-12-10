@@ -134,7 +134,7 @@ const RenderPayloadSchema = z.object({
   cabinetMapSnapshot: CabinetMapSnapshotSchema.optional(),
   keepBlend: z.boolean().optional(),
   keepSceneLinear: z.boolean().optional(),
-  cabinetMapIdentityVersion: z.literal(1).optional(),
+  cabinetMapIdentityVersion: z.union([z.literal(1), z.literal(2)]).optional(),
   laminateMapSnapshot: LaminateMapSnapshotSchema.optional(),
   laminateMapCoverage: LaminateMapCoverageSchema.optional(),
   laminateMapRecoveredIds: LaminateMapRecoveredIdsSchema.optional(),
@@ -540,6 +540,7 @@ router.post(
     }
     const captureCatalogue = !body.useSourceRevision && user.token && settings.useProjectMaterials !== false;
     const captureCabinet = native && cabinetMapSnapshot === undefined;
+    const useModuleMaterialIds = !body.useSourceRevision || cabinetMapIdentityVersion === 2;
     // Replay a proof using the same cabinet geometry it was approved with.
     const doorPresentationVersion = body.useSourceRevision ? sourceSettings?.doorPresentationVersion : 1;
     const cabinetPullBrushVersion = body.useSourceRevision ? sourceSettings?.cabinetPullBrushVersion : 1;
@@ -550,7 +551,7 @@ router.post(
     const checkRatedGlazing = !native || (engine === 'eevee' && body.kind !== 'panorama_360');
     const materialScene = state && (captureCatalogue || captureCabinet || checkRatedGlazing) ? projectStateToScene(state, undefined,
       settings.lighting?.interiorProfile === 'photographic-v1', doorPresentationVersion === 1,
-      skirtingFinishVersion !== 1, ceilingGridVersion ?? 0) : { rooms: [] };
+      skirtingFinishVersion !== 1, ceilingGridVersion ?? 0, useModuleMaterialIds) : { rooms: [] };
     if (materialScene.rooms.some(r => !roomId || r.id === roomId)) {
       if (engine !== 'eevee' && body.kind !== 'panorama_360') {
         selectRenderRoom(materialScene, roomId, body.useSourceRevision ? connectedPassageVersion : 2);
@@ -566,7 +567,7 @@ router.post(
     const walls = materialScene.rooms.flatMap(candidate => candidate.walls);
     const worktops = materialScene.rooms.flatMap(candidate => candidate.worktops ?? []);
     if (captureCabinet) {
-      cabinetMapIdentityVersion = 1;
+      cabinetMapIdentityVersion = useModuleMaterialIds ? 2 : 1;
       try {
         cabinetMapSnapshot = await snapshotCabinetMaps(user.orgId, modules, cabinetMapIdentityVersion);
       } catch (error) {

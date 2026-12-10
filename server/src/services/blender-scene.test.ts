@@ -3,6 +3,23 @@ import { projectStateToScene, selectRenderRoom } from './blender-renderer.js';
 import { DOWNWARD_GLOBE_IES, kelvinToRgbHex, makeFixture } from '@lamna/parametric';
 import { LightFixtureSchema } from '@lamna/types';
 
+it('keeps the saved module material binding for current renders and name binding for old proofs', () => {
+  const module = {
+    id: 'cladding', type: 'massing', material: 'Imported travertine', localMaterialId: 'material-local-id',
+    x: 0, y: 0, width: 840, height: 880, depth: 22, thick: 18, shelves: 0, drawers: 0,
+  };
+  const state = JSON.stringify({ rooms: [{ id: 'kitchen', walls: [], modules: [module] }] });
+  const [current] = projectStateToScene(state).rooms[0]!.modules;
+  const [legacy] = projectStateToScene(state, undefined, false, true, false, 2, false).rooms[0]!.modules;
+  expect(current).toMatchObject({ materialName: module.material, localMaterialId: module.localMaterialId });
+  expect(legacy).not.toHaveProperty('localMaterialId');
+  const { localMaterialId: _binding, ...unbound } = current!;
+  const { cornerUvMetres, ...unwrapped } = unbound.geometry!;
+  expect(cornerUvMetres?.length).toBeGreaterThan(0);
+  expect(legacy).toEqual({ ...unbound, geometry: unwrapped });
+});
+
+
 it('exports massing roughness for plain and pitched bodies and preserves the default', () => {
   const block = { id: 'paver', type: 'massing', material: '#534d43', x: 0, y: 0, width: 900,
     depth: 600, height: 42, thick: 18, drawers: 0, shelves: 0 };

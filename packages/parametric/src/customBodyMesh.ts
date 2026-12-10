@@ -244,7 +244,7 @@ export function orientedCustomBodyMesh(mod: Module): RenderBodyMesh | undefined 
   if (!source) return undefined;
   const body = customBodyStockVeneer(mod)
     ? { ...source, cornerUvMetres: customBodyVeneerUvMetres(mod, source) }
-    : mod.outerLaminate && !source.cornerUvMetres
+    : (mod.outerLaminate || (mod.localMaterialId && !source.uv)) && !source.cornerUvMetres
       ? { ...source, cornerUvMetres: customBodyCornerUvMetres(source) }
       : source;
   const deg = Math.PI / 180;

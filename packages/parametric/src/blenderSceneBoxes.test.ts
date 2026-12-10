@@ -21,6 +21,14 @@ const base: Module = {
 };
 
 describe('moduleToBlenderBoxes', () => {
+  it.each(['base', 'massing'] as const)('exports the saved whole-module finish ID for %s', type => {
+    const module = looseRecordToModule({ ...base, type, material: 'Imported stone', localMaterialId: 'stone-local' });
+    const parts = moduleToBlenderBoxes(module).filter(part => part.materialName === module.material);
+    expect(parts.length).toBeGreaterThan(0);
+    expect(parts.every(part => part.localMaterialId === 'stone-local')).toBe(true);
+    if (type === 'massing') expect(parts[0]!.geometry?.cornerUvMetres?.length).toBeGreaterThan(0);
+    expect(looseRecordToModule({ ...base, localMaterialId: '' }).localMaterialId).toBeUndefined();
+  });
   it('places saved hanging hardware inside a rotated wardrobe opening', () => {
     const unit = { ...base, width: 740, height: 2280, depth: 620, orientation: 90 };
     const rod: WardrobeInternal = { id: 'rail-1', moduleId: unit.id, kind: 'hanger-rod', anchor: 'shutter',
@@ -735,7 +743,7 @@ describe('moduleToBlenderBoxes', () => {
       localMaterialId: 'other-finish' });
     const originalUv = customBodyCornerUvMetres(linked!.geometry!);
     const rotatedUv = header!.geometry!.cornerUvMetres!;
-    expect(linked!.geometry!.cornerUvMetres).toBeUndefined();
+    expect(linked!.geometry!.cornerUvMetres).toEqual(originalUv);
     expect(rotatedUv).toEqual(originalUv.map((_, i) => i % 2 ? originalUv[i - 1] : -originalUv[i + 1]!));
   });
 
