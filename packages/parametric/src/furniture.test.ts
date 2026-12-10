@@ -56,6 +56,16 @@ it('applies the saved table edge to the rectangular top and preserves its footpr
   expect(catalogFurnitureOutline({ ...round, tableEdgeRadiusMm: 11 })).toEqual(catalogFurnitureOutline(round));
 });
 
+it.each(['dining-6', 'dining-4-round'])('updates only the tabletop sheen for %s', slug => {
+  const table = { id: 'table', catalogItemId: 'built-in:decor:' + slug,
+    position: { x: 1500, y: 1200 }, z: 0, orientation: 90, scale: 1, tint: '#857568', keepWoodGrain: true };
+  const original = catalogFurnitureParts(table);
+  const changed = catalogFurnitureParts({ ...table, tabletopRoughness: .23 });
+  expect(changed).toEqual(original.map((part, index) => index === original.length - 1
+    ? { ...part, roughness: .23, veneerRoughnessOverride: true } : part));
+  expect(catalogFurnitureParts({ ...table, tabletopRoughness: 0 }).at(-1)?.roughness).toBe(0);
+});
+
 it('resolves the optional scanned oak variants against the stock chair fit', () => {
   const chair = { id: 'chair', catalogItemId: 'built-in:decor:studio-oak-linen-dining-chair',
     position: { x: 1500, y: 1200 }, z: 0, orientation: 90, scale: 1 };

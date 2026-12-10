@@ -402,10 +402,19 @@ export function OutlinerPanel() {
                             <option value="chevron">Chevron flatweave</option>
                           </select>
                         </Field>}
-                        {supportsDiningTableEdge(item) && <NumberField label="Table edge radius"
+                        {supportsDiningTableEdge(item) && <><NumberField label="Table edge radius"
                           value={item.tableEdgeRadiusMm ?? 0} unit="mm" min={0} max={18} step={1}
                           disabled={workflowLocked}
-                          onChange={value => useDesignStore.getState().updateDecor(room.id, item.id, { tableEdgeRadiusMm: value || undefined })} />}
+                          onChange={value => useDesignStore.getState().updateDecor(room.id, item.id, { tableEdgeRadiusMm: value || undefined })} />
+                          <NumberField label="Tabletop roughness"
+                            value={item.tabletopRoughness ?? (item.tint && item.keepWoodGrain && supportsFurnitureWoodGrain(item) ? .48 : .6)}
+                            unit="" min={0} max={1} step={.01} precision={2} disabled={workflowLocked}
+                            onChange={tabletopRoughness => useDesignStore.getState().updateDecor(room.id, item.id, { tabletopRoughness })} />
+                          {item.tabletopRoughness !== undefined && <button type="button" className="ws-btn" disabled={workflowLocked}
+                            onClick={() => useDesignStore.getState().updateDecor(room.id, item.id, { tabletopRoughness: undefined })}>
+                            Use material roughness
+                          </button>}
+                        </>}
                         <Field label="Finish reference">
                           <input className="ws-input" value={item.finishReference ?? ''} maxLength={160}
                             placeholder="Supplier / sample code" onChange={e => updateFinish({ finishReference: e.target.value || undefined })} />
