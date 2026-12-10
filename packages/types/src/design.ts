@@ -1733,7 +1733,7 @@ export const DecorInstanceSchema = z.object({
   upholstery: z.enum(['woven', 'leather', 'velvet']).optional(),
   fabricSheenPercent: z.number().min(0).max(100).optional(),
   rugPile: RugPileSchema.optional(),
-  duvetStyle: z.literal('relaxed').optional(),
+  duvetStyle: z.enum(['relaxed', 'long-drape']).optional(),
   beddingDrape: z.literal('hanging').optional(),
   bedFrameFabricColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   sofaArmShape: z.literal('rounded').optional(),

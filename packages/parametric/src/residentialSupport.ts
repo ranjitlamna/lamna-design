@@ -20,7 +20,7 @@ export function residentialSupportHeight(instance: DecorInstance, x: number, z: 
   const u = (dx * Math.cos(angle) - dz * Math.sin(angle)) / width + .5;
   const v = (dx * Math.sin(angle) + dz * Math.cos(angle)) / depth + .5;
   if (u < 0 || u > 1 || v < 0 || v > 1) return;
-  const relaxedBed = instance.duvetStyle === 'relaxed' ? relaxedBedAssetSlug(slug) : undefined;
+  const relaxedBed = instance.duvetStyle && relaxedBedAssetSlug(slug, instance.duvetStyle);
   const surface = relaxedBed ||
     (instance.sofaArmShape === 'rounded' && roundedSofaAssetSlug(slug)) || slug;
   const bedData = denseBed || relaxedBed ? bedSurfaces.get(surface) : undefined;

@@ -12,7 +12,7 @@ import { snapshotFurnitureModel, placedFurnitureModel, builtInFurnitureModelUrl,
 import { CurtainFabricSchema, HatchPatternSchema, RugPileSchema, type DraftPolyline } from '@lamna/types';
 import { ColorField, Field, NumberField } from '../inspector/Field';
 import { beddingAccessoryElevation, cabinetShelfSupports, canRestOnBedding, canRestOnSurface, diningChairOrientation, insetBasinWorktopOpening, refitCurtainToWindow, refrigeratorWorktopConflicts, rugSupportElevation, surfaceAccessoryElevation, supportsFurnitureWoodGrain, wardrobeGarmentPlacement, worktopPlumbingElevation } from '@lamna/parametric';
-import { roundedSofaModelUrl, supportsBedFrameFinish, supportsDuvetStyle } from '@lamna/parametric';
+import { relaxedBedModelUrl, roundedSofaModelUrl, supportsBedFrameFinish, supportsDuvetStyle } from '@lamna/parametric';
 
 const hatchNames = { solid: 'Solid', hatch_45: 'Diagonal', cross_hatch: 'Crosshatch', dot: 'Dots', concrete: 'Concrete', sand: 'Sand', tile: 'Tile' };
 
@@ -348,10 +348,13 @@ export function OutlinerPanel() {
                           <Field label="Duvet drape">
                             <select aria-label="Duvet drape" className="ws-input" value={item.duvetStyle ?? 'neat'} disabled={workflowLocked}
                               onChange={event => useDesignStore.getState().updateDecor(room.id, item.id, {
-                                duvetStyle: event.target.value === 'relaxed' ? 'relaxed' : undefined,
+                                duvetStyle: event.target.value === 'relaxed' || event.target.value === 'long-drape'
+                                  ? event.target.value : undefined,
                               })}>
                               <option value="neat">Neat</option>
                               <option value="relaxed">Relaxed</option>
+                              {relaxedBedModelUrl(item.catalogItemId, 'long-drape') &&
+                                <option value="long-drape">Long drape</option>}
                             </select>
                           </Field>}
                         {supportsBedFrameFinish(item) && <>

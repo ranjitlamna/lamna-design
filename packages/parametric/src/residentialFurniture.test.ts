@@ -27,6 +27,17 @@ it('fits accessories to the saved channel bed duvet without changing the catalog
   expect(heights.some(([before, after]) => Math.abs(after! - before!) > 20)).toBe(true);
 });
 
+it('loads the saved long drape and uses its sampled bedding support at the catalog dimensions', () => {
+  const neat = placeCatalogDecor(model('studio-bed-channel'), room, point, 'bed');
+  const drape = DecorInstanceSchema.parse({ ...neat, duvetStyle: 'long-drape' });
+  expect(furnitureModelUrl(drape)).toBe('/furniture/studio-bed-channel-long-drape.glb');
+  expect(furnitureModelFit(drape)).toEqual(furnitureModelFit(neat));
+  const height = residentialSupportHeight(drape, point.x, point.y);
+  expect(height).toBeGreaterThan(450);
+  expect(height).toBeLessThan(650);
+  expect(height).toBe(residentialSupportHeight(drape, point.x, point.y, true));
+});
+
 it('places every residential style on the floor at its advertised dimensions, with a usable seat or mattress', () => {
   for (const collection of residentialCollections) for (const [slug,,width,depth,height] of collection.models) {
     const instance = placeCatalogDecor(model(slug),room,point,slug);
