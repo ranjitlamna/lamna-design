@@ -165,6 +165,19 @@ describe('lightingCatalog', () => {
     expect(computeLuxGrid([side], sample(-850)).max).toBe(0);
     expect(architecturalLightGeometry({ ...side, rotationDeg: 90 })?.profileFace?.normal.x).toBeCloseTo(-1);
   });
+  it('pitches the casing and aperture together below the saved height for a diagonal wash', () => {
+    const fixture = LightFixtureSchema.parse({ id: 'strip', style: 'under-cabinet-strip',
+      kind: 'strip', x: 0, y: 0, z: 1500, rotationDeg: 90, profileDirection: 'diagonal-down' });
+    const geometry = architecturalLightGeometry(fixture)!;
+    const { profileFace: face, tiltedCasing: casing } = geometry;
+    expect(casing!.centerZ + (geometry.depth + geometry.height) * Math.SQRT1_2 / 2).toBeCloseTo(0);
+    expect(face!.tilt).toBe(casing!.tilt);
+    expect(face!.normal.x).toBeCloseTo(-Math.SQRT1_2);
+    expect(face!.normal.y).toBeCloseTo(0);
+    expect(face!.normal.z).toBeCloseTo(-Math.SQRT1_2);
+    expect(face!.center.x).toBeCloseTo(face!.normal.x * geometry.height / 2);
+    expect(face!.center.z - casing!.centerZ).toBeCloseTo(face!.normal.z * geometry.height / 2);
+  });
   it('places the vanity bar diffuser on the room-facing long side', () => {
     const bar = architecturalLightGeometry({ style: 'vanity-bar' })!;
     expect(bar).toMatchObject({ width: 600, area: true, points: [{ x: 0, y: 0 }],

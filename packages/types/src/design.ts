@@ -1231,7 +1231,7 @@ export const LightFixtureSchema = z.object({
   /** Fade at the edge of an architectural spot beam, as a percentage. */
   beamEdgeSoftness: z.number().min(0).max(100).optional(),
   /** Emitting face of a linear LED profile. Omitted means down. */
-  profileDirection: z.enum(['down', 'up', 'side']).optional(),
+  profileDirection: z.enum(['down', 'up', 'side', 'diagonal-down']).optional(),
   /** Task strip centre on the underside of a cabinet panel, in normalized panel coordinates. */
   panelMount: z.object({
     moduleId: idString,

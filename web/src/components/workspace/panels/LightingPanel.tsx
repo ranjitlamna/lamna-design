@@ -345,6 +345,7 @@ export function LightingPanel({ pick, setPick }: { pick: string; setPick: (id: s
                     <option value="down">Down to work surface</option>
                     <option value="up">Up to ceiling</option>
                     <option value="side">Side wash</option>
+                    <option value="diagonal-down">Diagonal wash (45° down)</option>
                   </select>
                 </Field>}
                 {upClearance !== undefined && upClearance < 50 && (

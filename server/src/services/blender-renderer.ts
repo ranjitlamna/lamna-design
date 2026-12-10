@@ -595,7 +595,8 @@ export function projectStateToScene(
               style: style.data,
               length: typeof l.length === 'number' && l.length > 0 ? l.length : undefined,
               rotationDeg: typeof l.rotationDeg === 'number' ? l.rotationDeg : undefined,
-              profileDirection: l.profileDirection === 'up' || l.profileDirection === 'side' ? l.profileDirection : undefined,
+              profileDirection: l.profileDirection === 'up' || l.profileDirection === 'side' ||
+                l.profileDirection === 'diagonal-down' ? l.profileDirection : undefined,
             });
             if (geometry) {
               out.housing = { ...geometry, style: style.data };

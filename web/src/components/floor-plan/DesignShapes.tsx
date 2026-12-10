@@ -519,7 +519,7 @@ export function LightFixtureShape({
               width={housing.width} height={Math.max(60, housing.depth)}
               fill={fill} stroke={stroke} strokeWidth={6} />
           </Group>
-          {housing.profileFace && fixture.profileDirection === 'side' && (
+          {housing.profileFace && (fixture.profileDirection === 'side' || fixture.profileDirection === 'diagonal-down') && (
             <Arrow points={[0, 0, housing.profileFace.normal.x * 260, housing.profileFace.normal.y * 260]}
               stroke={stroke} fill={stroke} strokeWidth={8} pointerLength={44} pointerWidth={38} listening={false} />
           )}

@@ -3345,8 +3345,14 @@ def add_architectural_light(fixture, presets, sequence, fixture_output=1, use_ie
         cylinder(style + ' housing', (x, y, z - mount_height / 2), depth / 2, mount_height,
                  make_pbr_material('Downlight housing', dark if style == 'mini-spot' else '#e8e8e5', .42))
     else:
-        add_box(style + ' housing', (width, depth, height), (x, y, z - height / 2), angle,
-                dark if is_track else '#e8e8e5', .42)
+        casing = housing.get('tiltedCasing')
+        center_z = casing['centerZ'] / 1000 if casing else -height / 2
+        # add_box bakes its yaw into the mesh. Set both angles on the unrotated
+        # casing so the pitch remains around the fixture's own long axis.
+        body = add_box(style + ' housing', (width, depth, height), (x, y, z + center_z),
+                       0 if casing else angle, dark if is_track else '#e8e8e5', .42)
+        if casing:
+            body.rotation_euler = (casing['tilt'], 0, -angle)
 
     head_targets = (fixture.get('headTargets') or []) if is_track else []
     head_outputs = (fixture.get('headOutputPercent') or []) if is_track else []

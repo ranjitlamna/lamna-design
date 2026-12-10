@@ -3992,7 +3992,8 @@ function ArchitecturalAreaEmitter({ fixture, housing, color }: {
   const center: [number, number, number] = face
     ? [face.center.x * M, face.center.z * M, face.center.y * M]
     : [0, -housing.height * M, 0];
-  const rotation: [number, number, number] = face?.normal.z === 0 ? [0, Math.PI, 0]
+  const rotation: [number, number, number] = housing.tiltedCasing ? [housing.tiltedCasing.tilt - Math.PI / 2, 0, 0]
+    : face?.normal.z === 0 ? [0, Math.PI, 0]
     : [face?.normal.z === 1 ? Math.PI / 2 : -Math.PI / 2, 0, 0];
   const width = housing.width * M * .96;
   const breadth = (face?.breadth ?? housing.depth) * M * .82;
@@ -4038,7 +4039,8 @@ function ArchitecturalLightMesh({ fixture, housing }: {
   }, [optic]);
   return (
     <group position={[fixture.x * M, fixture.z * M, fixture.y * M]}>
-      <mesh position={[0, -mountHeight / 2, 0]} rotation={[0, -housing.angle, 0]}>
+      <mesh position={[0, housing.tiltedCasing ? housing.tiltedCasing.centerZ * M : -mountHeight / 2, 0]}
+        rotation={[housing.tiltedCasing?.tilt ?? 0, -housing.angle, 0, 'YXZ']}>
         {round ? <cylinderGeometry args={[depth / 2, depth / 2, mountHeight, 32]} />
           : <boxGeometry args={[width, height, depth]} />}
         <meshStandardMaterial color={casing} roughness={0.42} />

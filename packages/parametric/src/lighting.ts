@@ -61,7 +61,19 @@ export function architecturalLightGeometry(fixture: Pick<LightFixture, 'style' |
   }));
   const side = { x: -Math.sin(angle), y: Math.cos(angle), z: 0 };
   const profileDirection = fixture.style === 'vanity-bar' ? 'side' : adjustableProfile ? fixture.profileDirection : undefined;
-  const profileFace = profileDirection === 'up'
+  const slope = Math.SQRT1_2;
+  // Keep the highest edge of the pitched casing at the saved mounting height.
+  const tiltedCasing = profileDirection === 'diagonal-down' ? {
+    centerZ: -(housing.depth + housing.height) * slope / 2,
+    tilt: -Math.PI / 4,
+  } : undefined;
+  const profileFace = tiltedCasing ? {
+    center: { x: side.x * housing.height * slope / 2, y: side.y * housing.height * slope / 2,
+      z: tiltedCasing.centerZ - housing.height * slope / 2 },
+    normal: { x: side.x * slope, y: side.y * slope, z: -slope },
+    breadth: housing.depth,
+    tilt: tiltedCasing.tilt,
+  } : profileDirection === 'up'
       ? { center: { x: 0, y: 0, z: 0 }, normal: { x: 0, y: 0, z: 1 }, breadth: housing.depth, tilt: Math.PI }
       : profileDirection === 'side'
         ? { center: { x: side.x * housing.depth / 2, y: side.y * housing.depth / 2, z: -housing.height / 2 },
@@ -69,7 +81,8 @@ export function architecturalLightGeometry(fixture: Pick<LightFixture, 'style' |
         : undefined;
   const optic = fixture.style === 'cob-downlight' || fixture.style === 'mini-spot' || fixture.style === 'magnetic-track'
     ? SPOT_OPTICS[fixture.style] : undefined;
-  return { ...housing, width, angle, points, ...(profileFace && { profileFace }), ...(optic && { optic }) };
+  return { ...housing, width, angle, points, ...(profileFace && { profileFace }),
+    ...(tiltedCasing && { tiltedCasing }), ...(optic && { optic }) };
 }
 
 export function architecturalLightTarget(fixture: Pick<LightFixture, 'style' | 'target' | 'headTargets'>, head: number) {

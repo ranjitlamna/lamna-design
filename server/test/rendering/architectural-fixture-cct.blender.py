@@ -42,3 +42,22 @@ for kelvin in (2650, 4150, 6800):
 
     for obj in list(bpy.context.scene.objects):
         bpy.data.objects.remove(obj, do_unlink=True)
+
+# A strip along plan Y must pitch across its narrow section without tipping
+# the 1.2 m long casing down into the room.
+slope = 2 ** -.5
+center_z = -(18 + 9) * slope / 2
+tilt = -pi / 4
+diagonal = dict(housing, angle=pi / 2, tiltedCasing=dict(centerZ=center_z, tilt=tilt),
+                profileFace=dict(center=dict(x=-9 * slope / 2, y=0, z=center_z - 9 * slope / 2),
+                                 normal=dict(x=-slope, y=0, z=-slope), breadth=18, tilt=tilt))
+worker['add_architectural_light']({**base, 'housing': diagonal}, {}, 0)
+bpy.context.view_layer.update()
+casing = next(obj for obj in bpy.context.scene.objects if obj.name.endswith('housing'))
+panel = next(obj for obj in bpy.context.scene.objects if obj.name.startswith('LED diffuser'))
+corners = [casing.matrix_world @ Vector(corner) for corner in casing.bound_box]
+assert isclose(max(corner.z for corner in corners), base['y'] / 1000, abs_tol=1e-6)
+assert max(corner.z for corner in corners) - min(corner.z for corner in corners) < .020
+direction = panel.rotation_euler.to_quaternion() @ Vector((0, 0, -1))
+assert direction.dot(Vector((-slope, 0, -slope))) > .999999
+assert isclose((panel.location - casing.location).dot(direction), .009 / 2 + .0021, abs_tol=1e-6)
