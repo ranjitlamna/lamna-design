@@ -47,7 +47,13 @@ it('applies the saved table edge to the rectangular top and preserves its footpr
     ? { ...part, cornerRadiusMm: 11 * .8 } : part));
   expect(catalogFurnitureOutline({ ...table, tableEdgeRadiusMm: 11 })).toEqual(catalogFurnitureOutline(table));
   const round = { ...table, catalogItemId: 'built-in:decor:dining-6-round' };
-  expect(catalogFurnitureParts({ ...round, tableEdgeRadiusMm: 11 })).toEqual(catalogFurnitureParts(round));
+  const roundSquare = catalogFurnitureParts(round);
+  const roundedTop = catalogFurnitureParts({ ...round, tableEdgeRadiusMm: 11 }).at(-1)!;
+  expect(roundSquare.at(-1)?.mesh).toBeUndefined();
+  expect(roundedTop).toMatchObject({ size: roundSquare.at(-1)?.size, cornerRadiusMm: 11 * .8 });
+  expect(roundedTop.mesh?.indices.length).toBeGreaterThan(0);
+  expect(roundedTop.mesh?.normals?.length).toBe(roundedTop.mesh?.positions.length);
+  expect(catalogFurnitureOutline({ ...round, tableEdgeRadiusMm: 11 })).toEqual(catalogFurnitureOutline(round));
 });
 
 it('resolves the optional scanned oak variants against the stock chair fit', () => {

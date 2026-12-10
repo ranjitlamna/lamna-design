@@ -1,6 +1,7 @@
 import { curtainGatherForWidth, curtainPanelWidth, type BedLinen, type CurtainPanel } from './bedLinen.js';
 import { homePropParts } from './homeProps.js';
 import { catalogueMirrorParts } from './mirrorParts.js';
+import { easedRoundTabletop } from './roundTabletop.js';
 import { appliancePullMesh, formedDoorMesh } from './applianceDoor.js';
 import type { DecorInstance } from '@lamna/types';
 import { DECOR_SEED } from './decorCatalog.js';
@@ -438,7 +439,7 @@ export function supportsFurnitureWoodGrain(item: DecorInstance) {
 }
 
 export function supportsDiningTableEdge(item: DecorInstance) {
-  return /^built-in:decor:dining-(2|4|6|8|10|extendable)$/.test(item.catalogItemId) && !furnitureModelUrl(item);
+  return /^built-in:decor:dining-(2|4|6|8|10|extendable|4-round|6-round)$/.test(item.catalogItemId) && !furnitureModelUrl(item);
 }
 
 export function supportsDuvetStyle(item: DecorInstance) {
@@ -669,7 +670,9 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
       } else legs(h - 45, 45);
       box(0, h - 22.5, 0, w, 45, d, item.tint ?? wood, .6, round ? 'cylinder' : 'box');
       if (item.tableEdgeRadiusMm && supportsDiningTableEdge(item)) {
-        parts.at(-1)!.cornerRadiusMm = item.tableEdgeRadiusMm * Math.min(sx, sy, sz);
+        const top = parts.at(-1)!;
+        top.cornerRadiusMm = item.tableEdgeRadiusMm * Math.min(sx, sy, sz);
+        if (round) top.mesh = easedRoundTabletop(...top.size, top.cornerRadiusMm);
       }
       setTopFinish();
       break;

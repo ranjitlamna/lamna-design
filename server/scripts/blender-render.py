@@ -3787,23 +3787,25 @@ def inside_room(eye, ring, ceiling_height):
     return inside
 
 
-def map_round_veneer(mesh, width, depth, height):
-    uv = mesh.uv_layers.active
+def map_round_veneer(mesh, width, depth, height, *, baked=False):
+    uv = mesh.uv_layers.active or mesh.uv_layers.new(name='Round tabletop veneer')
     # Approximate the ellipse perimeter. Unwrap the edge at the back of the
     # tabletop and keep both vertices of each seam face on the same UV island.
     a, b = width / 2, depth / 2
     circumference = math.pi * (3 * (a + b) - math.sqrt((3*a + b) * (a + 3*b)))
     for face in mesh.polygons:
-        cap = abs(face.normal.z) > .5
+        cap = abs(face.normal.z) > (.2 if baked else .5)
         center = math.atan2(face.center.x, face.center.y)
         for index in face.loop_indices:
             point = mesh.vertices[mesh.loops[index].vertex_index].co
+            x, y, z = point if baked else (point.x * width, point.y * depth, point.z * height)
             if cap:
-                u, v = point.x * width, point.y * depth * face.normal.z
+                sign = (1 if face.normal.z >= 0 else -1) if baked else face.normal.z
+                u, v = x, y * sign
             else:
                 angle = math.atan2(point.x, point.y)
                 angle = center + math.remainder(angle - center, math.tau)
-                u, v = angle / math.tau * circumference, point.z * height
+                u, v = angle / math.tau * circumference, z
             uv.data[index].uv = (u + .5, v + .5)
 
 
@@ -4010,6 +4012,8 @@ def build_scene(scene, use_ies=True):
                 obj.location = blender_point(location)
                 obj.rotation_euler.z = part['yaw']
                 if not kind:
+                    if part['shape'] == 'cylinder' and part.get('cornerRadiusMm') and part.get('finish') == 'stained-teak-veneer':
+                        map_round_veneer(mesh, w, d, h, baked=True)
                     # The shared mesh is defined on the unit box; transform its
                     # normals by the inverse transpose of the baked dimensions.
                     ns = geometry.get('normals', [])
