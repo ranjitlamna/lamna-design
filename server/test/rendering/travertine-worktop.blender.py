@@ -10,13 +10,15 @@ spec = {
     'topZ': 900, 'thickness': 36, 'color': '#ffffff', 'material': 'Beige Travertine', 'renderRoughness': .55,
 }
 for fields, expected in (({}, (1 / 1.2, 1 / 1.2, 1)), (
-    {'finishRepeat': {'widthMm': 1800, 'heightMm': 600}}, (1 / 1.8, 1 / .6, 1),
+    {'finishRepeat': {'widthMm': 1800, 'heightMm': 600}, 'stoneReliefPercent': 0}, (1 / 1.8, 1 / .6, 1),
 )):
     slab = worker['add_worktop']({**spec, **fields})
     nodes = slab.data.materials[0].node_tree.nodes
     images = {node.image.name: node for node in nodes if node.type == 'TEX_IMAGE'}
-    assert set(images) == {f'travertine-beige-{channel}.jpg' for channel in ('color', 'roughness', 'height')}
+    assert set(images) == {'travertine-beige-color.jpg', 'travertine-beige-roughness.jpg',
+                           'travertine-recovered-height.png'}
     assert images['travertine-beige-color.jpg'].image.colorspace_settings.name == 'sRGB'
+    assert images['travertine-recovered-height.png'].image.colorspace_settings.name == 'Non-Color'
     for node in images.values():
         vector = node.inputs['Vector'].links[0].from_node
         assert vector.operation == 'MULTIPLY'
@@ -26,4 +28,8 @@ for fields, expected in (({}, (1 / 1.2, 1 / 1.2, 1)), (
     roughness = shader.inputs['Roughness'].links[0].from_node
     low, high = (roughness.inputs[key].default_value for key in ('To Min', 'To Max'))
     assert isclose(low + (high - low) * .026, .55, abs_tol=1e-7)
-    assert shader.inputs['Normal'].links[0].from_node.type == 'BUMP'
+    bump = shader.inputs['Normal'].links[0].from_node
+    assert bump.type == 'BUMP'
+    assert bump.inputs['Height'].links[0].from_node == images['travertine-recovered-height.png']
+    assert isclose(bump.inputs['Distance'].default_value,
+                   .000133 * fields.get('stoneReliefPercent', 100) / 100, abs_tol=1e-9)

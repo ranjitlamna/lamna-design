@@ -124,6 +124,7 @@ import weaveTone from '../../../../server/scripts/surfaces/weave-tone.png?url';
 import weaveRoughness from '../../../../server/scripts/surfaces/weave-roughness.png?url';
 import ceramicTone from '../../../../server/scripts/surfaces/ceramic-tone.png?url';
 import ceramicRoughness from '../../../../server/scripts/surfaces/ceramic-roughness.png?url';
+import travertineHeight from '../../../../server/scripts/surfaces/travertine-recovered-height.png?url';
 import { snapWardrobeOffsetMm } from '../../lib/wardrobeUvSnap';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MeshPushPullBody } from './MeshPushPullBody';
@@ -3281,10 +3282,14 @@ function marbleWorktopMaterial(stone: keyof typeof marbleScanMeanRoughness, roug
   const cached = getCachedMaterial(key);
   if (cached) return cached;
   const texture = (channel: string) => loadTex(`/tile-surfaces/${stone}-${channel}.jpg`, channel === 'color', 1);
+  const travertine = stone === 'travertine-beige';
   const material = new THREE.MeshStandardMaterial({
     map: texture('color'), roughness: cabinetRoughness ? 1 : roughness,
     roughnessMap: cabinetRoughness ? loadTex(cabinetRoughness, false, 1) : texture('roughness'),
-    ...(cabinetNormal ? { normalMap: loadTex(cabinetNormal, false, 1) } : { bumpMap: texture('height'), bumpScale: .000072 * reliefPercent / 100 }),
+    ...(cabinetNormal ? { normalMap: loadTex(cabinetNormal, false, 1) } : {
+      bumpMap: travertine ? loadTex(travertineHeight, false, 1) : texture('height'),
+      bumpScale: (travertine ? .000133 : .000072) * reliefPercent / 100,
+    }),
   });
   material.onBeforeCompile = shader => {
     if (!cabinetRoughness) {

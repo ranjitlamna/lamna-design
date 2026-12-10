@@ -289,9 +289,15 @@ def apply_marble_maps(mat, shader, prefix, roughness, position, box_projection, 
     links.new(surface_map(mat, prefix + '-roughness.jpg', position, box_projection), polish.inputs['Value'])
     links.new(polish.outputs[0], shader.inputs['Roughness'])
     relief = nodes.new('ShaderNodeBump')
-    relief.inputs['Distance'].default_value = .00024 * relief_percent / 100
-    relief.inputs['Strength'].default_value = .3
-    links.new(surface_map(mat, prefix + '-height.jpg', position, box_projection), relief.inputs['Height'])
+    if prefix == 'travertine-beige':
+        # The source displacement JPEG is nearly flat. Reconstruct its height
+        # from the companion normal field at the stock 1.2 m sample scale.
+        height_map, distance, strength = 'travertine-recovered-height.png', .000133, 1
+    else:
+        height_map, distance, strength = prefix + '-height.jpg', .00024, .3
+    relief.inputs['Distance'].default_value = distance * relief_percent / 100
+    relief.inputs['Strength'].default_value = strength
+    links.new(surface_map(mat, height_map, position, box_projection), relief.inputs['Height'])
     links.new(relief.outputs['Normal'], shader.inputs['Normal'])
 
 
