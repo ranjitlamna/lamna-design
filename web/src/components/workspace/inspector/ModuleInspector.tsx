@@ -126,6 +126,11 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
 
   const panels = useMemo(() => mod ? panelsOf(mod, undefined, { style }) : [], [mod, style]);
   const fronts = useMemo(() => panels.filter(p => p.frontKey), [panels]);
+  const hasNaturalOakFace = fronts.some(front =>
+    (front.material.trim().toLowerCase() === 'natural oak' &&
+      !front.panelMaterials?.outer?.id && !front.localMaterialId) ||
+    front.shutterFace?.panels.some(panel => panel.finishId !== front.material &&
+      panel.finishId?.trim().toLowerCase() === 'natural oak'));
   const focusedDoorLeaf = selection.kind === 'module-door-leaf' && selection.parentId === roomId
     ? fronts.findIndex((part, i) => part.frontKey === selection.id || String(i) === selection.id) : -1;
   const focusedDoorLeafOk = focusedDoorLeaf >= 0 ? focusedDoorLeaf : null;
@@ -800,10 +805,7 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
 
       </>}
       {(!section || section === 'fronts') && <>
-      {fronts.some(front => front.role === 'shutter' && !front.shutterFace) && <fieldset className="space-y-2">
-        <legend className="text-xs font-medium">Front appearance</legend>
-        {fronts.some(front => front.material.trim().toLowerCase() === 'natural oak' &&
-          !front.panelMaterials?.outer?.id && !front.localMaterialId) &&
+      {hasNaturalOakFace &&
           <label className="grid gap-1">
             <span className="text-xs">Natural oak grain</span>
             <select aria-label="Natural oak grain" className="ws-input w-full" value={style?.oakGrainDirection ?? 'horizontal'}
@@ -813,6 +815,8 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
               <option value="vertical">Vertical</option>
             </select>
           </label>}
+      {fronts.some(front => front.role === 'shutter' && !front.shutterFace) && <fieldset className="space-y-2">
+        <legend className="text-xs font-medium">Front appearance</legend>
         <label className="grid gap-1">
           <span className="text-xs">Shutter presentation style</span>
           <select className="ws-input w-full" value={style?.doorStyle ?? 'slab'}

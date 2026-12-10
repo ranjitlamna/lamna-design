@@ -554,6 +554,17 @@ describe('moduleToBlenderBoxes', () => {
     expect(sampledFace?.walnutStockUvOrigin).toBeUndefined();
   });
 
+  it('keeps independent oak inlays in the cabinet sheet, including vertical grain', () => {
+    const poly = [{ x: .2, y: .3 }, { x: .8, y: .3 }, { x: .2, y: .7 }];
+    const mod: Module = { ...base, material: '#ded7c9', orientation: 90, x: 1300, y: 2200,
+      shutterFace: { regions: [{ id: 'inlay', kind: 'inlay', finishId: 'Natural Oak', poly }] } };
+    const [host, inlay] = moduleToBlenderBoxes(mod, { oakGrainDirection: 'vertical' }).filter(box => box.cabinetFront);
+    expect(inlay!.geometry!.uv).toEqual([.2, .3, .8, .3, .2, .7]);
+    expect(inlay!.oakStockUvOrigin).toEqual([host!.z + host!.depth / 2, host!.y!].map(mm => mm / 1000));
+    expect(inlay!.verticalOakGrain).toBe(true);
+    expect(moduleToBlenderBoxes(mod).find(box => box.geometry)?.verticalOakGrain).toBeUndefined();
+  });
+
   it('keeps a routed laminate, its board core and a clipped inlay separate', () => {
     const panel = panelsOf(base).find(s => s.role === 'shutter')!;
     const key = panelFinishKey(panel);

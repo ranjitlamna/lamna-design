@@ -347,7 +347,7 @@ export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Pu
       let walnutStockUvOrigin: [number, number] | undefined;
       const sameFinish = face.material === box.materialName;
       const finishName = face.material.trim().toLowerCase();
-      const stockOak = sameFinish && finishName === 'natural oak';
+      const stockOak = finishName === 'natural oak';
       const stockWalnut = finishName === 'walnut veneer';
       if ((stockOak || stockWalnut) && !(sameFinish && (box.sample?.outer || box.laminateMasterId))) {
         // Native rendering chooses the stock coordinates only if no photo replaces the scan.
