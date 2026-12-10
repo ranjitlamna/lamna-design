@@ -239,8 +239,12 @@ export function sweepProfile(
 
   if (profile.length < 2 || path.length < 2) return emptyMesh();
 
-  const prof = closedProfile ? profile : profile;
-  const profCount = prof.length;
+  // The profile basis is right-handed around the path tangent.
+  const counterclockwise = closedProfile && profile.reduce((area, current, index) => {
+    const next = profile[(index + 1) % profile.length]!;
+    return area + current.u * next.v - next.u * current.v;
+  }, 0) > 0;
+  const profCount = profile.length;
   const stationCount = path.length;
   const frames = computeFrames(path);
 
@@ -254,7 +258,7 @@ export function sweepProfile(
     const p = path[si]!;
     const { normal, binormal } = frames[si]!;
     for (let pi = 0; pi < profCount; pi++) {
-      const pr = prof[pi]!;
+      const pr = profile[pi]!;
       const wx = p.x + normal.x * pr.u + binormal.x * pr.v;
       const wy = p.y + normal.y * pr.u + binormal.y * pr.v;
       const wz = p.z + normal.z * pr.u + binormal.z * pr.v;
@@ -277,15 +281,15 @@ export function sweepProfile(
       const b = next * sidesPerRing + pi;
       const c = next * sidesPerRing + pi2;
       const d = si * sidesPerRing + pi2;
-      pushTriangle(indices, a, b, c, false);
-      pushTriangle(indices, a, c, d, false);
+      pushTriangle(indices, a, b, c, counterclockwise);
+      pushTriangle(indices, a, c, d, counterclockwise);
     }
   }
 
   if (capEnds && !closedPath) {
-    capFan(0, profCount, indices, true);
+    capFan(0, profCount, indices, !closedProfile || counterclockwise);
     const lastBase = (stationCount - 1) * sidesPerRing;
-    capFan(lastBase, profCount, indices, false);
+    capFan(lastBase, profCount, indices, closedProfile && !counterclockwise);
   }
 
   recomputeNormals(positions, indices, normals);

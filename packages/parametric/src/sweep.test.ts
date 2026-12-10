@@ -22,6 +22,36 @@ describe('sweepProfile', () => {
     expect(maxEdgeUsage(mesh.positions, mesh.indices)).toBe(2);
   });
 
+  it.each([false, true])('winds the sides and both caps outward with reversed profile %s', reverse => {
+    const profile = resolveSweepProfile('rectangle', null, 40);
+    const mesh = sweepProfile(reverse ? [...profile].reverse() : profile, [
+      { x: 0, y: 0, z: 0 },
+      { x: 100, y: 0, z: 0 },
+    ]);
+
+    let signedVolume = 0;
+    const edgeDirections = new Map<string, number>();
+    for (let i = 0; i < mesh.indices.length; i += 3) {
+      const face = mesh.indices.slice(i, i + 3);
+      const [a, b, c] = face.map(index => mesh.positions.slice(index * 3, index * 3 + 3)) as [
+        [number, number, number], [number, number, number], [number, number, number],
+      ];
+      signedVolume += (
+        a[0] * (b[1] * c[2] - b[2] * c[1]) +
+        a[1] * (b[2] * c[0] - b[0] * c[2]) +
+        a[2] * (b[0] * c[1] - b[1] * c[0])
+      ) / 6;
+      for (let j = 0; j < face.length; j++) {
+        const from = face[j]!;
+        const to = face[(j + 1) % face.length]!;
+        const key = String(Math.min(from, to)) + ':' + Math.max(from, to);
+        edgeDirections.set(key, (edgeDirections.get(key) ?? 0) + (from < to ? 1 : -1));
+      }
+    }
+    expect(signedVolume).toBeCloseTo(100 * 40 * 40);
+    expect([...edgeDirections.values()].every(balance => balance === 0)).toBe(true);
+  });
+
   it('closed path loop skips end caps', () => {
     const profile = resolveSweepProfile('rectangle', null, 30);
     const path = [
