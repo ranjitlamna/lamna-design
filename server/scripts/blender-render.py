@@ -580,7 +580,7 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
             # The meshes have their scale baked. Use metre-based coordinates so
             # a handle and a door have the same grain pitch after resizing.
             position = coords.outputs['Object']
-            brush_axis = (.0001, 0, 1)
+            brush_axis = (0, 0, 1)
             brush.inputs[1].default_value = (3100, 3100, 18)
             if brush_yaw is not None:
                 # Box transforms bake -yaw into the mesh. Recover the pull's
@@ -592,7 +592,7 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                 links.new(position, stock.inputs['Vector'])
                 position = stock.outputs['Vector']
                 brush.inputs[1].default_value = (18, 3100, 3100)
-                brush_axis = (math.cos(brush_yaw), -math.sin(brush_yaw), .0001)
+                brush_axis = (math.cos(brush_yaw), -math.sin(brush_yaw), 0)
             links.new(position, brush.inputs[0])
             noise = nodes.new('ShaderNodeTexNoise')
             noise.inputs['Scale'].default_value = 1
@@ -605,15 +605,22 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
             links.new(variation.outputs[0], bsdf.inputs['Roughness'])
             anisotropy = bsdf.inputs.get('Anisotropic') or bsdf.inputs.get('Anisotropic IOR Level')
             if anisotropy:
-                anisotropy.default_value = .62
-                # Define the brush direction independently of Blender's cube UV
-                # islands. Rotate the across-grain tangent one quarter turn.
+                # The brush direction projects into the surface. Its tangent
+                # degenerates on end caps, where there is no in-plane brush axis.
                 across = nodes.new('ShaderNodeVectorMath')
                 across.operation = 'CROSS_PRODUCT'
                 across.inputs[1].default_value = brush_axis
                 links.new(nodes.new('ShaderNodeNewGeometry').outputs['Normal'], across.inputs[0])
                 links.new(across.outputs['Vector'], bsdf.inputs['Tangent'])
                 bsdf.inputs['Anisotropic Rotation'].default_value = .25
+                projection = nodes.new('ShaderNodeVectorMath')
+                projection.operation = 'LENGTH'
+                links.new(across.outputs['Vector'], projection.inputs[0])
+                strength = nodes.new('ShaderNodeMath')
+                strength.operation = 'MULTIPLY'
+                strength.inputs[1].default_value = .62
+                links.new(projection.outputs['Value'], strength.inputs[0])
+                links.new(strength.outputs['Value'], anisotropy)
         if finish in ('interior-paint', 'limewash', 'fine-plaster'):
             # The scan covers a metre. World positions keep its scale continuous over wall openings.
             sheen_scale = roughness / .85
