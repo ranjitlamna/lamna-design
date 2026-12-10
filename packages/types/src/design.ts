@@ -1199,6 +1199,7 @@ export const LightFixtureSchema = z.object({
     azimuthDeg: z.number().min(-360).max(360),
     elevationDeg: z.number().min(-90).max(90),
     rollDeg: z.number().min(-360).max(360),
+    spreadDeg: z.number().min(5).max(180).optional(),
   }).optional(),
   /** IES preset slug (recessed-narrow, recessed-wide, wall-wash, …). */
   iesPreset: z

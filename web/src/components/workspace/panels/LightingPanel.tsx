@@ -280,6 +280,9 @@ export function LightingPanel({ pick, setPick }: { pick: string; setPick: (id: s
                 ] as const).map(([key, label, unit, min, max]) => <NumberField key={key} label={label} unit={unit}
                   value={area[key]} min={min} max={max} disabled={workflowLocked}
                   onChange={value => updateLight(room.id, l.id, { rectangularEmitter: { ...area, [key]: value } })} />)}
+                <NumberField label="Native render spread" unit="°" value={area.spreadDeg ?? 180} min={5} max={180}
+                  disabled={workflowLocked}
+                  onChange={spreadDeg => updateLight(room.id, l.id, { rectangularEmitter: { ...area, spreadDeg } })} />
                 <p className="text-[11px] text-[color:var(--muted-foreground)]">At 0° azimuth the light aims along plan +X. Elevation −90° points down and +90° points up. Roll turns the rectangle around its aim.</p>
               </li>;
             }

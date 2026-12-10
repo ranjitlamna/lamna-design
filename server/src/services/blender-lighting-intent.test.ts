@@ -1,12 +1,27 @@
 import { expect, it } from 'vitest';
 import { projectStateToScene } from './blender-renderer.js';
 import { kelvinToRgbHex } from '@lamna/parametric';
-import type { WardrobeInternal } from '@lamna/types';
+import { LightFixtureSchema, type WardrobeInternal } from '@lamna/types';
 
 const shade = { id:'lamp', catalogItemId:'built-in:decor:lt-floor', position:{x:1250,y:700}, orientation:0,
   scale:1, z:0, lamp:{on:false, lumens:800, kelvin:3000} };
 const room = (extra: Record<string, unknown>) =>
   projectStateToScene(JSON.stringify({rooms:[{id:'room',name:'Room',walls:[],modules:[],...extra}]})).rooms[0]!;
+
+it('exports a rectangular fixture spread without changing its power, frame or legacy default', () => {
+  const rectangularEmitter = { widthMm: 600, heightMm: 300, azimuthDeg: 15, elevationDeg: -40, rollDeg: 8 };
+  const saved = { id: 'rectangle', kind: 'rectangular-area', x: 1000, y: 500, z: 1500, lumens: 350 };
+  const legacy = LightFixtureSchema.parse({ ...saved, rectangularEmitter });
+  const edited = LightFixtureSchema.parse({ ...saved, rectangularEmitter: { ...rectangularEmitter, spreadDeg: 125 } });
+  const legacyExport = room({ lights: [legacy] }).lights![0]!;
+  const editedExport = room({ lights: [edited] }).lights![0]!;
+  expect(legacyExport.rectangularEmitter).not.toHaveProperty('spreadDeg');
+  expect(editedExport).toEqual({
+    ...legacyExport, rectangularEmitter: { ...legacyExport.rectangularEmitter, spreadDeg: 125 },
+  });
+  expect(LightFixtureSchema.safeParse({ ...saved, rectangularEmitter: { ...rectangularEmitter, spreadDeg: 0 } }).success)
+    .toBe(false);
+});
 
 it('exports an integrated shelf light using its cabinet transform, length and saved output', () => {
   const cabinet = { id: 'wardrobe', type: 'base', x: 1000, y: 500, width: 700, depth: 600,

@@ -3250,6 +3250,8 @@ def add_rectangular_area_light(fixture, output):
     emitter.data.shape = 'RECTANGLE'
     emitter.data.size = aperture['widthMm'] / 1000
     emitter.data.size_y = aperture['heightMm'] / 1000
+    if 'spreadDeg' in aperture:
+        emitter.data.spread = math.radians(aperture['spreadDeg'])
     emitter.data.normalize = True
     width = Vector(blender_point(aperture['widthAxis']))
     height = Vector(blender_point(aperture['heightAxis']))

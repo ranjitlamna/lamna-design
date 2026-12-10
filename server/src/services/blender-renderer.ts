@@ -159,7 +159,7 @@ interface BlenderLight {
   beamEdgeSoftness?: LightFixture['beamEdgeSoftness'];
   normalizeBeamFlux?: boolean;
   normalizeLuminousOutput?: boolean;
-  rectangularEmitter?: ReturnType<typeof rectangularLightFrame> & { widthMm: number; heightMm: number };
+  rectangularEmitter?: ReturnType<typeof rectangularLightFrame> & { widthMm: number; heightMm: number; spreadDeg?: number };
 }
 
 /**
@@ -561,7 +561,10 @@ export function projectStateToScene(
               color: '#' + kelvinToRgbHex(kelvin).toString(16).padStart(6, '0'),
               kelvin,
               on: l.on !== false,
-              rectangularEmitter: { widthMm: emitter.widthMm, heightMm: emitter.heightMm, ...rectangularLightFrame(emitter) },
+              rectangularEmitter: {
+                widthMm: emitter.widthMm, heightMm: emitter.heightMm, ...rectangularLightFrame(emitter),
+                ...(emitter.spreadDeg !== undefined && { spreadDeg: emitter.spreadDeg }),
+              },
             };
           }
           const iesRaw = typeof l.iesPreset === 'string' ? l.iesPreset : typeof l.ies === 'string' ? l.ies : undefined;
