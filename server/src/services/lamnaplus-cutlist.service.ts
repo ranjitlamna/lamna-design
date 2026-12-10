@@ -785,6 +785,8 @@ export async function createMaterial(
     id: first.id as number,
     name: displayName,
     finishName: stockFinish(first),
+    innerLaminateMasterId: typeof first.inner_laminate_id === 'number' ? first.inner_laminate_id : null,
+    hasGrain: first.hasGrain === 'yes' || first.hasGrain === true,
     ...stockFinishIdentity(first),
     woodType: typeof first.wood_type === 'string' ? first.wood_type.trim().toUpperCase() : null,
     thickness: first.coreThicknessMm != null ? Number(first.coreThicknessMm) :

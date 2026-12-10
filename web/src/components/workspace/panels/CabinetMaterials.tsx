@@ -91,7 +91,7 @@ function PanelSampleSize({ finishId, open, sample, onChange, side, panel, grainM
   </>;
 }
 
-export function CabinetMaterials({ mod, roomId }: { mod: Module; roomId: string }) {
+export function CabinetMaterials({ mod, roomId, selectionForm = false }: { mod: Module; roomId: string; selectionForm?: boolean }) {
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const moduleId = mod.id;
   const selection = useWorkspaceStore(s => s.selection);
@@ -131,7 +131,18 @@ export function CabinetMaterials({ mod, roomId }: { mod: Module; roomId: string 
     (selection.kind === 'module-door-leaf' && panel.frontKey === selection.id)
   ) : undefined;
   const materialPanels = pickedPanel ? [pickedPanel] : panels;
-  const updatePanelMaterials = (targets: PanelSolid[], update: (panel: PanelSolid, override: PanelMaterials) => PanelMaterials) => {
+  const bandSettings = (exposed = mod.edgeBanding?.exposed ?? []) => ({
+    exposed,
+    projectCodes: {
+      ...mod.edgeBanding?.projectCodes,
+      ...Object.fromEntries((projectSettings?.bands ?? []).map(band => [String(band.laminate.id), band.code])),
+    },
+  });
+  const moduleLaminates = [...new Map(panels.flatMap(panel =>
+    [panel.panelMaterials?.outer, panel.panelMaterials?.inner].flatMap(finish => finish ? [[finish.id, finish] as const] : [])
+  )).values()].sort((a, b) => a.name.localeCompare(b.name));
+  const updatePanelMaterials = (targets: PanelSolid[], update: (panel: PanelSolid, override: PanelMaterials) => PanelMaterials,
+    edgeBanding?: Module['edgeBanding']) => {
     const current = useDesignStore.getState().state.rooms.find(room => room.id === roomId)?.modules.find(module => module.id === moduleId);
     if (!current) return;
     const overrides = { ...current.panelMaterials };
@@ -141,16 +152,18 @@ export function CabinetMaterials({ mod, roomId }: { mod: Module; roomId: string 
       if (Object.keys(next).length) overrides[key] = next;
       else delete overrides[key];
     }
-    set({ panelMaterials: overrides });
+    set({ panelMaterials: overrides, ...(edgeBanding && { edgeBanding }) });
   };
-  const applyLaminate = (side: 'inner' | 'outer', finish: NonNullable<PanelMaterials['inner']> | null) => {
-    updatePanelMaterials(materialPanels, (panel, override) => {
+  const applyLaminate = (side: 'inner' | 'outer', finish: NonNullable<PanelMaterials['inner']> | null, panelIds?: readonly string[]) => {
+    const targets = panelIds ? materialPanels.filter(panel => panelIds.includes(panel.id)) : materialPanels;
+    if (!targets.length) return;
+    updatePanelMaterials(targets, (panel, override) => {
       const outer = side === 'outer' ? finish : panel.panelMaterials?.outer;
       if (side === 'inner' && outer) return { ...override, inner: finish };
       const exposed = outer ?? (side === 'inner' ? finish : panel.panelMaterials?.inner);
       const band = projectSettings?.bands?.find(item => item.laminate.id === exposed?.id);
       return { ...override, [side]: finish, edgeBandCode: band?.code ?? null };
-    });
+    }, bandSettings());
   };
   const coreField = (targets: PanelSolid[], isShutter: boolean, label: string) => {
     if (!targets.length) return null;
@@ -245,20 +258,47 @@ export function CabinetMaterials({ mod, roomId }: { mod: Module; roomId: string 
     if (updated.manufacturer || updated.catalogueCode) refs.push(updated);
     set({ finishReferences: refs.length ? refs : undefined });
   }
+  const materialFields = (
+    <PanelMaterialsFields
+      key={pickedPanel?.id ?? moduleId}
+      scope={pickedPanel ? 'Panel materials' : 'Cabinet materials'}
+      targets={materialPanels.map(panel => ({ id: panel.id, name: panel.name, materials: panel.panelMaterials, shutter: Boolean(panel.frontKey) }))}
+      moduleLaminates={moduleLaminates}
+      exposed={mod.edgeBanding?.exposed ?? []}
+      onExposureChange={exposed => set({ edgeBanding: bandSettings(exposed) })}
+      onEdgeModeChange={edgeBandMode => updatePanelMaterials(materialPanels, (_, override) => ({ ...override, edgeBandMode }), bandSettings())}
+      onContrastChange={edgeBandContrast => updatePanelMaterials(materialPanels, (_, override) => ({
+        ...override, edgeBandMode: 'contrast', edgeBandContrast,
+      }), bandSettings())}
+      onLaminateChange={applyLaminate}
+      onEdgeBandChange={edgeBandCode => updatePanelMaterials(materialPanels, (_, override) => ({ ...override, edgeBandCode }))}
+      onEdgeThicknessChange={edgeBandThicknessMm => updatePanelMaterials(materialPanels, (_, override) => ({ ...override, edgeBandThicknessMm }))}
+      cores={pickedPanel ? coreField([pickedPanel], Boolean(pickedPanel.frontKey), 'Core material') : <>
+        {coreField(panels.filter(panel => !panel.frontKey), false, 'Carcass core')}
+        {coreField(fronts, true, 'Shutter core')}
+      </>}
+    />
+  );
+  if (selectionForm) return materialFields;
+
   return <section className="space-y-2 p-2">
     {unresolved.length > 0 && <p role="alert" className="text-xs">
       Choose the intended swatch in Project stock and swatches for {unresolved.join(', ')}.
     </p>}
-    <h3 className="text-xs font-semibold">Cabinet materials</h3>
+    <header className="flex items-center justify-between gap-2">
+      <h3 className="min-w-0 text-xs font-semibold">Cabinet materials</h3>
+      {!mod.importMeshGeometry && panels.length > 0 && !pickedPanel && (
+        <Button size="sm" className="shrink-0" aria-expanded={choosingPanel}
+          onClick={() => setChoosingPanel(open => !open)} type="button">
+          Edit a panel…
+        </Button>
+      )}
+    </header>
     {mod.type === 'wall' && <label className="flex items-center gap-2 text-xs">
       <input type="checkbox" checked={mod.wallRo ?? false} onChange={event => set({ wallRo: event.target.checked })} />
       Wall RO Unit
     </label>}
       {!mod.importMeshGeometry && panels.length > 0 && <div className="mb-3 space-y-2">
-        
-        {!pickedPanel && <Button size="sm" aria-expanded={choosingPanel} onClick={() => setChoosingPanel(open => !open)} type="button">
-          Edit a panel…
-        </Button>}
         {(pickedPanel || choosingPanel) && <Field label="Select panel">
           <select className="ws-input w-full" value={pickedPanel?.id ?? ''} onChange={event => {
             const panel = panels.find(part => part.id === event.target.value);
@@ -281,17 +321,7 @@ export function CabinetMaterials({ mod, roomId }: { mod: Module; roomId: string 
             useWorkspaceStore.getState().setModulePanelHidden(key, !hiddenPanels[key]);
           }}>{hiddenPanels[moduleId + ':' + pickedPanel.id] ? 'Show panel' : 'Hide panel'}</button>
         </div>}
-        <PanelMaterialsFields
-          key={pickedPanel?.id ?? moduleId}
-          scope={pickedPanel ? 'Panel materials' : 'Cabinet materials'}
-          panels={materialPanels.map(panel => panel.panelMaterials)}
-          onLaminateChange={applyLaminate}
-          onEdgeBandChange={edgeBandCode => updatePanelMaterials(materialPanels, (_, override) => ({ ...override, edgeBandCode }))}
-          cores={pickedPanel ? coreField([pickedPanel], Boolean(pickedPanel.frontKey), 'Core material') : <>
-            {coreField(panels.filter(panel => !panel.frontKey), false, 'Carcass core')}
-            {coreField(fronts, true, 'Shutter core')}
-          </>}
-        />
+        {materialFields}
         {pickedPanel && <details className="rounded border p-2 text-xs" onToggle={e => setAppearanceOpen(e.currentTarget.open)}>
           <summary className="cursor-pointer">Render appearance</summary>
           {(pickedPanel.panelMaterials?.outer || pickedPanel.panelMaterials?.inner) && <Field label="Matching laminate scope">

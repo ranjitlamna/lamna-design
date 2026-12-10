@@ -394,6 +394,12 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
         max={2000}
         step={10}
       />
+      {heightStack && heightStack.rule !== 'as-entered' && heightStack.rule !== 'on-tile' && (
+        <NumberField key={mod.id + '-skirting-height'} reviewSharedChanges label="Skirting height"
+          value={heightStack.skirtingMm} min={0}
+          max={heightStack.rule === 'includes-skirting' ? Math.max(0, Math.min(300, mod.height - 50)) : 300}
+          onChange={heightMm => set({ skirtingSpec: { ...mod.skirtingSpec, heightMm } })} />
+      )}
       {wallMounted(mod) && <NumberField key={mod.id + '-mount'} reviewSharedChanges
         label="Cabinet bottom above floor" value={mod.mountBottomMm ?? 1400}
         min={0} step={1} onChange={mountBottomMm => set({ mountBottomMm })} />}

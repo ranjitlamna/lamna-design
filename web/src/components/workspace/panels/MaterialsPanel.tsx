@@ -3,15 +3,13 @@ import { LaminatePicker } from '../../projects/ProjectSettingsPage';
 import { resolveModuleInDesign } from '../../../lib/resolveModuleSelection';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useCabinetSurfaceMap, useDesignMaterials, useUploadMaterialAlbedo, type DesignMaterial } from '../../../hooks/useMaterials';
-import { useCreateLpMaterial, useLpEdgeBandingMasters } from '../../../hooks/useLamnaPlus';
 import { useDesignStore } from '../../../stores/design.store';
 import { isCabinetFaceKey, useWorkspaceStore } from '../../../stores/workspace.store';
 import { useOptionalDesignId } from '../dock/DesignContext';
-import { PlusIcon, SwatchIcon, CloudIcon, ServerStackIcon } from '@heroicons/react/24/outline';
+import { SwatchIcon, CloudIcon, ServerStackIcon } from '@heroicons/react/24/outline';
 import { toast } from 'sonner';
 import { applyMaterialToFront, applyMaterialToInsert, applyMaterialToModule, applyMaterialToModuleFace, applyMaterialToPanel } from '../../../lib/facePaint';
 import { isFinishableWardrobeInsert, matchesProjectSheet, sheetDimensions, sheetScheduleKey } from '@lamna/parametric';
-import { StockCoreSchema } from '@lamna/types';
 import {
   colorForMaterialName,
   LAMNA_DESIGN_MATERIAL_MIME,
@@ -63,7 +61,7 @@ export function MaterialsPanel() {
     ? s.state.rooms.find(r => r.id === selection.parentId)?.wardrobeInternals?.find(w => w.id === selection.id) : undefined);
   const setWallPaint = useDesignStore((s) => s.setWallPaint);
   const [filter, setFilter] = useState('');
-  const [showCreate, setShowCreate] = useState(false);
+  const [materialView, setMaterialView] = useState<'catalogue' | 'stock' | null>(null);
   const [focusMaterial, setFocusMaterial] = useState<DesignMaterial | null>(null);
   /** Suppresses one click after an HTML5 drag ends (avoids opening the editor when dropping on the plan). */
   const suppressSwatchClickRef = useRef(false);
@@ -134,7 +132,6 @@ export function MaterialsPanel() {
       suppressSwatchClickRef.current = false;
       return;
     }
-    setShowCreate(false);
     setFocusMaterial(m);
     if (activeTool === 'tile') {
       setPaintMaterialName(swatchFinish(m), m.laminateMasterId, m.source === 'local' ? m.id : undefined);
@@ -142,12 +139,32 @@ export function MaterialsPanel() {
     }
   };
 
-  const showSideColumn = showCreate || focusMaterial !== null;
+  if (materialView === 'catalogue' || (!cabinet && materialView === null)) {
+    return <section aria-label="Choose a material" className="flex h-full min-h-0 min-w-0 w-full flex-col gap-3 overflow-y-auto p-3 text-xs">
+      <header className="flex items-center justify-between gap-2 border-b border-[color:var(--border)] pb-2">
+        <h3 className="font-semibold">Choose a material</h3>
+        <button type="button" className="rounded border px-2 py-1" onClick={() => setMaterialView(cabinet ? null : 'stock')}>
+          {cabinet ? 'Back' : 'Project stock and swatches'}
+        </button>
+      </header>
+      {cabinet && cabinetRoomId && !cabinet.importMeshGeometry && cabinet.type !== 'massing' ? <>
+        <p className="text-[color:var(--muted-foreground)]">Your choices apply to the selected cabinet or panel.</p>
+        <CabinetMaterials key={cabinet.id} mod={cabinet} roomId={cabinetRoomId} selectionForm />
+      </> : customBody && cabinetRoomId ? <LaminatePicker
+        label="Outer laminate" purpose="external" value={customBody.outerLaminate}
+        onChange={finish => useDesignStore.getState().updateModule(cabinetRoomId, customBody.id,
+          { outerLaminate: finish ?? undefined })} /> :
+        <p className="text-[color:var(--muted-foreground)]">Select a cabinet or panel to choose its materials.</p>}
+    </section>;
+  }
 
-  if (cabinet && cabinetRoomId && libraryCabinetId !== cabinet.id) {
+  if (cabinet && cabinetRoomId && libraryCabinetId !== cabinet.id && materialView !== 'stock') {
     return <div className="h-full min-h-0 overflow-auto">
       <CabinetMaterials key={cabinet.id} mod={cabinet} roomId={cabinetRoomId} />
-      <div className="p-2"><button type="button" className="ws-input" onClick={() => setLibraryCabinetId(cabinet.id)}>Project stock and swatches</button></div>
+      <div className="space-y-2 p-2">
+        <button type="button" className="ws-input" onClick={() => setMaterialView('catalogue')}>Choose a material from Lamna Plus</button>
+        <button type="button" className="ws-input" onClick={() => setLibraryCabinetId(cabinet.id)}>Project stock and swatches</button>
+      </div>
     </div>;
   }
 
@@ -155,38 +172,26 @@ export function MaterialsPanel() {
     <div className="flex h-full min-h-0 flex-row">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="space-y-1.5 border-b border-[color:var(--border)] px-3 py-2">
+          <button type="button" className="ws-input" onClick={() => setMaterialView('catalogue')}>Choose a material from Lamna Plus</button>
           {customBody && cabinetRoomId && <LaminatePicker key={customBody.id}
             label="Body laminate" value={customBody.outerLaminate}
             onChange={finish => useDesignStore.getState().updateModule(cabinetRoomId, customBody.id,
               { outerLaminate: finish ?? undefined })} />}
           {cabinet && <button type="button" className="ws-input text-xs" onClick={() => {
             setLibraryCabinetId(null);
-            setShowCreate(false);
+            setMaterialView(null);
             setFocusMaterial(null);
           }}>Back to cabinet materials</button>}
-          <div className="flex items-center gap-2">
+          <label className="material-search block space-y-1 text-xs font-medium">
+            <span>Choose a material</span>
             <input
               type="text"
-              placeholder="Filter materials…"
+              placeholder={isLp ? "Search Lamna Plus project stock…" : "Search materials…"}
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
-              className="ws-input h-7 flex-1 text-xs"
+              className="ws-input h-7 w-full text-xs"
             />
-            {isLp && !matsQ.loadFailed && matsQ.lamnaPlusProjectId && (
-              <button
-                type="button"
-                onClick={() => {
-                  setFocusMaterial(null);
-                  setShowCreate(true);
-                }}
-                title="Create a new material in LamnaPlus"
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-[color:var(--border)] px-2 text-xs hover:bg-[color:var(--muted)]"
-              >
-                <PlusIcon className="size-3.5" />
-                New
-              </button>
-            )}
-          </div>
+          </label>
           <div className="flex items-center justify-between gap-2">
             <SourceBadge source={matsQ.source} />
             {!hasSelection && (
@@ -220,7 +225,7 @@ export function MaterialsPanel() {
             <p className="text-xs text-[color:var(--muted-foreground)]">Loading…</p>
           ) : filtered.length === 0 ? (
             <p className="text-xs text-[color:var(--muted-foreground)] p-2">
-              {filter.trim() ? 'No materials match this filter.' : isLp ? 'No project materials. Click “New” to add one.' : 'Link a project from the LamnaPlus panel to browse its stock.'}
+              {filter.trim() ? 'No materials match this filter.' : isLp ? 'No materials are available in this Lamna Plus project.' : 'Link a project from the LamnaPlus panel to browse its stock.'}
             </p>
           ) : (
             <ul className="grid grid-cols-3 gap-2">
@@ -280,17 +285,11 @@ export function MaterialsPanel() {
         </div>
       </div>
 
-      {showSideColumn && (
+      {focusMaterial && (
         <aside
           className="flex w-[min(220px,40%)] shrink-0 flex-col border-l border-[color:var(--border)] bg-[color:var(--muted)]/30"
           aria-label="Material editor"
         >
-          {showCreate && matsQ.lamnaPlusProjectId ? (
-            <CreateMaterialForm
-              lamnaPlusProjectId={matsQ.lamnaPlusProjectId}
-              onClose={() => setShowCreate(false)}
-            />
-          ) : focusMaterial ? (
             <MaterialSideEditor
               key={focusMaterial.id}
               material={focusMaterial}
@@ -315,7 +314,6 @@ export function MaterialsPanel() {
                   : current
               )}
             />
-          ) : null}
         </aside>
       )}
     </div>
@@ -496,162 +494,6 @@ function MaterialSideEditor({
           Or drag the swatch from the grid onto a cabinet or wall on the plan.
         </p>
       )}
-    </div>
-  );
-}
-
-function CreateMaterialForm({
-  lamnaPlusProjectId,
-  onClose,
-}: {
-  lamnaPlusProjectId: number;
-  onClose: () => void;
-}) {
-  const [laminateName, setLaminateName] = useState('');
-  const [innerLaminateName, setInnerLaminateName] = useState('');
-  const [woodType, setWoodType] = useState<(typeof StockCoreSchema.options)[number] | 'PLY' | 'PB' | 'BLOCKBOARD' | 'PARTICLE'>('BWP');
-  const [thickness, setThickness] = useState<string>('18');
-  const [sheetWidth, setSheetWidth] = useState('');
-  const [sheetLength, setSheetLength] = useState('');
-  const [hasGrain, setHasGrain] = useState(true);
-  const validSheet = (!sheetWidth && !sheetLength) || (Number(sheetWidth) > 0 && Number(sheetLength) > 0);
-  const [ebmId, setEbmId] = useState<string>('');
-  const create = useCreateLpMaterial();
-  const ebmQ = useLpEdgeBandingMasters(lamnaPlusProjectId);
-
-  const previewName = useMemo(() => {
-    const inner = innerLaminateName.trim() ? ` / ${innerLaminateName.trim()}` : '';
-    return `${laminateName.trim()}${inner} ${woodType} ${thickness}`.replace(/\s+/g, ' ').trim();
-  }, [laminateName, innerLaminateName, woodType, thickness]);
-
-  function submit() {
-    if (!laminateName.trim() || !validSheet || !(Number(thickness) > 0)) return;
-    create.mutate({
-      lamnaPlusProjectId,
-      laminateName: laminateName.trim(),
-      innerLaminateName: innerLaminateName.trim() || undefined,
-      woodType,
-      thickness: thickness ? Number(thickness) : undefined,
-      sheetSizeMm: sheetWidth ? { width: Number(sheetWidth), length: Number(sheetLength) } : undefined,
-      hasGrain,
-      edgeBandingMasterId: ebmId ? Number(ebmId) : undefined,
-    }, {
-      onSuccess: (res) => {
-        if (res.succeeded) toast.success(`Created "${previewName}" in LamnaPlus`);
-        else if (res.outboxId) toast.warning('Queued for LamnaPlus');
-        else { toast.error(res.error ?? 'Failed to create material'); return; }
-        onClose();
-      },
-      onError: () => toast.error('Could not save the material to LamnaPlus.'),
-    });
-  }
-
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
-      <div className="flex items-center justify-between gap-1">
-        <h3 className="text-xs font-semibold">New material</h3>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded px-1.5 py-0.5 text-[10px] text-[color:var(--muted-foreground)] hover:bg-[color:var(--muted)]"
-        >
-          Cancel
-        </button>
-      </div>
-      <label className="block text-[10px]">
-        <span className="mb-0.5 block text-[color:var(--muted-foreground)]">Outer laminate</span>
-        <input
-          autoFocus
-          type="text"
-          value={laminateName}
-          onChange={(e) => setLaminateName(e.target.value)}
-          placeholder="e.g. Walnut Veneer"
-          className="ws-input h-7 w-full text-xs"
-        />
-      </label>
-      <label className="block text-[10px]">
-        <span className="mb-0.5 block text-[color:var(--muted-foreground)]">Inner laminate (optional)</span>
-        <input
-          type="text"
-          value={innerLaminateName}
-          onChange={(e) => setInnerLaminateName(e.target.value)}
-          placeholder="e.g. MERINO 14540 SF"
-          className="ws-input h-7 w-full text-xs"
-        />
-      </label>
-      <div className="grid grid-cols-2 gap-2">
-        <label className="block text-[10px]">
-          <span className="mb-0.5 block text-[color:var(--muted-foreground)]">Core / wood type</span>
-          <select
-            value={woodType}
-            onChange={(e) => setWoodType(e.target.value as typeof woodType)}
-            className="ws-input h-7 w-full text-xs"
-          >
-            {[...StockCoreSchema.options, 'PLY', 'PB', 'BLOCKBOARD', 'PARTICLE'].map((w) => (
-              <option key={w} value={w}>
-                {w}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="block text-[10px]">
-          <span className="mb-0.5 block text-[color:var(--muted-foreground)]">Thickness (mm)</span>
-          <input
-            type="number"
-            min={1}
-            value={thickness}
-            onChange={(e) => setThickness(e.target.value)}
-            className="ws-input h-7 w-full text-xs"
-          />
-        </label>
-      </div>
-      <div className="grid grid-cols-2 gap-2 text-[10px]">
-        <label>Sheet width (mm)<input type="number" min="0" step="any" value={sheetWidth} onChange={e => setSheetWidth(e.target.value)} className="ws-input h-7 w-full text-xs" /></label>
-        <label>Sheet length (mm)<input type="number" min="0" step="any" value={sheetLength} onChange={e => setSheetLength(e.target.value)} className="ws-input h-7 w-full text-xs" /></label>
-      </div>
-      {(!sheetWidth || !sheetLength) && <p className="text-[10px] text-[color:var(--muted-foreground)]">Enter both sheet dimensions to use this board for cutting.</p>}
-      <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={hasGrain} onChange={e => setHasGrain(e.target.checked)} />Directional grain</label>
-      {previewName && (
-        <p className="text-[10px] text-[color:var(--muted-foreground)]">
-          Catalog name: <span className="font-medium text-[color:var(--foreground)]">{previewName}</span>
-        </p>
-      )}
-      <label className="block text-[10px]">
-        <span className="mb-0.5 block text-[color:var(--muted-foreground)]">
-          Default edge banding {ebmQ.isLoading && <span className="opacity-60">· loading…</span>}
-        </span>
-        <select
-          value={ebmId}
-          onChange={(e) => setEbmId(e.target.value)}
-          className="ws-input h-7 w-full text-xs"
-          disabled={ebmQ.isLoading}
-        >
-          <option value="">— None —</option>
-          {(ebmQ.data ?? []).map((e) => (
-            <option key={e.id} value={e.id}>
-              {e.name}
-              {e.notation ? ` (${e.notation})` : ''}
-            </option>
-          ))}
-        </select>
-      </label>
-      <div className="mt-auto flex justify-end gap-2 pt-2">
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded-md border border-[color:var(--border)] px-2 py-1 text-xs hover:bg-[color:var(--muted)]"
-        >
-          Cancel
-        </button>
-        <button
-          type="button"
-          onClick={submit}
-          disabled={!laminateName.trim() || !validSheet || !(Number(thickness) > 0) || create.isPending}
-          className="rounded-md bg-[color:var(--primary)] px-2 py-1 text-xs font-semibold text-[color:var(--primary-foreground)] hover:bg-[color:var(--primary-dim)] disabled:opacity-50"
-        >
-          {create.isPending ? 'Creating…' : 'Create'}
-        </button>
-      </div>
     </div>
   );
 }

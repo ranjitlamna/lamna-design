@@ -3,7 +3,7 @@
  * to Plus composite Material rows (laminate + core). Creates missing laminates
  * in LaminateMaster via Plus POST /materials (findOrCreateLaminateForCutlistMaterial).
  */
-import { issuedStockName, matchesStockCore, matchesStockFinish, resolveRowStock, unresolvedStockDescription } from '@lamna/parametric';
+import { FALLBACK_BOARD_SIZE, issuedStockName, matchesStockCore, matchesStockFinish, namedBoardCore, resolveRowStock, unresolvedStockDescription } from '@lamna/parametric';
 import type { CutlistRow, StockCore } from '@lamna/types';
 import { prisma } from '../db.js';
 import {
@@ -159,7 +159,34 @@ export async function ensureMaterialsForCutlist(
     : [];
 
   const requirements = new Map<string, { name: string; thick: number; stockCore?: StockCore }>();
+  const planned = new Set<string>();
   for (const row of rows) {
+    const { outer, inner, core } = row.panelMaterials ?? {};
+    const woodType = core ? namedBoardCore(core) : row.stockCore;
+    if (!row.stockSelection && outer && woodType && !resolveRowStock(index, row, projectId, resolveLpMaterial)) {
+      const key = JSON.stringify([outer.id, inner?.id, woodType, row.thick]);
+      if (planned.has(key)) continue;
+      planned.add(key);
+      if (!opts.dryRun) {
+        try {
+          const mat = await createMaterial(token, {
+            project_id: projectId, catalogue_laminate_id: outer.id, laminate_name: outer.name, require_unique_spec: true,
+            inner_laminate_id: inner?.id, wood_type: woodType, coreThicknessMm: row.thick,
+            boardSize: [FALLBACK_BOARD_SIZE.width, FALLBACK_BOARD_SIZE.length].join('X'),
+            hasGrain: 'yes',
+          });
+          index.set(normalizeMaterialName(mat.name) + '\u0000' + mat.id, mat);
+          if (resolveRowStock(index, row, projectId, resolveLpMaterial)) {
+            created.push(mat.name);
+            continue;
+          }
+        } catch {
+          // Keep the unresolved specification visible to the caller.
+        }
+      }
+      stillMissing.push(unresolvedStockDescription(row));
+      continue;
+    }
     if (row.stockSelection || row.finishCatalogue || row.panelMaterials?.outer || row.panelMaterials?.inner) {
       if (!resolveRowStock(index, row, projectId, resolveLpMaterial)) stillMissing.push(unresolvedStockDescription(row));
       continue;

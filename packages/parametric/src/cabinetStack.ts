@@ -144,19 +144,18 @@ export function cabinetHeightRule(input: {
   return 'as-entered';
 }
 
-function skirtingMm(rule: CabinetHeightRule, style: CabinetStackStyle | undefined, heightMm: number): number {
+function skirtingMm(rule: CabinetHeightRule, style: CabinetStackStyle | undefined, heightMm: number, overrideMm?: number): number {
   if (rule === 'as-entered' || rule === 'on-tile') return 0;
   const toe = style?.toeKick;
-  if (toe && toe.enabled === false) return 0;
   const fallback = rule === 'includes-skirting' ? INFURNIA_WARDROBE_SKIRTING_MM : INFURNIA_BASE_SKIRTING_MM;
-  const requested = toe?.height ?? fallback;
+  const requested = overrideMm ?? (toe?.enabled === false ? 0 : toe?.height ?? fallback);
   const capped = Math.max(0, Math.min(requested, 300));
   if (rule === 'includes-skirting') return Math.min(capped, Math.max(0, heightMm - 50));
   return capped;
 }
 
 export function resolveCabinetStack(
-  mod: Pick<Module, 'type' | 'height' | 'depth' | 'catalogItemId' | 'countertopSpec'>,
+  mod: Pick<Module, 'type' | 'height' | 'depth' | 'catalogItemId' | 'countertopSpec' | 'skirtingSpec'>,
   style?: CabinetStackStyle,
   category?: string | null,
   opts?: { countertopMm?: number }
@@ -170,7 +169,7 @@ export function resolveCabinetStack(
     catalogItemId: mod.catalogItemId,
   });
   const tile = rule === 'as-entered' ? 0 : INFURNIA_FLOOR_TILE_MM;
-  const skirt = skirtingMm(rule, style, mod.height);
+  const skirt = skirtingMm(rule, style, mod.height, mod.skirtingSpec?.heightMm);
   const recess = skirt > 0 ? (style?.toeKick?.depth ?? 60) : 0;
   if (rule === 'base-excludes-skirt-and-top' || rule === 'floor-skirt') {
     const counter =
@@ -242,7 +241,7 @@ export function resolveCabinetStack(
  * Wall units hang with their bottom at 1400 mm. Floor units use the carcass centre.
  */
 export function moduleStatedHeightCenterYMm(
-  mod: Pick<Module, 'type' | 'height' | 'depth' | 'catalogItemId' | 'countertopSpec' | 'mountBottomMm'>,
+  mod: Pick<Module, 'type' | 'height' | 'depth' | 'catalogItemId' | 'countertopSpec' | 'skirtingSpec' | 'mountBottomMm'>,
   style?: CabinetStackStyle,
   category?: string | null
 ): number {
@@ -255,7 +254,7 @@ export function moduleStatedHeightCenterYMm(
 
 /** World Y of the carcass bbox centre, mm. Wall units stay at the 1400 mm mount. */
 export function moduleCarcassCenterYMm(
-  mod: Pick<Module, 'type' | 'height' | 'depth' | 'catalogItemId' | 'countertopSpec' | 'mountBottomMm'>,
+  mod: Pick<Module, 'type' | 'height' | 'depth' | 'catalogItemId' | 'countertopSpec' | 'skirtingSpec' | 'mountBottomMm'>,
   style?: CabinetStackStyle,
   category?: string | null
 ): number {
@@ -272,7 +271,7 @@ export function moduleCarcassCenterYMm(
  * Wardrobe boxes are the stated height, skirting included, on the tile.
  */
 export function moduleIfcCenterZMm(
-  mod: Pick<Module, 'type' | 'height' | 'depth' | 'catalogItemId' | 'countertopSpec' | 'mountBottomMm'>
+  mod: Pick<Module, 'type' | 'height' | 'depth' | 'catalogItemId' | 'countertopSpec' | 'skirtingSpec' | 'mountBottomMm'>
 ): number {
   if (mod.mountBottomMm != null) return mod.mountBottomMm + mod.height / 2;
   if (mod.type === 'wall' || mod.type === 'massing') return mod.height / 2;

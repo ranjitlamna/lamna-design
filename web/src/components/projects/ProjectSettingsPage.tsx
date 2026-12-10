@@ -8,22 +8,87 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { CARCASE_CORE_OPTIONS, DEFAULT_SHUTTER_CORE, SHUTTER_CORE_OPTIONS, defaultProjectCarcaseCore, ProjectSettingsSchema, type ProjectSettings } from '@lamna/types';
 import { projectSettingsUrl, useProjectSettings } from '../../hooks/useProjectSettings';
-import { useLpLaminateCatalogue, type LpLaminateFinish } from '../../hooks/useLamnaPlus';
+import { lpLaminateSwatchUrl, useLpLaminateCatalogue, type LpLaminateFinish } from '../../hooks/useLamnaPlus';
 import { designApi } from '../../lib/api';
 
 
-export function LaminatePicker({ value, onChange, purpose, label, placeholder = 'None', hideLabel = false }: {
+function laminateDisplayName(name: string, brand?: string | null): string {
+  const maker = brand?.trim();
+  if (!maker) return name;
+  const normalized = name.trim().toLowerCase();
+  const prefix = maker.toLowerCase();
+  const suffix = normalized.slice(prefix.length);
+  return normalized.startsWith(prefix) && (!suffix || /^[\s:–—-]/.test(suffix)) ? name : maker + ' · ' + name;
+}
+
+function LaminatePhoto({ url, alt, preview = false }: { url?: string; alt: string; preview?: boolean }) {
+  const [failed, setFailed] = useState(false);
+  return url && !failed ? (
+    <img
+      src={url}
+      alt={alt}
+      loading={preview ? 'eager' : 'lazy'}
+      onError={() => setFailed(true)}
+      className={preview
+        ? 'mt-2 h-28 w-full rounded border border-[color:var(--border)] bg-[color:var(--muted)] object-contain'
+        : 'size-9 shrink-0 rounded border border-[color:var(--border)] bg-[color:var(--muted)] object-cover'}
+    />
+  ) : preview ? (
+    <p className="mt-2 text-[11px] text-[color:var(--muted-foreground)]">Catalogue image unavailable</p>
+  ) : <span aria-hidden className="size-9 shrink-0 rounded border border-[color:var(--border)] bg-[color:var(--muted)]" />;
+}
+
+function useCatalogueLaminate(id?: number) {
+  return useQuery({
+    queryKey: ['lp', 'laminate-by-id', id],
+    enabled: !!id,
+    staleTime: 60_000,
+    queryFn: async ({ signal }) => {
+      const { data } = await designApi.get<{ data: LpLaminateFinish[] }>('/lamnaplus/laminate-catalogue', {
+        signal, params: { id, page: 1, pageSize: 1 },
+      });
+      return data.data.find(item => item.id === id) ?? null;
+    },
+  });
+}
+
+export function LaminateSummary({ finish, panelInfo }: { finish: { id: number; name: string }; panelInfo: string }) {
+  const { data } = useCatalogueLaminate(finish.id);
+  const url = data ? lpLaminateSwatchUrl(data) : undefined;
+  const name = laminateDisplayName(finish.name, data?.brand);
+  return <div className="flex min-w-0 items-center gap-2">
+    <LaminatePhoto key={url ?? ''} url={url} alt="" />
+    <div className="min-w-0 leading-4">
+      <p className="truncate font-medium" title={name}>{name}</p>
+      <p className="truncate text-[11px] text-[color:var(--muted-foreground)]" title={panelInfo}>{panelInfo}</p>
+    </div>
+  </div>;
+}
+
+export function LaminatePicker({ value, onChange, purpose, label, placeholder = 'None', hideLabel = false, showPhotos = false }: {
   value?: { id: number; name: string } | null;
   onChange: (value: Pick<LpLaminateFinish, 'id' | 'name'> | null) => void;
   purpose?: 'internal' | 'external';
   label: string;
   placeholder?: string;
   hideLabel?: boolean;
+  showPhotos?: boolean;
 }) {
   const inputId = useId();
   const [search, setSearch] = useState('');
   const catalogue = useLpLaminateCatalogue(search, true, purpose);
   const choices = catalogue.data?.data?.filter(item => !purpose || item.purpose === purpose) ?? [];
+  const selectedId = value?.id;
+  const visibleSelection = choices.find(item => item.id === selectedId);
+  const selectedPhoto = useCatalogueLaminate(visibleSelection ? undefined : selectedId);
+  const selected = visibleSelection ?? selectedPhoto.data;
+  const selectedName = value ? laminateDisplayName(value.name, selected?.brand) : '';
+  const previewUrl = selected ? lpLaminateSwatchUrl(selected) : undefined;
+  const nameCounts = new Map<string, number>();
+  for (const item of choices) {
+    const name = item.name.trim().toLowerCase();
+    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  }
   const noFinish = { id: 0, name: 'None' };
 
   return <div className={hideLabel ? undefined : 'tray-control-row'}>
@@ -35,7 +100,7 @@ export function LaminatePicker({ value, onChange, purpose, label, placeholder = 
       <div className="tray-control relative">
         {hideLabel && <MagnifyingGlassIcon aria-hidden className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-[color:var(--muted-foreground)]" />}
         <ComboboxInput id={inputId} className="ws-input w-full" style={{ paddingInlineEnd: '2rem', paddingInlineStart: hideLabel ? '1.75rem' : undefined }} autoComplete="off"
-          displayValue={(item: { id: number; name: string }) => item?.id ? item.name : ''}
+          displayValue={(item: { id: number; name: string }) => item?.id ? selectedName : ''}
           placeholder={placeholder} onChange={event => setSearch(event.target.value)} />
         <ComboboxButton type="button" aria-label={'Browse ' + label.toLowerCase()}
           className="absolute inset-y-0 right-0 grid w-8 place-items-center">
@@ -44,9 +109,18 @@ export function LaminatePicker({ value, onChange, purpose, label, placeholder = 
       </div>
       <ComboboxOptions anchor="bottom start"
         className="z-[60] max-h-60 w-[var(--input-width)] overflow-y-auto rounded-lg border border-[#deddd2] bg-white p-1 text-sm text-slate-900 shadow-lg [--anchor-gap:4px]">
-        {[noFinish, ...choices].map(item => <ComboboxOption key={item.id} value={item}
-          className="cursor-pointer rounded px-2 py-1.5 data-[focus]:bg-[#e8eee7] data-[selected]:font-semibold">
-          {item.name}
+        <ComboboxOption value={noFinish} className="cursor-pointer rounded px-2 py-1.5 data-[focus]:bg-[#e8eee7] data-[selected]:font-semibold">
+          {noFinish.name}
+        </ComboboxOption>
+        {choices.map(item => <ComboboxOption key={item.id} value={item}
+          className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 data-[focus]:bg-[#e8eee7] data-[selected]:font-semibold">
+          {showPhotos && <LaminatePhoto url={lpLaminateSwatchUrl(item)} alt="" />}
+          <span className="min-w-0 break-words">{laminateDisplayName(item.name, item.brand)}
+          {(nameCounts.get(item.name.trim().toLowerCase()) ?? 0) > 1 && <span className="block text-xs text-slate-600">
+            {[item.code, item.subcode || 'Finish unspecified', item.thickness == null ? null : item.thickness + ' mm']
+              .filter(Boolean).join(' · ')}
+          </span>}
+          </span>
         </ComboboxOption>)}
         {catalogue.isPending && <p role="status" className="px-2 py-1.5">Loading finishes…</p>}
         {catalogue.isSuccess && !choices.length && <p role="status" className="px-2 py-1.5">No matching finishes</p>}
@@ -54,6 +128,12 @@ export function LaminatePicker({ value, onChange, purpose, label, placeholder = 
         {(catalogue.data?.total ?? 0) > choices.length && <p className="px-2 py-1.5 text-xs text-slate-600">Type a brand or code to narrow the results.</p>}
       </ComboboxOptions>
     </Combobox>
+    {showPhotos && selectedName && <p className="mt-1 break-words text-[11px] font-medium">{selectedName}</p>}
+    {showPhotos && value && (
+      !selected && selectedPhoto.isFetching
+        ? <p className="mt-2 text-[11px] text-[color:var(--muted-foreground)]" role="status">Loading catalogue image…</p>
+        : <LaminatePhoto key={value.id + ':' + (previewUrl ?? '')} url={previewUrl} alt={value.name + ' laminate swatch'} preview />
+    )}
   </div>;
 }
 const orgSettingsUrl = '/projects/organization/design-settings';

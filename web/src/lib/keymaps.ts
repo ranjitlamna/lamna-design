@@ -110,6 +110,8 @@ export function shortcutsForProfile(profile: KeymapProfile): ShortcutEntry[] {
       { combo: '2', description: '3D view', scope: 'view' },
       { combo: '3', description: 'Split view', scope: 'view' },
       { combo: 'Ctrl+Z', description: 'Undo', scope: 'edit' },
+      { combo: 'Ctrl+C', description: 'Copy selected cabinets', scope: 'edit' },
+      { combo: 'Ctrl+V', description: 'Paste cabinets into the active room', scope: 'edit' },
       { combo: 'Ctrl+Shift+Z / Ctrl+Y', description: 'Redo', scope: 'edit' },
       { combo: 'Delete / Backspace', description: 'Remove selection', scope: 'edit' },
       { combo: 'Esc', description: 'Cancel / select', scope: 'global' },
@@ -165,6 +167,8 @@ export const LAMNA_SHORTCUTS: ShortcutEntry[] = [
   { combo: 'X', description: 'Trim tool', scope: 'tool' },
   { combo: 'A', description: 'CAD Arc tool', scope: 'tool' },
   { combo: 'Ctrl+Z', description: 'Undo', scope: 'edit' },
+  { combo: 'Ctrl+C', description: 'Copy selected cabinets', scope: 'edit' },
+  { combo: 'Ctrl+V', description: 'Paste cabinets into the active room', scope: 'edit' },
   { combo: 'Ctrl+Shift+Z / Ctrl+Y', description: 'Redo', scope: 'edit' },
   {
     combo: 'Delete / Backspace',

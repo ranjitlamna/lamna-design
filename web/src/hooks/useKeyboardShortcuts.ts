@@ -10,7 +10,10 @@ import {
   type ViewMode,
   type Selection,
 } from '../stores/workspace.store';
-import type { Space } from '@lamna/types';
+import type { Module, Space } from '@lamna/types';
+import { newId } from '../lib/ids';
+import { moduleCopyRefusal } from '../lib/catalogPlacement';
+import { placeModule, placementWarningsField } from '../lib/modulePlacement';
 import {
   LAMNA_SHORTCUTS,
   SHORTCUTS,
@@ -191,6 +194,62 @@ export function useKeyboardShortcuts() {
   useEffect(() => {
     let spaceDown = false;
     let moveCopyModifier = false;
+    let cabinetClipboard: {
+      module: Module;
+      style?: NonNullable<Space['moduleStyles']>[number];
+      inserts: NonNullable<Space['wardrobeInternals']>;
+    }[] = [];
+    let pastePending = false;
+    let pasteCount = 0;
+
+    async function pasteCabinets() {
+      const store = useDesignStore.getState();
+      const room = store.state.rooms.find(item => item.id === store.selectedRoomId);
+      if (!room || store.workflowLocked || pastePending) return;
+      pastePending = true;
+      const copied = cabinetClipboard;
+      try {
+        for (const sku of new Set(copied.map(entry => entry.module.catalogItemId).filter(Boolean))) {
+          const reason = await moduleCopyRefusal(sku!);
+          if (reason) { toast.error(reason); return; }
+        }
+        const current = useDesignStore.getState();
+        if (current.workflowLocked || current.selectedRoomId !== room.id ||
+          !current.state.rooms.includes(room) || copied !== cabinetClipboard) return;
+        const left = Math.min(...copied.map(({ module }) => module.x));
+        const right = Math.max(...copied.map(({ module }) => module.x + module.width));
+        const offset = (pasteCount + 1) * (right - left + 150);
+        const single = copied.length === 1;
+        const pasted: Selection[] = [];
+        groupDesignHistory(() => {
+          for (const entry of copied) {
+            const source = entry.module;
+            const id = newId('module');
+            const desired = { x: source.x + offset, y: source.y };
+            const placed = single ? placeModule({
+              room, desired, width: source.width, depth: source.depth, orientation: source.orientation, candidateType: source.type,
+            }) : null;
+            current.addModule(room.id, { ...structuredClone(source), ...desired, id,
+              ...(placed && { x: placed.x, y: placed.y, ...placementWarningsField(placed) }) });
+            if (!useDesignStore.getState().state.rooms.find(item => item.id === room.id)?.modules.some(item => item.id === id)) continue;
+            pasted.push({ kind: 'module', id, parentId: room.id });
+            if (entry.style) current.setModuleStyle(room.id, { ...structuredClone(entry.style), moduleId: id });
+            for (const insert of entry.inserts) {
+              current.addWardrobeInternal(room.id, { ...structuredClone(insert), id: newId('wardrobe'), moduleId: id });
+            }
+          }
+        });
+        if (pasted.length) {
+          pasteCount++;
+          useWorkspaceStore.getState().setMarqueeSelection(pasted);
+          current.selectModule(single ? pasted[0].id : null);
+        }
+      } catch {
+        toast.error('Could not paste cabinets.');
+      } finally {
+        pastePending = false;
+      }
+    }
 
     function isTypingTarget(target: EventTarget | null): boolean {
       const el = target as HTMLElement | null;
@@ -232,6 +291,31 @@ export function useKeyboardShortcuts() {
       }
 
       // Edit
+      if (meta && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'c') {
+        if (window.getSelection()?.toString()) return;
+        const ds = useDesignStore.getState();
+        const selection = ws.selectionMulti.length ? ws.selectionMulti : [ws.selection];
+        const picked = selection.flatMap(item => {
+          if (item.kind !== 'module') return [];
+          const room = ds.state.rooms.find(entry => entry.id === (item.parentId ?? ds.selectedRoomId));
+          const module = room?.modules.find(entry => entry.id === item.id);
+          if (!room || !module) return [];
+          return [{ roomId: room.id, module, style: room.moduleStyles?.find(entry => entry.moduleId === module.id),
+            inserts: room.wardrobeInternals?.filter(entry => entry.moduleId === module.id) ?? [] }];
+        });
+        if (picked.length !== selection.length || new Set(picked.map(item => item.roomId)).size !== 1) return;
+        e.preventDefault();
+        if (e.repeat) return;
+        cabinetClipboard = structuredClone(picked);
+        pasteCount = 0;
+        toast.success(picked.length === 1 ? 'Cabinet copied' : 'Cabinets copied');
+        return;
+      }
+      if (meta && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'v' && cabinetClipboard.length) {
+        e.preventDefault();
+        if (!e.repeat) void pasteCabinets();
+        return;
+      }
       if (meta && e.key.toLowerCase() === 'z' && !e.shiftKey) {
         e.preventDefault();
         clearMoveCorrection();

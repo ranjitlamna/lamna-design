@@ -128,7 +128,7 @@ export function unresolvedStockDescription(row: CutlistRow): string {
   if (row.panelMaterials?.outer || row.panelMaterials?.inner) {
     const { core, outer, inner } = row.panelMaterials;
     return [row.panel, core ?? row.stockCore ?? 'select core', row.thick + ' mm',
-      'outer ' + (outer?.name ?? 'select outer laminate'), 'inner ' + (inner?.name ?? 'none')].join(' · ') + ' (select matching Plus stock)';
+      'outer ' + (outer?.name ?? 'select outer laminate'), 'inner ' + (inner?.name ?? 'none')].join(' · ') + ' (Plus board specification unresolved)';
   }
   if (row.finishCatalogue) {
     const { manufacturer, code, laminateMasterId } = row.finishCatalogue;

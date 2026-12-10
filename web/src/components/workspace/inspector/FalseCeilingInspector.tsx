@@ -1,7 +1,7 @@
 import { canUseConcealedCove, CEILING_DOWNLIGHT_DEFAULTS, resolveCeilingDownlights } from '@lamna/parametric';
 import type { FalseCeiling, Point2D, Space } from '@lamna/types';
 import { useDesignStore } from '../../../stores/design.store';
-import { NumberField, ColorField, ToggleField, SectionHeader } from './Field';
+import { NumberField, ColorField, ToggleField, SectionHeader, Field } from './Field';
 import {
   applyCoveToggle,
   ceilingMountZMm,
@@ -64,8 +64,7 @@ export function FalseCeilingInspector() {
             step={10}
           />
           <ColorField label="Color" value={color} onChange={(c) => patch({ color: c })} />
-          <div className="flex items-center justify-between gap-2 py-1 text-xs">
-            <label htmlFor="false-ceiling-finish">Ceiling finish</label>
+          <Field label="Ceiling finish">
             <select id="false-ceiling-finish" className="ws-input" value={fc?.finish ?? 'paint'}
               onChange={event => {
                 const finish = event.target.value;
@@ -77,7 +76,7 @@ export function FalseCeilingInspector() {
               <option value="cast-concrete">Cast concrete</option>
               <option value="panel-formed-concrete">Panel-formed concrete</option>
             </select>
-          </div>
+          </Field>
           <SectionHeader title="Polygon" />
           <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug -mt-1 mb-1">
             Custom ring overrides the wall outline (bulkhead over part of the room).

@@ -68,7 +68,9 @@ async function tapeIndex(token: string, projectId: number, rows: CutlistRow[]) {
   const needsMaster = rows.some(row => [row.f, row.b, row.l, row.r].some(code => code && /[a-z]/i.test(code) && !/^(none|bare)$/i.test(code)));
   const index = new Map<string, number>();
   if (needsMaster) {
-    const projectCodes = new Set(rows.flatMap(row => row.panelMaterials?.edgeBandCode ? [row.panelMaterials.edgeBandCode.toLowerCase()] : []));
+    const projectCodes = new Set(rows.flatMap(row =>
+      (row.edgeBandCodes ?? (row.panelMaterials?.edgeBandCode ? [row.panelMaterials.edgeBandCode] : []))
+        .map(code => code.toLowerCase())));
     const legacy = await listEdgeBandingMasters(token, projectId);
     const scoped = projectCodes.size ? await listEdgeBandingMasters(token, projectId, true) : [];
     for (const master of [...legacy.filter(item => !projectCodes.has(item.notation?.trim().toLowerCase() ?? '')),

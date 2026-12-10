@@ -102,7 +102,7 @@ export function aggregateRows<T extends CutlistRow>(rows: T[]): T[] {
   const parts = new Map<string, T>();
   for (const row of rows) {
     const key = JSON.stringify([row.panel, row.width, row.length, row.thick, row.material, row.stockCore, row.finishMaterial,
-      row.f, row.b, row.l, row.r, row.qty ?? 1, row.kind ?? 'panel', row.grain ?? 'none',
+      row.f, row.b, row.l, row.r, row.edgeBandCodes, row.qty ?? 1, row.kind ?? 'panel', row.grain ?? 'none',
       row.cncRotation, row.shape, row.footprint, row.contourVertices, row.shutterDatum, row.finishCatalogue, row.info]);
     const existing = parts.get(key);
     if (existing) existing.copies += row.copies;

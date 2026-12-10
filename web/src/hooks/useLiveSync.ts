@@ -394,7 +394,7 @@ export function useLiveSync(opts: UseLiveSyncOptions): {
       const cutlistLink = new Map<string, (typeof links.cutlistLinks)[number]>();
       for (const cl of links.cutlistLinks) cutlistLink.set(cl.moduleId, cl);
 
-      const pendingMaterialNames = new Map<string, Pick<CutlistRow, 'material' | 'thick' | 'stockCore'>>();
+      const pendingMaterialNames = new Map<string, Pick<CutlistRow, 'material' | 'thick' | 'stockCore' | 'panelMaterials'>>();
       const rowsByModule = new Map<string, CutlistRow[]>();
       for (const { room } of iterateRooms(state)) {
         const modules = new Map(room.modules.map(module => [module.id, module]));
@@ -409,16 +409,24 @@ export function useLiveSync(opts: UseLiveSyncOptions): {
         for (const mod of room.modules) {
           if (!moduleLink.get(mod.id)) continue;
           for (const r of rowsByModule.get(mod.id) ?? []) {
-            if (!r.stockSelection && !r.finishCatalogue && !r.panelMaterials?.outer && !r.panelMaterials?.inner && !resolveLpMaterial(matIndex, r.finishMaterial ?? r.material, r.thick, r.stockCore)) pendingMaterialNames.set(JSON.stringify([r.material,r.thick,r.stockCore]), { material: r.finishMaterial ?? r.material, thick: r.thick, stockCore: r.stockCore });
+            if (r.stockSelection || r.finishCatalogue || resolveRowStock(matIndex, r, Number(lpProj), resolveLpMaterial)) continue;
+            const { outer, inner, core } = r.panelMaterials ?? {};
+            if (inner && !outer) continue;
+            const material = r.finishMaterial ?? r.material;
+            pendingMaterialNames.set(JSON.stringify([material, r.thick, r.stockCore, outer?.id, inner?.id, core]),
+              { material, thick: r.thick, stockCore: r.stockCore, panelMaterials: r.panelMaterials });
           }
         }
       }
       if (pendingMaterialNames.size > 0) {
         try {
-          await designApi.post('/lamnaplus/materials/ensure', {
-            lamnaPlusProjectId: lpProj,
-            stock: [...pendingMaterialNames.values()],
-          });
+          const stock = [...pendingMaterialNames.values()];
+          for (let offset = 0; offset < stock.length; offset += 200) {
+            await designApi.post('/lamnaplus/materials/ensure', {
+              lamnaPlusProjectId: lpProj,
+              stock: stock.slice(offset, offset + 200),
+            });
+          }
           await qc.invalidateQueries({ queryKey: ['lp', 'materials', lpProj] });
         } catch {
           /* cutlist reconcile will surface missing names */
@@ -448,9 +456,11 @@ export function useLiveSync(opts: UseLiveSyncOptions): {
           const revision = useDesignStore.getState().serverRevision;
           if (!revision || revision < 1) continue;
           const hardware = moduleAccessoryHardware(mod).map(({ sku, qty }) => ({ sku, qty }));
-          const panels = panelsForModule(rowsByModule.get(mod.id) ?? [], activeIndex, missingMaterials, tapes, scopedTapes, bandFinishes, Number(lpProj))
+          const missingForModule = new Set<string>();
+          const panels = panelsForModule(rowsByModule.get(mod.id) ?? [], activeIndex, missingForModule, tapes, scopedTapes, bandFinishes, Number(lpProj))
             .map(panel => hardware.length ? { ...panel, importIntent: { ...panel.importIntent, hardware } } : panel);
-          if (panels.length === 0) continue;
+          for (const missing of missingForModule) missingMaterials.add(missing);
+          if (missingForModule.size || panels.length === 0) continue;
           const contentHash = hashCutlist(panels);
           const existing = cutlistLink.get(mod.id);
           if (
@@ -596,6 +606,8 @@ function panelsForModule(
     }
     const defaultEb = mat.edgeBandingMasterId ?? null;
     const rowEdges: string[] = [];
+    const projectCodes = new Set((r.edgeBandCodes ?? (r.panelMaterials?.edgeBandCode ? [r.panelMaterials.edgeBandCode] : []))
+      .map(code => code.toLowerCase()));
     const edge = (raw: string) => {
       if (!raw?.trim() || /^(0|bare|none)$/i.test(raw.trim())) return undefined;
       const parsed = parseEdgeCode(raw);
@@ -607,7 +619,7 @@ function panelsForModule(
         return undefined;
       }
       const notation = parsed.notation?.toLowerCase();
-      const mapping = notation && notation === r.panelMaterials?.edgeBandCode?.toLowerCase() ? scopedTapes : tapes;
+      const mapping = notation && projectCodes.has(notation) ? scopedTapes : tapes;
       const master = notation ? mapping.get(notation) : defaultEb;
       if (!master) {
         rowEdges.push(raw);

@@ -20,6 +20,7 @@
   --primary-dim: #006a7a;
   --ring: rgba(0, 143, 163, 0.35);
   --surface-elevated: #ffffff;
+  --scrollbar-thumb: #818a8d;
   /* Shared by DOM text and plan canvas labels. */
   --app-font: 'Montserrat Variable', system-ui, sans-serif;
 
@@ -51,6 +52,7 @@
   --primary-dim: #00b8d4;
   --ring: rgba(129, 236, 255, 0.45);
   --surface-elevated: #121313;
+  --scrollbar-thumb: #77848a;
 
   --ws-rail: #0e0f10;
   --ws-rail-fg: #d4d6d8;
@@ -111,6 +113,32 @@ html {
 body {
   background: var(--background);
   color: var(--foreground);
+}
+
+/* Use native scrollbars in pages, panels, and dialogs, including horizontal overflow. */
+@media (forced-colors: none) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+
+  @supports not (scrollbar-width: thin) {
+    *::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+
+    *::-webkit-scrollbar-thumb {
+      border: 2px solid transparent;
+      border-radius: 999px;
+      background: var(--scrollbar-thumb) padding-box;
+    }
+
+    *::-webkit-scrollbar-track,
+    *::-webkit-scrollbar-corner {
+      background: transparent;
+    }
+  }
 }
 
 /* Workspace utility classes used by the new shell. Tailwind 4 picks these up
@@ -373,6 +401,23 @@ body {
 }
 .design-tray-body .inspector-field [role="switch"] {
   grid-column: 2;
+}
+
+/* Entity Info fields without a unit can use the space reserved for unit labels. */
+#inspector-body-entity :is(
+  .inspector-field > span:last-child:not(:has(> span)) > :is(input.ws-input, select.ws-input, input[type="color"]),
+  label > :is(input.ws-input, select.ws-input):not([type="file"])
+) {
+  grid-column-end: -1;
+}
+
+#inspector-body-entity [data-testid="false-ceiling-enabled"] {
+  grid-column-end: -1;
+  justify-self: end;
+}
+
+.design-tray-body label.material-search {
+  display: block;
 }
 @container (max-width: 225px) {
   .design-tray-body .inspector-field [role="switch"] {

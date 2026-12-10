@@ -147,14 +147,19 @@ export const ProjectLaminateSchema = z.object({
   id: z.number().int().positive(),
   name: z.string().min(1).max(240),
 });
+export const EDGE_BAND_THICKNESSES_MM = [0.8, 1, 1.3, 2] as const;
 export const PanelMaterialsSchema = z.object({
   core: z.string().max(120).optional(),
   inner: ProjectLaminateSchema.nullable().optional(),
   outer: ProjectLaminateSchema.nullable().optional(),
   edgeBandCode: z.string().max(24).nullable().optional(),
+  edgeBandThicknessMm: z.union([z.literal(0.8), z.literal(1), z.literal(1.3), z.literal(2)]).optional(),
+  edgeBandMode: z.enum(['matching', 'contrast']).optional(),
+  edgeBandContrast: ProjectLaminateSchema.optional(),
 });
 export const CutlistRowSchema = z.object({
   panelMaterials: PanelMaterialsSchema.optional(),
+  edgeBandCodes: z.array(z.string().max(24)).max(4).optional(),
   finishCatalogue: z.object({ manufacturer: z.string(), code: z.string(), laminateMasterId: z.number().int().positive().optional() }).optional(),
   shutterDatum: z.array(z.object({
     sku: z.string().min(1).max(120), frontKey: z.string().min(1).max(256),
@@ -377,6 +382,10 @@ export const ModuleSchema = z.object({
   type: ModuleTypeSchema,
   materialRule: ProjectMaterialRuleSchema.optional(),
   wallRo: z.boolean().optional(),
+  edgeBanding: z.object({
+    exposed: z.array(z.enum(['left', 'right', 'top', 'bottom'])).max(4),
+    projectCodes: z.record(z.string().max(24), z.string().max(24)),
+  }).optional(),
   panelMaterials: z.record(z.string().max(240), PanelMaterialsSchema).optional(),
   panelSamples: z.record(z.string().max(240), PanelSampleSchema).optional(),
   panelSheen: z.record(z.string().max(240), z.object({
@@ -576,7 +585,7 @@ export const ModuleSchema = z.object({
   /**
    * Per-module skirting / plinth strip overrides vs global K&W prefs (T-W6a).
    */
-  skirtingSpec: KwSkirtingPrefsSchema.partial().optional(),
+  skirtingSpec: KwSkirtingPrefsSchema.extend({ heightMm: z.number().min(0).max(300).optional() }).optional(),
   /**
    * Placement-time diagnostics (e.g. adjacent swing-door clearance). Surfaced
    * in the inspector + manufacturing rules (T-W7a).

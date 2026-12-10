@@ -14,6 +14,8 @@ const BOTH: GuideSection = {
   title: 'Both profiles',
   rows: [
     { keys: 'Ctrl+Z or Cmd+Z', action: 'Undo' },
+    { keys: 'Ctrl+C or Cmd+C', action: 'Copy selected cabinets' },
+    { keys: 'Ctrl+V or Cmd+V', action: 'Paste cabinets into the active room' },
     { keys: 'Ctrl+Shift+Z or Cmd+Shift+Z, or Ctrl+Y', action: 'Redo' },
     {
       keys: 'Delete or Backspace',

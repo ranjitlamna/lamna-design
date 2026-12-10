@@ -467,7 +467,7 @@ export function RoomInspector() {
           type="submit"
           variant="primary"
           size="sm"
-          className="mt-1 justify-self-start"
+          className="mt-1 justify-self-end"
           disabled={(room.servicePoints?.length ?? 0) >= 200}
           leftIcon={<PlusIcon className="size-3.5" aria-hidden="true" />}
         >

@@ -68,7 +68,7 @@ export default function DesignRoute() {
   }, []);
   const handleMissingMaterial = useCallback((names: string[]) => {
     toast.warning(
-      `Material${names.length === 1 ? '' : 's'} not in LamnaPlus: ${names.slice(0, 3).join(', ')}${names.length > 3 ? '…' : ''}. Open Materials panel to create.`,
+      `Lamna Plus cut-list sync needs attention. ${names.slice(0, 3).join(', ')}${names.length > 3 ? '…' : ''}`,
       { id: 'lp-missing-materials', duration: 6000 }
     );
   }, []);

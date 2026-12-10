@@ -1,4 +1,4 @@
-import { StockCoreSchema } from '@lamna/types';
+import { CutlistRowSchema, StockCoreSchema } from '@lamna/types';
 import { CataloguePhotoIdSchema, CataloguePhotoSpanSchema, cataloguePhotoRegistration,
   registerCataloguePhotoSpan } from '../../services/catalogue-photo-span.js';
 import { Router } from 'express';
@@ -837,7 +837,7 @@ router.post(
 const MaterialEnsureBody = z.object({
   lamnaPlusProjectId: z.coerce.number().int().min(1),
   materialNames: z.array(z.string().min(1).max(200)).min(1).max(200).optional(),
-  stock: z.array(z.object({ material: z.string().min(1).max(200), thick: z.number().positive().finite(), stockCore: StockCoreSchema.optional() })).min(1).max(200).optional(),
+  stock: z.array(z.object({ material: z.string().min(1).max(200), thick: z.number().positive().finite(), stockCore: StockCoreSchema.optional(), panelMaterials: CutlistRowSchema.shape.panelMaterials })).min(1).max(200).optional(),
 }).refine(v => Boolean(v.stock || v.materialNames), 'Specify the material stock to resolve');
 
 router.post(
@@ -848,9 +848,10 @@ router.post(
     if (!user?.token) throw Unauthorized();
     const body = MaterialEnsureBody.parse(req.body);
     const { ensureMaterialsForCutlist } = await import('../../services/lp-material-sync.service.js');
-    const stock = body.stock ?? body.materialNames!.map(material => ({ material, thick: 18, stockCore: undefined }));
-    const rows = stock.map(({ material, thick, stockCore }) => ({
+    const stock = body.stock ?? body.materialNames!.map(material => ({ material, thick: 18, stockCore: undefined, panelMaterials: undefined }));
+    const rows = stock.map(({ material, thick, stockCore, panelMaterials }) => ({
       stockCore,
+      panelMaterials,
       panel: 'ensure',
       copies: 1,
       thick,

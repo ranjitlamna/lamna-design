@@ -89,6 +89,17 @@ export function TopRibbon({ designId, designName, workspaceControls }: TopRibbon
   const [handoffMode, setHandoffMode] = useState<'shared' | 'cloned'>('shared');
   const [openMenu, setOpenMenu] = useState<'edit' | 'handoff' | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const saveButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    const saveFromKeyboard = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 's') return;
+      event.preventDefault();
+      if (!event.repeat && !event.isComposing) saveButtonRef.current?.click();
+    };
+    window.addEventListener('keydown', saveFromKeyboard, true);
+    return () => window.removeEventListener('keydown', saveFromKeyboard, true);
+  }, []);
 
   useEffect(() => {
     if (!openMenu) return;
@@ -437,7 +448,10 @@ export function TopRibbon({ designId, designName, workspaceControls }: TopRibbon
             <span className={workspaceControls ? "lamna-action-label" : "hidden sm:inline"}>{workspaceControls ? "Review" : "Present"}</span>
           </button>
           <button
+            ref={saveButtonRef}
             onClick={onSave}
+            title="Save design (Ctrl+S or Cmd+S)"
+            aria-keyshortcuts="Control+S Meta+S"
             disabled={updateDesign.isPending}
             className="inline-flex items-center gap-1 rounded-lg bg-[color:var(--primary)] px-3 py-1 text-xs font-semibold text-[color:var(--primary-foreground)] hover:bg-[color:var(--primary-dim)] disabled:opacity-50"
           >

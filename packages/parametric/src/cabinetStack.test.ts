@@ -73,6 +73,16 @@ describe('Infurnia cabinet stack (help 8271714)', () => {
     expect(left?.length).toBe(720);
   });
 
+  it('uses the module skirting height for geometry and the cut list, including zero', () => {
+    const style = { moduleId: base.id, toeKick: { enabled: true, height: 85, depth: 60 } } as ModuleStyle;
+    const mod = { ...base, skirtingSpec: { heightMm: 125 } };
+    expect(resolveCabinetStack(base, style).skirtingMm).toBe(85);
+    expect(resolveCabinetStack(mod, style).carcassBottomMm).toBe(137);
+    expect(moduleToCutlist(mod, undefined, style).find(row => row.panel === 'Front Skirting')?.length).toBe(125);
+    expect(moduleToCutlist({ ...mod, skirtingSpec: { heightMm: 0 } }, undefined, style)
+      .some(row => row.panel.includes('Skirting'))).toBe(false);
+  });
+
   it('a disabled toe kick drops the plinth but keeps the tile and counter', () => {
     const stack = resolveCabinetStack(base, {
       moduleId: 'b1',

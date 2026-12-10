@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { DesignState, Module, Space, SweepSolid, WardrobeInternal } from '@lamna/types';
 import { aggregateRows, generateCutlist, generateCutlistFromState, moduleToCutlist, shutterSystemsToCutlist, sweepSolidToCutlistRow, wardrobeInternalsToCutlist } from './engine.js';
 import { moduleFittingPlacements, sensysPlatePreviews } from './manufacturerFittings.js';
-import { panelsOf, panelSolidToCutlistRow } from './panelsOf.js';
+import { panelsOf, panelFinishKey, panelSolidToCutlistRow } from './panelsOf.js';
 
 const baseModule: Module = {
   id: 'm1',
@@ -25,6 +25,30 @@ describe('moduleToCutlist', () => {
       ...panel!, panelMaterials: { edgeBandCode: 'IN' },
       f: '0.8', b: 'OLD*2*25', l: '0', r: 'bare',
     })).toMatchObject({ f: 'IN*0.8*22', b: 'IN*2*25', l: '0', r: 'bare' });
+  });
+
+  it.each([0.8, 1, 1.3, 2] as const)('uses a selected %s mm gauge on taped edges only', thickness => {
+    const [panel] = panelsOf(baseModule);
+    expect(panelSolidToCutlistRow({
+      ...panel!, panelMaterials: { edgeBandThicknessMm: thickness },
+      f: '0.8', b: 'OLD*2*25', l: 'pvc-2mm', r: 'bare',
+    })).toMatchObject({ f: `${thickness}*${thickness}*22`, b: `OLD*${thickness}*25`, l: `${thickness}*${thickness}*22`, r: 'bare' });
+  });
+
+  it('uses exposed laminate, then shutter laminate, or the chosen contrast on an individual panel', () => {
+    const mod: Module = { ...baseModule, drawers: 0 };
+    const original = panelsOf(mod);
+    const key = (role: (typeof original)[number]['role']) => panelFinishKey(original.find(panel => panel.role === role)!);
+    const exposed = { id: 1, name: 'Exposed oak' };
+    const shutter = { id: 2, name: 'Shutter white' };
+    mod.panelMaterials = { [key('side-L')]: { outer: exposed }, [key('shutter')]: { outer: shutter } };
+    mod.edgeBanding = { exposed: ['left'], projectCodes: { 1: 'OAK', 2: 'WHITE' } };
+    const right = () => moduleToCutlist(mod).find(row => row.panel === 'Right Panel')!;
+    expect(right()).toMatchObject({ f: 'OAK*0.8*22', b: 'C2*0.8*22', edgeBandCodes: ['OAK'] });
+    mod.edgeBanding.exposed = [];
+    expect(right().f).toBe('WHITE*0.8*22');
+    mod.panelMaterials[key('side-R')] = { edgeBandMode: 'contrast', edgeBandContrast: exposed, edgeBandThicknessMm: 1 };
+    expect(right().f).toBe('OAK*1*22');
   });
 
   it.each(['left', 'right'] as const)('mounts the Sensys plate against the %s structural side', side => {

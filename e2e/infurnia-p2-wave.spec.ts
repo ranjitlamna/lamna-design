@@ -117,7 +117,11 @@ test.describe('Infurnia P2 Design surfaces (D6/K2/K3/K5)', () => {
     const form = page.getByTestId('service-point-form');
     await form.getByLabel('Service height').fill('450');
     await form.getByLabel('Service note').fill('Socket beside desk');
-    await form.getByRole('button', { name: 'Add service point' }).click();
+    const add = form.getByRole('button', { name: 'Add service point' });
+    const rightGap = await add.evaluate(el =>
+      el.closest('form')!.getBoundingClientRect().right - el.getBoundingClientRect().right);
+    expect(Math.abs(rightGap)).toBeLessThan(1);
+    await add.click();
     await expect(page.getByText('socket at 450 mm. Socket beside desk', { exact: true })).toBeVisible();
   });
 
@@ -128,9 +132,15 @@ test.describe('Infurnia P2 Design surfaces (D6/K2/K3/K5)', () => {
     await page.getByRole('button', { name: 'Inspector', exact: true }).click();
     const toggle = page.getByTestId('false-ceiling-enabled');
     await expect(toggle).toBeVisible({ timeout: 10_000 });
+    const switchGap = await toggle.evaluate(el =>
+      el.closest('label')!.getBoundingClientRect().right - el.getBoundingClientRect().right);
+    expect(Math.abs(switchGap)).toBeLessThan(1);
     await toggle.click();
     await expect(page.getByTestId('false-ceiling-edit')).toBeVisible({ timeout: 5_000 });
     await page.getByTestId('false-ceiling-edit').click();
+    const entity = page.locator('#inspector-body-entity');
+    await expect(entity.getByRole('combobox', { name: 'Ceiling finish', exact: true })).toHaveCSS('grid-column-end', '-1');
+    await expect(entity.getByLabel('Color', { exact: true })).toHaveCSS('grid-column-end', '-1');
     await page.getByTestId('lighting-tray-tab').click();
     await page.getByText('Ceiling lights & cove', { exact: true }).click();
     const cove = page.getByTestId('false-ceiling-cove');
@@ -195,6 +205,8 @@ test.describe('Infurnia P2 Design surfaces (D6/K2/K3/K5)', () => {
     if (await outliner.getAttribute('aria-expanded') === 'false') await outliner.click();
     await page.getByTestId('outliner-module-mod-1').click();
     await openSwatches(page);
+    await expect(page.getByRole('textbox', { name: 'Choose a material' })).toBeVisible();
+    await expect(page.getByTitle('Create a new material in LamnaPlus')).toHaveCount(0);
     await openFinishOverrides(page);
     await expect(page.getByLabel('Board core')).toHaveValue('BWR');
     await openSwatches(page);
@@ -456,18 +468,51 @@ test.describe('Infurnia P2 Design surfaces (D6/K2/K3/K5)', () => {
     });
   });
 
+  test('Entity Info edits and persists the cabinet skirting height', async ({ page }) => {
+    const state = walkthroughDesignPayload().state;
+    state.rooms[0]!.modules[0]!.skirtingSpec = { heightMm: 85, material: 'Oak' };
+    const saved = await mockPersistedDesign(page, WALKTHROUGH_DESIGN_ID, state);
+    await login(page);
+    await openWalkthroughDesign(page);
+    const inspector = page.getByRole('button', { name: 'Inspector', exact: true });
+    if (await inspector.getAttribute('aria-expanded') === 'false') await inspector.click();
+    const outliner = page.getByTestId('sketchup-tray-outliner');
+    if (await outliner.getAttribute('aria-expanded') === 'false') await outliner.click();
+    await page.getByTestId('outliner-module-mod-1').click();
+    const entity = page.getByTestId('sketchup-tray-entity');
+    if (await entity.getAttribute('aria-expanded') === 'false') await entity.click();
+    const height = page.getByRole('spinbutton', { name: 'Skirting height mm', exact: true });
+    await expect(height).toHaveValue('85');
+    await expect(page.getByRole('region', { name: 'Entity Info' }).getByRole('spinbutton').nth(2))
+      .toHaveAccessibleName('Depth mm');
+    await expect(page.getByRole('region', { name: 'Entity Info' }).getByRole('spinbutton').nth(3))
+      .toHaveAccessibleName('Skirting height mm');
+    await height.fill('125');
+    await height.press('Enter');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => saved.state.rooms[0]?.modules[0]?.skirtingSpec)
+      .toEqual({ heightMm: 125, material: 'Oak' });
+  });
+
   test('Whole cabinet uses project cores and purpose-filtered laminates', async ({ page }) => {
     const state = walkthroughDesignPayload().state;
     const saved = await mockPersistedDesign(page, WALKTHROUGH_DESIGN_ID, state, '731');
-    const inner = { id: 12, name: 'Internal White', purpose: 'internal' };
-    const outer = { id: 34, name: 'Exterior Oak', purpose: 'external' };
+    const inner = { id: 12, name: 'Alimo Internal White', brand: 'Alimo', purpose: 'internal', imageUrl: '/uploads/shared/laminates/internal-white.png' };
+    const outer = { id: 34, name: 'Exterior Oak', brand: 'Merino', purpose: 'external', imageUrl: '/uploads/shared/laminates/exterior-oak.png' };
     await page.route('**/projects/731/design-settings', route => route.fulfill({ json: {
       rules: [{ roomCategory: 'kitchen', unitType: 'base', carcassCore: 'BWP Plywood',
         shutterCore: 'HDHMR', inner: null, edgeBandCode: '', hingeSku: '' }],
       bands: [{ code: 'OAK', laminate: outer }, { code: 'E2', laminate: outer }],
     } }));
-    await page.route('**/lamnaplus/laminate-catalogue?*', route => route.fulfill({
-      json: { data: [inner, outer], total: 2 },
+    await page.route('**/lamnaplus/laminate-catalogue?*', route => {
+      const params = new URL(route.request().url()).searchParams;
+      const items = params.has('id') ? [inner, outer].filter(item => String(item.id) === params.get('id'))
+        : params.get('search') ? [inner, outer] : [];
+      return route.fulfill({ json: { data: items, total: items.length } });
+    });
+    await page.route('**/lamnaplus/laminate-catalogue/*/swatch', route => route.fulfill({
+      contentType: 'image/png',
+      body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP2sAAAAASUVORK5CYII=', 'base64'),
     }));
     await login(page);
     await openWalkthroughDesign(page);
@@ -500,9 +545,36 @@ test.describe('Infurnia P2 Design surfaces (D6/K2/K3/K5)', () => {
       await input.fill(finish);
       await request;
       await expect(page.getByRole('option', { name: excluded, exact: true })).toHaveCount(0);
-      await page.getByRole('option', { name: finish, exact: true }).click();
+      const displayName = purpose === 'external' ? outer.brand + ' · ' + finish : finish;
+      const option = page.getByRole('option', { name: displayName, exact: true });
+      await expect.poll(() => option.locator('img').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+      await option.click();
+      await expect(input).toHaveValue(displayName);
+      await expect.poll(() => page.getByRole('img', { name: finish + ' laminate swatch', exact: true })
+        .evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
     }
-    await page.getByRole('combobox', { name: 'Edge banding' }).selectOption('E2');
+    const editPanel = async () => {
+      await expect(page.getByRole('group', { name: 'Edge banding', exact: true })).toHaveCount(0);
+      await page.getByRole('button', { name: 'Edit a panel…' }).click();
+      await page.getByRole('combobox', { name: 'Select panel', exact: true }).selectOption({ index: 1 });
+    };
+    await editPanel();
+    const thickness = page.getByRole('combobox', { name: 'Edge banding thickness', exact: true });
+    await expect(thickness.locator('option:enabled')).toHaveText(['Automatic thickness', '0.8 mm', '1 mm', '1.3 mm', '2 mm']);
+    await thickness.selectOption('1');
+    await page.getByRole('checkbox', { name: 'left', exact: true }).check();
+    const finishRule = page.getByRole('combobox', { name: 'Finish rule', exact: true });
+    await page.getByText('Finish rule', { exact: true }).click();
+    await expect(finishRule).not.toBeFocused();
+    await finishRule.click();
+    await expect(finishRule).toBeFocused();
+    await finishRule.press('Escape');
+    await finishRule.selectOption('contrast');
+    const contrast = page.getByRole('combobox', { name: 'Contrast laminate', exact: true });
+    await expect(contrast.locator('option')).toHaveText(['Automatic', ...[inner.name, outer.name].sort((a, b) => a.localeCompare(b))]);
+    await contrast.selectOption(String(inner.id));
+    await page.getByText('Project edge band code', { exact: true }).click();
+    await page.getByRole('combobox', { name: 'Edge banding', exact: true }).selectOption('E2');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect.poll(() => Object.values(saved.state.rooms[0]?.modules[0]?.panelMaterials ?? {}))
       .toEqual(expect.arrayContaining([
@@ -513,8 +585,18 @@ test.describe('Infurnia P2 Design surfaces (D6/K2/K3/K5)', () => {
     await openCabinet();
     await expect(carcass).toHaveValue('BWP Plywood');
     await expect(page.getByRole('combobox', { name: 'Inner laminate', exact: true })).toHaveValue(inner.name);
-    await expect(page.getByRole('combobox', { name: 'Outer laminate', exact: true })).toHaveValue(outer.name);
-    await expect(page.getByRole('combobox', { name: 'Edge banding' })).toHaveValue('E2');
+    await expect(page.getByRole('combobox', { name: 'Outer laminate', exact: true })).toHaveValue(outer.brand + ' · ' + outer.name);
+    await editPanel();
+    await expect(thickness).toHaveValue('1');
+    await expect(finishRule).toHaveValue('contrast');
+    await expect(contrast).toHaveValue(String(inner.id));
+    await expect(page.getByRole('checkbox', { name: 'left', exact: true })).toBeChecked();
+    await page.getByText('Project edge band code', { exact: true }).click();
+    await expect(page.getByRole('combobox', { name: 'Edge banding', exact: true })).toHaveValue('E2');
+    await expect.poll(() => page.getByRole('img', { name: inner.name + ' laminate swatch', exact: true })
+      .evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    await expect.poll(() => page.getByRole('img', { name: outer.name + ' laminate swatch', exact: true })
+      .evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
   });
 
   test('Separate panel materials survive save and reopen', async ({ page }) => {
@@ -561,6 +643,8 @@ test.describe('Infurnia P2 Design surfaces (D6/K2/K3/K5)', () => {
     await page.getByRole('option', { name: 'Internal White', exact: true }).click();
     await fields.getByRole('combobox', { name: 'Outer laminate', exact: true }).fill('14540');
     await page.getByRole('option', { name: 'Merino 14540 SF', exact: true }).click();
+    await fields.getByRole('combobox', { name: 'Edge banding thickness', exact: true }).selectOption('2');
+    await fields.getByText('Project edge band code', { exact: true }).click();
     await fields.getByText('Link a project edge band', { exact: true }).click();
     await fields.getByRole('textbox', { name: 'New project edge-band code' }).fill('c1');
     await fields.getByRole('button', { name: 'Link code', exact: true }).click();
@@ -572,6 +656,8 @@ test.describe('Infurnia P2 Design surfaces (D6/K2/K3/K5)', () => {
     await expect(fields.getByRole('combobox', { name: 'Core material' })).toHaveValue('BWP Plywood');
     await expect(fields.getByRole('combobox', { name: 'Inner laminate', exact: true })).toHaveValue('Internal White');
     await expect(fields.getByRole('combobox', { name: 'Outer laminate', exact: true })).toHaveValue('Merino 14540 SF');
+    await expect(fields.getByRole('combobox', { name: 'Edge banding thickness', exact: true })).toHaveValue('2');
+    await fields.getByText('Project edge band code', { exact: true }).click();
     await expect(fields.getByRole('combobox', { name: 'Edge banding', exact: true })).toHaveValue('C1');
     expect(bands).toEqual([{ code: 'C1', laminate: { id: 34, name: 'Merino 14540 SF' } }]);
   });

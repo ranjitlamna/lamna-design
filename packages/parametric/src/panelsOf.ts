@@ -52,6 +52,7 @@ export interface PanelSolid {
   localMaterialId?: string;
   stockCore?: CutlistRow['stockCore'];
   panelMaterials?: CutlistRow['panelMaterials'];
+  resolvedEdgeBandCodes?: string[];
   f: string;
   b: string;
   l: string;
@@ -725,7 +726,7 @@ function attachShutterFaces(
   defs: PanelDefinition[],
   legacySkirtingFinish = false,
 ): PanelSolid[] {
-  return solids.map((base) => {
+  const finished = solids.map((base) => {
     const finish = mod.panelFinishes?.[panelFinishKey(base)] ?? (base.frontKey ? mod.frontFinishes?.[base.frontKey] : undefined);
     const legacy = finish ? { ...base, ...frontStock(base, finish) } : base;
     const rule = mod.materialRule;
@@ -755,6 +756,51 @@ function attachShutterFaces(
     const info = shutterFaceMachiningInfo(resolved);
     return { ...solid, shutterFace: resolved, info: [solid.info, info].filter(Boolean).join('; ') };
   });
+  if (!mod.edgeBanding && !finished.some(panel => panel.panelMaterials?.edgeBandMode)) return finished;
+
+  const exposed = new Set(mod.edgeBanding?.exposed);
+  const exposedRoles = { left: 'side-L', right: 'side-R', top: 'top', bottom: 'bottom' } as const;
+  const laminate = (panel?: PanelSolid) => panel?.panelMaterials?.outer ?? panel?.panelMaterials?.inner;
+  const shutter = laminate(finished.find(panel => isFront(panel.role, panel.name)));
+  const exposedFinish = (['bottom', 'left', 'right', 'top'] as const)
+    .filter(side => exposed.has(side))
+    .map(side => laminate(finished.find(panel => panel.role === exposedRoles[side])))
+    .find(Boolean);
+
+  return finished.map(panel => {
+    const spec = panel.panelMaterials;
+    const side = panel.role === 'side-L' || panel.role === 'side-R';
+    const carcass = side || panel.role === 'top' || panel.role === 'bottom';
+    const wallSide = mod.type === 'wall' && side;
+    const adjacent = exposed.has('bottom') ? side || panel.role === 'top'
+      : wallSide || (carcass && !(panel.role === 'side-L' && exposed.has('left'))
+        && !(panel.role === 'side-R' && exposed.has('right')));
+    const wrap = side && (exposed.has('bottom') || wallSide);
+    const own = laminate(panel);
+    const contrast = spec?.edgeBandMode === 'contrast' ? spec.edgeBandContrast : undefined;
+    const front = isFront(panel.role, panel.name);
+    const width = [22, 25, 30, 45, 65].find(size => size >= panel.thick + 3) ?? 65;
+    const projectCodes = new Set<string>();
+
+    const edge = (key: 'f' | 'b' | 'l' | 'r') => {
+      if (panel.thick < 18) return '0';
+      const original = panel[key].trim();
+      if (!original || /^(0(?:\.0+)?|none|bare|nil)$/i.test(original)) return panel[key];
+      const visible = (key === 'f' && adjacent) || (wrap && (key === 'l' || key === 'r'));
+      const finish = contrast ?? (visible ? exposedFinish ?? shutter ?? own : own);
+      const existing = original.split('*')[0];
+      const projectCode = finish ? mod.edgeBanding?.projectCodes[String(finish.id)]
+        ?? (finish.id === own?.id ? spec?.edgeBandCode : undefined) : spec?.edgeBandCode;
+      if (projectCode) projectCodes.add(projectCode);
+      const code = finish ? projectCode
+        ?? `UNMAPPED-${finish.id}`
+        : projectCode ?? (/[a-z]/i.test(existing) && !/^(?:pvc|abs)-[\d.]+mm$/i.test(existing) ? existing : undefined);
+      const gauge = spec?.edgeBandThicknessMm ?? (front ? 2 : 0.8);
+      return [code ?? gauge, gauge, width].join('*');
+    };
+    const edges = { f: edge('f'), b: edge('b'), l: edge('l'), r: edge('r') };
+    return { ...panel, ...edges, resolvedEdgeBandCodes: [...projectCodes] };
+  });
 }
 
 function isFront(role: PanelRole, name: string): boolean {
@@ -771,38 +817,54 @@ function frontStock(base: Pick<CutlistRow, 'material' | 'stockCore'>, finish: No
 
 /** Preserve original machining, contours and quantities on baked catalogue rows. */
 export function finishedSnapshotRows(mod: Module): CutlistRow[] {
+  const resolved = new Map(mod.edgeBanding || Object.values(mod.panelMaterials ?? {}).some(spec => spec.edgeBandMode)
+    ? panelsOf(mod).filter(panel => panel.resolvedEdgeBandCodes).map(panel => [panelFinishKey(panel), panel] as const) : []);
   const placements = mod.catalogAccessoryRefs?.some(r => r.hingeMounts?.length)
     ? moduleFittingPlacements(mod.catalogAccessoryRefs, panelsOf(mod)) : [];
   return (mod.customPanels ?? []).flatMap((row, i) => {
     const front = isFront(roleFromType(typeFromName(row.panel), row.panel), row.panel);
-    if (!front && !mod.panelFinishes) return [{ ...row }];
+    if (!front && !mod.panelFinishes && !mod.panelMaterials && !resolved.size) return [{ ...row }];
     const changed: CutlistRow[] = [];
     for (let copy = 0; copy < row.copies; copy++) {
       const key = snapshotFrontKey(i, copy);
       const panelKey = `custom-${i}${copy ? '#' + copy : ''}`;
       const finish = mod.panelFinishes?.[panelKey] ?? (front ? mod.frontFinishes?.[key] : mod.panelFinishes?.[`custom-${i}`]);
+      const spec = mod.panelMaterials?.[panelKey];
+      const compiled = resolved.get(panelKey);
+      const edged = compiled ? {
+        ...row, panelMaterials: compiled.panelMaterials, edgeBandCodes: compiled.resolvedEdgeBandCodes,
+        f: compiled.f, b: compiled.b, l: compiled.l, r: compiled.r,
+      } : spec?.edgeBandThicknessMm !== undefined ? {
+        ...row, panelMaterials: { ...row.panelMaterials, ...spec },
+        f: specifiedEdge(row.f, spec), b: specifiedEdge(row.b, spec),
+        l: specifiedEdge(row.l, spec), r: specifiedEdge(row.r, spec),
+      } : row;
       const datum = placements.filter(p => p.frontKey === key).map(cutlistDatum);
       const bound = datum.length ? {shutterDatum:datum} : {};
-      if (datum.length && !finish) changed.push({...row, ...bound, copies:1});
+      if ((datum.length || edged !== row) && !finish) changed.push({...edged, ...bound, copies:1});
       if (!finish) continue;
       const stock = frontStock(row, finish);
       const material = issuedStockName(stock);
-      changed.push({ ...row, ...bound, ...stock, material, finishMaterial: material !== stock.material ? stock.material : undefined, copies: 1 });
+      changed.push({ ...edged, ...bound, ...stock, material, finishMaterial: material !== stock.material ? stock.material : undefined, copies: 1 });
     }
     const remaining = row.copies - changed.length;
     return [...(remaining ? [{ ...row, copies: remaining }] : []), ...changed];
   });
 }
 
+function specifiedEdge(original: string, spec: PanelSolid['panelMaterials']): string {
+  const band = spec?.edgeBandCode;
+  const thickness = spec?.edgeBandThicknessMm;
+  if ((!band && thickness === undefined) || !original.trim() || /^(0(?:\.0+)?|none|bare|nil)$/i.test(original.trim())) return original;
+  const [code = '', gauge, width] = original.trim().split('*');
+  const namedBand = band || (Number(code) > 0 || /^(?:pvc|abs)-[\d.]+mm$/i.test(code) ? undefined : code);
+  const mm = thickness ?? gauge ?? (Number(code) > 0 ? code : '0.8');
+  return namedBand ? [namedBand, mm, width ?? '22'].join('*') : [mm, mm, width ?? '22'].join('*');
+}
+
 export function panelSolidToCutlistRow(solid: PanelSolid): CutlistRow {
   const material = solid.panelMaterials?.core || issuedStockName(solid);
-  const band = solid.panelMaterials?.edgeBandCode;
-  const edge = (original: string) => {
-    if (!band || !original.trim() || /^(0|none|bare)$/i.test(original.trim())) return original;
-    const [code, ...dimensions] = original.split('*');
-    const gauge = dimensions[0] ?? (Number(code) > 0 ? code : '0.8');
-    return [band, gauge, dimensions[1] ?? '22'].join('*');
-  };
+  const edge = (original: string) => solid.resolvedEdgeBandCodes ? original : specifiedEdge(original, solid.panelMaterials);
   return {
     panel: solid.name,
     copies: 1,
@@ -813,6 +875,7 @@ export function panelSolidToCutlistRow(solid: PanelSolid): CutlistRow {
     ...(material !== solid.material ? { finishMaterial: solid.material.slice(0, 120) } : {}),
     ...(solid.stockCore ? { stockCore: solid.stockCore } : {}),
     ...(solid.panelMaterials ? { panelMaterials: solid.panelMaterials } : {}),
+    ...(solid.resolvedEdgeBandCodes ? { edgeBandCodes: solid.resolvedEdgeBandCodes } : {}),
     f: edge(solid.f),
     b: edge(solid.b),
     l: edge(solid.l),
