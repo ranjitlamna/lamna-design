@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { DecorInstanceSchema, type Space } from '@lamna/types';
 import { DECOR_SEED } from './decorCatalog.js';
 import { placeCatalogDecor } from './decorPlacement.js';
-import { catalogFurnitureOutline, furnitureModelFit, furnitureModelUrl, supportsBedFrameFinish, supportsDuvetStyle } from './furniture.js';
+import { catalogFurnitureOutline, furnitureModelFit, furnitureModelUrl, supplierThrowUpholstery, supportsBedFrameFinish, supportsDuvetStyle } from './furniture.js';
 import { pointInPolygon } from './placementWarnings.js';
 import { residentialCollections, roundedSofaAssetSlug } from './residentialFurniture.js';
 import { residentialSupportHeight } from './residentialSupport.js';
@@ -36,6 +36,18 @@ it('loads the saved long drape and uses its sampled bedding support at the catal
   expect(height).toBeGreaterThan(450);
   expect(height).toBeLessThan(650);
   expect(height).toBe(residentialSupportHeight(drape, point.x, point.y, true));
+});
+
+it('fits the saved accent throw and keeps the plain long drape independently selectable', () => {
+  const bed = placeCatalogDecor(model('studio-bed-channel'), room, point, 'bed');
+  const dressed = DecorInstanceSchema.parse({ ...bed, duvetStyle: 'long-drape-throw', duvetThrowColor: '#787566' });
+  const plain = DecorInstanceSchema.parse({ ...dressed, duvetStyle: 'long-drape' });
+  expect(furnitureModelUrl(dressed)).toBe('/furniture/studio-bed-channel-long-drape-throw.glb');
+  expect(furnitureModelUrl(plain)).toBe('/furniture/studio-bed-channel-long-drape.glb');
+  expect(furnitureModelFit(dressed)).toEqual(furnitureModelFit(bed));
+  expect(supplierThrowUpholstery(dressed)).toMatchObject({ color: '#787566', keepBaseColorTexture: true });
+  expect(supplierThrowUpholstery(plain)).toBeUndefined();
+  expect(residentialSupportHeight(dressed, point.x, point.y + 400)).toBeGreaterThan(450);
 });
 
 it('places every residential style on the floor at its advertised dimensions, with a usable seat or mattress', () => {

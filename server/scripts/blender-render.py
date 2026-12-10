@@ -1641,7 +1641,7 @@ def import_supplier(item, lamp_output=1):
                 return False
             if doc.get('animations') or doc.get('skins') or doc.get('cameras') or 'KHR_lights_punctual' in doc.get('extensionsUsed', []):
                 return False
-            upholstery = model.get('upholstery')
+            upholstery = [value for key in ('upholstery', 'throwUpholstery') if (value := model.get(key))]
             if model.get('variant') or upholstery:
                 import tempfile
                 import os
@@ -1655,8 +1655,8 @@ def import_supplier(item, lamp_output=1):
                                 if variant in mapping['variants']:
                                     primitive['material'] = mapping['material']
                                     break
-                if upholstery:
-                    apply_supplier_upholstery(doc, upholstery)
+                for finish in upholstery:
+                    apply_supplier_upholstery(doc, finish)
                 body = json.dumps(doc, separators=(',', ':')).encode()
                 body += b' ' * (-len(body) % 4)
                 tail = asset.read()

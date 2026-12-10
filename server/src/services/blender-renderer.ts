@@ -15,7 +15,7 @@ import { randomUUID } from 'node:crypto';
 import { readShotBlendReceipt, shotBlendPath, type ShotBlendReceipt } from './render-shot-blend.js';
 import { ArchitecturalLightStyleSchema, BeamSchema, CatalogAccessoryRefSchema, ColumnSchema, DecorInstanceSchema, FillerSchema, FinishSampleSizeSchema, SpaceSchema, StairSchema, SweepSolidSchema, TileFinishSchema } from '@lamna/types';
 import { architecturalLightGeometry, computeStair, moduleFittingPlacements, moduleRunnerPlacements, ogeeWorktopMesh, panelsOf, stairMonoStringerDropMm, stairTreadFront, wallLength } from '@lamna/parametric';
-import { bedLinenMesh, drapedLinenMesh, builtInFurnitureModelUrl, furnitureModelUrl, furnitureModelFit, catalogFurnitureParts, furnitureLampSettings, supportsPendantPhotometry, supplierLampOptics, supplierUpholstery, furnitureSubject, type FurniturePart } from '@lamna/parametric';
+import { bedLinenMesh, drapedLinenMesh, builtInFurnitureModelUrl, furnitureModelUrl, furnitureModelFit, catalogFurnitureParts, furnitureLampSettings, supportsPendantPhotometry, supplierLampOptics, supplierUpholstery, supplierThrowUpholstery, furnitureSubject, type FurniturePart } from '@lamna/parametric';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -196,6 +196,7 @@ interface BlenderRoom {
   furniture?: { id: string; parts: FurniturePart[]; iesText?: string; lampOptics?: ReturnType<typeof supplierLampOptics>; supplier?: {
     catalogId: string; url: string; variant?: string; file?: string; size: number[]; center: number[]; yaw: number;
     upholstery?: ReturnType<typeof supplierUpholstery>;
+    throwUpholstery?: ReturnType<typeof supplierThrowUpholstery>;
   } }[];
   subjects?: BlenderSubjectRoom['subjects'];
   trim?: BlenderModule[];
@@ -757,6 +758,7 @@ export function projectStateToScene(
         const fit = furnitureModelFit(d);
         const url = furnitureModelUrl(d);
         const supplier = fit && url ? { catalogId: d.catalogItemId, url, variant: d.supplierVariant, upholstery: supplierUpholstery(d),
+          throwUpholstery: supplierThrowUpholstery(d),
           size: [fit.width, fit.depth, fit.height],
           center: [d.position.x, d.position.y, fit.bottom], yaw: d.orientation*Math.PI/180 } : undefined;
         const iesText = d.lamp?.globeDistribution === 'downward' && supportsPendantGlobeFinish(d)
@@ -1049,7 +1051,8 @@ async function sceneFromState(
         if (builtInFurnitureModelUrl(model.catalogId, model.variant) === model.url ||
             roundedSofaModelUrl(model.catalogId) === model.url || litChandelierModelUrl(model.catalogId) === model.url ||
             relaxedBedModelUrl(model.catalogId) === model.url ||
-            relaxedBedModelUrl(model.catalogId, 'long-drape') === model.url) {
+            relaxedBedModelUrl(model.catalogId, 'long-drape') === model.url ||
+            relaxedBedModelUrl(model.catalogId, 'long-drape-throw') === model.url) {
           const file = path.basename(model.url);
           const packed = path.resolve(__dirname, '../../scripts/furniture', file);
           model.file = await fs.access(packed).then(() => packed, () => path.resolve(__dirname, '../../../web/public/furniture', file));

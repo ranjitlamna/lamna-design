@@ -208,6 +208,7 @@ import {
   catalogFurnitureParts,
   furnitureModelUrl,
   supplierUpholstery,
+  supplierThrowUpholstery,
   furnitureModelFit,
   supplierLampOptics,
   luxRampColor,
@@ -2512,7 +2513,7 @@ function SupplierFurnitureMesh({ inst, url, model }: { inst: DecorInstance; url:
   const bulbMaterial = light?.material;
   const bulbColor = light?.color;
   const bulbLumens = light?.lumens ?? 0;
-  const upholstery = useMemo(() => supplierUpholstery(inst), [inst]);
+  const upholsteries = useMemo(() => [supplierUpholstery(inst), supplierThrowUpholstery(inst)], [inst]);
   const valid = Math.min(size.x, size.y, size.z) > 0;
   useEffect(() => {
     if (!valid) return;
@@ -2521,13 +2522,13 @@ function SupplierFurnitureMesh({ inst, url, model }: { inst: DecorInstance; url:
     const materialCopies = new Map<THREE.Material, THREE.Material>();
     const instanceMaterial = (material: THREE.Material) => {
       if (!(material instanceof THREE.MeshStandardMaterial)) return material;
-      const appliesFabric = upholstery && material.name.startsWith(upholstery.materialPrefix);
+      const upholstery = upholsteries.find(finish => finish && material.name.startsWith(finish.materialPrefix));
       const isBulb = material.name === bulbMaterial && bulbLumens;
-      if (!appliesFabric && !isBulb) return material;
+      if (!upholstery && !isBulb) return material;
       let instance = materialCopies.get(material);
       if (!instance) {
         const copy = material.clone();
-        if (appliesFabric && upholstery.color) {
+        if (upholstery?.color) {
           copy.color.set(upholstery.color);
           if (!('keepBaseColorTexture' in upholstery && upholstery.keepBaseColorTexture)) copy.map = null;
           if (copy instanceof THREE.MeshPhysicalMaterial && 'sheenTintWhiteShare' in upholstery
@@ -2535,7 +2536,7 @@ function SupplierFurnitureMesh({ inst, url, model }: { inst: DecorInstance; url:
             copy.sheenColor.copy(copy.color).lerp(new THREE.Color(0xffffff), upholstery.sheenTintWhiteShare);
           }
         }
-        if (appliesFabric && 'profile' in upholstery && upholstery.profile) {
+        if (upholstery && 'profile' in upholstery && upholstery.profile) {
           const profile = upholstery.profile;
           copy.roughness = profile.roughness;
           copy.roughnessMap = null;
@@ -2548,7 +2549,7 @@ function SupplierFurnitureMesh({ inst, url, model }: { inst: DecorInstance; url:
             copy.sheenRoughness = profile.sheenRoughness;
           }
         }
-        if (appliesFabric && upholstery.sheenScale !== undefined && copy instanceof THREE.MeshPhysicalMaterial) {
+        if (upholstery?.sheenScale !== undefined && copy instanceof THREE.MeshPhysicalMaterial) {
           copy.sheenColor.multiplyScalar(upholstery.sheenScale);
         }
         if (isBulb) {
@@ -2584,7 +2585,7 @@ function SupplierFurnitureMesh({ inst, url, model }: { inst: DecorInstance; url:
       if (live && (!inst.supplierVariant || index >= 0)) detach = registerSupplierInstance(inst.id, url + '#' + (inst.supplierVariant ?? ''));
     }).catch(() => { /* The capture readiness check reports an unavailable material. */ });
     return () => { live = false; detach?.(); materialCopies.forEach(copy => copy.dispose()); };
-  }, [valid, inst.id, inst.supplierVariant, url, parser, scene, root, bulbMaterial, bulbColor, bulbLumens, upholstery]);
+  }, [valid, inst.id, inst.supplierVariant, url, parser, scene, root, bulbMaterial, bulbColor, bulbLumens, upholsteries]);
   if (!valid) return <ProceduralFurniture inst={inst} />;
   return <>
     <group position={[inst.position.x*M, fit.bottom*M, inst.position.y*M]} rotation={[0, THREE.MathUtils.degToRad(inst.orientation), 0]}>

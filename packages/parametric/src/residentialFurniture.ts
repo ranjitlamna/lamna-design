@@ -7,7 +7,7 @@ export function roundedSofaAssetSlug(slug: string): string | undefined {
   if (slug === 'studio-sofa-chester' || slug === 'studio-sofa-camel') return `${slug}-rounded`;
 }
 
-export function relaxedBedAssetSlug(slug: string, style: 'relaxed' | 'long-drape' = 'relaxed'): string | undefined {
+export function relaxedBedAssetSlug(slug: string, style: 'relaxed' | 'long-drape' | 'long-drape-throw' = 'relaxed'): string | undefined {
   if (slug === 'studio-bed-channel') return `${slug}-${style}`;
 }
 
