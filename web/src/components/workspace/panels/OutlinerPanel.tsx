@@ -238,12 +238,12 @@ export function OutlinerPanel() {
                             }
                             store.updateDecor(room.id, item.id, { z });
                           }}>Rest on surface</button>}
-                        {shelves && shelves.length > 0 && <Field label="Rest on cabinet shelf">
+                        {shelves && shelves.length > 0 && <Field label="Rest inside cabinet">
                           <select className="ws-input" value="" disabled={workflowLocked} onChange={event => {
                             const shelf = shelves.find(candidate => candidate.id === event.target.value);
                             if (shelf) useDesignStore.getState().updateDecor(room.id, item.id, { z: shelf.z });
                           }}>
-                            <option value="">Select shelf</option>
+                            <option value="">Select a support</option>
                             {shelves.map(shelf => <option key={shelf.id} value={shelf.id}>
                               {drawingUnitLabel(numbers!.get(shelf.moduleId)!)} · {shelf.name} · {Math.round(shelf.z)} mm
                             </option>)}

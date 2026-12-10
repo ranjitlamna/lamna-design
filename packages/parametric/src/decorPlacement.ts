@@ -194,7 +194,7 @@ export function canRestOnSurface(item: DecorInstance): boolean {
   return mount ? mount === 'surface' : /^built-in:decor:(acc-|plant-tabletop|lt-table)/.test(id);
 }
 
-/** Return actual cabinet shelf elevations that can contain this item at its current plan position. */
+/** Return cabinet bottom and shelf elevations with room for the accessory. */
 export function cabinetShelfSupports(room: Space, item: DecorInstance) {
   const fit = canRestOnSurface(item) && furnitureModelFit(item);
   if (!fit) return [];
@@ -215,7 +215,7 @@ export function cabinetShelfSupports(room: Space, item: DecorInstance) {
     return panels.flatMap(shelf => {
       const [x, y, z] = shelf.origin;
       const [width, height, depth] = shelf.boxSize;
-      if (shelf.role !== 'shelf' || Math.abs(localX - x) + footprintWidth / 2 > width / 2 ||
+      if ((shelf.role !== 'shelf' && shelf.role !== 'bottom') || Math.abs(localX - x) + footprintWidth / 2 > width / 2 ||
           Math.abs(localZ - z) + footprintDepth / 2 > depth / 2) return [];
       const shelfTop = y + height / 2;
       const intersects = panels.some(board => {

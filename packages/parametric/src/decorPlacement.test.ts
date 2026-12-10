@@ -66,7 +66,7 @@ it('places accessories within a rotated and scaled oval tabletop only', () => {
   expect(placeCatalogDecor(vase, room, { x: 2320, y: 1520 }, 'outside').z).toBe(0);
 });
 
-it('only offers cabinet shelves that contain the footprint and leave clearance above', () => {
+it('only offers cabinet bases and shelves that contain the footprint and leave clearance above', () => {
   const room: Space = { id: 'display', name: 'Display', walls: [], modules: [{
     id: 'cabinet', type: 'wall', x: 1000, y: 500, orientation: 90, mountBottomMm: 1000,
     width: 600, height: 900, depth: 400, thick: 18, shelves: 2, drawers: 0, material: 'Natural Oak',
@@ -74,8 +74,8 @@ it('only offers cabinet shelves that contain the footprint and leave clearance a
   const item = { id: 'vase', catalogItemId: 'built-in:decor:studio-ceramic-vase-02',
     position: { x: 800, y: 800 }, z: 0, orientation: 0, scale: .5 };
   const supports = cabinetShelfSupports(room, item);
-  expect(supports.map(shelf => shelf.id)).toEqual(['cabinet-shelf-1', 'cabinet-shelf-2']);
-  expect(supports[0]!.z).toBeGreaterThan(1000);
+  expect(supports.map(shelf => shelf.id)).toEqual(['cabinet-bottom', 'cabinet-shelf-1', 'cabinet-shelf-2']);
+  expect(supports[0]!.z).toBe(1018);
   expect(cabinetShelfSupports(room, { ...item, position: { x: 965, y: 800 } })).toEqual([]);
   expect(cabinetShelfSupports(room, { ...item, sizeFactors: { width: 1, depth: 1, height: 5 } })).toEqual([]);
   const angled = { ...room, modules: [{ ...room.modules[0]!, orientation: 45 }] };
@@ -83,7 +83,7 @@ it('only offers cabinet shelves that contain the footprint and leave clearance a
     ...item, scale: 1, position: { x: 1000 + 100 * Math.SQRT1_2, y: 500 + 500 * Math.SQRT1_2 },
     catalogModel: { name: 'Long tray', decorKind: 'art' as const, defaultWidth: 430, defaultDepth: 90, defaultHeight: 40 },
   };
-  expect(cabinetShelfSupports(angled, { ...longProp, orientation: -45 })).toHaveLength(2);
+  expect(cabinetShelfSupports(angled, { ...longProp, orientation: -45 })).toHaveLength(3);
   expect(cabinetShelfSupports(angled, { ...longProp, orientation: 45 })).toEqual([]);
 });
 
