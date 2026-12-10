@@ -788,7 +788,7 @@ function attachShutterFaces(
       if (!original || /^(0(?:\.0+)?|none|bare|nil)$/i.test(original)) return panel[key];
       const visible = (key === 'f' && adjacent) || (wrap && (key === 'l' || key === 'r'));
       const finish = contrast ?? (visible ? exposedFinish ?? shutter ?? own : own);
-      const existing = original.split('*')[0];
+      const [existing = ''] = original.split('*');
       const projectCode = finish ? mod.edgeBanding?.projectCodes[String(finish.id)]
         ?? (finish.id === own?.id ? spec?.edgeBandCode : undefined) : spec?.edgeBandCode;
       if (projectCode) projectCodes.add(projectCode);
