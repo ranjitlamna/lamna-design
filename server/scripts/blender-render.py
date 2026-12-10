@@ -1488,6 +1488,10 @@ def allow_light_through_bulb_shadow(material):
 
 def light_supplier_bulbs(meshes, optics, output):
     bulb_materials = {}
+    emitting_meshes = []
+    # The frosted dome has a fitted, closed diffuser and an opaque shade.
+    mesh_emitter = (optics['material'] == 'modern_ceiling_globe'
+                    and bpy.context.scene.render.engine == 'CYCLES')
     radius = max(.001, optics['radiusMm'] / 1000)
     color = optics['color']
     power = optics['lumens'] / 300
@@ -1505,15 +1509,17 @@ def light_supplier_bulbs(meshes, optics, output):
             if original not in bulb_materials:
                 material = original.copy()
                 material['lamna_fixture_emission'] = True
-                material.cycles.emission_sampling = 'NONE'
+                material.cycles.emission_sampling = 'FRONT' if mesh_emitter else 'NONE'
                 bulb = next(node for node in material.node_tree.nodes if node.type == 'BSDF_PRINCIPLED')
                 bulb.inputs['Emission Color'].default_value = hex_to_rgba(color)
-                allow_light_through_bulb_shadow(material)
+                if not mesh_emitter:
+                    allow_light_through_bulb_shadow(material)
                 bulb_materials[original] = material, bulb
             # Keep this object's optical state independent of other instances.
             slot.link = 'OBJECT'
             slot.material = bulb_materials[original][0]
         if emitting_indices:
+            emitting_meshes.append(mesh)
             mesh.data.calc_loop_triangles()
             linear = mesh.matrix_world.to_3x3()
             for triangle in mesh.data.loop_triangles:
@@ -1522,6 +1528,21 @@ def light_supplier_bulbs(meshes, optics, output):
                     emitting_area += (linear @ (b - a)).cross(linear @ (c - a)).length / 2
     if not bulb_materials:
         return
+    if mesh_emitter and emitting_area > 1e-6:
+        rgb = fixture_rgb(color)
+        luminance = max(.05, Vector(rgb).dot(Vector((.2126, .7152, .0722))))
+        total_power = power * len(optics['centers']) * output
+        radiance = total_power / (math.pi * emitting_area * luminance)
+        for _, bulb in bulb_materials.values():
+            bulb.inputs['Emission Strength'].default_value = radiance
+        # Weight the fixture once regardless of how many meshes it uses.
+        emitting_meshes[0]['lamna_white_balance_weight'] = total_power
+        emitting_meshes[0]['lamna_fixture_rgb'] = rgb
+        return
+    if mesh_emitter:
+        for material, _ in bulb_materials.values():
+            material.cycles.emission_sampling = 'NONE'
+            allow_light_through_bulb_shadow(material)
     area_per_source = emitting_area / max(1, len(optics['centers']))
     strength = architectural_aperture_strength(power, area_per_source or 4 * math.pi * radius**2, output, color)
     for material, bulb in bulb_materials.values():

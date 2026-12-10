@@ -1,4 +1,4 @@
-"""A visible catalog globe must not add a second diffuse light in Cycles."""
+"""The frosted catalog globe owns diffuse and reflected light in Cycles."""
 from pathlib import Path
 import runpy
 from tempfile import TemporaryDirectory
@@ -38,8 +38,20 @@ item = {
     },
 }
 assert worker['import_supplier'](item, 1)
-source = next(obj for obj in scene.objects if obj.type == 'LIGHT')
-receiver = source.location - Vector((0, 0, 1))
+assert not any(obj.type == 'LIGHT' for obj in scene.objects)
+emitting = [
+    material for material in bpy.data.materials
+    if material.get('lamna_fixture_emission')
+]
+assert len(emitting) == 1 and emitting[0].cycles.emission_sampling == 'FRONT'
+weights = [obj['lamna_white_balance_weight'] for obj in scene.objects
+           if 'lamna_white_balance_weight' in obj]
+assert weights == [1.2], weights
+bulb = next(node for node in emitting[0].node_tree.nodes if node.type == 'BSDF_PRINCIPLED')
+output = bulb.inputs['Emission Strength']
+assert not output.is_linked and output.default_value > 0
+center = worker['blender_point']((0, 0, 2.1511618))
+receiver = Vector(center) - Vector((0, 0, 1))
 bpy.ops.mesh.primitive_plane_add(size=4, location=receiver)
 plane = bpy.context.object
 mat = bpy.data.materials.new('Diffuse receiver')
@@ -68,11 +80,22 @@ def render_mean(path):
 
 
 with TemporaryDirectory() as folder:
-    source.hide_render = True
-    mesh_only = render_mean(Path(folder) / 'mesh-only.exr')
-    source.hide_render = False
-    combined = render_mean(Path(folder) / 'combined.exr')
+    path = Path(folder)
+    full_diffuse = render_mean(path / 'full-diffuse.exr')
+    full_strength = output.default_value
+    output.default_value = full_strength * .5
+    half_diffuse = render_mean(path / 'half-diffuse.exr')
 
-assert combined > .001, combined
-assert mesh_only < combined * 1e-6, (mesh_only, combined)
-print(f'Catalog pendant: diffuse mean {combined:.6f}, globe-only residual {mesh_only:.6f}.')
+    mirror = nodes.new('ShaderNodeBsdfGlossy')
+    mirror.inputs['Roughness'].default_value = 0
+    mat.node_tree.links.new(mirror.outputs[0], out.inputs['Surface'])
+    half_glossy = render_mean(path / 'half-glossy.exr')
+    output.default_value = full_strength
+    full_glossy = render_mean(path / 'full-glossy.exr')
+
+# Preserve the measured one-meter diffuse exposure of the calibrated point source.
+assert abs(full_diffuse / .035789 - 1) < .05, full_diffuse
+assert full_glossy > full_diffuse, (full_glossy, full_diffuse)
+assert abs(half_diffuse / full_diffuse - .5) < .005, (half_diffuse, full_diffuse)
+assert abs(half_glossy / full_glossy - .5) < .005, (half_glossy, full_glossy)
+print(f'Catalog pendant: diffuse {full_diffuse:.6f}, glossy {full_glossy:.6f}, linear dimming.')
