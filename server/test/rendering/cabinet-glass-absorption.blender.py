@@ -50,6 +50,12 @@ assert np.isclose(polished.node_tree.nodes.get('Principled BSDF').inputs['Roughn
 assert np.isclose(clear_surface.inputs['Roughness'].default_value, .055)
 clear_color = np.array(clear_surface.inputs['Base Color'].default_value[:3])
 assert not clear.node_tree.nodes.get('Material Output').inputs['Volume'].is_linked
+coated = glass(anti_reflective=True)
+coated_surface = coated.node_tree.nodes.get('Principled BSDF')
+assert coated != clear
+assert coated_surface.inputs['IOR'].default_value == clear_surface.inputs['IOR'].default_value
+assert np.isclose(coated_surface.inputs['Thin Film Thickness'].default_value, native['CABINET_AR_FILM_NM'])
+assert glass(parallel=False, anti_reflective=True) == glass(parallel=False)
 slabs = []
 for x, thickness in ((-1.35, .005), (-.45, .005), (.45, .010), (1.35, .015)):
     bpy.ops.mesh.primitive_cube_add(size=1, location=(x, 0, 0))
@@ -81,3 +87,23 @@ with tempfile.TemporaryDirectory() as folder:
             measured = sample / samples[0]
             expected = transmission ** length / clear_color
             assert np.allclose(measured, expected, atol=.03), (color, length, measured, expected)
+
+    slabs[0].data.materials[0] = coated
+    slabs[1].data.materials[0] = glass(tint='#dbdee2', anti_reflective=True)
+    scene.render.filepath = str(Path(folder) / 'coated.exr')
+    bpy.ops.render.render(write_still=True)
+    image = bpy.data.images.load(scene.render.filepath, check_existing=False)
+    pixels = np.empty(len(image.pixels), dtype=np.float32)
+    image.pixels.foreach_get(pixels)
+    frame = pixels.reshape(48, 192, -1)
+    bpy.data.images.remove(image)
+    unoccluded = np.mean(frame[17:31, 2:8, :3], axis=(0, 1))
+    bare, smoke = [np.mean(frame[17:31, x - 6:x + 6, :3], axis=(0, 1)) for x in (31, 74)]
+    assert np.allclose(bare / unoccluded, (0.983, 0.990, 0.992), atol=.02)
+    assert np.allclose(smoke / bare, native['hex_to_rgba']('#dbdee2')[:3], atol=.025)
+
+native['build_scene']({'rooms': [{'modules': [
+    {'x': 100, 'z': 100, 'y': 800, 'width': 500, 'depth': 5, 'height': 1200,
+     'cabinetGlass': True, 'cabinetGlassCoating': 'anti-reflective', 'cabinetGlassTint': '#dbdee2'},
+]}]})
+assert bpy.data.objects['Mod0'].data.materials[0] == glass(tint='#dbdee2', anti_reflective=True)

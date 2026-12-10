@@ -26,6 +26,7 @@ export interface BlenderSceneBox {
   wardrobeRail?: true;
   cabinetGlassTint?: string;
   cabinetGlassRoughness?: number;
+  cabinetGlassCoating?: 'anti-reflective';
   automaticCountertop?: true;
   photoAnchor?: [number, number];
   oakStockUvOrigin?: [number, number];
@@ -272,7 +273,7 @@ export function cabinetPresetRecess(front: PanelSolid, style?: ModuleStyle['door
  * One Blender box per compiled panel, so CPU-preview / EEVEE match `panelsOf`.
  * Authored massing and imported meshes retain their vertices and triangles.
  */
-export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & PullStyle & Pick<ModuleStyle, 'oakGrainDirection' | 'glassFrameFinish' | 'glassThicknessMm' | 'glassTexture' | 'glassRoughness' | 'glassReedDepthMm'>, includeCountertop = true, inserts: WardrobeInternal[] = [], photographic = false, useSavedFronts = true, legacySkirtingFinish = false): BlenderSceneBox[] {
+export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & PullStyle & Pick<ModuleStyle, 'oakGrainDirection' | 'glassFrameFinish' | 'glassThicknessMm' | 'glassTexture' | 'glassRoughness' | 'glassReedDepthMm' | 'glassCoating'>, includeCountertop = true, inserts: WardrobeInternal[] = [], photographic = false, useSavedFronts = true, legacySkirtingFinish = false): BlenderSceneBox[] {
   const geometry = orientedCustomBodyMesh(mod);
   if (geometry) {
     const center = modulePlanCenter(mod);
@@ -308,6 +309,7 @@ export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Pu
     }
     const glass = renderSavedFronts ? cabinetGlassParts(s, style) : undefined;
     const glassRoughness = glass?.roughness === undefined ? {} : { cabinetGlassRoughness: glass.roughness };
+    const glassCoating = glass?.antiReflective ? { cabinetGlassCoating: 'anti-reflective' as const } : {};
     if (glass?.frame.length) {
       const partAt = ({ size, offset }: typeof glass.glass, material: string) => solidToBox(mod, {
         origin: [s.origin[0] + offset[0], s.origin[1] + offset[1], s.origin[2] + offset[2]],
@@ -316,6 +318,7 @@ export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Pu
       return [
         { ...partAt(glass.glass, glass.tint ? 'Tinted cabinet glass' : 'Clear cabinet glass'), cabinetGlass: true as const,
           ...glassRoughness,
+          ...glassCoating,
           ...(glass.reeded && { geometry: reededGlassMesh(glass.glass.size, glass.reedDepthMm) }),
           ...(glass.tint && { cabinetGlassTint: glass.tint.transmissionColor }) },
         ...glass.frame.map(part => ({ ...partAt(part, style?.glassFrameFinish ?? 'Charcoal cabinet glazing frame'),
@@ -327,7 +330,7 @@ export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Pu
       return { x: box.x, y: box.y, z: box.z + (box.depth - glass.glass.size[2]) / 2, width: box.width, height: box.height,
         depth: glass.glass.size[2], rotation: box.rotation, materialName: glass.tint ? 'Tinted cabinet glass' : 'Clear cabinet glass',
         ...(glass.reeded && { geometry: reededGlassMesh(glass.glass.size, glass.reedDepthMm) }),
-        cabinetGlass: true as const, ...glassRoughness, ...(glass.tint && { cabinetGlassTint: glass.tint.transmissionColor }) };
+        cabinetGlass: true as const, ...glassRoughness, ...glassCoating, ...(glass.tint && { cabinetGlassTint: glass.tint.transmissionColor }) };
     }
     const routes = s.shutterFace && shutterRouteCutters(s);
     if (routes?.length) {

@@ -71,6 +71,7 @@ interface BlenderModule {
   wardrobeRail?: true;
   cabinetGlassTint?: string;
   cabinetGlassRoughness?: number;
+  cabinetGlassCoating?: 'anti-reflective';
   automaticCountertop?: true;
   kind?: 'door' | 'window';
   glazing?: WindowOpening['glazing'];
@@ -475,6 +476,7 @@ export function projectStateToScene(
               ...(b.wardrobeRail && { wardrobeRail: true }),
               ...(b.cabinetGlassTint && { cabinetGlassTint: b.cabinetGlassTint }),
               ...(b.cabinetGlassRoughness !== undefined && { cabinetGlassRoughness: b.cabinetGlassRoughness }),
+              ...(b.cabinetGlassCoating && { cabinetGlassCoating: b.cabinetGlassCoating }),
               ...(b.automaticCountertop && { automaticCountertop: true }),
               ...(b.cabinetRoughnessRange && { cabinetRoughnessRange: b.cabinetRoughnessRange }),
               ...(b.shutterRoutes && { shutterRoutes: b.shutterRoutes }),

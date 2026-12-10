@@ -855,6 +855,17 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
               <option value="reeded">Reeded</option>
             </select>
           </label>
+          {style.glassTexture !== 'reeded' && fronts.some(front =>
+            front.role === 'shutter' && !front.shutterFace && !front.shape && front.thicknessAxis[2]) &&
+            <label className="grid gap-1">
+              <span className="text-xs">Glass coating</span>
+              <select aria-label="Glass coating" className="ws-input w-full" value={style.glassCoating ?? 'uncoated'}
+                onChange={event => setModuleStyle(roomId, { ...style,
+                  glassCoating: event.target.value === 'anti-reflective' ? 'anti-reflective' : undefined })}>
+                <option value="uncoated">Uncoated</option>
+                <option value="anti-reflective">Anti-reflective</option>
+              </select>
+            </label>}
           {style.glassTexture === 'reeded' && <>
             <NumberField label="Glass reed depth" value={style.glassReedDepthMm ?? DEFAULT_CABINET_GLASS_REED_DEPTH_MM}
               min={.25} max={1.5} step={.05} precision={2} unit="mm"

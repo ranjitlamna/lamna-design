@@ -14,7 +14,7 @@ import { useOptionalDesignId } from '../workspace/dock/DesignContext';
 import { useAuthStore } from '../../stores/auth.store';
 import type React from 'react';
 import { architecturalHeadOutput, architecturalLightGeometry, architecturalLightTarget, cabinetPresetRecess, cabinetPullParts, fixtureBeamDegrees, moduleFittingPlacements, moduleRunnerPlacements, rectangularLightFrame, sensysPlatePreviews, spotBeamOptics, symmetricFixtureBeam, type CabinetPullPart, type ShutterRouterBit } from '@lamna/parametric';
-import { cabinetGlassParts, DEFAULT_CABINET_GLASS_ROUGHNESS, reededGlassMesh } from '@lamna/parametric';
+import { CABINET_GLASS_AR_FILM_IOR, CABINET_GLASS_AR_FILM_NM, cabinetGlassParts, DEFAULT_CABINET_GLASS_ROUGHNESS, reededGlassMesh } from '@lamna/parametric';
 import { RoomTapeMeasure } from './RoomTapeMeasure';
 import { PreviewEnvironment, type PreviewLightReadiness } from './PreviewEnvironment';
 import { ViewportMirrorBudget, ViewportMirrorPane } from './ViewportMirror';
@@ -4641,6 +4641,7 @@ function CabinetGlassPreview({ solid, parts, moduleId, roomId }: {
   const { reeded, reedDepthMm } = parts;
   const attenuationColor = parts.tint?.transmissionColor ?? '#ffffff';
   const roughness = parts.roughness ?? DEFAULT_CABINET_GLASS_ROUGHNESS;
+  const antiReflective = parts.antiReflective;
   // Three's screen-space refraction produces bright bands on the steep
   // reed normals. Keep the existing reed preview until it can trace both faces.
   const glazing = useMemo(() => reeded ? undefined : new THREE.MeshPhysicalMaterial({
@@ -4651,7 +4652,12 @@ function CabinetGlassPreview({ solid, parts, moduleId, roomId }: {
     thickness: depth * M,
     attenuationColor: new THREE.Color(attenuationColor),
     attenuationDistance: .005,
-  }), [attenuationColor, depth, reeded, roughness]);
+    ...(antiReflective && {
+      iridescence: 1,
+      iridescenceIOR: CABINET_GLASS_AR_FILM_IOR,
+      iridescenceThicknessRange: [CABINET_GLASS_AR_FILM_NM, CABINET_GLASS_AR_FILM_NM] as [number, number],
+    }),
+  }), [antiReflective, attenuationColor, depth, reeded, roughness]);
   useEffect(() => () => glazing?.dispose(), [glazing]);
   const geometry = useMemo(() => {
     if (!reeded) return undefined;

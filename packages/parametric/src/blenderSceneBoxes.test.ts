@@ -189,6 +189,16 @@ describe('moduleToBlenderBoxes', () => {
     expect(panelsOf(unit, undefined, { style: reeded })).toEqual(panelsOf(unit, undefined, { style: smooth }));
   });
 
+  it('adds anti-reflection only to the optical finish of a smooth pane', () => {
+    const style = { doorStyle: 'glass' as const, glassFrameWidthMm: 24, glassTint: 'bronze' as const };
+    const coating = { glassCoating: 'anti-reflective' as const };
+    const baseline = moduleToBlenderBoxes(base, style);
+    expect(moduleToBlenderBoxes(base, { ...style, ...coating })).toEqual(baseline.map(part =>
+      part.cabinetGlass ? { ...part, cabinetGlassCoating: 'anti-reflective' } : part));
+    const reeded = { ...style, glassTexture: 'reeded' as const };
+    expect(moduleToBlenderBoxes(base, { ...reeded, ...coating })).toEqual(moduleToBlenderBoxes(base, reeded));
+  });
+
   it.each(['smooth', 'reeded'] as const)('honours the thickness of a rotated frameless %s pane', (glassTexture) => {
     const unit = { ...base, orientation: 90 };
     const style = { doorStyle: 'glass' as const, glassTexture: glassTexture === 'reeded' ? glassTexture : undefined,
