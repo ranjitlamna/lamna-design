@@ -137,11 +137,12 @@ export function CabinetLighting({ room }: { room: Space }) {
                 className="ws-input w-full"
                 value={w.ledAim ?? 'down'}
                 onChange={event => updateWardrobeInternal(roomId, w.id, {
-                  ledAim: event.target.value === 'cabinet-back' ? 'cabinet-back' : undefined,
+                  ledAim: event.target.value === 'down' ? undefined : event.target.value as WardrobeInternal['ledAim'],
                 })}
               >
                 <option value="down">Down</option>
                 <option value="cabinet-back">Toward cabinet back</option>
+                <option value="cabinet-back-down">Down toward cabinet back (45°)</option>
               </select>
             </label>
           )}

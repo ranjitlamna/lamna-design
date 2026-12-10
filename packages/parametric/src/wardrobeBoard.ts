@@ -43,11 +43,16 @@ export function wardrobeLedStrip(mod: Module, insert: WardrobeInternal, style?: 
   const onSide = insert.anchor === 'left' || insert.anchor === 'right';
   const length = Math.min(insert.width, (onSide ? front - rear : 2 * halfWidth) - 2);
   if (length < 1 || front - rear < 16 || 2 * halfWidth < 16 || top - bottom < 10) return null;
-  const aimBack = insert.anchor === 'shutter' && insert.ledAim === 'cabinet-back';
-  const rotationDeg = onSide ? 90 : aimBack ? 180 : 0;
-  const profileDirection = insert.anchor === 'bottom' ? 'up' as const : aimBack ? 'side' as const : undefined;
+  const aim = insert.anchor === 'shutter' ? insert.ledAim : undefined;
+  const rotationDeg = onSide ? 90 : aim ? 180 : 0;
+  const profileDirection = insert.anchor === 'bottom' ? 'up' as const
+    : aim === 'cabinet-back-down' ? 'diagonal-down' as const
+      : aim === 'cabinet-back' ? 'side' as const : undefined;
   const housing = architecturalLightGeometry({ style: 'shelf-strip', length, rotationDeg, profileDirection })!;
-  const halfDepth = housing.depth / 2;
+  const tiltedExtent = housing.tiltedCasing && -2 * housing.tiltedCasing.centerZ;
+  const halfDepth = (tiltedExtent ?? housing.depth) / 2;
+  const mountHeight = tiltedExtent ?? housing.height;
+  if (front - rear < 2 * halfDepth + 2 || top - bottom < mountHeight + 2) return null;
   const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
   let x = clamp(-halfWidth + insert.u + length / 2, -halfWidth + length / 2 + 1, halfWidth - length / 2 - 1);
   let z = front - halfDepth - 1;
@@ -63,7 +68,7 @@ export function wardrobeLedStrip(mod: Module, insert: WardrobeInternal, style?: 
     z = clamp(rear + halfDepth + 1 + insert.v, rear + halfDepth + 1, front - halfDepth - 1);
     if (insert.anchor === 'bottom') y = bottom + housing.height + 1;
   } else {
-    y = clamp(top - 1 - insert.v, bottom + housing.height + 1, top - 1);
+    y = clamp(top - 1 - insert.v, bottom + mountHeight + 1, top - 1);
     z = Math.max(rear + halfDepth + 1, z - (insert.ledInsetFromFrontMm ?? 0));
   }
   return { x, y, z, length, rotationDeg, profileDirection, housing,

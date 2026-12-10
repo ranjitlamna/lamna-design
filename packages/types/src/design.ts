@@ -696,8 +696,8 @@ export const WardrobeInternalSchema = z.object({
   ledLumensPerM: z.number().positive().max(50_000).optional(),
   /** Additional recess from the shelf front for a shutter-anchored LED strip. */
   ledInsetFromFrontMm: nonNegativeDim.optional(),
-  /** Aim a front-mounted shelf strip toward the cabinet back instead of down. */
-  ledAim: z.literal('cabinet-back').optional(),
+  /** Aim a front-mounted shelf strip toward the cabinet back. Omitted means down. */
+  ledAim: z.enum(['cabinet-back', 'cabinet-back-down']).optional(),
   /** Constant-current driver SKU for BOQ (T-W5c). */
   ledDriverSku: z.string().max(120).optional(),
 });

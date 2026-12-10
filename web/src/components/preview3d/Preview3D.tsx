@@ -4515,7 +4515,21 @@ function WardrobeInsertsInModule({
         if (wi.kind === 'led-strip') {
           const strip = wardrobeLedStrip(mod, wi, moduleStyle);
           if (!strip) return null;
-          const { width, height, depth, angle } = strip.housing;
+          const { width, height, depth, angle, tiltedCasing } = strip.housing;
+          if (tiltedCasing) {
+            const fixture: LightFixture = { id: wi.id, kind: 'strip', x: strip.x, y: strip.z, z: strip.y,
+              lumens: strip.lumens, kelvin: strip.kelvin };
+            const color = new THREE.Color().setHex(kelvinToRgbHex(strip.kelvin));
+            return (
+              <group key={wi.id} position={[strip.x * M, strip.y * M, strip.z * M]}>
+                <mesh position={[0, tiltedCasing.centerZ * M, 0]} rotation={[tiltedCasing.tilt, -angle, 0, 'YXZ']}
+                  material={selected ? material : mat('#e8e8e5', { roughness: .42 })} onClick={pick} onPointerDown={pickDrag}>
+                  <boxGeometry args={[width * M, height * M, depth * M]} />
+                </mesh>
+                <ArchitecturalAreaEmitter fixture={fixture} housing={strip.housing} color={color} />
+              </group>
+            );
+          }
           return (
             <mesh
               key={wi.id}
