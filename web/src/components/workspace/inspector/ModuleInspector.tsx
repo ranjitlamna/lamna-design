@@ -18,6 +18,7 @@ import {
   SHUTTER_GAP_MM,
   isBlindCorner,
   classicalShakerFace,
+  verticalGrooveFace,
   resolveCabinetStack,
   setShutterRegionFinish,
   mergeShutterSplit,
@@ -210,6 +211,12 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
     set({ shutterFace: face, ...(customPanelsRaw ? { customPanelsRaw } : {}) });
   }
   const sketchHost = fronts.find(p => isShutterFaceRole(p.type, p.name));
+  const slabShutters = fronts.filter(p => p.role === 'shutter');
+  const canAddVerticalGrooves = !mod.shutterFace && mod.type !== 'custom' && !mod.importMeshGeometry
+    && (style?.doorStyle ?? 'slab') === 'slab' && slabShutters.length > 0
+    && slabShutters.length === fronts.length
+    && slabShutters.every(panel => !panel.shape && !panel.shutterFace && panel.width >= 100
+      && panel.length >= 100 && panel.thick >= 12);
   const slide = slidingWardrobeLayout(mod, style?.revealMm);
   const joint = splitBackJoint(mod);
   const travel = slide && focusedFrontKey?.startsWith('sliding-')
@@ -1165,6 +1172,15 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
         >
           4-panel shaker
         </button>
+        {canAddVerticalGrooves && (
+          <button
+            type="button"
+            className="rounded border border-[color:var(--border)] px-2 py-0.5 text-[10px]"
+            onClick={() => set({ shutterFace: verticalGrooveFace(Math.min(...slabShutters.map(panel => panel.width))) })}
+          >
+            Vertical grooves
+          </button>
+        )}
         {(['h-split', 'v-split'] as const).map(kind => (
           <button key={kind} type="button"
             className="rounded border border-[color:var(--border)] px-2 py-0.5 text-[10px]"

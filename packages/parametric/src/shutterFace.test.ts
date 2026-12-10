@@ -13,7 +13,28 @@ import {
   setShutterRegionFinish,
   shutterFaceExtraDadoRows,
   shutterFaceFromSplits,
+  shutterRouteCutters,
+  verticalGrooveFace,
 } from './shutterFace.js';
+
+it('creates stopped vertical cuts that stay inside a fitted slab', () => {
+  const width = 450;
+  const length = 2100;
+  const thick = 18;
+  const design = verticalGrooveFace(width);
+  const shutterFace = resolveShutterFace(design, width, length);
+  expect(shutterFace.grooves).toHaveLength(14);
+  expect(shutterFace.grooves.every(groove => groove.widthMm === 5 && groove.depthMm === 3
+    && groove.holeMm.every(([x, y]) => x > 0 && x < width && y > 0 && y < length))).toBe(true);
+  expect(shutterRouteCutters({ width, length, thick, shutterFace })).toHaveLength(14);
+  const resized = resolveShutterFace(design, 380, 1800);
+  expect(resized.grooves[0]?.lengthMm).toBeCloseTo(1674);
+  expect(resized.grooves[0]?.widthMm).toBe(5);
+
+  const row = generateCutlist([shutterModule(width, design)]).find(item => item.panel === 'Shutter')!;
+  const { contents } = rowToPgmx(row, 0, { pgmxFull: true, project: 'vertical-grooves' });
+  expect(contents.match(/<Groove face="F" depth="3.000" width="5.000">/g)).toHaveLength(14);
+});
 
 function shutterModule(width: number, face = classicalShakerFace(6)): Module {
   return {

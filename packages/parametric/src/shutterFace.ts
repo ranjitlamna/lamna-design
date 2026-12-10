@@ -89,6 +89,18 @@ export function classicalShakerFace(grooveWidthMm = 6): ShutterFaceDesign {
   };
 }
 
+/** Stopped vertical routes for a solid slab. Centres scale with the panel. */
+export function verticalGrooveFace(widthMm: number): ShutterFaceDesign {
+  const count = Math.max(2, Math.min(24, Math.floor(widthMm / 30) - 1));
+  return {
+    grooveWidthMm: 5,
+    regions: Array.from({ length: count }, (_, index) => {
+      const x = (index + 1) / (count + 1);
+      return { id: `g-v-${index + 1}`, kind: 'groove', depthMm: 3, poly: [{ x, y: .035 }, { x, y: .965 }] };
+    }),
+  };
+}
+
 export function resolveShutterFace(
   design: ShutterFaceDesign,
   widthMm: number,
