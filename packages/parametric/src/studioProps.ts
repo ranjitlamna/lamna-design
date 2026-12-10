@@ -59,6 +59,7 @@ const collections: Collection[] = [
     ["studio-wooden-bowl-01", "Live-edge wooden bowl", 313, 309, 94],
     ["studio-wooden-bowl-02", "Deep carved serving bowl", 131, 125, 73],
     ["studio-brass-goblets", "Brass goblets", 453, 298, 273],
+    ["studio-table-stemware", "Clear stemware and tumbler", 187, 170, 180],
     ["studio-brass-pan-01", "Brass pan", 191, 450, 53],
     ["studio-brass-pot-01", "Lidded brass cooking pot", 302, 302, 291],
     ["studio-brass-pot-02", "Open brass serving pot", 367, 302, 109],
