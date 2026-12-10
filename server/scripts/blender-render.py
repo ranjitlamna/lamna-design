@@ -4433,21 +4433,50 @@ def window_aperture(pane, eye, outline, rh):
     return center, -inward if reverse else inward
 
 
-def exposed_window_fraction(scene, depsgraph, center, inward, width, height, offset, direction):
-    """Integrate beam visibility over the outside face of the pane."""
+def exposed_rectangles(mask):
+    """Merge identical horizontal exposed runs in consecutive rows."""
+    active = {}
+    rectangles = []
+    for row, cells in enumerate(mask):
+        runs = []
+        start = None
+        for col, exposed in enumerate([*cells, False]):
+            if exposed and start is None:
+                start = col
+            elif not exposed and start is not None:
+                runs.append((start, col))
+                start = None
+        remaining = {}
+        for run in runs:
+            first_row, _ = active.pop(run, (row, row))
+            remaining[run] = (first_row, row + 1)
+        rectangles.extend((left, bottom, right, top) for (left, right), (bottom, top) in active.items())
+        active = remaining
+    rectangles.extend((left, bottom, right, top) for (left, right), (bottom, top) in active.items())
+    return rectangles
+
+
+def exposed_window_rectangles(scene, depsgraph, center, inward, width, height, offset, direction):
+    """Keep the transmitting footprint of the beam across the outside face."""
     across = inward.cross(Vector((0, 0, 1)))
     exterior = center - offset * inward
+    interior = center + offset * inward
     samples = 16
-    exposed = 0
+    mask = []
     for row in range(samples):
         height_offset = ((row + .5) / samples - .5) * height
         row_center = exterior + Vector((0, 0, height_offset))
+        cells = []
         for col in range(samples):
             width_offset = ((col + .5) / samples - .5) * width
             origin = row_center + across * width_offset
-            if not scene.ray_cast(depsgraph, origin, direction)[0]:
-                exposed += 1
-    return exposed / (samples * samples)
+            cells.append(not scene.ray_cast(depsgraph, origin, direction)[0])
+        mask.append(cells)
+    for left, bottom, right, top in exposed_rectangles(mask):
+        x = ((left + right) / (2 * samples) - .5) * width
+        z = ((bottom + top) / (2 * samples) - .5) * height
+        position = interior + across * x + Vector((0, 0, z))
+        yield position, width * (right - left) / samples, height * (top - bottom) / samples
 
 
 def add_frosted_sun_transfer(room, camera, rh):
@@ -4492,17 +4521,17 @@ def add_frosted_sun_transfer(room, camera, rh):
         if incidence <= 0 or min(width, height) <= 0:
             continue
         offset = max(.012, pane.get('depth', 6) / 2000 + .003)
-        exposed = exposed_window_fraction(scene, depsgraph, center, inward, width, height, offset, toward_sun)
-        if not exposed:
-            continue
-        bpy.ops.object.light_add(type='AREA', location=center + offset * inward)
-        light = bpy.context.active_object
-        light.name = 'Frosted window transmitted sun'
-        light.rotation_euler = inward.to_track_quat('-Z', 'Y').to_euler()
-        light.data.shape = 'RECTANGLE'
-        light.data.size, light.data.size_y = width, height
-        light.data.color = sun.data.color
-        light.data.energy = sun.data.energy * width * height * incidence * per_face**2 * exposed
+        rectangles = exposed_window_rectangles(scene, depsgraph, center, inward, width, height, offset, toward_sun)
+        irradiance = sun.data.energy * incidence * per_face**2
+        for position, patch_width, patch_height in rectangles:
+            bpy.ops.object.light_add(type='AREA', location=position)
+            light = bpy.context.active_object
+            light.name = 'Frosted window transmitted sun'
+            light.rotation_euler = inward.to_track_quat('-Z', 'Y').to_euler()
+            light.data.shape = 'RECTANGLE'
+            light.data.size, light.data.size_y = patch_width, patch_height
+            light.data.color = sun.data.color
+            light.data.energy = irradiance * patch_width * patch_height
 
 
 def compact_sky_beam(image, rotation_deg):
@@ -4601,20 +4630,20 @@ def add_frosted_sky_transfer(rooms, camera, lighting):
             if incidence <= 0 or min(width, height) <= 0:
                 continue
             offset = max(.012, pane.get('depth', 6) / 2000 + .003)
-            exposed = exposed_window_fraction(scene, graph, center, inward, width, height, offset, direction)
-            if not exposed:
-                continue
-            flux = power * (width * height * incidence * transmission * exposed)
-            area = bpy.data.lights.new('Window sky frosted beam', 'AREA')
-            area.shape, area.size, area.size_y = 'RECTANGLE', width, height
-            area.energy = float(flux.max())
-            area.color = tuple(flux / area.energy)
-            emitter = bpy.data.objects.new(area.name, area)
-            bpy.context.collection.objects.link(emitter)
-            emitter.location = center + offset*inward
-            emitter.rotation_euler = inward.to_track_quat('-Z', 'Y').to_euler()
-            emitter.visible_camera = False
-            emitter.visible_transmission = False
+            rectangles = exposed_window_rectangles(scene, graph, center, inward, width, height, offset, direction)
+            irradiance = power * (incidence * transmission)
+            for position, patch_width, patch_height in rectangles:
+                flux = irradiance * (patch_width * patch_height)
+                area = bpy.data.lights.new('Window sky frosted beam', 'AREA')
+                area.shape, area.size, area.size_y = 'RECTANGLE', patch_width, patch_height
+                area.energy = float(flux.max())
+                area.color = tuple(flux / area.energy)
+                emitter = bpy.data.objects.new(area.name, area)
+                bpy.context.collection.objects.link(emitter)
+                emitter.location = position
+                emitter.rotation_euler = inward.to_track_quat('-Z', 'Y').to_euler()
+                emitter.visible_camera = False
+                emitter.visible_transmission = False
 
 
 def add_presentation_fill(scene_data, rw, rd, rh, fill_ratio, interior_eevee_daylight=False, connected_room=False):
