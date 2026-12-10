@@ -50,6 +50,19 @@ it('applies the saved table edge to the rectangular top and preserves its footpr
   expect(catalogFurnitureParts({ ...round, tableEdgeRadiusMm: 11 })).toEqual(catalogFurnitureParts(round));
 });
 
+it('resolves the optional scanned oak variants against the stock chair fit', () => {
+  const chair = { id: 'chair', catalogItemId: 'built-in:decor:studio-oak-linen-dining-chair',
+    position: { x: 1500, y: 1200 }, z: 0, orientation: 90, scale: 1 };
+  const variants = furnitureFinishVariants(chair);
+  expect(variants).toEqual(['Scanned oak 1', 'Scanned oak 2']);
+  expect(furnitureModelUrl(chair)).toBe('/furniture/studio-oak-linen-dining-chair.glb');
+  for (const supplierVariant of variants) {
+    const specified = { ...chair, supplierVariant };
+    expect(furnitureModelUrl(specified)).toBe('/furniture/studio-oak-linen-dining-chair-scan.glb');
+    expect(furnitureModelFit(specified)).toEqual(furnitureModelFit(chair));
+  }
+});
+
 it('keeps the six fitted chandelier bulbs at the scaled and rotated mesh positions', () => {
   const lamp = { id: 'light', catalogItemId: 'built-in:decor:lt-chandelier-classic',
     position: { x: 1900, y: 1200 }, z: 1700, orientation: 0, scale: 1.1,

@@ -47,6 +47,8 @@ const upholsteryProfiles = {
   velvet: { roughness: .88, sheen: .70, sheenRoughness: .60, normalScale: .5 },
 } as const;
 const decorById = new Map(DECOR_SEED.map(entry=>[entry.id,entry]));
+const oakLinenChairId = 'built-in:decor:studio-oak-linen-dining-chair';
+const scannedOakFinishes = ['Scanned oak 1', 'Scanned oak 2'];
 const cushionPairFinishes = ['Natural Linen', 'Oat and Sage Linen', 'Oat and Slate Linen'];
 const fridgeFinishes = new Map([
   ['Black stainless steel', { door: '#595959', body: '#434444', enamel: false }],
@@ -67,6 +69,9 @@ export function hasEditableUpholstery(item: DecorInstance) {
 }
 
 export function builtInFurnitureModelUrl(catalogItemId: string, variant?: string) {
+  if (catalogItemId === oakLinenChairId && scannedOakFinishes.includes(variant ?? '')) {
+    return '/furniture/studio-oak-linen-dining-chair-scan.glb';
+  }
   if (catalogItemId === cushionPairId && cushionPairFinishes.includes(variant ?? '')) {
     return '/furniture/woven-pillows-linen.glb';
   }
@@ -184,6 +189,7 @@ export function furnitureFinishVariants(item: DecorInstance): string[] {
   if (item.catalogModel?.modelUrl) return item.catalogModel.variants ?? [];
   if (hasApplianceFinishOptions(item)) return [...fridgeFinishes.keys()];
   if (item.catalogItemId === cushionPairId) return [...cushionPairFinishes];
+  if (item.catalogItemId === oakLinenChairId) return [...scannedOakFinishes];
   if (item.catalogItemId === terraceBalustradeId) return ['Matte charcoal powder coat'];
   return item.catalogItemId === 'built-in:decor:sofa-3seat'
     ? ['Champagne', 'Navy', 'Gray', 'Black', 'Pale Pink'] : [];
