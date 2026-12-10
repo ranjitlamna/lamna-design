@@ -412,6 +412,17 @@ describe('moduleToBlenderBoxes', () => {
     expect(after.find(p => p.edgeBand)?.roughness).toBe(.76);
     expect(before.find(p => p.edgeBand)?.edgeBand).toEqual({ code: 'IN', faces: [4] });
   });
+  it('exports low sheen on an oak front while retaining a separate inner finish', () => {
+    const key = panelFinishKey(panelsOf(base).find(panel => panel.role === 'shutter')!);
+    const cabinet = looseRecordToModule({
+      ...base,
+      panelSheen: { [key]: { outer: 'low-sheen', inner: 'satin' } },
+    });
+    const front = moduleToBlenderBoxes(cabinet).find(box => box.cabinetFront)!;
+    expect(front.roughness).toBe(.56);
+    expect(front.innerFace?.roughness).toBe(.36);
+    expect(front.clearcoat).toBeUndefined();
+  });
   it('lets the designer override the stock press finish independently on either face', () => {
     const front = panelsOf(base).find(s => s.role === 'shutter')!;
     const key = panelFinishKey(front);

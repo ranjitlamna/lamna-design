@@ -80,6 +80,7 @@ export function stockSurface(name: string, sheen?: PanelSheen, laminateMasterId?
     && !/\b(?:laminate|hpl|print|printed|effect|look)\b/.test(finish);
   sheen ??= cataloguePanelSheen(finish, laminateMasterId);
   if (sheen === 'matte') return { roughness: .76, metalness: stainless ? .8 : 0 };
+  if (sheen === 'low-sheen') return { roughness: .56, metalness: stainless ? .8 : 0 };
   if (sheen === 'satin') return { roughness: .36, metalness: stainless ? .8 : 0 };
   if (sheen === 'gloss') return stainless ? { roughness: .14, metalness: .8 } : { roughness: .14, metalness: 0, clearcoat: 1 };
   if (sheen === 'suede-hpl') return { roughness: .57, metalness: 0, surfaceRelief: 'hpl-suede' };

@@ -385,6 +385,7 @@ export function CabinetMaterials({ mod, roomId, selectionForm = false }: { mod: 
                   }}>
                     <option value="">{defaultPanelSheenLabel(finish)}</option>
                     <option value="matte">Matte</option>
+                    <option value="low-sheen">Low sheen</option>
                     <option value="satin">Satin</option>
                     <option value="suede-hpl">Suede HPL (approximate)</option>
                     <option value="gloss">Gloss</option>

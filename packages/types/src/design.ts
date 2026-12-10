@@ -355,8 +355,8 @@ export const ProjectSettingsSchema = z.object({
 });
 export type ProjectSettings = z.infer<typeof ProjectSettingsSchema>;
 export type PanelMaterials = z.infer<typeof PanelMaterialsSchema>;
-export const PanelSheenSchema = z.enum(['matte', 'satin', 'gloss', 'suede-hpl']);
-export const EdgeBandSheenSchema = PanelSheenSchema.exclude(['suede-hpl']);
+export const PanelSheenSchema = z.enum(['matte', 'low-sheen', 'satin', 'gloss', 'suede-hpl']);
+export const EdgeBandSheenSchema = PanelSheenSchema.exclude(['suede-hpl', 'low-sheen']);
 export type PanelSheen = z.infer<typeof PanelSheenSchema>;
 export interface LaminateSample {
   widthMm: number;
@@ -937,7 +937,7 @@ export const WallLaminateSchema = ProjectLaminateSchema.extend({
   sampleWidthMm: z.number().min(50).max(10000),
   sampleHeightMm: z.number().min(50).max(10000),
   renderRepeat: z.enum(['automatic', 'continuous']).optional(),
-  sheen: PanelSheenSchema.exclude(['suede-hpl']).optional(),
+  sheen: PanelSheenSchema.exclude(['suede-hpl', 'low-sheen']).optional(),
 });
 export type WallLaminate = z.infer<typeof WallLaminateSchema>;
 

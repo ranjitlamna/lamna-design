@@ -92,7 +92,7 @@ function CabinetFinish({ room, designId }: { room: Space; designId: string }) {
         store.updateModule(room.id, unit.id, { panelSheen: all });
       }}>
         <option value="">{side === 'edge' ? `Default tape finish · ${band?.code} · ${band?.laminate.name}` : (side === 'inner' && !part.panelMaterials?.inner ? 'Use outer finish' : defaultPanelSheenLabel(part.panelMaterials?.[side])) + ' · ' + (part.panelMaterials?.[side]?.name ?? part.material)}</option>
-        <option value="matte">Matte</option><option value="satin">Satin</option>
+        <option value="matte">Matte</option>{side !== 'edge' && <option value="low-sheen">Low sheen</option>}<option value="satin">Satin</option>
         {side !== 'edge' && <option value="suede-hpl">Suede HPL (approximate)</option>}<option value="gloss">Gloss</option>
       </select>
     </label>)}
