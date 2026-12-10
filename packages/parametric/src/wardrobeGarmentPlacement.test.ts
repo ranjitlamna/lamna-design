@@ -63,6 +63,14 @@ describe('wardrobe garment placement', () => {
     expect(wardrobeGarmentPlacement(space(cabinet, rail), garment)?.z).toBeGreaterThan(800);
   });
 
+  it('keeps the linen shirt on the same rail when selecting its textured finish', () => {
+    const room = space(cabinet, rail);
+    const shirt = { ...coat, catalogItemId: 'built-in:decor:studio-hanging-linen-shirt', orientation: 71, scale: .8 };
+    const placement = wardrobeGarmentPlacement(room, shirt);
+    expect(placement).toBeDefined();
+    expect(wardrobeGarmentPlacement(room, { ...shirt, supplierVariant: 'Textured linen with pocket' })).toEqual(placement);
+  });
+
   it('finds a rail for a newly placed garment at floor level', () => {
     const room = space(cabinet, rail);
     expect(wardrobeGarmentPlacement(room, { ...coat, z: 0 }))

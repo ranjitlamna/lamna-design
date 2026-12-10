@@ -1,7 +1,7 @@
 import type { DecorInstance, Space } from '@lamna/types';
 import { moduleCarcassCenterYMm } from './cabinetStack.js';
 import { orientedCustomBodyMesh } from './customBodyMesh.js';
-import { furnitureModelFit, furnitureModelUrl } from './furniture.js';
+import { builtInFurnitureModelUrl, furnitureModelFit, furnitureModelUrl } from './furniture.js';
 import { wardrobeRail } from './wardrobeBoard.js';
 import { wardrobeHookGeometry } from './wardrobeHookGeometry.js';
 import { modulePlanCenter } from './worktop.js';
@@ -12,7 +12,8 @@ const upperArcDepthMm = 12;
 /** Seat the catalog hook on a nearby rail without rotating or sliding the garment along it. */
 export function wardrobeGarmentPlacement(room: Space, item: DecorInstance) {
   if (item.catalogModel?.modelUrl) return;
-  const mesh = wardrobeHookGeometry[furnitureModelUrl(item) ?? ''];
+  const mesh = wardrobeHookGeometry[furnitureModelUrl(item) ?? '']
+    ?? wardrobeHookGeometry[builtInFurnitureModelUrl(item.catalogItemId) ?? ''];
   const size = mesh && furnitureModelFit(item);
   if (!mesh || !size || !(size.width > 0 && size.depth > 0 && size.height > 0)) return;
 

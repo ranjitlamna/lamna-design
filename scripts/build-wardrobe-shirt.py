@@ -1,11 +1,16 @@
 """Build Lamna's original hanging linen shirt for the furniture catalogue."""
-from math import cos, exp, pi, sin
+from copy import deepcopy
+import json
+from math import cos, dist, exp, pi, sin, sqrt
 from pathlib import Path
+import struct
 import sys
 
 import bpy
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
+woven_shirt = '--woven-shirt' in sys.argv
+weave_repeat = .0096
 
 
 def material(name, color, roughness, metallic=0):
@@ -26,6 +31,42 @@ wood = material('Walnut hanger', (.12, .058, .027), .53)
 metal = material('Satin hanger hook', (.46, .43, .37), .24, .83)
 
 
+def add_linen_weave():
+    size = 128
+    threads = 8
+    normal_pixels, roughness_pixels = [], []
+    for row in range(size):
+        v = 2 * pi * threads * row / size
+        for column in range(size):
+            u = 2 * pi * threads * column / size
+            # Alternating warp and weft, on an eight-yarn, 9.6 mm repeat.
+            nx, ny = .16 * sin(u) * cos(v / 2), .16 * sin(v) * cos(u / 2)
+            nz = sqrt(1 - nx * nx - ny * ny)
+            normal_pixels.extend((.5 + .5 * nx, .5 + .5 * ny, .5 + .5 * nz, 1))
+            roughness = .86 + .045 * cos(u) * cos(v / 2) + .035 * cos(v) * cos(u / 2)
+            roughness_pixels.extend((roughness, roughness, roughness, 1))
+
+    nodes, links = linen.node_tree.nodes, linen.node_tree.links
+    shader = nodes.get('Principled BSDF')
+    for name, pixels in [('Linen weave normal', normal_pixels), ('Linen weave roughness', roughness_pixels)]:
+        image = bpy.data.images.new(name, size, size)
+        image.colorspace_settings.name = 'Non-Color'
+        image.pixels.foreach_set(pixels)
+        image.pack()
+        texture = nodes.new('ShaderNodeTexImage')
+        texture.image = image
+        if pixels is normal_pixels:
+            normal = nodes.new('ShaderNodeNormalMap')
+            links.new(texture.outputs['Color'], normal.inputs['Color'])
+            links.new(normal.outputs['Normal'], shader.inputs['Normal'])
+        else:
+            links.new(texture.outputs['Color'], shader.inputs['Roughness'])
+
+
+if woven_shirt:
+    add_linen_weave()
+
+
 def solid(name, vertices, faces, finish, thickness):
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(vertices, [], faces)
@@ -39,6 +80,15 @@ def solid(name, vertices, faces, finish, thickness):
         skin = obj.modifiers.new('Cloth thickness', 'SOLIDIFY')
         skin.thickness = thickness
     return obj
+
+
+def weave_uv(mesh, coordinate):
+    layer = mesh.uv_layers.new(name='Linen yarns')
+    for face in mesh.polygons:
+        for loop_index in face.loop_indices:
+            loop = mesh.loops[loop_index]
+            u, v = coordinate(face, loop.vertex_index)
+            layer.data[loop_index].uv = (u / weave_repeat, v / weave_repeat)
 
 
 def seam_curve(name, points, radius, finish):
@@ -60,7 +110,24 @@ def skin_rings(name, rings, thickness, finish=linen, closed=True):
     faces = [(j * count + i, j * count + (i + 1) % count,
               (j + 1) * count + (i + 1) % count, (j + 1) * count + i)
              for j in range(len(rings) - 1) for i in range(count if closed else count - 1)]
-    solid(name, [vertex for ring in rings for vertex in ring], faces, finish, thickness)
+    obj = solid(name, [vertex for ring in rings for vertex in ring], faces, finish, thickness)
+    if woven_shirt and finish == linen:
+        along, down = [], [0]
+        for row, ring in enumerate(rings):
+            steps = [0]
+            for index in range(count):
+                steps.append(steps[-1] + dist(ring[index], ring[(index + 1) % count]))
+            along.append(steps)
+            if row:
+                down.append(down[-1] + sum(dist(a, b) for a, b in zip(rings[row - 1], ring)) / count)
+
+        def coordinate(face, vertex_index):
+            row, column = divmod(vertex_index, count)
+            if column == 0 and any(index % count == count - 1 for index in face.vertices):
+                column = count
+            return along[row][column], down[row]
+
+        weave_uv(obj.data, coordinate)
 
 
 def build_cardigan():
@@ -235,7 +302,9 @@ for side in (-1, 1):
     collar_faces = [(row * collar_columns + col, row * collar_columns + col + 1,
                      (row + 1) * collar_columns + col + 1, (row + 1) * collar_columns + col)
                     for row in range(collar_rows - 1) for col in range(collar_columns - 1)]
-    solid('Folded collar leaf', collar, collar_faces if side > 0 else [face[::-1] for face in collar_faces], linen, .0017)
+    collar_leaf = solid('Folded collar leaf', collar, collar_faces if side > 0 else [face[::-1] for face in collar_faces], linen, .0017)
+    if woven_shirt:
+        weave_uv(collar_leaf.data, lambda _face, i: (collar[i][0], collar[i][2]))
     seam_curve('Collar point seam', collar[-collar_columns:], .0011, seam)
 
     sleeve = []
@@ -250,8 +319,29 @@ for side in (-1, 1):
                          (.071 - .026 * t + wave) * sin(phi) + side * .010 * t ** 2,
                          .514 - (.21 + .015 * side) * t + .045 * cos(phi) + .008 * t ** 3 * sin(3 * phi)))
         sleeve.append(ring)
+    if woven_shirt:
+        # Extend the sleeve back into the bodice to close the shoulder opening
+        # while keeping the garment's fitted catalogue envelope.
+        sleeve_root = [(side * (.148 + .036 * cos(phi)), .034 * sin(phi), .505 + .033 * cos(phi))
+                       for phi in (2 * pi * i / 40 for i in range(40))]
+        armhole = [[tuple(a + t * (b - a) for a, b in zip(start, end))
+                    for start, end in zip(sleeve_root, sleeve[0])]
+                   for t in (0, .25, .5, .75)]
+        sleeve = armhole + sleeve
     skin_rings('Short sleeve', sleeve, .0012)
     seam_curve('Sleeve hem', sleeve[-1] + sleeve[-1][:1], .002, seam)
+
+if woven_shirt:
+    rows = [ring[55:62] for ring in body[29:37]]
+    cloth = [(x, y - .0018, z) for row in rows for x, y, z in row]
+    width = len(rows[0])
+    faces = [(j * width + i, j * width + i + 1, (j + 1) * width + i + 1, (j + 1) * width + i)
+             for j in range(len(rows) - 1) for i in range(width - 1)]
+    pocket = solid('Linen patch pocket', cloth, faces, linen, .0009)
+    weave_uv(pocket.data, lambda _face, i: (cloth[i][0], cloth[i][2]))
+    edges = [cloth[-width:], cloth[::width], cloth[width - 1::width], cloth[:width]]
+    for edge in edges:
+        seam_curve('Pocket topstitch', [(x, y - .0007, z) for x, y, z in edge], .00065, seam)
 
 placket = [(0, ring[54][1] - .002, ring[54][2]) for ring in body]
 seam_curve('Button placket', placket, .004, seam)
@@ -269,5 +359,32 @@ hook = [(0, 0, .634), (0, 0, .678)] + [
     for i in range(33)]
 seam_curve('Metal hanger hook', hook, .0032, metal)
 
-output = root / 'studio-hanging-linen-shirt.glb'
+output = root / ('studio-hanging-linen-shirt-woven.glb' if woven_shirt else 'studio-hanging-linen-shirt.glb')
 bpy.ops.export_scene.gltf(filepath=str(output), export_format='GLB', export_apply=True)
+
+if woven_shirt:
+    data = output.read_bytes()
+    json_size = struct.unpack_from('<I', data, 12)[0]
+    model = json.loads(data[20:20 + json_size])
+    binary_chunk = data[20 + json_size:]
+    material_index = next(i for i, entry in enumerate(model['materials']) if entry['name'] == linen.name)
+    smooth_linen = model['materials'][material_index]
+    textured_linen = deepcopy(smooth_linen)
+    textured_linen['name'] = 'Textured linen with pocket'
+    del smooth_linen['normalTexture']
+    del smooth_linen['pbrMetallicRoughness']['metallicRoughnessTexture']
+    textured_index = len(model['materials'])
+    model['materials'].append(textured_linen)
+    extension = 'KHR_materials_variants'
+    model.setdefault('extensionsUsed', []).append(extension)
+    model.setdefault('extensions', {})[extension] = {'variants': [{'name': textured_linen['name']}]}
+    for mesh in model['meshes']:
+        for primitive in mesh['primitives']:
+            if primitive.get('material') == material_index:
+                primitive.setdefault('extensions', {})[extension] = {
+                    'mappings': [{'material': textured_index, 'variants': [0]}],
+                }
+    encoded = json.dumps(model, separators=(',', ':')).encode('utf-8')
+    encoded += b' ' * (-len(encoded) % 4)
+    header = struct.pack('<4sIII4s', b'glTF', 2, 20 + len(encoded) + len(binary_chunk), len(encoded), b'JSON')
+    output.write_bytes(header + encoded + binary_chunk)

@@ -79,6 +79,28 @@ it('resolves the optional scanned oak variants against the stock chair fit', () 
   }
 });
 
+it('resolves textured linen to a separate fitted shirt asset with PBR maps', () => {
+  const shirt = { id: 'shirt', catalogItemId: 'built-in:decor:studio-hanging-linen-shirt',
+    position: { x: 1500, y: 1200 }, z: 0, orientation: 0, scale: 1 };
+  const supplierVariant = 'Textured linen with pocket';
+  expect(furnitureFinishVariants(shirt)).toEqual([supplierVariant]);
+  const alternative = { ...shirt, supplierVariant };
+  expect(furnitureModelUrl(shirt)).toBe('/furniture/studio-hanging-linen-shirt.glb');
+  expect(furnitureModelUrl(alternative)).toBe('/furniture/studio-hanging-linen-shirt-woven.glb');
+  expect(furnitureModelFit(alternative)).toEqual(furnitureModelFit(shirt));
+  const glb = readFileSync(new URL('../../../web/public' + furnitureModelUrl(alternative), import.meta.url));
+  const asset = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)));
+  const extension = 'KHR_materials_variants';
+  expect(asset.extensions[extension].variants).toEqual([{ name: supplierVariant }]);
+  const linenIndex = asset.materials.findIndex((material: { name: string }) => material.name === supplierVariant);
+  const linen = asset.materials[linenIndex];
+  expect(linen.normalTexture.index).toBeGreaterThanOrEqual(0);
+  expect(linen.pbrMetallicRoughness.metallicRoughnessTexture.index).toBeGreaterThanOrEqual(0);
+  expect(asset.meshes.flatMap((mesh: { primitives: unknown[] }) => mesh.primitives)).toContainEqual(
+    expect.objectContaining({ extensions: { [extension]: { mappings: [{ material: linenIndex, variants: [0] }] } } }),
+  );
+});
+
 it('keeps the six fitted chandelier bulbs at the scaled and rotated mesh positions', () => {
   const lamp = { id: 'light', catalogItemId: 'built-in:decor:lt-chandelier-classic',
     position: { x: 1900, y: 1200 }, z: 1700, orientation: 0, scale: 1.1,
