@@ -18,6 +18,7 @@ const beds: Model[] = [
   ['wing', 'Wingback reading bed', 1850, 2170, 1320],
   ['horizontal', 'Horizontal bolster bed', 1760, 2130, 1140],
   ['channel', 'Vertical channel bed', 1960, 2160, 1290],
+  ['channel-floor-length', 'Channel bed with floor-length duvet', 2186, 2257, 1290],
   ['tufted', 'Diamond button-tufted bed', 1900, 2180, 1370],
   ['spindle', 'Oak spindle bed', 1670, 2110, 1120],
   ['poster', 'Turned four-poster bed', 1800, 2170, 1960],
