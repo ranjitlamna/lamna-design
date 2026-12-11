@@ -634,6 +634,13 @@ it('places a leaning pillow within one millimetre of the measured bed contact he
   // The native triangle ray cast reaches first contact at approximately 707.7 mm.
   expect(elevation).toBeGreaterThan(706.7);
   expect(elevation).toBeLessThan(708.7);
+  // The wider loft sits below the headboard edge when placed on the mattress.
+  const mattressPillow = { ...pillow, position: { x: 930, y: 860 } };
+  const alternate = { ...mattressPillow, supplierVariant: 'Full loft' };
+  const lofted = beddingAccessoryElevation(alternate, [bed]);
+  expect(lofted).toBeGreaterThan(580);
+  expect(lofted).toBeLessThan(755);
+  expect(lofted).not.toBe(beddingAccessoryElevation(mattressPillow, [bed]));
 });
 
 it('preserves the Cloud cushion rise beside a seat gap', () => {

@@ -135,9 +135,9 @@ function layeredBedSurface(duvet: SurfaceHeight, decor: readonly DecorInstance[]
 }
 
 function accessoryFootprint(item: DecorInstance): string | undefined {
-  const slug = item.catalogItemId.replace(/^built-in:decor:/, '');
-  const footprint = beddingAccessoryFeet.get(slug);
-  if (footprint && furnitureModelUrl(item) === `/furniture/${slug}.glb`) return footprint;
+  if (item.catalogModel?.modelUrl) return;
+  const match = furnitureModelUrl(item)?.match(/^\/furniture\/([\w-]+)\.glb$/);
+  if (match?.[1]) return beddingAccessoryFeet.get(match[1]);
 }
 
 export function canRestOnBedding(item: DecorInstance): boolean {

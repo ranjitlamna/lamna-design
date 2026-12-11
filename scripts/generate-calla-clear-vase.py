@@ -51,15 +51,15 @@ class ClearVaseArrangement(SOURCE['Arrangement']):
         super().tube(path, radii, material, sides)
 
 
-def add_variant(path):
+def add_variant(path, variant_name, material_name):
     raw = path.read_bytes()
     size = struct.unpack_from('<I', raw, 12)[0]
     model = json.loads(raw[20:20 + size])
     binary = raw[20 + size:]
-    material = next(i for i, item in enumerate(model['materials']) if item['name'] == GLASS)
+    material = next(i for i, item in enumerate(model['materials']) if item['name'] == material_name)
     extension = 'KHR_materials_variants'
     model.setdefault('extensionsUsed', []).append(extension)
-    model.setdefault('extensions', {})[extension] = {'variants': [{'name': VARIANT}]}
+    model.setdefault('extensions', {})[extension] = {'variants': [{'name': variant_name}]}
     for mesh in model['meshes']:
         for primitive in mesh['primitives']:
             if primitive.get('material') == material:
@@ -81,4 +81,4 @@ if __name__ == '__main__':
         arrangement.grow(recipe)
         arrangement.build()
         bpy.ops.export_scene.gltf(filepath=str(output), export_format='GLB', export_animations=False)
-    add_variant(output)
+    add_variant(output, VARIANT, GLASS)

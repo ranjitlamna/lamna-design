@@ -106,6 +106,17 @@ it('resolves textured linen to a separate fitted shirt asset with PBR maps', () 
   );
 });
 
+it('keeps the sewn loft pillow fitted and tintable', () => {
+  const pillow = { id: 'pillow', catalogItemId: 'built-in:decor:studio-leaning-linen-pillow',
+    position: { x: 1200, y: 1400 }, orientation: 15, z: 590, scale: .83, tint: '#8f8472' };
+  const lofted = { ...pillow, supplierVariant: 'Full loft' };
+  expect(furnitureFinishVariants(pillow)).toEqual(['Full loft']);
+  expect(furnitureModelUrl(pillow)).toBe('/furniture/studio-leaning-linen-pillow.glb');
+  expect(furnitureModelUrl(lofted)).toBe('/furniture/studio-leaning-linen-pillow-full-loft.glb');
+  expect(furnitureModelFit(lofted)).toEqual(furnitureModelFit(pillow));
+  expect(supplierUpholstery(lofted)).toEqual(supplierUpholstery(pillow));
+});
+
 it('resolves the clear calla vase finish with dielectric transmission and identical fit', () => {
   const arrangement = { id: 'calla', catalogItemId: 'built-in:decor:studio-flowers-calla',
     position: { x: 1200, y: 1600 }, orientation: 30, z: 900, scale: 0.8 };

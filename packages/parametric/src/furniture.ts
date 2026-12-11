@@ -54,6 +54,8 @@ const linenShirtId = 'built-in:decor:studio-hanging-linen-shirt';
 const wovenShirtFinish = 'Textured linen with pocket';
 const callaArrangementId = 'built-in:decor:studio-flowers-calla';
 const clearVaseFinish = 'Clear glass';
+const leaningLinenPillowId = 'built-in:decor:studio-leaning-linen-pillow';
+const fullLoftFinish = 'Full loft';
 const cushionPairFinishes = ['Natural Linen', 'Oat and Sage Linen', 'Oat and Slate Linen'];
 const fridgeFinishes = new Map([
   ['Black stainless steel', { door: '#595959', body: '#434444', enamel: false }],
@@ -76,6 +78,9 @@ export function hasEditableUpholstery(item: DecorInstance) {
 export function builtInFurnitureModelUrl(catalogItemId: string, variant?: string) {
   if (catalogItemId === linenShirtId && variant === wovenShirtFinish) {
     return '/furniture/studio-hanging-linen-shirt-woven.glb';
+  }
+  if (catalogItemId === leaningLinenPillowId && variant === fullLoftFinish) {
+    return '/furniture/studio-leaning-linen-pillow-full-loft.glb';
   }
   if (catalogItemId === callaArrangementId && variant === clearVaseFinish) {
     return '/furniture/studio-flowers-calla-clear-glass.glb';
@@ -211,6 +216,7 @@ export function furnitureFinishVariants(item: DecorInstance): string[] {
   if (item.catalogItemId === oakLinenChairId) return [...scannedOakFinishes];
   if (item.catalogItemId === linenShirtId) return [wovenShirtFinish];
   if (item.catalogItemId === callaArrangementId) return [clearVaseFinish];
+  if (item.catalogItemId === leaningLinenPillowId) return [fullLoftFinish];
   if (item.catalogItemId === 'built-in:decor:studio-ivory-oak-dining-table') return ['Oiled oak tabletop'];
   if (item.catalogItemId === terraceBalustradeId) return ['Matte charcoal powder coat'];
   return item.catalogItemId === 'built-in:decor:sofa-3seat'
