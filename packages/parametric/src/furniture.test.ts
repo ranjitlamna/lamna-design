@@ -32,6 +32,30 @@ it('binds the optional saddle linen to the seat and retains the original stool d
   expect(supplierUpholstery(linen)).toMatchObject({ materialPrefix: 'Oatmeal saddle linen', keepBaseColorTexture: true });
 });
 
+it('applies the graphite finish to the planter without recoloring the soil or foliage', () => {
+  const item = { id: 'plant', catalogItemId: 'built-in:decor:studio-potted-plant-02',
+    position: { x: 1500, y: 1200 }, z: 0, orientation: 0, scale: 1 };
+  const [supplierVariant] = furnitureFinishVariants(item);
+  const graphite = { ...item, supplierVariant };
+  expect(supplierVariant).toBe('Graphite planter');
+  expect(furnitureModelFit(graphite)).toEqual(furnitureModelFit(item));
+  const glb = readFileSync(new URL('../../../web/public' + furnitureModelUrl(graphite), import.meta.url));
+  const asset = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)));
+  const extension = 'KHR_materials_variants';
+  expect(asset.extensions[extension].variants).toEqual([{ name: supplierVariant }]);
+
+  const mappedNodes = asset.nodes.flatMap((node: { name: string; mesh?: number }) => {
+    if (node.mesh === undefined) return [];
+    return asset.meshes[node.mesh].primitives.flatMap(
+      (primitive: { extensions?: Record<string, { mappings: { material: number; variants: number[] }[] }> }) =>
+        (primitive.extensions?.[extension]?.mappings ?? []).map(mapping => ({
+          node: node.name, material: asset.materials[mapping.material].name, variants: mapping.variants,
+        })),
+    );
+  });
+  expect(mappedNodes).toEqual([{ node: 'potted_plant_02_pot', material: supplierVariant, variants: [0] }]);
+});
+
 it('retains wood grain on a stained tabletop without changing its shape or legs', () => {
   const table = { id: 'table', catalogItemId: 'built-in:decor:dining-6',
     position: { x: 1500, y: 1200 }, z: 0, orientation: 90, scale: 1, tint: '#857568' };
