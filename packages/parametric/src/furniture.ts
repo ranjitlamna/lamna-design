@@ -1,4 +1,5 @@
 import { curtainGatherForWidth, curtainPanelWidth, type BedLinen, type CurtainPanel } from './bedLinen.js';
+import { rugFringeMesh } from './rugFringe.js';
 import { homePropParts } from './homeProps.js';
 import { catalogueMirrorParts } from './mirrorParts.js';
 import { easedRoundTabletop } from './roundTabletop.js';
@@ -765,6 +766,25 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
       pile.finish = rugFinishes[item.rugPile ?? 'uniform'];
       pile.sheen = .65;
       if (shape === 'box') pile.cornerRadiusMm = Math.min(4, (h-base)/2) * Math.min(sx, sy, sz);
+      const fringe = item.rugFringeMm;
+      if (fringe && shape === 'box') {
+        const acrossDepth = w * sx > d * sz;
+        const width = acrossDepth ? d * sz : w * sx;
+        const height = base * sy;
+        const extent = fringe + 2;
+        const fibers = rugFringeMesh(width, height, fringe);
+        for (const side of [-1, 1]) {
+          const x = acrossDepth ? side * (w / 2 + (fringe - 2) / (2 * sx)) : 0;
+          const z = acrossDepth ? 0 : side * (d / 2 + (fringe - 2) / (2 * sz));
+          box(x, base / 2, z, w, base, d, item.rugFringeColor ?? '#dfd2b9', .89);
+          Object.assign(parts[parts.length - 1]!, {
+            mesh: fibers,
+            finish: undefined,
+            size: [width, height, extent],
+            yaw: yaw + (acrossDepth ? side * Math.PI / 2 : side < 0 ? Math.PI : 0),
+          });
+        }
+      }
       break;
     }
     case 'plant': {

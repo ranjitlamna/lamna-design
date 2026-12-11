@@ -1759,6 +1759,9 @@ export const DecorInstanceSchema = z.object({
   upholstery: z.enum(['woven', 'leather', 'velvet']).optional(),
   fabricSheenPercent: z.number().min(0).max(100).optional(),
   rugPile: RugPileSchema.optional(),
+  /** Length of the fringe beyond the short edges of a rectangular rug. */
+  rugFringeMm: z.number().finite().min(0).max(100).optional(),
+  rugFringeColor: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
   tableEdgeRadiusMm: z.number().min(0).max(18).optional(),
   tabletopRoughness: z.number().min(0).max(1).optional(),
   duvetStyle: z.enum(['relaxed', 'long-drape', 'long-drape-throw']).optional(),

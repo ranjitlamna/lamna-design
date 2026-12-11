@@ -689,3 +689,27 @@ it('keeps both rug layers inside the requested size, dye and elevation', () => {
   expect(pile!.color).toBe(binding!.color);
   expect(pile!.color).toBe(rug.tint);
 });
+
+it('places saved fringe on both short edges at the floor without altering the rug layers', () => {
+  const plain = placeCatalogDecor(entry('rug-2x3'), room, point, 'rug');
+  const rug = { ...plain, orientation: 68, z: 30, scale: 1.3, rugFringeMm: 70, rugFringeColor: '#dec7a4' };
+  const parts = catalogFurnitureParts(rug);
+  expect(parts.slice(0, 2)).toEqual(catalogFurnitureParts({ ...rug, rugFringeMm: undefined }));
+  for (const part of parts.slice(2)) {
+    expect(part.size[0]).toBeCloseTo(2600);
+    expect(part.size[2]).toBe(72);
+    expect(part.color).toBe('#dec7a4');
+    const mesh = part.mesh!;
+    expect(mesh.indices.length).toBeGreaterThan(100);
+    const height = mesh.positions.filter((_,i) => i%3===1).map(y => part.center[1] + y * part.size[1]);
+    expect(Math.min(...height)).toBeGreaterThanOrEqual(30);
+    expect(Math.min(...height)).toBeLessThan(30.6);
+    expect(Math.max(...height)).toBeLessThan(30+part.size[1]);
+  }
+  expect(parts[2]!.yaw-parts[3]!.yaw).toBeCloseTo(Math.PI);
+  const wide = catalogFurnitureParts({ ...rug, sizeFactors: { width: 2, height: 1, depth: 1 } });
+  expect(wide[2]!.size[0]).toBeCloseTo(3900);
+  expect(wide[2]!.yaw).toBeCloseTo(rug.orientation * Math.PI / 180 - Math.PI / 2);
+  const round = placeCatalogDecor(entry('rug-round-150'), room, point, 'round-rug');
+  expect(catalogFurnitureParts({ ...round, rugFringeMm: 70 })).toEqual(catalogFurnitureParts(round));
+});

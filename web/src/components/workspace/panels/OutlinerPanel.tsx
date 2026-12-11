@@ -415,6 +415,15 @@ export function OutlinerPanel() {
                             <option value="chevron">Chevron flatweave</option>
                           </select>
                         </Field>}
+                        {kind === 'rug' && !modelUrl && !item.catalogItemId.includes('round') && <>
+                          <NumberField label="Rug fringe length" value={item.rugFringeMm ?? 0} min={0} max={100}
+                            disabled={workflowLocked} onChange={rugFringeMm =>
+                              useDesignStore.getState().updateDecor(room.id, item.id, { rugFringeMm: rugFringeMm || undefined })} />
+                          {!!item.rugFringeMm && <Field label="Rug fringe colour">
+                            <input type="color" className="ws-input" value={item.rugFringeColor ?? '#dfd2b9'} disabled={workflowLocked}
+                              onChange={e => useDesignStore.getState().updateDecor(room.id, item.id, { rugFringeColor: e.target.value })} />
+                          </Field>}
+                        </>}
                         {supportsDiningTableEdge(item) && <><NumberField label="Table edge radius"
                           value={item.tableEdgeRadiusMm ?? 0} unit="mm" min={0} max={18} step={1}
                           disabled={workflowLocked}
