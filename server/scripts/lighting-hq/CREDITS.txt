@@ -14,3 +14,8 @@ https://polyhaven.com/a/dikhololo_night
 suburban-garden.hdr is the original 4096 x 2048 Suburban Garden panorama by
 Dimitrios Savva and Jarod Guest, Poly Haven, CC0.
 https://polyhaven.com/a/suburban_garden
+
+city-night.exr and web/public/lighting/city-night.hdr are the original Shanghai
+Bund panorama by Greg Zaal, Poly Haven, CC0. The renderer uses the 4K source
+for the exterior backdrop and the web preview uses the 1K version.
+https://polyhaven.com/a/shanghai_bund

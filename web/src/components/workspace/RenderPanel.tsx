@@ -89,6 +89,7 @@ const NIGHT_BACKDROP_EXPOSURE = -4.83; // Approximately the native night sky's 0
 const BACKDROPS = [
   ['', 'Use lighting environment'], ['park.hdr', 'Park'], ['city.hdr', 'City'], ['courtyard.hdr', 'Residential courtyard'],
   ['suburban-garden.hdr', 'Suburban garden'], ['night.hdr', 'Night sky'],
+  ['city-night.hdr', 'City skyline at night'],
 ] as const;
 type Backdrop = (typeof BACKDROPS)[number][0];
 
@@ -1399,9 +1400,9 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
           <select aria-label="Exterior backdrop" className="ws-input" value={backdrop} onChange={event => {
             const selected = event.target.value as Backdrop;
             setBackdrop(selected);
-            setBackdropExposure(0);
+            setBackdropExposure(selected === 'city-night.hdr' ? -5 : 0);
             setBackdropColorPercent(100);
-            setIndependentBackdropExposure(selected === 'night.hdr');
+            setIndependentBackdropExposure(selected === 'night.hdr' || selected === 'city-night.hdr');
             setProtectBackdropHighlights(false);
             setBackdropRotation(0);
             setBackdropElevation(0);
