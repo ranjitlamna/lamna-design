@@ -3063,6 +3063,7 @@ def tile_surface_material(tile):
     directional_sheen = tile.get('woodSheenPercent', 0) / 100 if oak else 0
     stone = MARBLE_MAPS.get(surface.replace('-', ' '))
     room_finish = tile.get('roomFinish') or {}
+    finish_coat = room_finish.get('clearcoat', 0)
     photo_bounds = linked_floor_photo_bounds(room_finish)
     mirrored = bool(room_finish.get('mirrored') and room_finish.get('albedo'))
     repeat = None
@@ -3073,7 +3074,7 @@ def tile_surface_material(tile):
         repeat = tile.get('stoneRepeatMm', default_repeat)
     rough_center = tile.get('surfaceRoughness')
     key = ('floor-tile', surface, plain_oak, repeat, directional_sheen, tile['color'], pitch_x, pitch_y, gap, pattern, finish, grout_color, rough_center,
-           photo_bounds, mirrored, *(room_finish.get(field) for field in ('color', 'albedo', 'roughnessMap', 'normalMap')))
+           photo_bounds, mirrored, finish_coat, *(room_finish.get(field) for field in ('color', 'albedo', 'roughnessMap', 'normalMap')))
     if key in material_cache:
         return material_cache[key]
     rough_min, rough_span = {'matte': (.52, .24), 'polished': (.09, .10)}.get(finish, (.24, .24))
@@ -3081,6 +3082,7 @@ def tile_surface_material(tile):
         half_span = min(rough_span / 2, rough_center, 1 - rough_center)
         rough_min, rough_span = rough_center - half_span, 2 * half_span
     mat = make_pbr_material('Floor finish', room_finish.get('color', tile['color']),
+        roughness=rough_min + rough_span / 2, clearcoat=finish_coat,
         albedo_path=room_finish.get('albedo'), plan_mapping=bool(room_finish), panel_uv=bool(room_finish),
         cabinet_roughness=room_finish.get('roughnessMap'), cabinet_normal=room_finish.get('normalMap'),
         cabinet_roughness_range=(rough_min, rough_min + rough_span),
@@ -3263,8 +3265,10 @@ def tile_surface_material(tile):
         shoulder.inputs['From Max'].default_value = gap / 2 + 1
         links.new(math_node('MINIMUM', dx, dy), shoulder.inputs['Value'])
         face = shoulder.outputs[0]
-        if coat:
-            links.new(math_node('MULTIPLY', face, coat[0]), bsdf.inputs['Coat Weight'])
+        coat_weight = bsdf.inputs['Coat Weight']
+        if coat_weight.default_value > 0:
+            # The finish coating covers each tile and stops at the grout.
+            links.new(math_node('MULTIPLY', face, coat_weight.default_value), coat_weight)
         # Keep face relief off the joint while retaining its independent recess.
         links.new(math_node('MULTIPLY', face, tile_relief.inputs['Strength'].default_value),
                   tile_relief.inputs['Strength'])

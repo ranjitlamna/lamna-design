@@ -2078,8 +2078,9 @@ function RoomFloorSurfaces({ room }: { room: Space }) {
     });
     return () => { current = false; };
   }, [swatch]);
+  const stockAppearance = stockSurface(name, undefined, masterId);
   const roomFinish = room.floorFinishId ? {
-    color: fallbackColor, pbr: floorPbr, mirrored: room.floorFinishMirror,
+    color: fallbackColor, pbr: floorPbr, mirrored: room.floorFinishMirror, clearcoat: stockAppearance?.clearcoat,
     cataloguePhoto: swatch && swatch === loadedSwatch
       ? room.floorFinishMirror ? mirroredCatalogueSwatch(masterId!, swatch, true) : swatch
       : undefined,
@@ -2109,7 +2110,7 @@ function RoomFloorSurfaces({ room }: { room: Space }) {
   useEffect(() => () => geometry?.dispose(), [geometry]);
   return <>
     {geometry && <mesh name="room-floor-finish" geometry={geometry} position={[0, .0005, 0]} receiveShadow
-      material={mat(fallbackColor, { roughness: .7, ...stockSurface(name, undefined, masterId),
+      material={mat(fallbackColor, { roughness: .7, ...stockAppearance,
         ...(roughness && { roughness: 1 }),
         ...(sheenRoughness !== undefined && { roughness: sheenRoughness, cabinetRoughnessRange: cabinetRoughnessMapRange(sheenRoughness) }),
         pbr: floorPbr, mirrorFloorPhoto: room.floorFinishMirror,
@@ -2120,7 +2121,7 @@ function RoomFloorSurfaces({ room }: { room: Space }) {
 }
 
 type FloorTilingProps = { tiling: FloorTileRegion;
-  roomFinish?: { color: string; pbr?: import('@lamna/types').PbrMaps; cataloguePhoto?: THREE.Texture; mirrored?: boolean } };
+  roomFinish?: { color: string; pbr?: import('@lamna/types').PbrMaps; cataloguePhoto?: THREE.Texture; mirrored?: boolean; clearcoat?: number } };
 
 function FloorTilingMesh({ tiling, roomFinish }: FloorTilingProps) {
   return tiling.pattern && tiling.pattern !== 'grid' && tiling.pattern !== 'running-bond'
@@ -2196,6 +2197,7 @@ function useRectangularCeramicMaterial(
   const roomRoughness = roomFinish?.pbr?.roughness;
   const roomNormal = roomFinish?.pbr?.normal;
   const roomColor = roomFinish?.color;
+  const roomCoat = roomFinish?.clearcoat ?? 0;
   const mirror = Boolean(roomFinish?.mirrored && (photo || cataloguePhoto));
   const repeatX = tile?.roomFinishRepeat?.widthMm ?? 1000;
   const repeatY = tile?.roomFinishRepeat?.heightMm ?? 1000;
@@ -2212,7 +2214,7 @@ function useRectangularCeramicMaterial(
   const plainOak = oak && tile?.woodGrain === 'plain';
   const repeat = oak ? tile?.woodRepeatMm ?? 1800
     : tile?.stoneRepeatMm ?? (concrete ? 4000 : worktopDefaultRepeatMm(stone));
-  const roomKey = roomColor ? JSON.stringify([photo, cataloguePhoto?.uuid, roomRoughness, roomNormal, repeatX, repeatY, mirror]) : '';
+  const roomKey = roomColor ? JSON.stringify([photo, cataloguePhoto?.uuid, roomRoughness, roomNormal, repeatX, repeatY, mirror, roomCoat]) : '';
   const cacheKey = color && `ceramicTile|${color}|${pitchX}x${pitchY}|${gap}|${courses}|${groutColor}|${roughness}|${roughnessCenter ?? ''}|${stone ?? (concrete ? 'concrete' : oak ? 'oak' : '')}|${repeat}|${roomKey}|${plainOak}`;
   const matRef = useMemo(() => {
     if (!cacheKey || !color) return undefined;
@@ -2227,7 +2229,7 @@ function useRectangularCeramicMaterial(
     if (!m && (stone || concrete || roomColor)) {
       const texture = (suffix: string) => loadTex('/tile-surfaces/' + stone + '-' + suffix + '.jpg', suffix === 'color', 1);
       const concreteTexture = () => loadTex('/tile-surfaces/ceiling-cast-concrete.png', true, 1);
-      m = new THREE.MeshStandardMaterial({
+      const options: THREE.MeshStandardMaterialParameters = {
         color: photo || cataloguePhoto ? '#ffffff' : color,
         map: cataloguePhoto ?? (photo ? loadTex(photo, true, 1, true, mirror) : stone ? texture('color') : concrete ? concreteTexture() : null),
         roughnessMap: roomRoughness ? loadTex(roomRoughness, false, 1, true, mirror)
@@ -2236,8 +2238,13 @@ function useRectangularCeramicMaterial(
           bumpMap: stone ? texture('height') : concrete ? concreteTexture() : loadTex(ceramicTone, false, 1, true),
           bumpScale: concrete ? .00035 : roughness < .2 ? .000028 : .00007,
         }),
-      });
-      m.customProgramCacheKey = () => roomColor ? `tile-room-finish-${mirror && !!roomNormal}` : concrete ? 'tile-concrete-finish' : 'tile-stone-finish';
+      };
+      m = roomCoat > 0 ? new THREE.MeshPhysicalMaterial({
+        ...options,
+        clearcoat: roomCoat,
+        clearcoatRoughness: (roughnessBand[0] + roughnessBand[1] / 2) * .7,
+      }) : new THREE.MeshStandardMaterial(options);
+      m.customProgramCacheKey = () => roomColor ? `tile-room-finish-${mirror && !!roomNormal}-${roomCoat > 0}` : concrete ? 'tile-concrete-finish' : 'tile-stone-finish';
       m.onBeforeCompile = shader => {
         shader.uniforms.stoneScale = { value: roomColor ? new THREE.Vector2(1000 / repeatX, 1000 / repeatY)
           : concrete ? new THREE.Vector2(1000 / repeat, 1000 / repeat)
@@ -2276,6 +2283,10 @@ function useRectangularCeramicMaterial(
             #include <roughnessmap_fragment>
             roughnessFactor = mix(0.8, stoneRoughness.x + stoneRoughness.y * roughnessFactor, stoneFace);
           `);
+        if (roomCoat > 0) {
+          shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>',
+            '#include <lights_physical_fragment>\nmaterial.clearcoat *= stoneFace;');
+        }
         if (mirror && roomNormal)
           shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', mirroredPhotoNormals);
       };
@@ -2288,7 +2299,7 @@ function useRectangularCeramicMaterial(
     }
     return m;
   }, [cacheKey, color, gap, pitchX, pitchY, courses, groutColor, roughness, roughnessCenter, stone, concrete, oak, plainOak, repeat,
-    cataloguePhoto, photo, roomColor, roomRoughness, roomNormal, repeatX, repeatY, mirror]);
+    cataloguePhoto, photo, roomColor, roomRoughness, roomNormal, repeatX, repeatY, mirror, roomCoat]);
   useEffect(() => {
     if (!cacheKey) return;
     pinCachedMaterial(cacheKey);
