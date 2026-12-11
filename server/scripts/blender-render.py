@@ -134,8 +134,10 @@ def fixture_rgb(color, kelvin=None):
     return (fixture_temperature_rgb(kelvin) if kelvin is not None else None) or hex_to_rgba(color)[:3]
 
 
-def set_fixture_output(light, color, power, normalize_lumens=False, kelvin=None):
+def set_fixture_output(light, color, power, normalize_lumens=False, kelvin=None, *, tint=None):
     rgb = fixture_rgb(color, kelvin)
+    if tint is not None:
+        rgb = tuple(channel * tint_channel for channel, tint_channel in zip(rgb, hex_to_rgba(tint)))
     light.color = rgb
     # Blender power is radiometric. Compensate the luminance of the linear
     # RGB tint when a designer specified photometric output in lumens.
@@ -2934,9 +2936,7 @@ def add_concealed_cove_light(edge, lamp, output, height, strip_color):
     emitter.data.size_y = .02
     emitter.data.spread = math.radians(max(1, min(180, lamp.get('beamDeg', 95))))
     set_fixture_output(emitter.data, lamp.get('color') or '#ffffff', lamp['power'] * output,
-                       lamp.get('normalizeLuminousOutput'))
-    tint = hex_to_rgba(strip_color)
-    emitter.data.color = tuple(channel * tint[i] for i, channel in enumerate(emitter.data.color))
+                       lamp.get('normalizeLuminousOutput'), tint=strip_color)
 
 
 def resolve_floor_tiling(tile, floor):

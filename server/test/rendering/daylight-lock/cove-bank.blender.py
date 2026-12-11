@@ -65,6 +65,20 @@ for actual, expected in [(emitter.location.z, 2.273), (emitter.rotation_euler.x,
                          (emitter.data['lamna_white_balance_weight'], 1.4*.5*.25),
                          (bpy.data.objects['False ceiling'].modifiers[0].thickness, .018)]:
     assert math.isclose(actual, expected, abs_tol=1e-6), (actual, expected)
+for tint in ('#ffffff', '#b5935a'):
+    for calibrated in (True, False):
+        r['reset_scene']()
+        fixture = {**lamp, 'normalizeLuminousOutput': calibrated}
+        r['add_false_ceiling']({**concealed, 'coveColor': tint}, .5, lights=[fixture],
+                               overrides={lamp['id']:25})
+        light = bpy.data.objects['Concealed cove '+lamp['id']].data
+        color = tuple(a * b for a, b in zip(r['fixture_rgb'](fixture['color']), r['hex_to_rgba'](tint)))
+        for actual, expected in zip(light.color, color):
+            assert math.isclose(actual, expected, abs_tol=1e-6), (actual, expected)
+        luminance = sum(channel * weight for channel, weight in zip(light.color, (.2126, .7152, .0722)))
+        assert luminance > .05
+        power = lamp['power'] * .5 * .25
+        assert math.isclose(light.energy * luminance if calibrated else light.energy, power, abs_tol=1e-6)
 r['reset_scene']()
 assert r['add_false_ceiling'](concealed, lights=[{**lamp, 'on':False}]) == {lamp['id']}
 assert not any(obj.type == 'LIGHT' for obj in bpy.data.objects)
