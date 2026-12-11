@@ -8,7 +8,9 @@ export function roundedSofaAssetSlug(slug: string): string | undefined {
 }
 
 export function relaxedBedAssetSlug(slug: string, style: 'relaxed' | 'long-drape' | 'long-drape-throw' = 'relaxed'): string | undefined {
-  if (slug === 'studio-bed-channel') return `${slug}-${style}`;
+  if (slug === 'studio-bed-channel' || (slug === 'studio-bed-channel-floor-length' && style === 'long-drape-throw')) {
+    return `${slug}-${style}`;
+  }
 }
 
 const beds: Model[] = [

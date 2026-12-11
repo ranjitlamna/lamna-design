@@ -177,6 +177,7 @@ export function OutlinerPanel() {
                     {room.decor.map(item => {
                       const entry = placedFurnitureModel(item);
                       const modelUrl = furnitureModelUrl(item);
+                      const hasRelaxedDuvet = Boolean(relaxedBedModelUrl(item.catalogItemId) || supportsBedFrameFinish(item));
                       const supplierUpholstery = supportsSupplierUpholstery(item);
                       const supplierFabricColor = supportsSupplierFabricColor(item);
                       const kind = entry?.decorKind;
@@ -351,8 +352,8 @@ export function OutlinerPanel() {
                                 duvetStyle: event.target.value === 'relaxed' || event.target.value === 'long-drape' || event.target.value === 'long-drape-throw'
                                   ? event.target.value : undefined,
                               })}>
-                              <option value="neat">Neat</option>
-                              <option value="relaxed">Relaxed</option>
+                              <option value="neat">{hasRelaxedDuvet ? 'Neat' : 'Floor-length duvet'}</option>
+                              {hasRelaxedDuvet && <option value="relaxed">Relaxed</option>}
                               {relaxedBedModelUrl(item.catalogItemId, 'long-drape') &&
                                 <option value="long-drape">Long drape</option>}
                               {relaxedBedModelUrl(item.catalogItemId, 'long-drape-throw') &&

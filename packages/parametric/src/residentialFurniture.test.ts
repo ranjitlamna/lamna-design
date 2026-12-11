@@ -50,6 +50,22 @@ it('fits the saved accent throw and keeps the plain long drape independently sel
   expect(residentialSupportHeight(dressed, point.x, point.y + 400)).toBeGreaterThan(450);
 });
 
+it('adds a saved and tintable throw to the floor-length duvet at the original bed footprint', () => {
+  const plain = placeCatalogDecor(model('studio-bed-channel-floor-length'), room, point, 'bed');
+  const layered = DecorInstanceSchema.parse({ ...plain, duvetStyle: 'long-drape-throw', duvetThrowColor: '#777367' });
+  expect(supportsDuvetStyle(plain)).toBe(true);
+  expect(furnitureModelUrl(plain)).toBe('/furniture/studio-bed-channel-floor-length.glb');
+  expect(furnitureModelUrl(layered)).toBe('/furniture/studio-bed-channel-floor-length-long-drape-throw.glb');
+  expect(furnitureModelFit(layered)).toEqual(furnitureModelFit(plain));
+  expect(supplierThrowUpholstery(layered)).toMatchObject({ color: '#777367', keepBaseColorTexture: true });
+  const heights = [200, 350, 500, 650, 800, 950].map(offset => [
+    residentialSupportHeight(plain, point.x, point.y + offset, true),
+    residentialSupportHeight(layered, point.x, point.y + offset, true),
+  ]);
+  expect(heights.flat().every(height => height !== undefined)).toBe(true);
+  expect(heights.some(([before, after]) => after! > before! + 5)).toBe(true);
+});
+
 it('places every residential style on the floor at its advertised dimensions, with a usable seat or mattress', () => {
   for (const collection of residentialCollections) for (const [slug,,width,depth,height] of collection.models) {
     const instance = placeCatalogDecor(model(slug),room,point,slug);

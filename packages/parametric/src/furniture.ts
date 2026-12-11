@@ -450,7 +450,9 @@ export function supportsDiningTableEdge(item: DecorInstance) {
 }
 
 export function supportsDuvetStyle(item: DecorInstance) {
-  return (!item.catalogModel?.modelUrl && !!relaxedBedModelUrl(item.catalogItemId)) || supportsBedFrameFinish(item);
+  return (!item.catalogModel?.modelUrl && Boolean(
+    relaxedBedModelUrl(item.catalogItemId) || relaxedBedModelUrl(item.catalogItemId, 'long-drape-throw'),
+  )) || supportsBedFrameFinish(item);
 }
 
 export function supportsBedFrameFinish(item: DecorInstance) {
