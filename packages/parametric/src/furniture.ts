@@ -49,6 +49,8 @@ const upholsteryProfiles = {
   velvet: { roughness: .88, sheen: .70, sheenRoughness: .60, normalScale: .5 },
 } as const;
 const decorById = new Map(DECOR_SEED.map(entry=>[entry.id,entry]));
+const cloudSofaId = 'built-in:decor:studio-sofa-cloud';
+const cloudLinenFinish = 'Scanned oatmeal linen';
 const oakLinenChairId = 'built-in:decor:studio-oak-linen-dining-chair';
 const scannedOakFinishes = ['Scanned oak 1', 'Scanned oak 2'];
 const saddleStoolId = 'built-in:decor:studio-saddle-counter-stool';
@@ -79,6 +81,9 @@ export function hasEditableUpholstery(item: DecorInstance) {
 }
 
 export function builtInFurnitureModelUrl(catalogItemId: string, variant?: string) {
+  if (catalogItemId === cloudSofaId && variant === cloudLinenFinish) {
+    return '/furniture/studio-sofa-cloud-scanned-linen.glb';
+  }
   if (catalogItemId === saddleStoolId && variant === saddleLinenFinish) {
     return '/furniture/studio-saddle-counter-stool-linen.glb';
   }
@@ -228,6 +233,7 @@ export function furnitureFinishVariants(item: DecorInstance): string[] {
   if (hasApplianceFinishOptions(item)) return [...fridgeFinishes.keys()];
   if (item.catalogItemId === cushionPairId) return [...cushionPairFinishes];
   if (item.catalogItemId === oakLinenChairId) return [...scannedOakFinishes];
+  if (item.catalogItemId === cloudSofaId) return [cloudLinenFinish];
   if (item.catalogItemId === saddleStoolId) return [saddleLinenFinish];
   if (item.catalogItemId === linenShirtId) return [wovenShirtFinish];
   if (item.catalogItemId === callaArrangementId) return [clearVaseFinish];

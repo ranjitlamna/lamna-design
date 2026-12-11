@@ -535,3 +535,19 @@ it('honours upholstery for the accent chair and ottomans without changing their 
   }
   expect(hasEditableUpholstery({ ...base, catalogItemId: 'built-in:decor:chair-dining' })).toBe(false);
 });
+it('offers the Cloud sofa linen finish without replacing the original catalogue model', () => {
+  const sofa = {
+    id: 'cloud-sofa',
+    catalogItemId: 'built-in:decor:studio-sofa-cloud',
+    position: { x: 1200, y: 800 },
+    z: 0,
+    orientation: 0,
+    scale: 1,
+  };
+  const linenFinish = 'Scanned oatmeal linen';
+  const linenSofa = { ...sofa, supplierVariant: linenFinish };
+  expect(furnitureFinishVariants(sofa)).toContain(linenFinish);
+  expect(furnitureModelUrl(sofa)).toBe('/furniture/studio-sofa-cloud.glb');
+  expect(furnitureModelUrl(linenSofa)).toBe('/furniture/studio-sofa-cloud-scanned-linen.glb');
+  expect(furnitureModelFit(linenSofa)).toEqual(furnitureModelFit(sofa));
+});
