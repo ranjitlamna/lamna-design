@@ -270,6 +270,7 @@ export interface BlenderLighting {
   hdri?: string;
   backdropHdri?: RenderLightingInput['backdropHdri'];
   backdropExposure?: number;
+  backdropReflectionExposure?: number;
   independentBackdropExposure?: boolean;
   protectBackdropHighlights?: boolean;
   backdropReflections?: boolean;

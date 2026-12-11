@@ -5367,7 +5367,7 @@ def configure_world(scene, interior_eevee_daylight=False):
             shift_environment_latitude(nodes, links, backdrop_tex, merged.get('backdropElevationDeg', 0))
             camera_sky = nodes.new('ShaderNodeBackground')
             backdrop_ev = float(merged.get('backdropExposure', 0))
-            reflected_backdrop_strength = 2 ** backdrop_ev
+            reflected_backdrop_strength = 2 ** float(merged.get('backdropReflectionExposure', backdrop_ev))
             if merged.get('independentBackdropExposure') and not merged.get('autoExposure', False):
                 # Keep the plate at its own EV after the camera exposes the room.
                 backdrop_ev -= float(merged.get('exposure', 0))

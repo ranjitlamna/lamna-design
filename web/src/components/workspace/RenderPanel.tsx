@@ -226,6 +226,7 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
   const [hdriStrength, setHdriStrength] = useState<number>();
   const [backdrop, setBackdrop] = useState<Backdrop>('');
   const [backdropExposure, setBackdropExposure] = useState(0);
+  const [backdropReflectionExposure, setBackdropReflectionExposure] = useState<number>();
   const [backdropColorPercent, setBackdropColorPercent] = useState(100);
   const [backdropHighlightMode, setBackdropHighlightMode] = useState<'exposure' | 'rolloff'>('exposure');
   const [independentBackdropExposure, setIndependentBackdropExposure] = useState(false);
@@ -442,7 +443,10 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
           protectBackdropHighlights,
           ...((independentBackdropExposure || backdropHighlightMode === 'rolloff') && { backdropHighlightMode: 'rolloff' as const }),
         }),
-        ...(backdropReflections && { backdropReflections: true }) }),
+        ...(backdropReflections && {
+          backdropReflections: true,
+          ...(backdropReflectionExposure !== undefined && { backdropReflectionExposure }),
+        }) }),
       ...(highlightGlow > 0 && { highlightGlow }),
       ...(timeOfDay !== 'night' && sunSource !== 'diffuse' && sunDiameterDeg !== .53 && { sunDiameterDeg }),
       ...(timeOfDay !== 'night' && sunSource === 'project' && projectSunOutputPercent !== 100 && { projectSunOutputPercent }),
@@ -565,6 +569,7 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
     setRemoveSkySun(lighting.removeSkySun ?? false);
     setBackdrop(lighting.backdropHdri ?? '');
     setBackdropExposure(lighting.backdropExposure ?? 0);
+    setBackdropReflectionExposure(lighting.backdropReflectionExposure);
     setBackdropColorPercent(lighting.backdropColorPercent ?? 100);
     setBackdropHighlightMode(lighting.backdropHighlightMode ?? 'exposure');
     setIndependentBackdropExposure(lighting.independentBackdropExposure ?? false);
@@ -878,6 +883,7 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
     const presetBackdrop = preset.backdropHdri ?? (fixedNight ? 'night.hdr' : '');
     setBackdrop(presetBackdrop);
     setBackdropExposure(preset.backdropExposure ?? (fixedNight ? NIGHT_BACKDROP_EXPOSURE : 0));
+    setBackdropReflectionExposure(undefined);
     setBackdropColorPercent(100);
     setBackdropHighlightMode('exposure');
     setIndependentBackdropExposure(presetBackdrop === 'night.hdr');
@@ -1046,6 +1052,7 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
                   setBackdropColorPercent(100);
                   if (fixedNight) {
                     setBackdropExposure(NIGHT_BACKDROP_EXPOSURE);
+                    setBackdropReflectionExposure(undefined);
                     setIndependentBackdropExposure(true);
                     setBackdropRotation(0);
                     setBackdropElevation(0);
@@ -1405,6 +1412,7 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
             const selected = event.target.value as Backdrop;
             setBackdrop(selected);
             setBackdropExposure(selected === 'city-night.hdr' ? -5 : 0);
+            setBackdropReflectionExposure(undefined);
             setBackdropColorPercent(100);
             setIndependentBackdropExposure(selected === 'night.hdr' || selected === 'city-night.hdr');
             setProtectBackdropHighlights(false);
@@ -1458,6 +1466,15 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
             }} />
             Reflect exterior backdrop in Cycles stills
           </label>
+          {engine !== 'eevee' && backdropReflections && <div className="space-y-1">
+            <NumberField label="Reflected backdrop exposure" unit="EV" value={backdropReflectionExposure ?? backdropExposure}
+              min={-BACKDROP_EXPOSURE_LIMIT_EV} max={BACKDROP_EXPOSURE_LIMIT_EV} step={.25} precision={2}
+              onChange={value => { setBackdropReflectionExposure(value); setActivePresetId(null); }} />
+            {backdropReflectionExposure !== undefined && <button type="button" className="ws-btn"
+              onClick={() => { setBackdropReflectionExposure(undefined); setActivePresetId(null); }}>
+              Use backdrop exposure for reflections
+            </button>}
+          </div>}
         </>}
       </RenderGroup>
       <RenderGroup title="Project sun & location"><SunControls /></RenderGroup>

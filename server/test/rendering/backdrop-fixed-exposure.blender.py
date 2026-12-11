@@ -48,6 +48,20 @@ for exposure in (-1, 3):
     assert reflection_mix.inputs[1].links[0].from_node.inputs['Strength'].default_value == +        nodes.get('Background').inputs['Strength'].default_value
 print('Verified the reflection branch uses scene radiance with a fixed camera plate.')
 
+for plate_ev, reflected_ev in ((2.5, 0), (-2, 0), (2.5, -1.5)):
+    camera_strength, _ = worker['configure_world']({'lighting': {
+        'timeOfDay': 'noon', 'hdri': 'courtyard.hdr', 'hdriStrength': .4,
+        'backdropHdri': 'park.hdr', 'backdropExposure': plate_ev,
+        'exposure': 3, 'independentBackdropExposure': True, 'backdropReflections': True,
+        'backdropReflectionExposure': reflected_ev,
+    }})
+    nodes = bpy.context.scene.world.node_tree.nodes
+    reflection = next(node for node in nodes if node.label == 'Exterior backdrop in reflections')
+    assert math.isclose(camera_strength.default_value, 2 ** (plate_ev - 3), rel_tol=1e-6)
+    assert math.isclose(reflection.inputs['Strength'].default_value, 2 ** reflected_ev, rel_tol=1e-6)
+print('Verified independent camera and reflected backdrop exposures, including an explicit zero EV.')
+
+
 # A uniform .34 scene should preserve the user's +2 EV offset. The temporary
 # meter must also leave the final image size, samples and colour output intact.
 scene = bpy.context.scene
