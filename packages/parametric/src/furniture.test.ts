@@ -21,6 +21,17 @@ it.each([
     .toHaveLength(1);
 });
 
+it('binds the optional saddle linen to the seat and retains the original stool dimensions', () => {
+  const item = { id: 'stool', catalogItemId: 'built-in:decor:studio-saddle-counter-stool',
+    position: { x: 1500, y: 1200 }, z: 0, orientation: 0, scale: 1 };
+  const linen = { ...item, supplierVariant: 'Woven oatmeal linen', tint: '#c6b493' };
+  expect(furnitureFinishVariants(item)).toContain(linen.supplierVariant);
+  expect(furnitureModelUrl(item)).toBe('/furniture/studio-saddle-counter-stool.glb');
+  expect(furnitureModelUrl(linen)).toBe('/furniture/studio-saddle-counter-stool-linen.glb');
+  expect(furnitureModelFit(linen)).toEqual(furnitureModelFit(item));
+  expect(supplierUpholstery(linen)).toMatchObject({ materialPrefix: 'Oatmeal saddle linen', keepBaseColorTexture: true });
+});
+
 it('retains wood grain on a stained tabletop without changing its shape or legs', () => {
   const table = { id: 'table', catalogItemId: 'built-in:decor:dining-6',
     position: { x: 1500, y: 1200 }, z: 0, orientation: 90, scale: 1, tint: '#857568' };
