@@ -190,6 +190,7 @@ cabinet_data_images = {}
 catalogue_photo_bounds_cache = {}
 SHEER_FABRIC_PASS = 'Sheer fabric'
 CURTAIN_WEAVE_UV = 'Curtain weave metres'
+CURTAIN_HEM_UV = 'Curtain hem distances'
 LINEN_WEAVE_UV = 'Linen weave'
 MARBLE_MAPS = {
     'beige travertine': 'travertine-beige',
@@ -306,6 +307,7 @@ def map_linen_uvs(mesh, vertices, cols, rows, width_mm, curtain, length_mm=None)
     weave = mesh.uv_layers.new(name=CURTAIN_WEAVE_UV if curtain else LINEN_WEAVE_UV)
     skin_size = rows * cols
     if curtain:
+        hem = mesh.uv_layers.new(name=CURTAIN_HEM_UV)
         across = []
         down = [[0.0] * cols for _ in range(rows)]
         for r in range(rows):
@@ -343,7 +345,10 @@ def map_linen_uvs(mesh, vertices, cols, rows, width_mm, curtain, length_mm=None)
             # normalized chart for the hem, which owns different boundaries.
             travelled, span = across[r][c], across[r][-1]
             u = travelled / span if span > 0 else u
-            weave.data[loop.index].uv = (travelled - span/2, down[r][c])
+            fall = down[r][c]
+            weave.data[loop.index].uv = (travelled - span/2, fall)
+            # Edge widths are sewn into the cloth and follow the draped surface.
+            hem.data[loop.index].uv = (min(travelled, span - travelled), min(fall, down[-1][c] - fall))
         elif length_mm:
             i = r * cols + c
             # Centre each surface-distance chart on the original fabric.
@@ -948,18 +953,16 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                 fabric_color = dye.outputs[0]
                 hem_factor = None
                 if finish == 'curtain-sheet':
+                    hems_uv = nodes.new('ShaderNodeUVMap')
+                    hems_uv.uv_map = CURTAIN_HEM_UV
                     axes = nodes.new('ShaderNodeSeparateXYZ')
-                    links.new(coords.outputs['UV'], axes.inputs[0])
+                    links.new(hems_uv.outputs['UV'], axes.inputs[0])
                     edge_masks = []
-                    for axis, width_mm, span in [('X', 14, plan_repeat[0]), ('Y', 58, plan_repeat[1])]:
-                        distance = nodes.new('ShaderNodeMath')
-                        distance.operation = 'PINGPONG'
-                        distance.inputs[1].default_value = .5
-                        links.new(axes.outputs[axis], distance.inputs[0])
+                    for axis, width in [('X', .014), ('Y', .058)]:
                         hem = nodes.new('ShaderNodeMapRange')
-                        hem.inputs['From Min'].default_value = min(.14, (width_mm - 2) / span)
-                        hem.inputs['From Max'].default_value = min(.16, (width_mm + 2) / span)
-                        links.new(distance.outputs[0], hem.inputs['Value'])
+                        hem.inputs['From Min'].default_value = width - .002
+                        hem.inputs['From Max'].default_value = width + .002
+                        links.new(axes.outputs[axis], hem.inputs['Value'])
                         edge_masks.append(hem.outputs[0])
                     single_layer = nodes.new('ShaderNodeMath')
                     single_layer.operation = 'MULTIPLY'

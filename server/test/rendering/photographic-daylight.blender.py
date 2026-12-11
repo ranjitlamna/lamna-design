@@ -757,7 +757,31 @@ for indices, axis in (((0, 1), 0), ((2, 3), 0), ((0, 2), 1), ((1, 3), 1)):
     a, b = indices
     assert math.isclose(weave_coords[b][axis] - weave_coords[a][axis],
                         (curtain.vertices[b].co - curtain.vertices[a].co).length, abs_tol=1e-6)
+# Separate woven surface distances from normalized cloth UVs for turned hems.
+distances = curtain.uv_layers[renderer.CURTAIN_HEM_UV]
+assert all(tuple(uv.uv) == (0, 0) for uv in distances.data)
+header = [(0, 0, .40), (.018, .006, .40), (.27, .014, .40)]
+middle = [(0, 0, .18), (.027, .011, .18), (.21, .023, .18)]
+foot = [(0, 0, 0), (.032, .012, 0), (.20, .025, 0)]
+vertices = [*header, *middle, *foot]
+mesh = bpy.data.meshes.new('Gathered hem distance witness')
+mesh.from_pydata(vertices, [], [(0, 3, 4, 1), (1, 4, 5, 2), (3, 6, 7, 4), (4, 7, 8, 5)])
+renderer.map_linen_uvs(mesh, vertices, 3, 3, 270, True, 400)
+hems = mesh.uv_layers[renderer.CURTAIN_HEM_UV]
+coords = {loop.vertex_index: hems.data[loop.index].uv.copy() for loop in mesh.loops}
+assert math.isclose(coords[1].x, math.hypot(.018, .006), abs_tol=1e-6)
+assert math.isclose(coords[7].x, math.hypot(.032, .012), abs_tol=1e-6)
+assert math.isclose(coords[4].y, math.dist(middle[1], foot[1]), abs_tol=1e-6)
+assert coords[4].x > coords[1].x and coords[1].y == coords[7].y == 0
+assert mesh.uv_layers.active.name == 'Fabric'
+
 nodes = curtain.materials[0].node_tree.nodes
+hem_uv = next(node for node in nodes if node.type == 'UVMAP' and node.uv_map == renderer.CURTAIN_HEM_UV)
+hem_axes = hem_uv.outputs['UV'].links[0].to_node
+for axis, width in [('X', .014), ('Y', .058)]:
+    edge = hem_axes.outputs[axis].links[0].to_node
+    assert math.isclose(edge.inputs['From Min'].default_value, width - .002, abs_tol=1e-6)
+    assert math.isclose(edge.inputs['From Max'].default_value, width + .002, abs_tol=1e-6)
 for name in ('weave-tone.png', 'weave-roughness.png'):
     scan = next(n for n in nodes if n.type == 'TEX_IMAGE' and n.image.name == name)
     mapping = scan.inputs['Vector'].links[0].from_node
