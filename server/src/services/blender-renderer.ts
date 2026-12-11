@@ -225,7 +225,7 @@ interface BlenderRoom {
     coverageMesh?: ReturnType<typeof floorTileCoverageMesh>;
     faces?: Pick<ReturnType<typeof patternedFloorTiles>, 'positions' | 'uv' | 'indices'>;
   })[];
-  worktops?: Array<Pick<NonNullable<Space['worktops']>[number], 'id' | 'polygon' | 'cutouts' | 'topZ' | 'thickness' | 'material' | 'materialId' | 'edgeProfile' | 'finishRotationDeg' | 'finishRepeat' | 'renderRoughness' | 'renderBaseColor' | 'stoneReliefPercent'> & { color: string; materialName?: string; albedo?: string; roughnessMap?: string; normalMap?: string; metallic?: number; clearcoat?: number; profileMesh?: ReturnType<typeof ogeeWorktopMesh> }>;
+  worktops?: Array<Pick<NonNullable<Space['worktops']>[number], 'id' | 'polygon' | 'cutouts' | 'topZ' | 'thickness' | 'material' | 'materialId' | 'edgeProfile' | 'finishRotationDeg' | 'finishRepeat' | 'renderRoughness' | 'renderBaseColor' | 'stoneReliefPercent' | 'renderSubsurfaceMm'> & { color: string; materialName?: string; albedo?: string; roughnessMap?: string; normalMap?: string; metallic?: number; clearcoat?: number; profileMesh?: ReturnType<typeof ogeeWorktopMesh> }>;
   lights: BlenderLight[];
   /** Phase 11 (q6) — reflection probes for EEVEE/Cycles glossy fidelity. */
   reflectionProbes?: BlenderReflectionProbe[];
@@ -840,6 +840,7 @@ export function projectStateToScene(
           finishRotationDeg: top.finishRotationDeg, finishRepeat: top.finishRepeat,
           renderRoughness: top.renderRoughness ?? stock?.roughness,
           stoneReliefPercent: top.stoneReliefPercent,
+          renderSubsurfaceMm: top.renderSubsurfaceMm,
           ...(stock && { metallic: stock.metalness, clearcoat: stock.clearcoat }),
           ...(top.renderBaseColor && { renderBaseColor: top.renderBaseColor }),
           color: top.renderBaseColor ?? colorForMaterialName(top.material ?? 'countertop'),

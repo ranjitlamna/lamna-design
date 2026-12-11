@@ -144,6 +144,9 @@ export function WorktopInspector({ worktopId, roomId }: { worktopId: string; roo
       )}
       <NumberField label="Finish rotation" value={worktop.finishRotationDeg ?? 0}
         onChange={finishRotationDeg => set({ finishRotationDeg })} min={-180} max={180} step={1} unit="°" />
+      <NumberField label="Cycles subsurface depth" value={worktop.renderSubsurfaceMm ?? 0}
+        onChange={renderSubsurfaceMm => set({ renderSubsurfaceMm: renderSubsurfaceMm || undefined })}
+        min={0} max={10} step={0.25} precision={2} unit="mm" />
       <NumberField label="Sample width" value={worktop.finishRepeat?.widthMm ?? defaultRepeat}
         onChange={widthMm => set({ finishRepeat: { widthMm, heightMm: worktop.finishRepeat?.heightMm ?? defaultRepeat } })}
         min={1} max={100000} step={1} unit="mm" />

@@ -553,9 +553,9 @@ def fabric_pore_visibility(nodes, links, thickness_ratio):
     return scalar('MULTIPLY', scalar('SUBTRACT', arc, chord), 2 / math.pi)
 
 
-def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metallic: float = 0.0, albedo_path=None, finish='', plan_mapping=False, plan_rotation=0, plan_repeat=(1000, 1000), sheen=0, emission=0, curtain_fabric='linen', clearcoat=0, repeat_bounds=None, panel_uv=False, slab_top=None, surface_relief=None, mirror_photo=False, smooth_slab_return=False, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, photo_uv_map=None, brush_yaw=None, stone_tint=None, stone_relief_percent=100, veneer_roughness_override=False, plaster_variation_percent=100, curtain_yarn_width_percent=100):
+def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metallic: float = 0.0, albedo_path=None, finish='', plan_mapping=False, plan_rotation=0, plan_repeat=(1000, 1000), sheen=0, emission=0, curtain_fabric='linen', clearcoat=0, repeat_bounds=None, panel_uv=False, slab_top=None, surface_relief=None, mirror_photo=False, smooth_slab_return=False, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, photo_uv_map=None, brush_yaw=None, stone_tint=None, stone_relief_percent=100, veneer_roughness_override=False, plaster_variation_percent=100, curtain_yarn_width_percent=100, subsurface_mm=0):
     cabinet_roughness_range = tuple(cabinet_roughness_range) if cabinet_roughness and cabinet_roughness_range else None
-    key = (color_hex, roughness, metallic, albedo_path, finish, plan_mapping, plan_rotation, plan_repeat, sheen, emission, curtain_fabric, clearcoat, repeat_bounds, panel_uv, slab_top, surface_relief, mirror_photo, smooth_slab_return, cabinet_roughness, cabinet_normal, cabinet_roughness_range, photo_uv_map, brush_yaw, stone_tint, stone_relief_percent, veneer_roughness_override, plaster_variation_percent, curtain_yarn_width_percent)
+    key = (color_hex, roughness, metallic, albedo_path, finish, plan_mapping, plan_rotation, plan_repeat, sheen, emission, curtain_fabric, clearcoat, repeat_bounds, panel_uv, slab_top, surface_relief, mirror_photo, smooth_slab_return, cabinet_roughness, cabinet_normal, cabinet_roughness_range, photo_uv_map, brush_yaw, stone_tint, stone_relief_percent, veneer_roughness_override, plaster_variation_percent, curtain_yarn_width_percent, subsurface_mm)
     if key in material_cache:
         return material_cache[key]
     mat = bpy.data.materials.new(name=name)
@@ -576,6 +576,12 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
         if clearcoat:
             bsdf.inputs["Coat Weight"].default_value = clearcoat
             bsdf.inputs["Coat Roughness"].default_value = roughness * .7
+        if subsurface_mm and bpy.context.scene.render.engine == 'CYCLES':
+            # The scene is in metres. The saved length controls diffusion through
+            # the stone's diffuse lobe without changing its surface reflection.
+            bsdf.inputs['Subsurface Weight'].default_value = 1
+            bsdf.inputs['Subsurface Scale'].default_value = subsurface_mm / 1000
+            bsdf.inputs['Subsurface Radius'].default_value = (1, .75, .5)
         if finish == 'appliance-enamel':
             bsdf.inputs['Coat Weight'].default_value = .35
             bsdf.inputs['Coat Roughness'].default_value = .18
@@ -2550,6 +2556,7 @@ def add_worktop(top):
         albedo_path=top.get('albedo'), finish='engineered-quartz' if quartz else finish, plan_mapping=True,
         stone_tint=top.get('renderBaseColor') if marble else None,
         stone_relief_percent=top.get('stoneReliefPercent', 100),
+        subsurface_mm=top.get('renderSubsurfaceMm', 0),
         panel_uv=bool(plan_uv), smooth_slab_return=bullnose,
         cabinet_roughness=mapped_roughness, cabinet_normal=mapped_normal, cabinet_roughness_range=roughness_range,
         plan_rotation=top.get('finishRotationDeg', 0), plan_repeat=(repeat.get('widthMm', 1000), repeat.get('heightMm', 1000)),

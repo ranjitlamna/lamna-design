@@ -1549,6 +1549,7 @@ export const WorktopSchema = z.object({
   renderRoughness: z.number().min(0).max(1).optional(),
   /** Relative microrelief of a stock stone worktop. */
   stoneReliefPercent: z.number().min(0).max(250).optional(),
+  renderSubsurfaceMm: z.number().min(0).max(10).optional(),
   /** Clockwise rotation of the supplier sample from its original orientation in plan. */
   finishRotationDeg: z.number().min(-180).max(180).optional(),
   /** Physical size of one complete sample image, before rotation in plan. */
