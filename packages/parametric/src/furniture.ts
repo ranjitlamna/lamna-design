@@ -202,6 +202,7 @@ export function furnitureFinishVariants(item: DecorInstance): string[] {
   if (item.catalogItemId === cushionPairId) return [...cushionPairFinishes];
   if (item.catalogItemId === oakLinenChairId) return [...scannedOakFinishes];
   if (item.catalogItemId === linenShirtId) return [wovenShirtFinish];
+  if (item.catalogItemId === 'built-in:decor:studio-ivory-oak-dining-table') return ['Oiled oak tabletop'];
   if (item.catalogItemId === terraceBalustradeId) return ['Matte charcoal powder coat'];
   return item.catalogItemId === 'built-in:decor:sofa-3seat'
     ? ['Champagne', 'Navy', 'Gray', 'Black', 'Pale Pink'] : [];
