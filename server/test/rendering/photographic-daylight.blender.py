@@ -976,9 +976,9 @@ assert abs(spots[1].energy * fraction - fixture['power'] / 3) < 1e-5
 shade = renderer.make_pbr_material('Lamp fabric', '#eee3d1', .86, finish='lamp-shade')
 cycles_shade = shade.node_tree.get_output_node('CYCLES').inputs['Surface'].links[0].from_node
 eevee_shade = shade.node_tree.get_output_node('EEVEE').inputs['Surface'].links[0].from_node
-assert abs(cycles_shade.inputs[1].links[0].from_node.inputs[0].default_value - .38) < 1e-6
+assert abs(cycles_shade.inputs[0].default_value - .38) < 1e-6
 assert abs(eevee_shade.inputs[1].links[0].from_node.inputs[0].default_value - .65) < 1e-6
-assert cycles_shade.inputs[2].links[0].from_node == eevee_shade.inputs[2].links[0].from_node
+assert cycles_shade.inputs[2].links[0].from_node == eevee_shade.inputs[1].links[0].from_node.inputs[2].links[0].from_node
 assert not any(node.type == 'EMISSION' for node in shade.node_tree.nodes)
 
 for powered in (False, True):
