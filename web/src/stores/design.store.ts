@@ -218,6 +218,7 @@ export interface DesignStore {
   setWallPaint: (roomId: string, wallId: string, color: string | null) => void;
   setWallLaminate: (roomId: string, wallId: string, laminate: WallTreatment['insideLaminate']) => void;
   setWallPaintSheen: (roomId: string, wallId: string, sheen: WallPaintSheen) => void;
+  setWallPlasterVariation: (roomId: string, wallId: string, percent: number) => void;
   setWallSidePaint: (roomId: string, wallId: string, side: 'inside' | 'outside', color: string | null) => void;
   setWallTilePattern: (
     roomId: string,
@@ -1260,6 +1261,15 @@ export const useDesignStore = create<DesignStore>()(
           const treatment = room.wallTreatments.find(item => item.wallId === wallId && !item.shapeMask);
           if (treatment) treatment.paintSheen = sheen;
           else room.wallTreatments.push({ wallId, paintSheen: sheen });
+          s.revision += 1;
+        }),
+
+      setWallPlasterVariation: (roomId, wallId, percent) =>
+        set(s => {
+          const room = s.state.rooms.find(item => item.id === roomId);
+          const treatment = room?.wallTreatments?.find(item => item.wallId === wallId && !item.shapeMask);
+          if (treatment?.paintSheen !== 'fine-plaster') return;
+          treatment.plasterVariationPercent = percent === 100 ? undefined : percent;
           s.revision += 1;
         }),
 

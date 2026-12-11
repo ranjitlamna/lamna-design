@@ -19,6 +19,16 @@ it('preserves saved laminate sheen without changing cladding coverage or sample 
   expect(prior.length).toBeGreaterThan(1);
   expect(slices(gloss)).toEqual(prior.map(face => ({ ...face, laminate: { ...face.laminate, sheen: 'gloss' } })));
 });
+it('carries zero plaster colour variation across opening chords and coloured faces', () => {
+  const treatment = WallTreatmentSchema.parse({ wallId: wall.id, paintSheen: 'fine-plaster',
+    inside: { paintColor: '#e4e1dc' }, plasterVariationPercent: 0 });
+  const parts = wallSolidChords(wall, [door], []);
+  const surfaces = parts.flatMap(part => wallFinishSlices(part, wall, [treatment]));
+  expect(surfaces.length).toBeGreaterThan(1);
+  expect(surfaces.every(face => face.plasterVariationPercent === 0)).toBe(true);
+  const matte = parts.flatMap(part => wallFinishSlices(part, wall, [{ ...treatment, paintSheen: 'matte' }]));
+  expect(matte.every(face => !('plasterVariationPercent' in face))).toBe(true);
+});
 it('closes a narrow aligned joint without filling a doorway that reaches it', () => {
   const next: Wall = { ...wall, id:'b', end: {x:4001.8,y:0}, start: {x:6000,y:0}, height:2400 };
   const joint = wallJointChords([wall,next],[],[]);

@@ -83,6 +83,7 @@ interface BlenderModule {
   edgeBand?: { code: string; faces: number[]; roughness?: number; clearcoat?: number; surfaceRelief?: 'hpl-suede'; finish?: { color: string; albedo?: string } };
   geometry?: import('@lamna/parametric').RenderBodyMesh;
   archWallPaintSheen?: WallTreatment['paintSheen'];
+  plasterVariationPercent?: number;
   openingProfile?: true;
   x: number;
   z: number;
@@ -122,6 +123,7 @@ interface BlenderWall {
   thickness: number;
   paintRoughness?: number;
   paintSheen?: WallTreatment['paintSheen'];
+  plasterVariationPercent?: number;
   finishes?: BlenderWallFinish[];
 }
 
@@ -407,6 +409,7 @@ export function projectStateToScene(
                 roughness: treatment?.paintSheen ? wallPaintRoughness(treatment.paintSheen) : .85,
                 materialName: 'interior-paint',
                 archWallPaintSheen: treatment?.paintSheen,
+                ...plasterVariation(treatment),
               })));
               const { previewGeometry: _previewGeometry, ...pane } = openingInfill(wall, win, 'window');
               trim.push(pane);
@@ -418,6 +421,7 @@ export function projectStateToScene(
             const finishes = wallFinishSlices(part, wall, treatments, finishBoundary).map(face => face.paintSheen
               ? { ...face, paintRoughness: wallPaintRoughness(face.paintSheen) } : face);
             return { ...part.chord, color: treatment?.paintColor,
+              ...plasterVariation(treatment),
               ...(treatment?.paintSheen && { paintSheen: treatment.paintSheen, paintRoughness: wallPaintRoughness(treatment.paintSheen) }),
               ...(finishes.length && { finishes }) };
           });
@@ -711,7 +715,7 @@ export function projectStateToScene(
       for (const joint of wallJointChords(wallSource, Array.isArray(r.doors) ? r.doors : [],
         Array.isArray(r.windows) ? r.windows : [])) {
         const paint = wallTreatments.find(t => t.wallId === joint.wallId && !t.shapeMask);
-        walls.push({ ...joint, ...(paint?.paintColor && { color: paint.paintColor }),
+        walls.push({ ...joint, ...plasterVariation(paint), ...(paint?.paintColor && { color: paint.paintColor }),
           ...(paint?.paintSheen && { paintSheen: paint.paintSheen, paintRoughness: wallPaintRoughness(paint.paintSheen) }) });
       }
     }
@@ -1231,6 +1235,11 @@ function rebaseWallFinishes(source: BlenderWall, target: BlenderWall, faces: Ble
   });
 }
 
+function plasterVariation(treatment?: Pick<WallTreatment, 'paintSheen' | 'plasterVariationPercent'>) {
+  return treatment?.paintSheen === 'fine-plaster' && treatment.plasterVariationPercent !== undefined
+    ? { plasterVariationPercent: treatment.plasterVariationPercent } : {};
+}
+
 function mergeSharedWallFinishes(owner: BlenderWall, adjacent: BlenderWall[], link: RenderPassage, roomHeight: number) {
   const texturedFinish = (sheen: BlenderWall['paintSheen']) =>
     sheen === 'limewash' || sheen === 'fine-plaster' ? sheen : undefined;
@@ -1239,8 +1248,9 @@ function mergeSharedWallFinishes(owner: BlenderWall, adjacent: BlenderWall[], li
     const bottom = wall.bottom ?? 0;
     const paintColor = wall.color ?? '#e9e3d8', paintRoughness = wall.paintRoughness ?? .85;
     const base: BlenderWallFinish[] = paintColor !== (owner.color ?? '#e9e3d8') || paintRoughness !== (owner.paintRoughness ?? .85) ||
-      texturedFinish(wall.paintSheen) !== texturedFinish(owner.paintSheen)
-      ? [{ paintColor, paintRoughness, paintSheen: wall.paintSheen, side: link.adjacentSide, from: 0, to: 1, width: wall.length,
+      texturedFinish(wall.paintSheen) !== texturedFinish(owner.paintSheen) ||
+      (wall.plasterVariationPercent ?? 100) !== (owner.plasterVariationPercent ?? 100)
+      ? [{ paintColor, paintRoughness, paintSheen: wall.paintSheen, ...plasterVariation(wall), side: link.adjacentSide, from: 0, to: 1, width: wall.length,
           bottom, top: bottom + (wall.height ?? roomHeight), u: 0, v: 0, layer: -1 }]
       : [];
     const inside = wall.finishes?.filter(face => face.side === link.adjacentSide) ?? [];

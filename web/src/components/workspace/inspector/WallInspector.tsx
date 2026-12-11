@@ -31,6 +31,7 @@ export function WallInspector({ wallId }: { wallId: string }) {
   const setWallPaint = useDesignStore((s) => s.setWallPaint);
   const setWallLaminate = useDesignStore(s => s.setWallLaminate);
   const setWallPaintSheen = useDesignStore(s => s.setWallPaintSheen);
+  const setWallPlasterVariation = useDesignStore(s => s.setWallPlasterVariation);
   const setWallSidePaint = useDesignStore((s) => s.setWallSidePaint);
   const [anchor, setAnchor] = useState<'start' | 'end'>('end');
   const wallFinishRequest = useRef<AbortController | null>(null);
@@ -274,6 +275,9 @@ export function WallInspector({ wallId }: { wallId: string }) {
           <option value="fine-plaster">Fine plaster</option>
         </select>
       </Field>
+      {treatment?.paintSheen === 'fine-plaster' && <NumberField label="Plaster colour variation" unit="%"
+        min={0} max={100} step={1} value={treatment.plasterVariationPercent ?? 100}
+        onChange={percent => setWallPlasterVariation(roomId, wallId, percent)} />}
       {treatment?.paintColor && (
         <button
           type="button"

@@ -1792,7 +1792,7 @@ export function RoomScene({ room, localCoordinates = false }: { room: Space; loc
       {wallSegments.filter(seg => visibleWallIds.has(seg.wallId) &&
         (!seg.jointWithWallId || visibleWallIds.has(seg.jointWithWallId))).map((seg, i) => {
         const treatment = treatmentsByWall.get(seg.wallId);
-        const wallMat = wallPaintMaterial(treatment?.paintColor ?? '#e2e8f0', treatment?.paintSheen);
+        const wallMat = wallPaintMaterial(treatment?.paintColor ?? '#e2e8f0', treatment?.paintSheen, treatment?.plasterVariationPercent);
         const wall = room.walls.find((w) => w.id === seg.wallId);
         // Multi-layer wall: split the slice perpendicular to the wall
         // axis into one box per layer (e.g. brick + insulation + drywall).
@@ -2010,15 +2010,15 @@ function WallFinishSurface({ chord, face, thickness }: {
   const color = face.paintColor ?? '#e2e8f0';
   const material = laminate ? mat(color, {
     ...stockSurface(laminate.name, laminate.sheen, laminate.id), laminateMasterId: laminate.id,
-  }) : tiled ?? wallPaintMaterial(color, face.paintSheen);
+  }) : tiled ?? wallPaintMaterial(color, face.paintSheen, face.plasterVariationPercent);
 
   return <mesh name={laminate ? 'Wall laminate finish' : tile ? 'Wall ceramic finish' : 'Wall paint finish'}
     geometry={geometry} material={material} receiveShadow />;
 }
 
-function wallPaintMaterial(color: string, sheen: Parameters<typeof wallPaintRoughness>[0]) {
+function wallPaintMaterial(color: string, sheen: Parameters<typeof wallPaintRoughness>[0], plasterVariationPercent = 100) {
   if (sheen !== 'fine-plaster') return mat(color, { roughness: wallPaintRoughness(sheen) });
-  const key = 'fine-plaster|' + color;
+  const key = 'fine-plaster|' + color + '|' + plasterVariationPercent;
   const cached = getCachedMaterial(key);
   if (cached) return cached;
   const material = new THREE.MeshStandardMaterial({
@@ -2030,6 +2030,8 @@ function wallPaintMaterial(color: string, sheen: Parameters<typeof wallPaintRoug
   });
   material.customProgramCacheKey = () => 'fine-plaster';
   material.onBeforeCompile = shader => {
+    shader.uniforms.plasterVariation = { value: .55 * plasterVariationPercent / 100 };
+    shader.fragmentShader = 'uniform float plasterVariation;\n' + shader.fragmentShader;
     shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `
       #include <uv_vertex>
       vec3 plasterPoint = (modelMatrix * vec4(position, 1.0)).xyz;
@@ -2043,7 +2045,7 @@ function wallPaintMaterial(color: string, sheen: Parameters<typeof wallPaintRoug
     `);
     shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>',
       THREE.ShaderChunk.map_fragment.replace('diffuseColor *= sampledDiffuseColor;',
-        'diffuseColor.rgb = min(vec3(1.0), diffuseColor.rgb * (0.45 + 0.55 * dot(sampledDiffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)) / 0.248));'));
+        'diffuseColor.rgb = min(vec3(1.0), diffuseColor.rgb * mix(1.0, dot(sampledDiffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)) / 0.248, plasterVariation));'));
     shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>',
       'float roughnessFactor = mix(0.51, 0.86, texture2D(roughnessMap, vRoughnessMapUv).g);');
   };
@@ -3078,7 +3080,7 @@ function OpeningTrimLayer({ room, visibleWallIds, visibleWindowIds }: {
     ))}
     {masonry.map(p => <mesh key={p.key} name={p.key}
       position={[(p.x + p.width/2)*M, p.y*M, (p.z + p.depth/2)*M]} rotation={[0, -p.rotation*Math.PI/180, 0]}
-      material={wallPaintMaterial(p.paint?.paintColor ?? '#e2e8f0', p.paint?.paintSheen)} castShadow receiveShadow>
+      material={wallPaintMaterial(p.paint?.paintColor ?? '#e2e8f0', p.paint?.paintSheen, p.paint?.plasterVariationPercent)} castShadow receiveShadow>
       <OpeningProfileGeometry profile={p.geometry} />
     </mesh>)}
   </group>;

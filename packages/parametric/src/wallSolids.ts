@@ -327,6 +327,7 @@ export function wallJointChords(walls: Wall[], doors: NonNullable<Space['doors']
 
 export interface WallFinishSlice extends WallSideTreatment {
   paintSheen?: WallTreatment['paintSheen'];
+  plasterVariationPercent?: number;
   laminate?: WallTreatment['insideLaminate'];
   side: number;
   from: number;
@@ -374,7 +375,9 @@ export function wallFinishSlices(part: ReturnType<typeof wallSolidChords>[number
       finishes.push({ side, from: (start - station) / span, to: (end - station) / span, width: end - start,
         bottom, top, u: start - u0, v: bottom - v0, layer, tilePattern, paintColor,
         ...(laminate && { laminate }),
-        ...(treatment.paintSheen && { paintSheen: treatment.paintSheen }) });
+        ...(treatment.paintSheen && { paintSheen: treatment.paintSheen }),
+        ...(treatment.paintSheen === 'fine-plaster' && treatment.plasterVariationPercent !== undefined &&
+          { plasterVariationPercent: treatment.plasterVariationPercent }) });
     };
     addFace(inside, treatment.inside);
     if (!mask || treatment.outside) addFace(-inside, treatment.outside);
