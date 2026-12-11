@@ -2812,9 +2812,9 @@ def add_cove_aperture(edge, z, height, strip_color, lamp, output):
             source.data.size, source.data.size_y = length, breadth
             source.rotation_euler = rotation
             source.data.spread = math.radians(max(1, min(180, lamp.get('beamDeg', 140))))
-            set_fixture_output(source.data, color, watts*breadth/(width+2*height), lamp.get('normalizeLuminousOutput'))
+            set_fixture_output(source.data, color, watts*breadth/(width+2*height),
+                               lamp.get('normalizeLuminousOutput'), tint=strip_color)
             radiant_watts += source.data.energy
-            source.data.color = rgb
             source.visible_glossy = False
     radiance = radiant_watts / (math.pi * length * (width + 2*height))
     mat = ceiling_emission('Cove diffuser', strip_color, radiance)

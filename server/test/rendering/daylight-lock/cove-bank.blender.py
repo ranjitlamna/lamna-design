@@ -54,6 +54,24 @@ assert len([o for o in bpy.data.objects if o.name.startswith('Cove aperture')]) 
 print('PASS: three exposed faces share one rated output; position, beam, yaw, custom optics, aim, off and preview guards')
 
 r['reset_scene']()
+tinted = {**ceiling, 'coveColor': '#b5935a'}
+r['add_false_ceiling'](tinted, .5, lights=[lamp], overrides={lamp['id']:25}, physical_coves=True)
+sources = [bpy.data.objects['Cove aperture '+lamp['id']+' '+k].data for k in ('base', 'left', 'right')]
+rgb = tuple(a * b for a, b in zip(r['fixture_rgb'](lamp['color']), r['hex_to_rgba'](tinted['coveColor'])))
+material = next(o.data.materials[0] for o in bpy.data.objects if o.name.startswith('Cove strip')
+                and o.data.materials[0].node_tree.nodes.get('Principled BSDF').inputs['Emission Strength'].is_linked)
+shader = material.node_tree.nodes.get('Principled BSDF')
+for actual, expected in zip(shader.inputs['Emission Color'].default_value, (*rgb, 1)):
+    assert math.isclose(actual, expected, abs_tol=1e-6), (actual, expected)
+luminance = sum(channel * weight for channel, weight in zip(rgb, (.2126, .7152, .0722)))
+radiant_watts = sum(light.energy for light in sources)
+assert math.isclose(radiant_watts * luminance, lamp['power'] * .5 * .25, abs_tol=1e-6)
+radiance = shader.inputs['Emission Strength'].links[0].from_node.inputs[1].default_value
+assert math.isclose(radiance * math.pi * sum(light.size * light.size_y for light in sources),
+                    radiant_watts, rel_tol=1e-6)
+print('PASS: the exposed diffuser and its apertures agree after photometric tint compensation')
+
+r['reset_scene']()
 concealed = {**ceiling, 'concealedCove': {'trayThicknessMm': 18, 'emitterOffsetMm': 23}}
 handled = r['add_false_ceiling'](concealed, .5, lights=[lamp], overrides={lamp['id']:25})
 assert handled == {lamp['id']}
