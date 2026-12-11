@@ -237,6 +237,7 @@ const traditionalChandelierBulbs = [
   [-.3586, .4385, .1728], [.0147, .4385, -.3707], [-.0016, .4385, .3705],
 ] as const;
 
+const wovenRattanPendantId = 'built-in:decor:studio-woven-rattan-pendant';
 const frostedDomePendantId = 'built-in:decor:studio-frosted-dome-pendant';
 const ornateChandelierId = 'built-in:decor:studio-chandelier-03';
 
@@ -292,6 +293,7 @@ export function furnitureLampSettings(item: DecorInstance): DecorInstance['lamp'
   if (item.catalogItemId === ornateChandelierId) return item.lamp ?? { on: false, lumens: 315, kelvin: 2700 };
   if (hasTraditionalChandelierOptics(item)) return item.lamp ?? { on: false, lumens: 1260, kelvin: 2700 };
   if (hasFrostedDomeOptics(item)) return item.lamp ?? { on: true, lumens: 650, kelvin: 3000 };
+  if (item.catalogItemId === wovenRattanPendantId) return item.lamp ?? { on: true, lumens: 450, kelvin: 2700 };
   if (collectionById.get(item.catalogItemId)?.group === 'lighting') {
     return item.lamp ?? { on: true, lumens: 650, kelvin: 3000 };
   }
@@ -303,10 +305,11 @@ export function furnitureLampSettings(item: DecorInstance): DecorInstance['lamp'
 /** Photometry for known catalogue meshes. Imported user models remain geometry-only. */
 export function supplierLampOptics(item: DecorInstance) {
   const frostedDome = hasFrostedDomeOptics(item);
+  const wovenRattan = item.catalogItemId === wovenRattanPendantId && !item.catalogModel?.modelUrl;
   // Legacy placements were décor only. Until a lamp setting is saved, they
   // must not disable the room's fallback lighting.
   const ornateChandelier = item.catalogItemId === ornateChandelierId && !!item.lamp && !item.catalogModel?.modelUrl;
-  if (!frostedDome && !ornateChandelier && !hasTraditionalChandelierOptics(item)) return;
+  if (!frostedDome && !wovenRattan && !ornateChandelier && !hasTraditionalChandelierOptics(item)) return;
   const lamp = furnitureLampSettings(item)!;
   const fit = furnitureModelFit(item)!;
   const yaw = item.orientation * Math.PI / 180;
@@ -314,16 +317,19 @@ export function supplierLampOptics(item: DecorInstance) {
   // The dome GLB's bulb is centred 198.64 mm above the lowest mesh vertex
   // and measures 71.12 × 71.12 × 85.65 mm before fitting.
   const centers = ornateChandelier ? ornateChandelierCandles
-    : frostedDome ? [[0, .20875, 0]] as const : traditionalChandelierBulbs;
+    : frostedDome ? [[0, .20875, 0]] as const
+    : wovenRattan ? [[0, .196708, 0]] as const : traditionalChandelierBulbs;
   const radiusMm = ornateChandelier
     ? 14 * Math.min(fit.width / 780, fit.depth / 785, fit.height / 1041)
     : frostedDome
     ? Math.min(fit.width * .0824, fit.depth * .0824, fit.height * .045) * .8
+    : wovenRattan ? Math.min(fit.width * .0817, fit.depth * .0817, fit.height * .0489) * .8
     : Math.min(fit.width * .028, fit.depth * .025, fit.height * .04) * .67;
   const lumens = lamp.on ? lamp.lumens / centers.length : 0;
   return {
     material: ornateChandelier ? 'Chandelier_03_candle_tip'
-      : frostedDome ? 'modern_ceiling_globe' : 'lamps_classic_chandelier_1',
+      : frostedDome ? 'modern_ceiling_globe'
+      : wovenRattan ? 'Opal pendant bulb' : 'lamps_classic_chandelier_1',
     color: '#' + kelvinToRgbHex(lamp.kelvin).toString(16).padStart(6, '0'),
     radiusMm,
     lumens,

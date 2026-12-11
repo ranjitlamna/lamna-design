@@ -1497,8 +1497,8 @@ def allow_light_through_bulb_shadow(material):
 def light_supplier_bulbs(meshes, optics, output):
     bulb_materials = {}
     emitting_meshes = []
-    # The frosted dome has a fitted, closed diffuser and an opaque shade.
-    mesh_emitter = (optics['material'] == 'modern_ceiling_globe'
+    # Fitted closed diffusers emit from their visible surface in Cycles.
+    mesh_emitter = (optics['material'] in ('modern_ceiling_globe', 'Opal pendant bulb')
                     and bpy.context.scene.render.engine == 'CYCLES')
     radius = max(.001, optics['radiusMm'] / 1000)
     color = optics['color']

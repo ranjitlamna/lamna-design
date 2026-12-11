@@ -132,6 +132,7 @@ const collections: Collection[] = [
   ] },
   { category: 'decor-lighting', mount: 'ceiling', kind: 'art', models: [
     ['studio-frosted-dome-pendant', 'Frosted dome pendant', 432, 432, 952],
+    ['studio-woven-rattan-pendant', 'Woven rattan pendant', 453, 453, 863],
     ["studio-chandelier-03", "Ornate multi-arm chandelier", 780, 785, 1041],
     ["studio-chinese-chandelier", "Painted lantern chandelier", 878, 879, 748],
     ["studio-brass-diya-lantern", "Brass diya lantern", 123, 123, 381],

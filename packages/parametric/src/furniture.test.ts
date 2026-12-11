@@ -158,6 +158,17 @@ it('keeps the six fitted chandelier bulbs at the scaled and rotated mesh positio
   }
 });
 
+it('fits the woven pendant bulb and uses the saved lamp output', () => {
+  const lamp = { id: 'rattan', catalogItemId: 'built-in:decor:studio-woven-rattan-pendant',
+    position: { x: 2000, y: 1700 }, z: 1900, orientation: 45, scale: .8,
+    lamp: { on: true, lumens: 190, kelvin: 3500 } };
+  expect(furnitureModelUrl(lamp)).toBe('/furniture/studio-woven-rattan-pendant.glb');
+  const optics = supplierLampOptics(lamp)!;
+  expect(optics).toMatchObject({ material: 'Opal pendant bulb', lumens: 190 });
+  expect(optics.centers[0]).toEqual([2000, 1900 + 863 * .8 * .196708, 1700]);
+  expect(supplierLampOptics({ ...lamp, lamp: { ...lamp.lamp, on: false } })?.lumens).toBe(0);
+});
+
 it('keeps the frosted pendant bulb aligned after scaling and honors its switch', () => {
   const lamp = { id: 'dome', catalogItemId: 'built-in:decor:studio-frosted-dome-pendant',
     position: { x: 1800, y: 2400 }, z: 1700, orientation: 90, scale: 1,
