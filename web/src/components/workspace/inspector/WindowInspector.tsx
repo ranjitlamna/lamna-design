@@ -67,6 +67,13 @@ export function WindowInspector({ windowId }: { windowId: string }) {
           onChange={glazingColumns => updateWindow(roomId, windowId, { glazingColumns })} />
         <NumberField label="Glazing grid rows" unit="" min={1} max={6} precision={0} value={win.glazingRows ?? 1}
           onChange={glazingRows => updateWindow(roomId, windowId, { glazingRows })} />
+        {((win.glazingColumns ?? 1) > 1 || (win.glazingRows ?? 1) > 1) && <>
+          <NumberField label="Glazing bar width" min={8} max={75}
+            value={win.glazingBarWidth ?? Math.max(8, Math.min(26, (win.frameThickness ?? 50) / 2))}
+            onChange={glazingBarWidth => updateWindow(roomId, windowId, { glazingBarWidth })} />
+          {win.glazingBarWidth !== undefined && <button type="button" className="ws-btn"
+            onClick={() => updateWindow(roomId, windowId, { glazingBarWidth: undefined })}>Use standard bar width</button>}
+        </>}
       </>}
       {win.glazing === 'rated-clear-t70-v1' && <p className="text-xs text-[color:var(--muted-foreground)]">
         IEA Task 70 reference assembly without blinds. Visible transmission is 66% straight on. Use it on the exterior boundary of a closed room and render with Cycles.

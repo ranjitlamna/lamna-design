@@ -138,6 +138,13 @@ describe('opening geometry', () => {
     }
     const row = bars.filter(part => part.key.includes('-glazing-bar-1-row-1-'));
     expect(row.reduce((span, bar) => span + bar.width, 0) + 26 + 2*5).toBe(940);
+    const wider = { ...grid, glazingBarWidth: 48 };
+    const wideTrim = openingTrim(host, [], [wider], '#515558', 'satin');
+    const wideBars = wideTrim.filter(part => part.key.includes('-glazing-bar-'));
+    expect(wideBars.filter(bar => bar.key.includes('-column-')).every(bar => bar.width === 48)).toBe(true);
+    expect(wideBars.filter(bar => bar.key.includes('-row-')).every(bar => bar.height === 48)).toBe(true);
+    expect(wideTrim.filter(part => !wideBars.includes(part))).toEqual(trim.filter(part => !bars.includes(part)));
+    expect(openingInfill(host, wider, 'window')).toEqual(openingInfill(host, grid, 'window'));
     expect(openingTrim(host, [], [{ ...grid, frameThickness: 0 }]).some(part => part.key.includes('-glazing-bar-'))).toBe(false);
   });
   it('changes the window casing and rails without repainting the door, sill or seal', () => {

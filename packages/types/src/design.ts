@@ -818,6 +818,7 @@ export const WindowOpeningSchema = z.object({
   glazing: WindowGlazingSchema.optional(),
   glazingColumns: z.number().int().min(1).max(6).optional(),
   glazingRows: z.number().int().min(1).max(6).optional(),
+  glazingBarWidth: z.number().min(8).max(75).optional(),
   /** Jamb depth (mm), how far the frame protrudes into the opening. */
   jambDepth: nonNegativeDim.optional(),
   /** Sill projection (mm), how far the sill cap sticks out from the wall. */

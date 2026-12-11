@@ -188,7 +188,8 @@ export function openingTrim(wall: Wall, doors: NonNullable<Space['doors']>, wind
       // Fit applied bars to both faces of the same intact 6 mm pane.
       const barDepth = Math.min(12, (depth - 6)/2);
       if (barDepth <= 0 || (columns === 1 && rows === 1)) continue;
-      const barWidth = Math.min(26, rail, paneWidth/(4*columns), paneHeight/(4*rows));
+      const barWidth = Math.min(opening.glazingBarWidth ?? Math.min(26, rail),
+        paneWidth/(4*columns), paneHeight/(4*rows));
       const windowColor = frameColor ?? '#fafaf9';
       const paneCenterY = sill + o.height/2;
       for (const side of [-1, 1]) {
