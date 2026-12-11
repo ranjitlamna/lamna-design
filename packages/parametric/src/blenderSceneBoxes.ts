@@ -490,6 +490,8 @@ export function looseRecordToModule(m: Record<string, unknown>): Module {
     massingPitchDeg: typeof m.massingPitchDeg === 'number' ? m.massingPitchDeg : undefined,
     massingRollDeg: typeof m.massingRollDeg === 'number' ? m.massingRollDeg : undefined,
     massingRoughness: typeof m.massingRoughness === 'number' ? m.massingRoughness : undefined,
+    massingOakGrainDirection: m.massingOakGrainDirection === 'horizontal' || m.massingOakGrainDirection === 'vertical'
+      ? m.massingOakGrainDirection : undefined,
     ...(m.clearGlassShelves === true && { clearGlassShelves: true as const }),
     ...(frontEdgeRadius.success && frontEdgeRadius.data !== undefined && { frontEdgeRadiusMm: frontEdgeRadius.data }),
     massingProfile: m.massingProfile as Module['massingProfile'],

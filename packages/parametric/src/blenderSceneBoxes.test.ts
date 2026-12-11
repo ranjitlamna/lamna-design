@@ -766,6 +766,17 @@ describe('moduleToBlenderBoxes', () => {
     const rotatedUv = header!.geometry!.cornerUvMetres!;
     expect(linked!.geometry!.cornerUvMetres).toEqual(originalUv);
     expect(rotatedUv).toEqual(originalUv.map((_, i) => i % 2 ? originalUv[i - 1] : -originalUv[i + 1]!));
+    const [vertical] = moduleToBlenderBoxes({ ...mass, width: 2200, height: 240, depth: 200,
+      massingProfile: undefined, massingOakGrainDirection: 'vertical' });
+    expect(vertical!.geometry!.cornerUvMetres).toEqual(originalUv);
+    expect(vertical!.geometry!.positions).toEqual(header!.geometry!.positions);
+    const [horizontal] = moduleToBlenderBoxes({ ...mass, massingOakGrainDirection: 'horizontal' });
+    const uprightUv = unrotated!.geometry!.cornerUvMetres!;
+    expect(horizontal!.geometry!.cornerUvMetres).toEqual(
+      uprightUv.map((_, i) => i % 2 ? uprightUv[i - 1] : -uprightUv[i + 1]!));
+    const linkedFinish = { ...mass, localMaterialId: 'other-finish' };
+    expect(moduleToBlenderBoxes({ ...linkedFinish, massingOakGrainDirection: 'horizontal' }))
+      .toEqual(moduleToBlenderBoxes(linkedFinish));
   });
 
   it('wraps curved bodies in physical perimeter metres with a single rear join', () => {

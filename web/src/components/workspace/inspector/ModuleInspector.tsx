@@ -23,6 +23,7 @@ import {
   isBlindCorner,
   classicalShakerFace,
   verticalGrooveFace,
+  customBodyStockVeneer,
   groovedMassingProfile,
   resolveCabinetStack,
   setShutterRegionFinish,
@@ -747,6 +748,19 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
       {mod.type === 'massing' ? (
         <>
           <SectionHeader title="Massing (3D)" />
+          {customBodyStockVeneer(mod) === 'oak' && <label className="grid gap-1">
+            <span className="text-xs">Natural oak grain</span>
+            <select className="ws-input w-full" value={mod.massingOakGrainDirection ?? 'auto'}
+              onChange={event => {
+                const direction = event.target.value;
+                set({ massingOakGrainDirection: direction === 'horizontal' || direction === 'vertical'
+                  ? direction : undefined });
+              }}>
+              <option value="auto">Automatic</option>
+              <option value="horizontal">Horizontal</option>
+              <option value="vertical">Vertical</option>
+            </select>
+          </label>}
           {!mod.massingProfile && !mod.importMeshGeometry && mod.width >= 100 && mod.depth >= 12 && (
             <button
               type="button"

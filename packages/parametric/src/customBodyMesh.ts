@@ -18,7 +18,13 @@ export function customBodySmoothAngle(mod: Module): number | undefined {
 /** Keep veneer along the span of long horizontal casework, and upright on surrounds. */
 export function customBodyVeneerUvMetres(mod: Module, body: RenderBodyMesh): number[] {
   const metres = body.cornerUvMetres ?? customBodyCornerUvMetres(body);
-  if (mod.width < 2 * Math.max(mod.height, mod.depth)) return metres;
+  const direction = mod.type === 'massing' && customBodyStockVeneer(mod) === 'oak'
+    ? mod.massingOakGrainDirection
+    : undefined;
+  const horizontal = direction === undefined
+    ? mod.width >= 2 * Math.max(mod.height, mod.depth)
+    : direction === 'horizontal';
+  if (!horizontal) return metres;
   const rotated = new Array<number>(metres.length);
   for (let i = 0; i < metres.length; i += 2) {
     rotated[i] = -metres[i + 1]!;
