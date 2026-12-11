@@ -1173,6 +1173,10 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
         elif finish in ('horizontal-oak-front', 'walnut-veneer-scan'):
             nodes, links = mat.node_tree.nodes, mat.node_tree.links
             uv = nodes.new('ShaderNodeTexCoord').outputs['UV']
+            if photo_uv_map:
+                projection = nodes.new('ShaderNodeUVMap')
+                projection.uv_map = photo_uv_map
+                uv = projection.outputs['UV']
             walnut = finish == 'walnut-veneer-scan'
             scan = 'walnut-veneer' if walnut else 'oak-front'
             links.new(surface_map(mat, scan + '-color.jpg', uv, color_space='sRGB'), bsdf.inputs['Base Color'])
@@ -1185,6 +1189,7 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
             links.new(satin.outputs[0], bsdf.inputs['Roughness'])
             pores = nodes.new('ShaderNodeNormalMap')
             pores.inputs['Strength'].default_value = 1.0
+            # Keep the original face tangents on the walls of the cuts.
             links.new(surface_map(mat, scan + '-normal.jpg', uv), pores.inputs['Color'])
             links.new(pores.outputs['Normal'], bsdf.inputs['Normal'])
         elif finish in ('teak-veneer', 'oak-veneer', 'stained-teak-veneer'):
@@ -2110,6 +2115,19 @@ def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness
         if inner_finish == 'oak-veneer' and not (inner_face or {}).get('id'):
             inner_finish = finish
     veneer = ('teak-veneer', 'oak-veneer', 'stained-teak-veneer', 'walnut-veneer-scan')
+    routed_veneer_uv = None
+
+    def front_veneer_uv(face_finish, u, v, face_size):
+        along_run = location_m[0] * math.cos(rotation_z) + location_m[1] * math.sin(rotation_z)
+        sheet_u = u * face_size[0] + along_run
+        sheet_v = v * face_size[1] + location_m[2]
+        if face_finish == 'horizontal-oak-front':
+            return (sheet_v, -sheet_u) if vertical_oak_grain else (sheet_u, sheet_v)
+        # The walnut scan is 1.8 m square with its grain along V.
+        if face_size[0] >= face_size[1]:
+            return (-sheet_v / 1.8, sheet_u / 1.8)
+        return (sheet_u / 1.8, sheet_v / 1.8)
+
     if panel_samples or albedo or cabinet_roughness or cabinet_normal or band_finish or finish == 'horizontal-oak-front' or finish in veneer or inner_finish in veneer or (inner_face and inner_face.get('albedo')):
         uv = obj.data.uv_layers.active
         width, depth, height = size_m
@@ -2152,19 +2170,8 @@ def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness
                     y = v * face_size[1] * 1000 - custom['offsetYmm']
                     uv.data[index].uv = (.5 + (x*math.cos(angle) + y*math.sin(angle))/custom['widthMm'],
                                          .5 + (y*math.cos(angle) - x*math.sin(angle))/custom['heightMm'])
-                elif face_finish == 'horizontal-oak-front' and not banded:
-                    # One scanned metre per UV repeat. Carry the sheet across adjoining
-                    # leaves in the cabinet's width direction, including rotated runs.
-                    along_run = location_m[0] * math.cos(rotation_z) + location_m[1] * math.sin(rotation_z)
-                    sheet_u = u * face_size[0] + along_run
-                    sheet_v = v * face_size[1] + location_m[2]
-                    uv.data[index].uv = (sheet_v, -sheet_u) if vertical_oak_grain else (sheet_u, sheet_v)
-                elif face_finish == 'walnut-veneer-scan' and not banded:
-                    # The walnut scan is 1.8 m square with the grain along V.
-                    along_run = location_m[0] * math.cos(rotation_z) + location_m[1] * math.sin(rotation_z)
-                    sheet_u = u * face_size[0] + along_run
-                    sheet_v = v * face_size[1] + location_m[2]
-                    uv.data[index].uv = (-sheet_v / 1.8, sheet_u / 1.8) if face_size[0] >= face_size[1] else (sheet_u / 1.8, sheet_v / 1.8)
+                elif face_finish in ('horizontal-oak-front', 'walnut-veneer-scan') and not banded:
+                    uv.data[index].uv = front_veneer_uv(face_finish, u, v, face_size)
                 elif face_finish in veneer and not banded and not mapping:
                     # Align the scanned grain with the long dimension of each face.
                     length, span = face_size
@@ -2177,6 +2184,22 @@ def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness
                         uv.data[index].uv = (u * length + .5, v * span + .5)
                 else:
                     uv.data[index].uv = ((u + .5) * extent[0] + offset[0], (v + .5) * extent[1] + offset[1])
+        if (shutter_routes and not routed_core and cabinet_front and
+                finish in ('horizontal-oak-front', 'walnut-veneer-scan') and
+                not (panel_samples or albedo or laminate_master_id or cabinet_roughness or cabinet_normal)):
+            # Carry the visible veneer across the groove, using the same front
+            # coordinates on the cut surfaces and the original outer face.
+            projected = obj.data.uv_layers.new(name='Routed veneer projection', do_init=True)
+            for face in obj.data.polygons:
+                if stock_face(face):
+                    continue
+                for index in face.loop_indices:
+                    p = obj.data.vertices[obj.data.loops[index].vertex_index].co
+                    projected.data[index].uv = front_veneer_uv(finish, p.x, p.z, (width, height))
+            obj.data.uv_layers.active = uv
+            uv.active_render = True
+            routed_veneer_uv = projected.name
+
     def photo_wrap(side, path, master):
         mapping = (laminate_mappings or {}).get(path)
         custom = (panel_samples or {}).get(side)
@@ -2185,7 +2208,7 @@ def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness
         return dict(repeat_bounds=mapping[1] if mapping[1] != (0., 0., 1., 1.) else None,
                     mirror_photo=bool(master and (not custom or custom.get('wrap') == 'mirror')))
 
-    obj.data.materials.append(make_pbr_material(f"{name}-mat", color, roughness, metallic, albedo_path=albedo, finish=finish, sheen=sheen, clearcoat=clearcoat, panel_uv=bool((panel_samples or {}).get('outer')), surface_relief=surface_relief, cabinet_roughness=cabinet_roughness, cabinet_normal=cabinet_normal, cabinet_roughness_range=cabinet_roughness_range, brush_yaw=rotation_z if horizontal_brush else None, veneer_roughness_override=veneer_roughness_override, **photo_wrap('outer', albedo, laminate_master_id)))
+    obj.data.materials.append(make_pbr_material(f"{name}-mat", color, roughness, metallic, albedo_path=albedo, finish=finish, sheen=sheen, clearcoat=clearcoat, panel_uv=bool((panel_samples or {}).get('outer')), surface_relief=surface_relief, cabinet_roughness=cabinet_roughness, cabinet_normal=cabinet_normal, cabinet_roughness_range=cabinet_roughness_range, photo_uv_map=routed_veneer_uv, brush_yaw=rotation_z if horizontal_brush else None, veneer_roughness_override=veneer_roughness_override, **photo_wrap('outer', albedo, laminate_master_id)))
     if inner_face:
         obj.data.materials.append(make_pbr_material(name+'-inner', inner_face['color'], inner_face.get('roughness', .45),
                                 metallic=inner_face.get('metalness', 0), albedo_path=inner_face.get('albedo'),

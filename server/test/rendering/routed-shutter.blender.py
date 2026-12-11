@@ -49,3 +49,41 @@ for albedo in (None, uploaded):
         u, v = coord if albedo else (2.4 + (coord[0] - .5) * .6, 1.1 + (coord[1] - .5) * .7)
         assert math.isclose(loop.uv.x, u, abs_tol=1e-6) and math.isclose(loop.uv.y, v, abs_tol=1e-6)
 print('Passed. Verified blind depths, overlapping and through routes, stock sides and panel UVs.')
+
+for stock in ('Natural Oak', 'Walnut Veneer'):
+    finish = renderer['add_box']('Routed veneer', (.6, .018, .7), (1, 2, 1),
+                                finish=stock, cabinet_front=True, vertical_oak_grain=True,
+                                shutter_routes=[slot(-.10, -.07, -.30, .30, .5-3/18)])
+    mesh = finish.data
+    projection = mesh.uv_layers['Routed veneer projection']
+    assert mesh.uv_layers.active.name != projection.name
+    assert mesh.uv_layers.active.active_render and not projection.active_render
+    tangent_uv = mesh.uv_layers.active.data
+    per_vertex = {}
+    saw_remapped_loop = False
+    for face in mesh.polygons:
+        if face.center.y > -.005:
+            continue
+        for loop_index in face.loop_indices:
+            vertex = mesh.loops[loop_index].vertex_index
+            if abs(mesh.vertices[vertex].co.x) >= .299 or abs(mesh.vertices[vertex].co.z) >= .349:
+                continue
+            mapped = projection.data[loop_index].uv
+            if vertex in per_vertex:
+                assert (mapped - per_vertex[vertex]).length < 1e-6
+            per_vertex[vertex] = mapped.copy()
+            saw_remapped_loop |= (mapped - tangent_uv[loop_index].uv).length > .02
+    assert saw_remapped_loop and len(per_vertex) > 4
+    nodes = finish.data.materials[0].node_tree.nodes
+    texture = [node for node in nodes if node.type == 'TEX_IMAGE']
+    assert len(texture) == 3
+    assert all(node.inputs['Vector'].links[0].from_node.uv_map == projection.name for node in texture)
+    normal = next(node for node in nodes if node.type == 'NORMAL_MAP')
+    assert not normal.uv_map
+    plain = renderer['add_box']('Unrouted veneer', (.6, .018, .7), (1, 2, 1), finish=stock, cabinet_front=True)
+    assert 'Routed veneer projection' not in plain.data.uv_layers
+    raw = renderer['add_box']('Exposed veneer core', (.6, .018, .7), (1, 2, 1), finish=stock, cabinet_front=True,
+                              shutter_routes=[slot(-.10, -.07, -.30, .30, .5-3/18)],
+                              routed_core={'name': 'HDHMR', 'color': '#b89e73'})
+    assert 'Routed veneer projection' not in raw.data.uv_layers
+print('Passed. Verified continuous stock veneer across routed front faces with stable normal tangents.')
