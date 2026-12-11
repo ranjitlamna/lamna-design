@@ -37,6 +37,28 @@ it('binds the optional saddle linen to the seat and retains the original stool d
   expect(supplierUpholstery(ebonized)).toEqual(supplierUpholstery(linen));
 });
 
+it('keeps the mixer seal and geometry when selecting a metal finish', () => {
+  const mixer = { id: 'tap', catalogItemId: 'built-in:decor:studio-arched-mixer',
+    position: { x: 1000, y: 700 }, z: 900, orientation: 0, scale: 1 };
+  const variants = furnitureFinishVariants(mixer);
+  expect(variants).toEqual(['Polished chrome', 'Satin brass']);
+  const assetPath = furnitureModelUrl(mixer);
+  const bytes = readFileSync(new URL('../../../web/public' + assetPath, import.meta.url));
+  const asset = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)));
+  const extension = 'KHR_materials_variants';
+  expect(asset.extensions[extension].variants).toEqual(variants.map(name => ({ name })));
+  const [seal, metal] = asset.meshes[0].primitives;
+  expect(asset.materials[seal.material].name).toBe('Graphite seal');
+  expect(seal.extensions?.[extension]).toBeUndefined();
+  expect(asset.materials[metal.material].name).toBe('Satin chrome');
+  expect(metal.extensions[extension].mappings.map(({ material }: { material: number }) =>
+    asset.materials[material].name)).toEqual(variants);
+  for (const supplierVariant of variants) {
+    expect(furnitureModelUrl({ ...mixer, supplierVariant })).toBe(assetPath);
+    expect(furnitureModelFit({ ...mixer, supplierVariant })).toEqual(furnitureModelFit(mixer));
+  }
+});
+
 it('applies the graphite finish to the planter without recoloring the soil or foliage', () => {
   const item = { id: 'plant', catalogItemId: 'built-in:decor:studio-potted-plant-02',
     position: { x: 1500, y: 1200 }, z: 0, orientation: 0, scale: 1 };

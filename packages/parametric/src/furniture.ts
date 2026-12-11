@@ -243,6 +243,7 @@ export function furnitureFinishVariants(item: DecorInstance): string[] {
   if (hasApplianceFinishOptions(item)) return [...fridgeFinishes.keys()];
   if (item.catalogItemId === cushionPairId) return [...cushionPairFinishes];
   if (item.catalogItemId === oakLinenChairId) return [...scannedOakFinishes];
+  if (item.catalogItemId === 'built-in:decor:studio-arched-mixer') return ['Polished chrome', 'Satin brass'];
   if (item.catalogItemId === cloudSofaId) return [cloudLinenFinish];
   if (item.catalogItemId === saddleStoolId) return [saddleLinenFinish, saddleEbonizedFinish];
   if (item.catalogItemId === linenShirtId) return [wovenShirtFinish];
