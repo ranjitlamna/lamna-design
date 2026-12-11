@@ -6,6 +6,7 @@ import { DrawingNoteField, NumberField, TextField, SectionHeader } from './Field
 import { HardwareSheetButton } from '../HardwareSheetButton';
 import { ManufacturerFitting, HingeDatumEditor } from '../ManufacturerFitting';
 import { ShutterInlaySketch } from './ShutterInlaySketch';
+import { ModuleStyleSchema } from '@lamna/types';
 import type { DoorStyle, Module, ModuleStyle, WardrobeInternal, ModuleType } from '@lamna/types';
 import {
   wardrobeBoard,
@@ -961,13 +962,14 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
               <select aria-label="Glass frame finish" className="ws-input w-full"
                 value={style.glassFrameFinish ?? 'charcoal'}
                 onChange={event => {
-                  const finish = event.target.value;
-                  setModuleStyle(roomId, { ...style,
-                    glassFrameFinish: finish === 'powder-coated-black' || finish === 'satin-brass' ? finish : undefined });
+                  const value = event.target.value === 'charcoal' ? undefined : event.target.value;
+                  const finish = ModuleStyleSchema.shape.glassFrameFinish.parse(value);
+                  setModuleStyle(roomId, { ...style, glassFrameFinish: finish });
                 }}>
                 <option value="charcoal">Charcoal</option>
                 <option value="powder-coated-black">Powder-coated black</option>
                 <option value="satin-brass">Satin brass</option>
+                <option value="satin-bronze">Satin bronze</option>
               </select>
             </label>
             <NumberField label="Glass frame width" value={style.glassFrameWidthMm}

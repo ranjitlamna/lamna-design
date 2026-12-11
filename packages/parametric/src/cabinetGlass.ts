@@ -14,6 +14,7 @@ export const CABINET_GLASS_FILM_IOR: Record<CabinetGlassCoating, number> = {
 const cabinetGlassFrameFinishes = {
   'powder-coated-black': { color: '#303234', roughness: .48, metalness: 0, radiusMm: .6 },
   'satin-brass': { color: '#d9b77a', roughness: .32, metalness: 1, radiusMm: .6 },
+  'satin-bronze': { color: '#a17a55', roughness: .36, metalness: 1, radiusMm: .6 },
 } as const;
 
 export const CABINET_GLASS_TINTS = {

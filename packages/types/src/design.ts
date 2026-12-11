@@ -1371,7 +1371,7 @@ export const ModuleStyleSchema = z.object({
   glassThicknessMm: z.number().min(3).max(12).optional(),
   glassRoughness: z.number().min(.005).max(.15).optional(),
   glassCoating: CabinetGlassCoatingSchema.optional(),
-  glassFrameFinish: z.enum(['powder-coated-black', 'satin-brass']).optional(),
+  glassFrameFinish: z.enum(['powder-coated-black', 'satin-brass', 'satin-bronze']).optional(),
   /** Optional optical tint for presentation glass fronts. Omission preserves clear glass. */
   glassTint: z.enum(['smoke', 'bronze']).optional(),
   glassTexture: z.literal('reeded').optional(),

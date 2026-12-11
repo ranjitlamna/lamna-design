@@ -246,6 +246,7 @@ describe('moduleToBlenderBoxes', () => {
   it.each([
     ['powder-coated-black', '#303234', .48, 0],
     ['satin-brass', '#d9b77a', .32, 1],
+    ['satin-bronze', '#a17a55', .36, 1],
   ] as const)('exports %s on the surround without changing the pane or frame placement', (glassFrameFinish, color, roughness, metallic) => {
     const originalStyle = { doorStyle: 'glass' as const, glassFrameWidthMm: 24, glassTint: 'bronze' as const, revealMm: 2 };
     const style = { ...originalStyle, glassFrameFinish };
