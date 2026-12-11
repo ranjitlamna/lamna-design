@@ -20,6 +20,14 @@ it('gives sheer more through-visibility than linen and keeps dim-out opaque', ()
   expect(curtainViewportOpacity(undefined)).toBe(curtainViewportOpacity('linen'));
 });
 
+it('reduces direct visibility as yarn becomes wider at the same thread pitch', () => {
+  const opening = [0.28, 0.09].map(area => (1 - 1.25 * (1 - Math.sqrt(area))) ** 2);
+  expect(curtainViewportOpacity('sheer', 125)).toBeCloseTo(1 - (opening[0]! + opening[1]!) / 2, 8);
+  expect(curtainViewportOpacity('sheer', 75)).toBeLessThan(curtainViewportOpacity('sheer'));
+  expect(curtainViewportOpacity('linen', 135)).toBeGreaterThan(curtainViewportOpacity('linen', 125));
+  expect(curtainViewportOpacity('dim-out', 75)).toBe(1);
+});
+
 it.each([[517.5, 2282, 130], [297, 1186.64, 130]] as const)('keeps 500 mm per repeat over a %s mm wide drape', (...size) => {
   const mesh = curtainViewportSheet(bedLinenMesh('curtain'));
   const uv = curtainWeaveUv(mesh, size);

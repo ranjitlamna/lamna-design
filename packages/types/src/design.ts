@@ -1784,6 +1784,8 @@ export const DecorInstanceSchema = z.object({
   bedFrameFabricColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   sofaArmShape: z.literal('rounded').optional(),
   curtainFabric: CurtainFabricSchema.optional(),
+  /** Yarn width relative to the stock weave at fixed thread spacing. */
+  curtainYarnWidthPercent: z.number().min(75).max(135).optional(),
   curtainOpeningPercent: z.number().min(0).max(100).optional(),
   pendantCableExtensionMm: z.number().min(0).max(10000).optional(),
   chaiseSide: z.enum(['left', 'right']).optional(),

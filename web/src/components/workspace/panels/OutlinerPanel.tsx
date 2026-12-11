@@ -338,6 +338,11 @@ export function OutlinerPanel() {
                               <option value="dim-out">Dim-out</option>
                             </select>
                           </Field>
+                          {item.curtainFabric !== 'dim-out' && <NumberField label="Curtain yarn width" unit="%"
+                            min={75} max={135} precision={0} value={item.curtainYarnWidthPercent ?? 100}
+                            onChange={percent => useDesignStore.getState().updateDecor(room.id, item.id, {
+                              curtainYarnWidthPercent: percent === 100 ? undefined : percent,
+                            })} />}
                           <NumberField label="Curtain opening" unit="%" min={0} max={100} precision={0}
                             value={item.curtainOpeningPercent ?? 100}
                             onChange={curtainOpeningPercent => useDesignStore.getState().updateDecor(room.id, item.id, { curtainOpeningPercent })} />

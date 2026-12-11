@@ -15,9 +15,14 @@ export function curtainViewportSheet(mesh: Cloth): Cloth {
 }
 
 /** Approximate direct visibility through the weave, not the fabric's diffuse transmission. */
-export function curtainViewportOpacity(fabric: DecorInstance['curtainFabric']): number {
-  // Midpoints of the native opening ranges, with opaque dim-out cloth.
-  return fabric === 'sheer' ? .815 : fabric === 'dim-out' ? 1 : .9665;
+export function curtainViewportOpacity(fabric: DecorInstance['curtainFabric'], yarnWidthPercent = 100): number {
+  if (fabric === 'dim-out') return 1;
+  // Match the stock opening bounds used by the native woven fabric.
+  const [open, dense] = fabric === 'sheer' ? [.28, .09] : [.055, .012];
+  if (yarnWidthPercent === 100) return 1 - (open + dense) / 2;
+  const width = yarnWidthPercent / 100;
+  const poreArea = (area: number) => Math.max(0, 1 - width * (1 - Math.sqrt(area))) ** 2;
+  return 1 - (poreArea(open) + poreArea(dense)) / 2;
 }
 
 export function curtainWeaveUv(sheet: Cloth, sizeMm: readonly [number, number, number]): Float32Array {

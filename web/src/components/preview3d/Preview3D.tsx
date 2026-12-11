@@ -2806,7 +2806,7 @@ function FurniturePrimitivePart({ part }: { part: FurniturePart }) {
 }
 
 function CurtainViewportMaterial({ part }: { part: FurniturePart }) {
-  const opacity = curtainViewportOpacity(part.curtainFabric);
+  const opacity = curtainViewportOpacity(part.curtainFabric, part.curtainYarnWidthPercent);
   const tone = useMemo(() => loadTex(weaveTone, false, 1, true), []);
   const roughness = useMemo(() => loadTex(weaveRoughness, false, 1, true), []);
   return <meshPhysicalMaterial color={part.color} roughness={part.roughness} sheen={.28}

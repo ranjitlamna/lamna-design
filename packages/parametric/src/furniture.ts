@@ -442,6 +442,7 @@ export interface FurniturePart {
   beddingDrape?: DecorInstance['beddingDrape'];
   beddingSupport?: true;
   curtainFabric?: DecorInstance['curtainFabric'];
+  curtainYarnWidthPercent?: number;
   curtainPanel?: CurtainPanel;
   curtainGather?: number;
   sheen?: number;
@@ -745,6 +746,9 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
         if ((p.linen === 'quilt' || p.linen === 'throw') && item.beddingDrape) placed.beddingDrape = item.beddingDrape;
         if (p.linen === 'curtain') {
           placed.curtainFabric = item.curtainFabric ?? 'linen';
+          if (placed.curtainFabric !== 'dim-out' && item.curtainYarnWidthPercent !== undefined) {
+            placed.curtainYarnWidthPercent = item.curtainYarnWidthPercent;
+          }
           placed.curtainPanel = x < 0 ? 'left' : 'right';
           const gather = curtainGatherForWidth(placed.size[0], placed.size[2], curtainPanelWidth(w * sx, 0), placed.curtainPanel);
           if (gather > 1) placed.curtainGather = gather;

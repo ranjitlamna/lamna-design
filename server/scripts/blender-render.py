@@ -551,9 +551,9 @@ def fabric_pore_visibility(nodes, links, thickness_ratio):
     return scalar('MULTIPLY', scalar('SUBTRACT', arc, chord), 2 / math.pi)
 
 
-def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metallic: float = 0.0, albedo_path=None, finish='', plan_mapping=False, plan_rotation=0, plan_repeat=(1000, 1000), sheen=0, emission=0, curtain_fabric='linen', clearcoat=0, repeat_bounds=None, panel_uv=False, slab_top=None, surface_relief=None, mirror_photo=False, smooth_slab_return=False, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, photo_uv_map=None, brush_yaw=None, stone_tint=None, stone_relief_percent=100, veneer_roughness_override=False, plaster_variation_percent=100):
+def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metallic: float = 0.0, albedo_path=None, finish='', plan_mapping=False, plan_rotation=0, plan_repeat=(1000, 1000), sheen=0, emission=0, curtain_fabric='linen', clearcoat=0, repeat_bounds=None, panel_uv=False, slab_top=None, surface_relief=None, mirror_photo=False, smooth_slab_return=False, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, photo_uv_map=None, brush_yaw=None, stone_tint=None, stone_relief_percent=100, veneer_roughness_override=False, plaster_variation_percent=100, curtain_yarn_width_percent=100):
     cabinet_roughness_range = tuple(cabinet_roughness_range) if cabinet_roughness and cabinet_roughness_range else None
-    key = (color_hex, roughness, metallic, albedo_path, finish, plan_mapping, plan_rotation, plan_repeat, sheen, emission, curtain_fabric, clearcoat, repeat_bounds, panel_uv, slab_top, surface_relief, mirror_photo, smooth_slab_return, cabinet_roughness, cabinet_normal, cabinet_roughness_range, photo_uv_map, brush_yaw, stone_tint, stone_relief_percent, veneer_roughness_override, plaster_variation_percent)
+    key = (color_hex, roughness, metallic, albedo_path, finish, plan_mapping, plan_rotation, plan_repeat, sheen, emission, curtain_fabric, clearcoat, repeat_bounds, panel_uv, slab_top, surface_relief, mirror_photo, smooth_slab_return, cabinet_roughness, cabinet_normal, cabinet_roughness_range, photo_uv_map, brush_yaw, stone_tint, stone_relief_percent, veneer_roughness_override, plaster_variation_percent, curtain_yarn_width_percent)
     if key in material_cache:
         return material_cache[key]
     mat = bpy.data.materials.new(name=name)
@@ -982,6 +982,11 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                     links.new(tone.outputs[0], hem_tint.inputs[2])
                     fabric_color = hem_tint.outputs[0]
                     links.new(fabric_color, bsdf.inputs['Base Color'])
+                if finish == 'curtain-sheet' and openness[0] > 0 and curtain_yarn_width_percent != 100:
+                    # At fixed thread pitch the square pore narrows in both directions.
+                    relative_yarn_width = curtain_yarn_width_percent / 100
+                    openness = tuple(max(0, 1 - relative_yarn_width * (1 - math.sqrt(area))) ** 2
+                                     for area in openness)
                 diffuse_back = nodes.new('ShaderNodeBsdfTranslucent')
                 links.new(fabric_color, diffuse_back.inputs['Color'])
                 links.new(bump.outputs['Normal'], diffuse_back.inputs['Normal'])
@@ -4363,7 +4368,8 @@ def build_scene(scene, use_ies=True):
                     finish = 'woven'
                 mesh.materials.append(make_pbr_material(name, part['color'], part['roughness'], finish=finish,
                     plan_repeat=(fabric_width,fabric_length), sheen=.28,
-                    curtain_fabric=part.get('curtainFabric', 'linen')))
+                    curtain_fabric=part.get('curtainFabric', 'linen'),
+                    curtain_yarn_width_percent=part.get('curtainYarnWidthPercent', 100)))
                 add_linen_edges(obj, geometry, part.get('linen'), part['color'])
                 continue
             downward_area = (part.get('lightBulb') or {}).get('downwardArea', False)
