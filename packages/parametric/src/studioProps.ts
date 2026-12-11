@@ -115,6 +115,7 @@ const collections: Collection[] = [
   ] },
   { category: 'decor-plants', mount: 'floor', kind: 'plant', models: [
     ["studio-potted-plant-01", "Leafy plant in pedestal pot", 587, 634, 1350],
+    ['studio-potted-olive-tree', 'Olive tree in an ivory planter', 1140, 1168, 2086],
     ["studio-potted-plant-02", "Arrowhead plant in round pot", 701, 657, 841],
     ["studio-planter-box-01", "Short timber trough planter", 913, 414, 425],
     ["studio-planter-box-02", "Long timber trough planter", 1252, 467, 453],
