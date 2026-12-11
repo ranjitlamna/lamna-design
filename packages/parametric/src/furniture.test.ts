@@ -30,6 +30,11 @@ it('binds the optional saddle linen to the seat and retains the original stool d
   expect(furnitureModelUrl(linen)).toBe('/furniture/studio-saddle-counter-stool-linen.glb');
   expect(furnitureModelFit(linen)).toEqual(furnitureModelFit(item));
   expect(supplierUpholstery(linen)).toMatchObject({ materialPrefix: 'Oatmeal saddle linen', keepBaseColorTexture: true });
+  const ebonized = { ...linen, supplierVariant: 'Ebonized oak and linen' };
+  expect(furnitureFinishVariants(item)).toContain(ebonized.supplierVariant);
+  expect(furnitureModelUrl(ebonized)).toBe('/furniture/studio-saddle-counter-stool-ebonized.glb');
+  expect(furnitureModelFit(ebonized)).toEqual(furnitureModelFit(item));
+  expect(supplierUpholstery(ebonized)).toEqual(supplierUpholstery(linen));
 });
 
 it('applies the graphite finish to the planter without recoloring the soil or foliage', () => {

@@ -55,6 +55,7 @@ const oakLinenChairId = 'built-in:decor:studio-oak-linen-dining-chair';
 const scannedOakFinishes = ['Scanned oak 1', 'Scanned oak 2'];
 const saddleStoolId = 'built-in:decor:studio-saddle-counter-stool';
 const saddleLinenFinish = 'Woven oatmeal linen';
+const saddleEbonizedFinish = 'Ebonized oak and linen';
 const linenShirtId = 'built-in:decor:studio-hanging-linen-shirt';
 const wovenShirtFinish = 'Textured linen with pocket';
 const callaArrangementId = 'built-in:decor:studio-flowers-calla';
@@ -83,6 +84,9 @@ export function hasEditableUpholstery(item: DecorInstance) {
 export function builtInFurnitureModelUrl(catalogItemId: string, variant?: string) {
   if (catalogItemId === cloudSofaId && variant === cloudLinenFinish) {
     return '/furniture/studio-sofa-cloud-scanned-linen.glb';
+  }
+  if (catalogItemId === saddleStoolId && variant === saddleEbonizedFinish) {
+    return '/furniture/studio-saddle-counter-stool-ebonized.glb';
   }
   if (catalogItemId === saddleStoolId && variant === saddleLinenFinish) {
     return '/furniture/studio-saddle-counter-stool-linen.glb';
@@ -134,7 +138,8 @@ function hasStudioSofaWeave(item: DecorInstance) {
 
 function studioPropFabricSlot(item: DecorInstance) {
   if (item.catalogModel?.modelUrl) return;
-  if (item.catalogItemId === saddleStoolId && item.supplierVariant === saddleLinenFinish) return 'Oatmeal saddle linen';
+  if (item.catalogItemId === saddleStoolId &&
+    (item.supplierVariant === saddleLinenFinish || item.supplierVariant === saddleEbonizedFinish)) return 'Oatmeal saddle linen';
   if (item.catalogItemId === linenShirtId && item.supplierVariant === wovenShirtFinish) {
     return wovenShirtFinish;
   }
@@ -234,7 +239,7 @@ export function furnitureFinishVariants(item: DecorInstance): string[] {
   if (item.catalogItemId === cushionPairId) return [...cushionPairFinishes];
   if (item.catalogItemId === oakLinenChairId) return [...scannedOakFinishes];
   if (item.catalogItemId === cloudSofaId) return [cloudLinenFinish];
-  if (item.catalogItemId === saddleStoolId) return [saddleLinenFinish];
+  if (item.catalogItemId === saddleStoolId) return [saddleLinenFinish, saddleEbonizedFinish];
   if (item.catalogItemId === linenShirtId) return [wovenShirtFinish];
   if (item.catalogItemId === callaArrangementId) return [clearVaseFinish];
   if (item.catalogItemId === leaningLinenPillowId) return [fullLoftFinish];
