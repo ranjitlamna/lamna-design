@@ -22,7 +22,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 import type { CabinetGlassCoating, LightFixture, RenderLightingInput, Space, Wall, WallTreatment, WindowOpening, Worktop } from '@lamna/types';
-import { automaticWorktopForDisplay, moduleCarcassCenterYMm, modulePlanCenter, worktopReplacesAutomaticTop, openingInfill, openingTrim, displayWorktopTopZ, stockSurface, edgeBandStockSurface, colorForMaterialName, wallSolidChords, wallFinishSlices, wallPaintRoughness, type WallFinishSlice, blenderSunFromDesignState, looseRecordToModule, moduleToBlenderBoxes, roomServicePointPlates } from '@lamna/parametric';
+import { automaticWorktopForDisplay, moduleCarcassCenterYMm, modulePlanCenter, worktopReplacesAutomaticTop, openingArchMasonry, openingInfill, openingTrim, displayWorktopTopZ, stockSurface, edgeBandStockSurface, colorForMaterialName, wallSolidChords, wallFinishSlices, wallPaintRoughness, type WallFinishSlice, blenderSunFromDesignState, looseRecordToModule, moduleToBlenderBoxes, roomServicePointPlates } from '@lamna/parametric';
 import { wardrobeLedStrip } from '@lamna/parametric';
 import { prisma } from '../db.js';
 import { env } from '../config/env.js';
@@ -80,6 +80,8 @@ interface BlenderModule {
   localMaterialId?: string;
   edgeBand?: { code: string; faces: number[]; roughness?: number; clearcoat?: number; surfaceRelief?: 'hpl-suede'; finish?: { color: string; albedo?: string } };
   geometry?: import('@lamna/parametric').RenderBodyMesh;
+  archWallPaintSheen?: WallTreatment['paintSheen'];
+  openingProfile?: true;
   x: number;
   z: number;
   width: number;
@@ -397,7 +399,15 @@ export function projectStateToScene(
                 logger.warn({ wallId: wall.id, windowId: win.id, requestedMm: win.width, availableMm: available },
                   'Render window clipped to host wall; position is the opening start offset');
               }
-              trim.push(openingInfill(wall, win, 'window'));
+              trim.push(...openingArchMasonry(wall, win).map(part => ({
+                ...part,
+                color: treatment?.paintColor ?? '#e9e3d8',
+                roughness: treatment?.paintSheen ? wallPaintRoughness(treatment.paintSheen) : .85,
+                materialName: 'interior-paint',
+                archWallPaintSheen: treatment?.paintSheen,
+              })));
+              const { previewGeometry: _previewGeometry, ...pane } = openingInfill(wall, win, 'window');
+              trim.push(pane);
             }
           }
           const solids = wallSolidChords(wall, doors, windows);

@@ -166,7 +166,9 @@ import {
   isLegacyFullRoomBoardLayout,
   visibleFloorTileRegions,
   type FloorTileRegion,
+  openingArchMasonry,
   openingTrim,
+  type WindowProfileGeometry,
   roomSkirting,
   roomServicePointPlates,
   fillerDisplayBox,
@@ -1845,7 +1847,7 @@ export function RoomScene({ room, localCoordinates = false }: { room: Space; loc
               ? mat('#e7edeb', { transparent: true, opacity: .96, roughness: .56 })
               : mat('#bae6fd', { transparent: true, opacity: frame.glazing === 'anti-reflective' ? .12 : .45 })}
           >
-            <boxGeometry args={frame.size} />
+            {frame.geometry ? <OpeningProfileGeometry profile={frame.geometry} /> : <boxGeometry args={frame.size} />}
           </mesh>
         ) : frame.doorParts?.map(part => part.materialName === 'stained-teak-veneer'
           ? <VeneeredDoorPart key={part.key} part={part} /> : (
@@ -1861,7 +1863,7 @@ export function RoomScene({ room, localCoordinates = false }: { room: Space; loc
         ))
       )}
 
-      <OpeningTrimLayer room={room} />
+      <OpeningTrimLayer room={room} visibleWallIds={visibleWallIds} visibleWindowIds={visibleWindowIds} />
       {structures.map(box => (
         <mesh key={box.kind + ':' + box.id} name={'structure:' + box.id}
           position={[box.x * M, box.y * M, box.z * M]} rotation={[0, -box.rotation * Math.PI / 180, 0]}
@@ -3031,16 +3033,45 @@ function poseFor(d: DecorPlacement, index: number, aabb: RoomAabb, tallest: Retu
  * `openingFrames`) so the trim sits flush against the wall thickness even
  * when the opening kind didn't store its own frame depth.
  */
-function OpeningTrimLayer({ room }: { room: Space }) {
-  const parts = useMemo(() => [...roomSkirting(room), ...roomServicePointPlates(room), ...room.walls.flatMap(wall =>
+function OpeningProfileGeometry({ profile }: { profile: WindowProfileGeometry }) {
+  const geometry = useMemo(() => {
+    const indexed = importMeshToBufferGeometry(profile);
+    const result = indexed.toNonIndexed();
+    indexed.dispose();
+    result.computeVertexNormals();
+    return result;
+  }, [profile]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  return <primitive object={geometry} attach="geometry" />;
+}
+
+function OpeningTrimLayer({ room, visibleWallIds, visibleWindowIds }: {
+  room: Space;
+  visibleWallIds: ReadonlySet<string>;
+  visibleWindowIds: ReadonlySet<string>;
+}) {
+  const parts = useMemo<ReturnType<typeof openingTrim>>(() => [...roomSkirting(room), ...roomServicePointPlates(room), ...room.walls.flatMap(wall =>
     openingTrim(wall, room.doors ?? [], room.windows ?? [], room.windowFrameColor, room.windowFrameSheen))], [room]);
-  return <group>{parts.map(p => (
-    <mesh key={p.key} name={p.key} position={[(p.x + p.width/2)*M, p.y*M, (p.z + p.depth/2)*M]}
-      rotation={[0, -p.rotation*Math.PI/180, 0]}
-      material={mat(p.color, 'roughness' in p && typeof p.roughness === 'number' ? { roughness: p.roughness } : undefined)} castShadow receiveShadow>
-      <boxGeometry args={[p.width*M, p.height*M, p.depth*M]} />
-    </mesh>
-  ))}</group>;
+  const masonry = useMemo(() => room.walls.filter(wall => visibleWallIds.has(wall.id)).flatMap(wall => {
+    const paint = room.wallTreatments?.find(treatment => treatment.wallId === wall.id && !treatment.hidden && !treatment.shapeMask);
+    return (room.windows ?? []).filter(win => win.wallId === wall.id && visibleWindowIds.has(win.id)).flatMap(win =>
+      openingArchMasonry(wall, win).map(part => ({ ...part, paint })));
+  }), [room, visibleWallIds, visibleWindowIds]);
+  return <group>
+    {parts.map(p => (
+      <mesh key={p.key} name={p.key} position={[(p.x + p.width/2)*M, p.y*M, (p.z + p.depth/2)*M]}
+        rotation={[0, -p.rotation*Math.PI/180, 0]}
+        material={mat(p.color, 'roughness' in p && typeof p.roughness === 'number' ? { roughness: p.roughness } : undefined)} castShadow receiveShadow>
+        {p.geometry ? <OpeningProfileGeometry profile={p.geometry} /> :
+          <boxGeometry args={[p.width*M, p.height*M, p.depth*M]} />}
+      </mesh>
+    ))}
+    {masonry.map(p => <mesh key={p.key} name={p.key}
+      position={[(p.x + p.width/2)*M, p.y*M, (p.z + p.depth/2)*M]} rotation={[0, -p.rotation*Math.PI/180, 0]}
+      material={wallPaintMaterial(p.paint?.paintColor ?? '#e2e8f0', p.paint?.paintSheen)} castShadow receiveShadow>
+      <OpeningProfileGeometry profile={p.geometry} />
+    </mesh>)}
+  </group>;
 }
 
 /**
@@ -5758,6 +5789,7 @@ interface OpeningFrame {
   kind: 'door' | 'window';
   glazing?: WindowOpening['glazing'];
   doorParts?: ReturnType<typeof doorPresentationParts>;
+  geometry?: WindowProfileGeometry;
   /** Source door/window id â€” used for layer-visibility filtering. */
   id: string;
   /** Host wall id â€” opening is hidden when its wall is. */
@@ -5813,6 +5845,7 @@ function buildOpeningFrame(
     position: [(panel.x + panel.width / 2) * M, panel.y * M, (panel.z + panel.depth / 2) * M],
     rotation: [0, -panel.rotation * Math.PI / 180, 0],
     size: [panel.width * M, panel.height * M, panel.depth * M],
+    geometry: panel.previewGeometry,
   };
 }
 

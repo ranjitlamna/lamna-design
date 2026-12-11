@@ -813,6 +813,8 @@ export const WindowOpeningSchema = z.object({
   width: positiveDim,
   height: positiveDim,
   sillHeight: nonNegativeDim.optional(),
+  /** Rise of an elliptical window head in mm. Omit for a rectangular opening. */
+  archRise: positiveDim.optional(),
   glazing: WindowGlazingSchema.optional(),
   glazingColumns: z.number().int().min(1).max(6).optional(),
   glazingRows: z.number().int().min(1).max(6).optional(),

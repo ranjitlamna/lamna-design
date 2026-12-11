@@ -4204,13 +4204,25 @@ def build_scene(scene, use_ies=True):
             continue
         if m.get('geometry'):
             position = (mx + mw / 2, mz + md / 2, cy)
-            if m.get('cabinetGlass'):
+            if m.get('kind') == 'window':
+                finish = m.get('glazing', 'clear')
+                if finish == RATED_CLEAR_T70 and rated_pane_needs_flip(m, outline, rh):
+                    # The arch is symmetric about the pane centre.
+                    rot += math.pi
+                pane = add_custom_body(f'Window-{i}', m, position, material=window_glazing(finish))
+                pane.rotation_euler.z = -rot
+                pane['lamna_window_glazing'] = True
+            elif m.get('cabinetGlass'):
                 pane = add_custom_body(f"Mod{i}", m, position, material=cabinet_glazing(
                     tint=m.get('cabinetGlassTint'), thickness_mm=m['depth'], parallel=False,
                     roughness=m.get('cabinetGlassRoughness')))
                 pane.rotation_euler.z = -rot
             else:
-                add_custom_body(f"Mod{i}", m, position, laminate_mappings)
+                if m.get('archWallPaintSheen'):
+                    m = {**m, 'materialName': wall_paint_finish({'paintSheen': m['archWallPaintSheen']})}
+                body = add_custom_body(f"Mod{i}", m, position, laminate_mappings)
+                if m.get('openingProfile'):
+                    body.rotation_euler.z = -rot
             continue
         if m.get('kind') == 'window' and m.get('glazing') != 'frosted':
             if m.get('glazing') == RATED_CLEAR_T70:

@@ -3,6 +3,7 @@ import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
 import { Field, NumberField, SectionHeader } from './Field';
 import { WindowGlazingSchema } from '@lamna/types';
+import { windowArchLimit, windowArchRise } from '@lamna/parametric';
 import { TrashIcon } from '@heroicons/react/24/outline';
 
 export function WindowInspector({ windowId }: { windowId: string }) {
@@ -17,6 +18,9 @@ export function WindowInspector({ windowId }: { windowId: string }) {
     return <p className="p-4 text-xs text-[color:var(--muted-foreground)]">Window not found.</p>;
   }
 
+  const wall = room.walls.find(item => item.id === win.wallId);
+  const archLimit = wall ? windowArchLimit(wall, win) : 0;
+  const archRise = wall ? windowArchRise(wall, win) : 0;
   return (
     <div className="p-3">
       <header className="flex items-center justify-between gap-2 pb-2 border-b border-[color:var(--border)] mb-2">
@@ -39,6 +43,15 @@ export function WindowInspector({ windowId }: { windowId: string }) {
 
       <SectionHeader title="Geometry" />
       <OpeningGeometryFields key={win.id} room={room} opening={win} kind="window" update={patch => updateWindow(roomId, windowId, patch)} />
+      {archLimit >= 20 && <Field label="Window head">
+        <select className="ws-input" value={archRise ? 'arched' : 'rectangular'} onChange={event =>
+          updateWindow(roomId, windowId, { archRise: event.target.value === 'arched' ? Math.min(archLimit, Math.round(win.width / 4)) : undefined })}>
+          <option value="rectangular">Rectangular</option>
+          <option value="arched">Elliptical arch</option>
+        </select>
+      </Field>}
+      {archRise > 0 && <NumberField label="Arch rise" min={20} max={archLimit} value={archRise}
+        onChange={value => updateWindow(roomId, windowId, { archRise: value })} />}
       <SectionHeader title="Glazing" />
       <Field label="Glass finish">
         <select className="ws-input" value={win.glazing ?? 'clear'} onChange={event =>

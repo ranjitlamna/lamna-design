@@ -3,6 +3,7 @@ import { modulePlanCorners } from './planDrawScale.js';
 import { isArcWall, wallLength, wallPointAtDistance } from './arcs.js';
 import { pointInPolygon } from './placementWarnings.js';
 import { ROOM_WALL_JOIN_MM } from './roomPerimeter.js';
+import { buildWindowArch, type WindowProfileGeometry } from './windowArch.js';
 
 /** A solid wall chord, measured in plan millimetres with heights above finished floor. */
 export function wallChord(wall: Wall, start: number, length: number, bottom: number, height: number) {
@@ -41,11 +42,13 @@ export function openingInfill(wall: Wall, opening: Door | WindowOpening, kind: '
   const sill = kind === 'window' ? (opening as WindowOpening).sillHeight ?? 900 : 0;
   const glazing = kind === 'window' ? (opening as WindowOpening).glazing : undefined;
   const height = kind === 'window' ? Math.max(1, opening.height - frame) : opening.height;
+  const arch = kind === 'window' ? buildWindowArch(wall, opening as WindowOpening) : undefined;
   return { key: opening.id, kind, width, height, depth: thickness,
     x: part.x + Math.cos(angle) * part.length / 2 - width / 2,
     z: part.z + Math.sin(angle) * part.length / 2 - thickness / 2, y: sill + opening.height / 2,
     rotation: part.angleDeg, color: kind === 'door' ? '#805438' : '#ffffff',
-    ...(glazing && { glazing }) };
+    ...(glazing && { glazing }),
+    ...(arch && { geometry: glazing === 'frosted' ? arch.solidGlass : arch.glass, previewGeometry: arch.solidGlass }) };
 }
 
 type DoorPresentationPart = ReturnType<typeof openingInfill> & {
@@ -101,7 +104,7 @@ export function doorPresentationParts(wall: Wall, door: Door): DoorPresentationP
 
 /** Jambs, heads and sills use the same plan stations as their openings. */
 export function openingTrim(wall: Wall, doors: NonNullable<Space['doors']>, windows: NonNullable<Space['windows']>, windowFrameColor?: Space['windowFrameColor'], windowFrameSheen?: Space['windowFrameSheen']) {
-  const parts: Array<{ key: string; x: number; z: number; y: number; width: number; depth: number; height: number; rotation: number; color: string; roughness?: number }> = [];
+  const parts: Array<{ key: string; x: number; z: number; y: number; width: number; depth: number; height: number; rotation: number; color: string; roughness?: number; geometry?: WindowProfileGeometry; openingProfile?: true }> = [];
   if (wall.hidden) return parts;
   const frameRoughness = windowFrameSheen && { matte: .72, satin: .4, gloss: .22 }[windowFrameSheen];
   const continuousTrim = new Map<string, (typeof parts)[number]>();
@@ -114,7 +117,9 @@ export function openingTrim(wall: Wall, doors: NonNullable<Space['doors']>, wind
     const span = Math.hypot(b.x-a.x, b.y-a.y);
     if (!span) continue;
     const rotation = Math.atan2(b.y-a.y, b.x-a.x)*180/Math.PI;
-    const { frame: t, depth, header } = openingFrameDimensions(o, wall, window);
+    const { frame, depth, header } = openingFrameDimensions(o, wall, window);
+    const arch = window ? buildWindowArch(wall, o as WindowOpening) : undefined;
+    const t = arch ? arch.rail * 2 : frame;
     if (depth === null) continue;
     const push = (name: string, cx: number, cz: number, y: number, width: number, height: number, d: number, color: string) => {
       if (Math.min(width,height,d) <= 0) return;
@@ -146,9 +151,16 @@ export function openingTrim(wall: Wall, doors: NonNullable<Space['doors']>, wind
     };
     const cx = (a.x+b.x)/2, cz = (a.y+b.y)/2;
     const frameColor = window ? windowFrameColor : undefined;
-    push('left', a.x, a.y, sill+o.height/2, t, o.height, depth, frameColor ?? '#fafaf9');
-    push('right', b.x, b.y, sill+o.height/2, t, o.height, depth, frameColor ?? '#fafaf9');
-    push('head', cx, cz, sill+o.height+header/2, span+2*t, header, depth, frameColor ?? '#e7e5e4');
+    const jambHeight = arch ? o.height / 2 + arch.spring : o.height;
+    const jambWidth = arch ? arch.rail : t;
+    const jambShift = arch ? jambWidth / 2 : 0;
+    const dx = (b.x-a.x)/span, dz = (b.y-a.y)/span;
+    push('left', a.x+dx*jambShift, a.y+dz*jambShift, sill+jambHeight/2, jambWidth, jambHeight, depth, frameColor ?? '#fafaf9');
+    push('right', b.x-dx*jambShift, b.y-dz*jambShift, sill+jambHeight/2, jambWidth, jambHeight, depth, frameColor ?? '#fafaf9');
+    if (!arch) push('head', cx, cz, sill+o.height+header/2, span+2*t, header, depth, frameColor ?? '#e7e5e4');
+    if (arch?.frame) parts.push({ key: o.id+'-arch-head', x: cx-span/2, z: cz-depth/2, y: sill+o.height/2,
+      width: span, depth, height: o.height, rotation, color: frameColor ?? '#fafaf9', roughness: frameRoughness,
+      geometry: arch.frame, openingProfile: true });
     if (window) {
       push('sill', cx, cz, sill-30, span+2*t, 60, depth+2*projection, '#d6d3d1');
       // The head casing and projecting sill sit outside the opening. The glass
@@ -158,16 +170,17 @@ export function openingTrim(wall: Wall, doors: NonNullable<Space['doors']>, wind
       const rail = t / 2;
       const paneBottom = sill + rail, paneTop = paneBottom + paneHeight;
       push('bottom-rail', cx, cz, sill + rail/2, paneWidth, rail, depth, frameColor ?? '#fafaf9');
-      push('top-rail', cx, cz, paneTop + rail/2, paneWidth, rail, depth, frameColor ?? '#fafaf9');
+      if (!arch) push('top-rail', cx, cz, paneTop + rail/2, paneWidth, rail, depth, frameColor ?? '#fafaf9');
       // A narrow seal sits against both faces of the 6 mm pane. Keep its
       // visible width proportional on small openings and unusually thin frames.
       const seal = Math.min(5, rail/2, paneWidth/4, paneHeight/4);
       const sealDepth = Math.min(14, depth);
-      const dx = (b.x-a.x)/span, dz = (b.y-a.y)/span;
       const offset = (paneWidth-seal)/2;
-      push('seal-left', cx-dx*offset, cz-dz*offset, sill+o.height/2, seal, paneHeight-2*seal, sealDepth, '#42413d');
-      push('seal-right', cx+dx*offset, cz+dz*offset, sill+o.height/2, seal, paneHeight-2*seal, sealDepth, '#42413d');
-      push('seal-top', cx, cz, paneTop-seal/2, paneWidth, seal, sealDepth, '#42413d');
+      const sealHeight = arch ? jambHeight - rail - seal : paneHeight - 2*seal;
+      const sealY = arch ? paneBottom + seal/2 + sealHeight/2 : sill + o.height/2;
+      push('seal-left', cx-dx*offset, cz-dz*offset, sealY, seal, sealHeight, sealDepth, '#42413d');
+      push('seal-right', cx+dx*offset, cz+dz*offset, sealY, seal, sealHeight, sealDepth, '#42413d');
+      if (!arch) push('seal-top', cx, cz, paneTop-seal/2, paneWidth, seal, sealDepth, '#42413d');
       push('seal-bottom', cx, cz, paneBottom+seal/2, paneWidth, seal, sealDepth, '#42413d');
 
       const opening = o as WindowOpening;
@@ -183,15 +196,20 @@ export function openingTrim(wall: Wall, doors: NonNullable<Space['doors']>, wind
         const faceX = cx - dz*faceOffset, faceZ = cz + dx*faceOffset;
         for (let col = 1; col < columns; col++) {
           const station = paneWidth * (col/columns - .5);
+          const end = arch ? paneCenterY + arch.spring + arch.innerRise *
+            Math.sqrt(Math.max(0,1-((Math.abs(station)+barWidth/2)/arch.innerHalf)**2)) : paneTop-seal;
+          const start = paneBottom+seal;
           push(`glazing-bar-${side}-column-${col}`, faceX+dx*station, faceZ+dz*station,
-            paneCenterY, barWidth, paneHeight-2*seal, barDepth, windowColor);
+            arch ? (end+start)/2 : paneCenterY, barWidth, arch ? end-start : paneHeight-2*seal, barDepth, windowColor);
         }
         // End each horizontal bar at a stile or seal to avoid overlapping visible faces.
         for (let row = 1; row < rows; row++) {
           const level = paneBottom + paneHeight*row/rows;
+          const relative = arch ? Math.max(0,level-paneCenterY-arch.spring+barWidth/2)/arch.innerRise : 0;
+          const halfAtLevel = paneWidth/2*Math.sqrt(Math.max(0,1-relative*relative));
           for (let col = 0; col < columns; col++) {
-            const left = paneWidth*(col/columns-.5) + (col === 0 ? seal : barWidth/2);
-            const right = paneWidth*((col+1)/columns-.5) - (col === columns-1 ? seal : barWidth/2);
+            const left = Math.max(-halfAtLevel, paneWidth*(col/columns-.5) + (col === 0 ? seal : barWidth/2));
+            const right = Math.min(halfAtLevel, paneWidth*((col+1)/columns-.5) - (col === columns-1 ? seal : barWidth/2));
             const station = (left + right)/2;
             push(`glazing-bar-${side}-row-${row}-${col}`, faceX+dx*station, faceZ+dz*station,
               level, right-left, barWidth, barDepth, windowColor);
@@ -201,6 +219,24 @@ export function openingTrim(wall: Wall, doors: NonNullable<Space['doors']>, wind
     }
   }
   return parts;
+}
+
+export function openingArchMasonry(wall: Wall, win: WindowOpening) {
+  const arch = !wall.hidden && !win.hidden && buildWindowArch(wall, win);
+  if (!arch) return [];
+  const panel = openingInfill(wall, win, 'window');
+  return arch.masonry.map((geometry, i) => ({
+    key: win.id + '-arch-reveal-' + i,
+    x: panel.x + (panel.width - win.width) / 2,
+    z: panel.z + (panel.depth - wall.thickness) / 2,
+    y: panel.y,
+    rotation: panel.rotation,
+    width: win.width,
+    height: win.height,
+    depth: wall.thickness,
+    geometry,
+    openingProfile: true as const,
+  }));
 }
 
 export function wallSolidSpans(wall: Wall, doors: NonNullable<Space['doors']>, windows: NonNullable<Space['windows']>) {

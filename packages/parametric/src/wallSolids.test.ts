@@ -3,7 +3,7 @@ import { WallTreatmentSchema } from '@lamna/types';
 import type { Door, Wall } from '@lamna/types';
 import { cabinetCeilingIssue, cabinetConflicts } from './layoutConflicts.js';
 import { computeSection, sectionWallCuts } from './sections.js';
-import { doorPresentationParts, openingInfill, openingTrim, wallFinishSlices, wallJointChords, wallSolidChords, wallSolids } from './wallSolids.js';
+import { doorPresentationParts, openingArchMasonry, openingInfill, openingTrim, wallFinishSlices, wallJointChords, wallSolidChords, wallSolids } from './wallSolids.js';
 import { doorSwingGeometry } from './doorSwing.js';
 import { autoDimensionWall } from './autoDim.js';
 const wall: Wall = { id: 'w', start: { x: 0, y: 0 }, end: { x: 4000, y: 0 }, thickness: 150, height: 2700 };
@@ -87,6 +87,41 @@ describe('opening geometry', () => {
     const frameless = { ...win, frameThickness: 0 };
     expect(openingInfill(host, frameless, 'window').height).toBe(800);
     expect(openingTrim(host, [], [frameless]).some(p => /seal-|rail$/.test(p.key))).toBe(false);
+  });
+  it('curves the masonry, glass and frame together on a rotated host', () => {
+    const host = { ...wall, end: { x: 0, y: 4000 } };
+    const rect = { ...door, width: 1400, height: 1800, sillHeight: 700, frameThickness: 60 };
+    const window = { ...rect, archRise: 450, glazingColumns: 4, glazingRows: 3 };
+    const pane = openingInfill(host, window, 'window');
+    const caps = openingArchMasonry(host, window);
+    const trim = openingTrim(host, [], [window], '#515558', 'satin');
+    const head = trim.find(part => part.key.endsWith('-arch-head'));
+    const solidSegments = [pane.previewGeometry!, ...caps.map(cap => cap.geometry), head?.geometry];
+    for (const geometry of solidSegments) {
+      expect(geometry).toBeDefined();
+      const { index, positions } = geometry!;
+      const edges = new Map<string, number>();
+      for (let i = 0; i < index.length; i += 3) {
+        const vertices = index.slice(i,i+3);
+        expect(new Set(vertices).size).toBe(3);
+        for (const [j, a] of vertices.entries()) {
+          const b = vertices[(j+1) % 3]!;
+          expect(3 * Math.max(a,b)).toBeLessThan(positions.length);
+          const key = [Math.min(a,b), Math.max(a,b)].join(':');
+          edges.set(key, (edges.get(key) ?? 0) + 1);
+        }
+      }
+      expect([...edges.values()].every(count => count === 2)).toBe(true);
+    }
+    expect(caps).toHaveLength(2);
+    expect(caps.every(cap => cap.rotation === 90 && cap.depth === 150)).toBe(true);
+    expect(head).toMatchObject({ rotation: 90, roughness: .4, color: '#515558' });
+    expect(trim.some(part => part.key === window.id+'-head')).toBe(false);
+    expect(trim.find(part => part.key === window.id+'-left')).toMatchObject({ height: 1350, width: 30 });
+    expect(pane.geometry?.positions.filter((_,i) => i%3===2).every(z => z === 0)).toBe(true);
+    expect(openingArchMasonry(host, rect)).toEqual([]);
+    expect(openingInfill(host, rect, 'window').geometry).toBeUndefined();
+    expect(wallSolids(host, [], [window])).toEqual(wallSolids(host, [], [rect]));
   });
   it('fits divided glazing bars to both pane faces without changing the glass or frame', () => {
     const host = { ...wall, end: { x: 0, y: 4000 } };
