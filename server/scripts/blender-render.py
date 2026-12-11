@@ -1699,6 +1699,67 @@ def enable_refracted_shadows(scene):
     print(f'[lamna-refracted-shadows] {len(casters)} glass meshes', flush=True)
 
 
+def add_diffuse_transmission(material):
+    """Add a diffuse transmission lobe for an opted-in thin dielectric material."""
+    weight = material.get('lamnaDiffuseTransmissionFactor', 0)
+    gain = material.get('lamnaDiffuseTransmissionColorGain')
+    if (not isinstance(weight, (int, float)) or not 0 < weight <= 1
+            or gain is None or not hasattr(gain, '__len__') or len(gain) != 3
+            or any(not isinstance(channel, (int, float)) or not 0 <= channel <= 4 for channel in gain)
+            or not material.node_tree):
+        return
+
+    nodes = material.node_tree.nodes
+    links = material.node_tree.links
+    output = next((node for node in nodes if node.type == 'OUTPUT_MATERIAL' and node.is_active_output), None)
+    if output is None or not output.inputs['Surface'].is_linked:
+        return
+    surface = output.inputs['Surface'].links[0].from_node
+    if surface.type != 'BSDF_PRINCIPLED':
+        return
+
+    color = nodes.new('ShaderNodeVectorMath')
+    color.operation = 'MULTIPLY'
+    color.inputs[1].default_value = gain
+    base = surface.inputs['Base Color']
+    if base.is_linked:
+        links.new(base.links[0].from_socket, color.inputs[0])
+    else:
+        color.inputs[0].default_value = base.default_value[:3]
+    bounded = nodes.new('ShaderNodeVectorMath')
+    bounded.operation = 'MINIMUM'
+    bounded.inputs[1].default_value = (1, 1, 1)
+    links.new(color.outputs[0], bounded.inputs[0])
+    transmission = nodes.new('ShaderNodeBsdfTranslucent')
+    links.new(bounded.outputs[0], transmission.inputs['Color'])
+    normal = surface.inputs['Normal']
+    if normal.is_linked:
+        links.new(normal.links[0].from_socket, transmission.inputs['Normal'])
+
+    blend = nodes.new('ShaderNodeMixShader')
+    blend.inputs[0].default_value = weight
+    links.new(surface.outputs[0], blend.inputs[1])
+    links.new(transmission.outputs[0], blend.inputs[2])
+    # Apply the original alpha mask outside both scattering lobes. A leaf
+    # cutout remains transparent and a leaf surface never becomes see-through.
+    alpha = surface.inputs['Alpha']
+    result = blend.outputs[0]
+    if alpha.is_linked or alpha.default_value < 1:
+        clip = nodes.new('ShaderNodeMixShader')
+        if alpha.is_linked:
+            coverage = alpha.links[0].from_socket
+            links.remove(alpha.links[0])
+            links.new(coverage, clip.inputs[0])
+        else:
+            clip.inputs[0].default_value = alpha.default_value
+        alpha.default_value = 1
+        transparent = nodes.new('ShaderNodeBsdfTransparent')
+        links.new(transparent.outputs[0], clip.inputs[1])
+        links.new(result, clip.inputs[2])
+        result = clip.outputs[0]
+    links.new(result, output.inputs['Surface'])
+
+
 def import_supplier(item, lamp_output=1):
     """Use self-contained GLB data and preserve the supplier's local transforms and material slots."""
     import struct
@@ -1746,6 +1807,10 @@ def import_supplier(item, lamp_output=1):
                 bpy.ops.import_scene.gltf(filepath=model['file'])
         imported = set(bpy.data.objects) - previous
         meshes = [obj for obj in imported if obj.type == 'MESH' and obj.data.vertices]
+        if bpy.context.scene.render.engine == 'CYCLES':
+            materials = {slot.material for obj in meshes for slot in obj.material_slots if slot.material}
+            for material in materials:
+                add_diffuse_transmission(material)
         if bpy.context.scene.get('lamna_refracted_shadows') and 'KHR_materials_transmission' in doc.get('extensionsUsed', ()):
             for obj in meshes:
                 if is_refractive_shadow_caster(obj):
