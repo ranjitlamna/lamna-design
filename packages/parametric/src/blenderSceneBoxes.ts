@@ -298,7 +298,7 @@ export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Pu
       ...(y !== mod.height / 2 ? { y } : {}), rotation: 0,
       ...(finish && { materialName: finish.name, laminateMasterId: finish.id,
         color: colorForMaterialName(finish.name, finish.id), roughness: appearance?.roughness,
-        metallic: appearance?.metalness, clearcoat: appearance?.clearcoat }),
+        metallic: appearance?.metalness, clearcoat: appearance?.clearcoat, surfaceRelief: appearance?.surfaceRelief }),
       ...(walnut && { roughness: walnut.roughness, metallic: walnut.metalness }),
       geometry: angle == null ? geometry : { ...geometry, cornerNormals: meshCornerNormals(geometry, angle) } }];
   }

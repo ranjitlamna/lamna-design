@@ -822,6 +822,7 @@ describe('moduleToBlenderBoxes', () => {
       outerLaminate: { id: 150, name: 'Fine Touch 701 SF' },
       massingProfile: { kind: 'polygon' as const, uvPoints: points } };
     const [wrapped] = moduleToBlenderBoxes(mass);
+    expect(wrapped).toMatchObject({ surfaceRelief: 'hpl-suede', roughness: .57 });
     const [plain] = moduleToBlenderBoxes({ ...mass, outerLaminate: undefined });
     const mesh = wrapped!.geometry!;
     expect(mesh.positions).toEqual(plain!.geometry!.positions);

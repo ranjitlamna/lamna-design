@@ -2364,9 +2364,12 @@ def add_custom_body(name, module, location, laminate_mappings=None, material=Non
     if normals and len(normals) == len(mesh.loops) * 3:
         for polygon in mesh.polygons:
             polygon.use_smooth = True
-        # Baked Y-up editor normals take the same coordinate transform as the vertices.
-        mesh.normals_split_custom_set([(normals[i], -normals[i + 2], normals[i + 1])
-                                       for i in range(0, len(normals), 3)])
+        # Match the local press axes without changing the rendered world normals.
+        corner_normals = [(normals[i], -normals[i + 2], normals[i + 1])
+                          for i in range(0, len(normals), 3)]
+        if press_yaw:
+            corner_normals = [(c*x - s*y, s*x + c*y, z) for x, y, z in corner_normals]
+        mesh.normals_split_custom_set(corner_normals)
     sampled = bool((module.get('sample') or {}).get('outer'))
     mapping = (laminate_mappings or {}).get(module.get('albedo'))
     corner_uv = body.get('cornerUvMetres')

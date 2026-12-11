@@ -5078,7 +5078,7 @@ function ModuleMesh({
     const appearance = customFinish && stockSurface(customFinish.name, undefined, customFinish.id);
     const base = customFinish ? mat(colorForMaterial(customFinish.name, customFinish.id), {
       laminateMasterId: customFinish.id, catalogueMetres: true, metalness: appearance?.metalness,
-      roughness: massingRoughness ?? appearance?.roughness, clearcoat: appearance?.clearcoat,
+      roughness: massingRoughness ?? appearance?.roughness, clearcoat: appearance?.clearcoat, surfaceRelief: appearance?.surfaceRelief,
     }) : stockVeneer === 'oak' ? mat(color, { oakFront: 'sample', roughness: massingRoughness ?? .45, metalness: 0 })
       : stockVeneer === 'walnut' ? mat(color, { walnutVeneer: 'sample', roughness: massingRoughness ?? stockSurface('Walnut Veneer')?.roughness, metalness: 0 })
       : linkedMassingMaterial ? mat(color, {
