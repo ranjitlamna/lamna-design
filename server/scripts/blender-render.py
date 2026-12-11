@@ -2759,8 +2759,9 @@ def add_recessed_grid_optic(fixture, output, location, materials):
     nominal_diameter = fixture.get('emitterDiameterMm') or 100
     radius = max(.005, nominal_diameter / 2000)
     color = fixture.get('color') or '#fff8e8'
-    strength = architectural_aperture_strength(fixture.get('power', 0), math.pi * (.8 * radius)**2, output, color)
-    lens_key = (color if strength > 0 else '#dcdbd7', strength)
+    rgb = fixture_rgb(color, fixture.get('kelvin'))
+    strength = architectural_aperture_strength(fixture.get('power', 0), math.pi * (.8 * radius)**2, output, color, rgb)
+    lens_key = (color, strength, rgb) if strength > 0 else ('#dcdbd7', 0, None)
     if lens_key not in materials:
         lens = ceiling_emission('Recessed grid lens', *lens_key)
         lens.cycles.emission_sampling = 'NONE'
@@ -2870,12 +2871,14 @@ def add_false_ceiling(ceiling, fixture_output=1, soffit_top=None, lights=(), ove
                 output = 0 if fixture.get('on') is False else fixture_output * float((overrides or {}).get(key, 100)) / 100
                 power = fixture.get('power', 0)
                 color = (fixture.get('color') or '#fff8e8') if power * output > 0 else '#ffffff'
-                strength = architectural_aperture_strength(power, math.pi * radius**2, output, color)
-                if (color, strength) not in lenses:
-                    lens = ceiling_emission('Recessed aperture', color, strength)
+                rgb = fixture_rgb(color, fixture.get('kelvin')) if power * output > 0 else None
+                strength = architectural_aperture_strength(power, math.pi * radius**2, output, color, rgb)
+                lens_key = (color, strength, rgb)
+                if lens_key not in lenses:
+                    lens = ceiling_emission('Recessed aperture', *lens_key)
                     lens.cycles.emission_sampling = 'NONE'
-                    lenses[color, strength] = lens
-                lamp = lenses[color, strength]
+                    lenses[lens_key] = lens
+                lamp = lenses[lens_key]
             else:
                 if legacy_lamp is None:
                     legacy_lamp = ceiling_emission('Downlight diffuser', '#fff2cc', 2 * fixture_output)
