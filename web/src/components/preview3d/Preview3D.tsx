@@ -4960,6 +4960,9 @@ function ModuleMesh({
   }, [localMaterialFor]);
   const pbrFor = useCallback((name: string | undefined, id?: string) => localMaterialFor(name, id)?.pbr, [localMaterialFor]);
   const bodyPbr = pbrFor(mod.material, mod.localMaterialId);
+  const linkedMassingMaterial = supportsMassingFinishRepeat(mod)
+    ? localMaterialFor(mod.material, mod.localMaterialId) : undefined;
+  const massingSample = linkedMassingMaterial ? mod.massingFinishRepeat : undefined;
   const toe = !isWall && !stacked ? style?.toeKick : undefined;
   const toeEnabled = Boolean(toe && toe.enabled !== false);
   const toeH = toeEnabled ? (toe?.height ?? 100) * M : 0;
@@ -5072,11 +5075,17 @@ function ModuleMesh({
       roughness: massingRoughness ?? appearance?.roughness, clearcoat: appearance?.clearcoat,
     }) : stockVeneer === 'oak' ? mat(color, { oakFront: 'sample', roughness: massingRoughness ?? .45, metalness: 0 })
       : stockVeneer === 'walnut' ? mat(color, { walnutVeneer: 'sample', roughness: massingRoughness ?? stockSurface('Walnut Veneer')?.roughness, metalness: 0 })
-      : mat(color, { roughness: massingRoughness ?? 0.65, metalness: 0.05, pbr: bodyPbr });
+      : linkedMassingMaterial ? mat(color, {
+        roughness: massingRoughness ?? .45,
+        metalness: bodyPbr?.metalnessScalar ?? 0,
+        pbr: bodyPbr && { ...bodyPbr, repeat: 1 },
+        cabinetRoughness: linkedMassingMaterial.cabinetRoughness,
+        cabinetNormal: linkedMassingMaterial.cabinetNormal,
+      }) : mat(color, { roughness: massingRoughness ?? 0.65, metalness: 0.05, pbr: bodyPbr });
     if (!(facePickId || faceHover)) return base;
     const match = Boolean(facePickId && faceHover && facePickId === faceHover);
     return withEmissive(base, match ? 0.22 : facePickId ? 0.16 : 0.1);
-  }, [color, bodyPbr, customFinish, stockVeneer, massingRoughness, facePickId, faceHover]);
+  }, [color, bodyPbr, customFinish, stockVeneer, linkedMassingMaterial, massingRoughness, facePickId, faceHover]);
 
   const carcassFaceMaterials = useMemo(
     () => buildCabinetFaceMaterials(mod, color, facePickId, faceHover, pbrFor),
@@ -5122,7 +5131,8 @@ function ModuleMesh({
         g.dispose();
         g = smooth;
       }
-      const projectLocalMaterial = mod.localMaterialId && bodyPbr?.albedo && !bodyMesh.uv;
+      const projectLocalMaterial = mod.localMaterialId && !bodyMesh.uv &&
+        (bodyPbr?.albedo || linkedMassingMaterial?.cabinetRoughness || linkedMassingMaterial?.cabinetNormal);
       if (customFinish || stockVeneer || projectLocalMaterial) {
         if (g.index) {
           const unrolled = g.toNonIndexed();
@@ -5140,9 +5150,8 @@ function ModuleMesh({
           }
           g.setAttribute('uv', new THREE.BufferAttribute(coordinates, 2));
         } else {
-          const sample = projectLocalMaterial && supportsMassingFinishRepeat(mod) ? mod.massingFinishRepeat : undefined;
-          const width = (sample?.widthMm ?? 1000) / 1000;
-          const height = (sample?.heightMm ?? 1000) / 1000;
+          const width = (massingSample?.widthMm ?? 1000) / 1000;
+          const height = (massingSample?.heightMm ?? 1000) / 1000;
           g.setAttribute(customFinish ? 'uv1' : 'uv',
             new THREE.Float32BufferAttribute(metres.map((value, index) => .5 + value / (index % 2 ? height : width)), 2));
         }
@@ -5150,7 +5159,7 @@ function ModuleMesh({
       return g;
     }
     return new THREE.BoxGeometry(w, bodyH, d);
-  }, [bodyMesh, bodyPbr?.albedo, customFinish, stockVeneer, bodySmoothAngle, mod, w, bodyH, d]);
+  }, [bodyMesh, bodyPbr?.albedo, customFinish, stockVeneer, bodySmoothAngle, linkedMassingMaterial, massingSample, mod, w, bodyH, d]);
 
   const getCarcassBaseGeometry = useCallback(() => {
     if (bodyMesh) {
@@ -5316,7 +5325,8 @@ function ModuleMesh({
     return (
       <group position={pos} rotation={rot} onClick={onCarcassBoxClick}>
         <mesh castShadow receiveShadow
-          material={customFinish || stockVeneer ? bodyMaterial : mat(color, { roughness: 0.55, metalness: 0.05 })}
+          material={customFinish || stockVeneer || linkedMassingMaterial || massingRoughness !== undefined
+            ? bodyMaterial : mat(color, { roughness: 0.55, metalness: 0.05 })}
           userData={{ lamnaModuleId: mod.id, lamnaRoomId: roomId }}>
           <primitive object={carcassGeometry} attach="geometry" />
         </mesh>
