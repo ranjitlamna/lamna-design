@@ -1440,13 +1440,45 @@ def eevee_screen_reflection_scene():
         return scene
 
 
+def vanity_mirror_glass(meshes):
+    return next((obj for obj in meshes if obj.name.split('.')[0] == 'Silvered glass face'), None)
+
+
+def apply_back_silvered_mirror(meshes, outer):
+    glass = vanity_mirror_glass(meshes)
+    if glass is None:
+        return
+    bpy.context.view_layer.update()
+    axes = outer.matrix_world.to_3x3()
+    normal = (axes @ Vector((1, 0, 0))).cross(axes @ Vector((0, 0, 1))).normalized()
+    glass.data = glass.data.copy()
+    face_depth = [(glass.matrix_world @ vertex.co).dot(normal) for vertex in glass.data.vertices]
+    rear = min(face_depth)
+    slab_depth = max(face_depth) - rear
+    if slab_depth <= 0:
+        return
+    rear_tolerance = min(.00001, slab_depth * .1)
+    rear_vertices = {index for index, depth in enumerate(face_depth) if depth - rear < rear_tolerance}
+    # The stock frame backing shares the pane's rear plane. Offset the coating
+    # towards the glass front by 0.05 mm so rays reach it before the frame.
+    clearance = glass.matrix_world.to_3x3().inverted() @ (normal * min(.00005, slab_depth * .05))
+    for index in rear_vertices:
+        glass.data.vertices[index].co += clearance
+    glass.data.update()
+    glass.data.materials.clear()
+    glass.data.materials.append(cabinet_glazing(roughness=.002))
+    glass.data.materials.append(make_pbr_material('Mirror silver backing', '#f3f3f3', roughness=.002, metallic=1))
+    for face in glass.data.polygons:
+        face.material_index = int(all(index in rear_vertices for index in face.vertices))
+
+
 def add_vanity_mirror_probe(meshes, outer):
     """Preserve the imported vanity mirror's existing EEVEE capture settings."""
     scene = eevee_screen_reflection_scene()
     if scene is None:
         return
     eevee = scene.eevee
-    glass = next((obj for obj in meshes if obj.name.split('.')[0] == 'Silvered glass face'), None)
+    glass = vanity_mirror_glass(meshes)
     if glass is None:
         return
     # Preserve the edges of offscreen fixtures in a silvered mirror. Keep
@@ -1861,6 +1893,8 @@ def import_supplier(item, lamp_output=1):
         outer.location = blender_point([v/1000 for v in model['center']])
         outer.rotation_euler.z = model['yaw']
         if model.get('catalogId') == 'built-in:decor:art-vanity-mirror':
+            if model.get('mirrorConstruction') == 'back-silvered' and bpy.context.scene.render.engine == 'CYCLES':
+                apply_back_silvered_mirror(meshes, outer)
             add_vanity_mirror_probe(meshes, outer)
         if item.get('lampOptics') and lamp_output > 0:
             light_supplier_bulbs(meshes, item['lampOptics'], lamp_output)

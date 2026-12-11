@@ -13,9 +13,9 @@
 import fs from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { readShotBlendReceipt, shotBlendPath, type ShotBlendReceipt } from './render-shot-blend.js';
-import { ArchitecturalLightStyleSchema, BeamSchema, CatalogAccessoryRefSchema, ColumnSchema, DecorInstanceSchema, FillerSchema, FinishSampleSizeSchema, SpaceSchema, StairSchema, SweepSolidSchema, TileFinishSchema } from '@lamna/types';
+import { ArchitecturalLightStyleSchema, BeamSchema, CatalogAccessoryRefSchema, ColumnSchema, DecorInstanceSchema, FillerSchema, FinishSampleSizeSchema, SpaceSchema, StairSchema, SweepSolidSchema, TileFinishSchema, type DecorInstance } from '@lamna/types';
 import { architecturalLightGeometry, computeStair, moduleFittingPlacements, moduleRunnerPlacements, ogeeWorktopMesh, panelsOf, stairMonoStringerDropMm, stairTreadFront, wallLength } from '@lamna/parametric';
-import { linkedMassingWorktop, projectMassingWorktopFinish } from '@lamna/parametric';
+import { linkedMassingWorktop, projectMassingWorktopFinish, supportsBackSilveredMirror } from '@lamna/parametric';
 import { bedLinenMesh, drapedLinenMesh, builtInFurnitureModelUrl, furnitureModelUrl, furnitureModelFit, catalogFurnitureParts, furnitureLampSettings, supportsPendantPhotometry, supplierLampOptics, supplierUpholstery, supplierThrowUpholstery, furnitureSubject, type FurniturePart } from '@lamna/parametric';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -204,6 +204,7 @@ interface BlenderRoom {
     catalogId: string; url: string; variant?: string; file?: string; size: number[]; center: number[]; yaw: number;
     upholstery?: ReturnType<typeof supplierUpholstery>;
     throwUpholstery?: ReturnType<typeof supplierThrowUpholstery>;
+    mirrorConstruction?: DecorInstance['mirrorConstruction'];
   } }[];
   subjects?: BlenderSubjectRoom['subjects'];
   trim?: BlenderModule[];
@@ -790,6 +791,7 @@ export function projectStateToScene(
         const url = furnitureModelUrl(d);
         const supplier = fit && url ? { catalogId: d.catalogItemId, url, variant: d.supplierVariant, upholstery: supplierUpholstery(d),
           throwUpholstery: supplierThrowUpholstery(d),
+          ...(supportsBackSilveredMirror(d) && d.mirrorConstruction && { mirrorConstruction: d.mirrorConstruction }),
           size: [fit.width, fit.depth, fit.height],
           center: [d.position.x, d.position.y, fit.bottom], yaw: d.orientation*Math.PI/180 } : undefined;
         const iesText = d.lamp?.globeDistribution === 'downward' && supportsPendantGlobeFinish(d)

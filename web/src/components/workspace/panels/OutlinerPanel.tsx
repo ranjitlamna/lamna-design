@@ -11,7 +11,7 @@ import { moduleDisplayName } from '../../../lib/moduleDisplayName';
 import { snapshotFurnitureModel, placedFurnitureModel, builtInFurnitureModelUrl, furnitureModelUrl, furnitureFinishVariants, hasApplianceFinishOptions, hasEditableUpholstery, supportsSupplierUpholstery, supportsSupplierFabricColor, furnishingMark, sectionalKind, drawingUnitLabel, drawingUnitNumbers } from '@lamna/parametric';
 import { CurtainFabricSchema, DecorInstanceSchema, HatchPatternSchema, RugPileSchema, type DraftPolyline } from '@lamna/types';
 import { ColorField, Field, NumberField } from '../inspector/Field';
-import { beddingAccessoryElevation, cabinetShelfSupports, ceilingDecorElevation, canRestOnBedding, canRestOnSurface, diningChairOrientation, insetBasinWorktopOpening, pendantCableExtensionToCeiling, refitCurtainToWindow, refrigeratorWorktopConflicts, rugSupportElevation, surfaceAccessoryElevation, supportsDiningTableEdge, supportsFurnitureWoodGrain, supportsPendantCableExtension, wardrobeGarmentPlacement, worktopPlumbingElevation } from '@lamna/parametric';
+import { beddingAccessoryElevation, cabinetShelfSupports, ceilingDecorElevation, canRestOnBedding, canRestOnSurface, diningChairOrientation, insetBasinWorktopOpening, pendantCableExtensionToCeiling, refitCurtainToWindow, refrigeratorWorktopConflicts, rugSupportElevation, surfaceAccessoryElevation, supportsDiningTableEdge, supportsFurnitureWoodGrain, supportsPendantCableExtension, wardrobeGarmentPlacement, worktopPlumbingElevation, supportsBackSilveredMirror } from '@lamna/parametric';
 import { DEFAULT_DUVET_THROW_COLOR, relaxedBedModelUrl, roundedSofaModelUrl, supplierThrowUpholstery, supportsBedFrameFinish, supportsDuvetStyle } from '@lamna/parametric';
 
 const hatchNames = { solid: 'Solid', hatch_45: 'Diagonal', cross_hatch: 'Crosshatch', dot: 'Dots', concrete: 'Concrete', sand: 'Sand', tile: 'Tile' };
@@ -327,6 +327,15 @@ export function OutlinerPanel() {
                             onChange={e => useDesignStore.getState().updateDecor(room.id, item.id, { supplierVariant: e.target.value || undefined, tint: undefined, upholstery: undefined, fabricSheenPercent: undefined })}>
                             <option value="">{hasApplianceFinishOptions(item) ? 'Brushed stainless steel' : 'Original finish'}</option>
                             {variants.map(v => <option key={v} value={v}>{v}</option>)}
+                          </select>
+                        </Field>}
+                        {supportsBackSilveredMirror(item) && <Field label="Mirror construction">
+                          <select aria-label="Mirror construction" className="ws-input" value={item.mirrorConstruction ?? ''}
+                            onChange={event => useDesignStore.getState().updateDecor(room.id, item.id, {
+                              mirrorConstruction: event.target.value === 'back-silvered' ? 'back-silvered' : undefined,
+                            })}>
+                            <option value="">Standard reflection</option>
+                            <option value="back-silvered">Back-silvered glass (Cycles)</option>
                           </select>
                         </Field>}
                         {item.catalogItemId === 'built-in:decor:acc-curtains' && !item.catalogModel?.modelUrl && <>

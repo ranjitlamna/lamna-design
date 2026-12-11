@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { catalogFurnitureParts, furnitureModelUrl } from './furniture.js';
+import { catalogFurnitureParts, furnitureModelUrl, supportsBackSilveredMirror } from './furniture.js';
 import { DECOR_SEED } from './decorCatalog.js';
 
 it.each(['round', 'rect', 'arch'])('renders the catalogue %s as a framed planar mirror', kind => {
@@ -33,4 +33,13 @@ it('does not replace the supplier vanity mirror or turn picture frames into mirr
   const frame = catalogFurnitureParts({ ...base, catalogItemId: 'built-in:decor:art-frame-a4' });
   expect(frame).toHaveLength(1);
   expect(frame[0]!.mesh).toBeUndefined();
+});
+
+it('limits back-silvered treatment to the stock mirrored glass mesh', () => {
+  const oval = { id: 'oval', catalogItemId: 'built-in:decor:art-vanity-mirror', position: { x: 0, y: 0 },
+    z: 0, scale: 1, orientation: 0 };
+  expect(supportsBackSilveredMirror(oval)).toBe(true);
+  expect(supportsBackSilveredMirror({ ...oval, catalogItemId: 'built-in:decor:art-mirror-round' })).toBe(false);
+  expect(supportsBackSilveredMirror({ ...oval, catalogModel: { name: 'Custom mirror', decorKind: 'art',
+    modelUrl: '/furniture/other-mirror.glb', defaultWidth: 640, defaultHeight: 900, defaultDepth: 30 } })).toBe(false);
 });

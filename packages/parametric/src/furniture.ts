@@ -198,6 +198,10 @@ export function furnitureModelUrl(item: DecorInstance) {
   return builtInFurnitureModelUrl(item.catalogItemId, item.supplierVariant);
 }
 
+export function supportsBackSilveredMirror(item: DecorInstance): boolean {
+  return item.catalogItemId === 'built-in:decor:art-vanity-mirror' && !item.catalogModel?.modelUrl;
+}
+
 export function supportsPendantCableExtension(item: DecorInstance): boolean {
   return item.catalogItemId === 'built-in:decor:lt-pendant-bell' && !item.catalogModel?.modelUrl;
 }
