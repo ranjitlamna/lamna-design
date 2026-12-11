@@ -42,6 +42,11 @@ const safeName = z.string().min(1).max(200);
 const positiveDim = z.number().positive().max(100_000); // 100m hard ceiling
 const nonNegativeDim = z.number().nonnegative().max(100_000);
 
+export const FinishSampleSizeSchema = z.object({
+  widthMm: z.number().min(50).max(10000),
+  heightMm: z.number().min(50).max(10000),
+});
+
 const bandSkuOrNone = z.union([z.string().max(64), z.literal('none')]);
 
 /**
@@ -489,6 +494,8 @@ export const ModuleSchema = z.object({
   massingRollDeg: z.number().min(-89).max(89).optional(),
   massingRoughness: z.number().min(0).max(1).optional(),
   massingOakGrainDirection: z.enum(['horizontal', 'vertical']).optional(),
+  /** Physical size of one repeat of the linked finish on a modeled surface. */
+  massingFinishRepeat: FinishSampleSizeSchema.optional(),
   /**
    * Optional subset of box faces that show push/pull handles in the massing tool.
    * Omitted = all six faces (`right` … `bottom`).
@@ -1054,11 +1061,6 @@ export const TilingPatternSchema = z.enum([
 ]);
 export type TilingPattern = z.infer<typeof TilingPatternSchema>;
 export const FloorSurfaceMaterialSchema = z.enum([...WallTileMaterialSchema.options, 'natural-oak', 'concrete-paver', 'room-finish']);
-
-export const FinishSampleSizeSchema = z.object({
-  widthMm: z.number().min(50).max(10000),
-  heightMm: z.number().min(50).max(10000),
-});
 
 export const FloorTilingSchema = TileSurfaceSchema.extend({
   id: idString,

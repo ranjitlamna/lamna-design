@@ -449,6 +449,7 @@ export function looseRecordToModule(m: Record<string, unknown>): Module {
   const worktopCutout = m.worktopCutout === undefined ? undefined : ModuleSchema.shape.worktopCutout.safeParse(m.worktopCutout);
   const localMaterialId = ModuleSchema.shape.localMaterialId.safeParse(m.localMaterialId);
   const frontEdgeRadius = ModuleSchema.shape.frontEdgeRadiusMm.safeParse(m.frontEdgeRadiusMm);
+  const massingFinishRepeat = ModuleSchema.shape.massingFinishRepeat.safeParse(m.massingFinishRepeat);
   return {
     id: String(m.id ?? 'mod'),
     ...(edgeBands?.success ? { edgeBands: edgeBands.data } : {}),
@@ -490,6 +491,7 @@ export function looseRecordToModule(m: Record<string, unknown>): Module {
     massingPitchDeg: typeof m.massingPitchDeg === 'number' ? m.massingPitchDeg : undefined,
     massingRollDeg: typeof m.massingRollDeg === 'number' ? m.massingRollDeg : undefined,
     massingRoughness: typeof m.massingRoughness === 'number' ? m.massingRoughness : undefined,
+    ...(massingFinishRepeat.success && massingFinishRepeat.data && { massingFinishRepeat: massingFinishRepeat.data }),
     massingOakGrainDirection: m.massingOakGrainDirection === 'horizontal' || m.massingOakGrainDirection === 'vertical'
       ? m.massingOakGrainDirection : undefined,
     ...(m.clearGlassShelves === true && { clearGlassShelves: true as const }),

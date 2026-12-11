@@ -2,7 +2,16 @@ import earcut from 'earcut';
 import type { Module } from '@lamna/types';
 
 export type CustomBodyMesh = NonNullable<Module['importMeshGeometry']>;
-export type RenderBodyMesh = CustomBodyMesh & { uv?: number[]; cornerNormals?: number[]; cornerUvMetres?: number[] };
+export type RenderBodyMesh = CustomBodyMesh & {
+  uv?: number[];
+  cornerNormals?: number[];
+  cornerUvMetres?: number[];
+  localFinishSampleMm?: Module['massingFinishRepeat'];
+};
+
+export function supportsMassingFinishRepeat(mod: Module): boolean {
+  return mod.type === 'massing' && !!mod.localMaterialId && !mod.outerLaminate && !mod.importMeshGeometry;
+}
 
 export function customBodyStockVeneer(mod: Module): 'oak' | 'walnut' | undefined {
   if (mod.outerLaminate || mod.localMaterialId || (mod.type !== 'massing' && !mod.importMeshGeometry)) return undefined;
@@ -248,11 +257,13 @@ export function extrudePlanMesh(
 export function orientedCustomBodyMesh(mod: Module): RenderBodyMesh | undefined {
   const source = customBodyMesh(mod);
   if (!source) return undefined;
+  const localFinishSampleMm = supportsMassingFinishRepeat(mod) ? mod.massingFinishRepeat : undefined;
   const body = customBodyStockVeneer(mod)
     ? { ...source, cornerUvMetres: customBodyVeneerUvMetres(mod, source) }
     : (mod.outerLaminate || (mod.localMaterialId && !source.uv)) && !source.cornerUvMetres
       ? { ...source, cornerUvMetres: customBodyCornerUvMetres(source) }
       : source;
+  if (localFinishSampleMm) body.localFinishSampleMm = localFinishSampleMm;
   const deg = Math.PI / 180;
   const ax = mod.type === 'massing' ? (mod.massingPitchDeg ?? 0) * deg : 0;
   const ay = -(mod.orientation ?? 0) * deg;

@@ -25,6 +25,7 @@ import {
   verticalGrooveFace,
   customBodyStockVeneer,
   groovedMassingProfile,
+  supportsMassingFinishRepeat,
   resolveCabinetStack,
   setShutterRegionFinish,
   mergeShutterSplit,
@@ -770,6 +771,17 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
               Groove front face
             </button>
           )}
+          {supportsMassingFinishRepeat(mod) && <fieldset className="space-y-2">
+            <legend className="text-xs font-medium">Finish sample size</legend>
+            <NumberField label="Sample width" min={50} max={10000}
+              value={mod.massingFinishRepeat?.widthMm ?? 1000}
+              onChange={widthMm => set({ massingFinishRepeat: { widthMm, heightMm: mod.massingFinishRepeat?.heightMm ?? 1000 } })} />
+            <NumberField label="Sample height" min={50} max={10000}
+              value={mod.massingFinishRepeat?.heightMm ?? 1000}
+              onChange={heightMm => set({ massingFinishRepeat: { widthMm: mod.massingFinishRepeat?.widthMm ?? 1000, heightMm } })} />
+            {mod.massingFinishRepeat && <button type="button" className="ws-btn"
+              onClick={() => set({ massingFinishRepeat: undefined })}>Use standard sample size</button>}
+          </fieldset>}
           <label className="flex items-center gap-2 text-xs">
             <input type="checkbox" checked={mod.massingRoughness !== undefined}
               onChange={(event) => set({ massingRoughness: event.target.checked ? 0.45 : undefined })} />

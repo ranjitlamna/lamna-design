@@ -2339,7 +2339,8 @@ def add_custom_body(name, module, location, laminate_mappings=None, material=Non
     # even when its mesh vertices have already been rotated into the room.
     automatic = bool(mapping and not sampled and module.get('cabinetFront') and
                      module.get('laminateMasterId') and module.get('photoAnchor') is not None)
-    if metres:
+    local_sample = body.get('localFinishSampleMm')
+    if metres and not local_sample:
         span, _, _ = mapping
         uv_layer = mesh.uv_layers.new(name='Face UV')
         for loop in mesh.loops:
@@ -2347,9 +2348,10 @@ def add_custom_body(name, module, location, laminate_mappings=None, material=Non
             uv_layer.data[loop.index].uv = (.5 + corner_uv[i] / span[0], .5 + corner_uv[i + 1] / span[1])
     elif module.get('localMaterialId') and not uv and corner_uv and len(corner_uv) == 2 * len(mesh.loops):
         uv_layer = mesh.uv_layers.new(name='Local material UV')
+        width, height = (local_sample['widthMm'] / 1000, local_sample['heightMm'] / 1000) if local_sample else (1, 1)
         for loop in mesh.loops:
             i = 2 * loop.index
-            uv_layer.data[loop.index].uv = (.5 + corner_uv[i], .5 + corner_uv[i + 1])
+            uv_layer.data[loop.index].uv = (.5 + corner_uv[i] / width, .5 + corner_uv[i + 1] / height)
     elif stock_veneer:
         uv_layer = mesh.uv_layers.new(name='Veneer UV')
         for loop in mesh.loops:

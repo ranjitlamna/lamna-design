@@ -779,6 +779,20 @@ describe('moduleToBlenderBoxes', () => {
       .toEqual(moduleToBlenderBoxes(linkedFinish));
   });
 
+  it('sets the linked sample size on modeled geometry without rescaling its metre coordinates', () => {
+    const mass = { ...base, type: 'massing' as const, material: 'Custom stone', localMaterialId: 'stone' };
+    const [original] = moduleToBlenderBoxes(mass);
+    const size = { widthMm: 1200, heightMm: 900 };
+    const [fitted] = moduleToBlenderBoxes({ ...mass, massingFinishRepeat: size });
+    expect(fitted!.geometry).toEqual({ ...original!.geometry, localFinishSampleMm: size });
+    const [unlinked] = moduleToBlenderBoxes({ ...mass, localMaterialId: undefined, massingFinishRepeat: size });
+    expect(unlinked!.geometry!.localFinishSampleMm).toBeUndefined();
+    const [imported] = moduleToBlenderBoxes({ ...mass, massingFinishRepeat: size, importMeshGeometry: {
+      positions: [0, 0, 0, 1, 0, 0, 1, 1, 0], index: [0, 1, 2],
+    } });
+    expect(imported!.geometry!.localFinishSampleMm).toBeUndefined();
+  });
+
   it('wraps curved bodies in physical perimeter metres with a single rear join', () => {
     const radius = 400;
     const points = Array.from({ length: 36 }, (_, i) => ({

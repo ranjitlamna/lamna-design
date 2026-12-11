@@ -232,6 +232,7 @@ import {
   customBodySmoothAngle,
   customBodyStockVeneer,
   customBodyVeneerUvMetres,
+  supportsMassingFinishRepeat,
   lCornerExtents,
   panelsOf,
   cabinetPresentationPanels,
@@ -5139,7 +5140,11 @@ function ModuleMesh({
           }
           g.setAttribute('uv', new THREE.BufferAttribute(coordinates, 2));
         } else {
-          g.setAttribute(customFinish ? 'uv1' : 'uv', new THREE.Float32BufferAttribute(metres.map(value => .5 + value), 2));
+          const sample = projectLocalMaterial && supportsMassingFinishRepeat(mod) ? mod.massingFinishRepeat : undefined;
+          const width = (sample?.widthMm ?? 1000) / 1000;
+          const height = (sample?.heightMm ?? 1000) / 1000;
+          g.setAttribute(customFinish ? 'uv1' : 'uv',
+            new THREE.Float32BufferAttribute(metres.map((value, index) => .5 + value / (index % 2 ? height : width)), 2));
         }
       }
       return g;
