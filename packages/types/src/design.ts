@@ -496,6 +496,8 @@ export const ModuleSchema = z.object({
   massingOakGrainDirection: z.enum(['horizontal', 'vertical']).optional(),
   /** Physical size of one repeat of the linked finish on a modeled surface. */
   massingFinishRepeat: FinishSampleSizeSchema.optional(),
+  /** Worktop whose stone sample continues onto this modeled return. */
+  massingFinishWorktopId: idString.optional(),
   /**
    * Optional subset of box faces that show push/pull handles in the massing tool.
    * Omitted = all six faces (`right` … `bottom`).

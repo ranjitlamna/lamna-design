@@ -2340,7 +2340,12 @@ def add_custom_body(name, module, location, laminate_mappings=None, material=Non
     automatic = bool(mapping and not sampled and module.get('cabinetFront') and
                      module.get('laminateMasterId') and module.get('photoAnchor') is not None)
     local_sample = body.get('localFinishSampleMm')
-    if metres and not local_sample:
+    worktop_uv = body.get('worktopFinishUv')
+    aligned_to_worktop = bool(worktop_uv and len(worktop_uv) == 2 * len(mesh.loops))
+    if aligned_to_worktop:
+        uv_layer = mesh.uv_layers.new(name='Continuous worktop finish')
+        uv_layer.data.foreach_set('uv', worktop_uv)
+    elif metres and not local_sample:
         span, _, _ = mapping
         uv_layer = mesh.uv_layers.new(name='Face UV')
         for loop in mesh.loops:
@@ -2400,8 +2405,10 @@ def add_custom_body(name, module, location, laminate_mappings=None, material=Non
         clearcoat=module.get('clearcoat', 0), panel_uv=sampled, surface_relief=module.get('surfaceRelief'),
         cabinet_roughness=module.get('cabinetRoughness'), cabinet_normal=module.get('cabinetNormal'),
         cabinet_roughness_range=module.get('cabinetRoughnessRange'),
-        mirror_photo=metres or automatic or bool(module.get('laminateMasterId') and ((module.get('sample') or {}).get('outer') or {}).get('wrap') == 'mirror'),
-        repeat_bounds=mapping[1] if (metres or sampled or automatic) and mapping and mapping[1] != (0., 0., 1., 1.) else None))
+        mirror_photo=not aligned_to_worktop and (metres or automatic or bool(
+            module.get('laminateMasterId') and ((module.get('sample') or {}).get('outer') or {}).get('wrap') == 'mirror')),
+        repeat_bounds=mapping[1] if not aligned_to_worktop and (metres or sampled or automatic) and
+        mapping and mapping[1] != (0., 0., 1., 1.) else None))
     return obj
 
 

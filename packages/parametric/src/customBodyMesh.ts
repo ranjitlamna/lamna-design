@@ -1,5 +1,5 @@
 import earcut from 'earcut';
-import type { Module } from '@lamna/types';
+import type { Module, Worktop } from '@lamna/types';
 
 export type CustomBodyMesh = NonNullable<Module['importMeshGeometry']>;
 export type RenderBodyMesh = CustomBodyMesh & {
@@ -7,10 +7,54 @@ export type RenderBodyMesh = CustomBodyMesh & {
   cornerNormals?: number[];
   cornerUvMetres?: number[];
   localFinishSampleMm?: Module['massingFinishRepeat'];
+  worktopFinishUv?: number[];
 };
 
 export function supportsMassingFinishRepeat(mod: Module): boolean {
   return mod.type === 'massing' && !!mod.localMaterialId && !mod.outerLaminate && !mod.importMeshGeometry;
+}
+
+export function massingFinishWorktops(mod: Module, worktops: readonly Worktop[] = []): Worktop[] {
+  if (!supportsMassingFinishRepeat(mod)) return [];
+  return worktops.filter(worktop => !worktop.hidden && worktop.materialId === mod.localMaterialId);
+}
+
+export function linkedMassingWorktop(mod: Module, worktops?: readonly Worktop[]): Worktop | undefined {
+  if (!mod.massingFinishWorktopId) return undefined;
+  return massingFinishWorktops(mod, worktops).find(worktop => worktop.id === mod.massingFinishWorktopId);
+}
+
+/** Unfold the modeled face into the worktop plan using the same finish sample. */
+export function projectMassingWorktopFinish(
+  { positions, index }: RenderBodyMesh, centerMm: readonly [number, number, number],
+  worktop: Pick<Worktop, 'topZ' | 'finishRotationDeg' | 'finishRepeat'>,
+): number[] {
+  const angle = (worktop.finishRotationDeg ?? 0) * Math.PI / 180;
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const width = (worktop.finishRepeat?.widthMm ?? 1000) / 1000;
+  const height = (worktop.finishRepeat?.heightMm ?? 1000) / 1000;
+  const centerX = centerMm[0] / 1000, centerZ = centerMm[2] / 1000;
+  const topRelativeToCenter = (worktop.topZ - centerMm[1]) / 1000;
+  const values: number[] = [];
+  const cornerCount = index?.length ?? positions.length / 3;
+  for (let corner = 0; corner < cornerCount; corner += 3) {
+    const a = (index?.[corner] ?? corner) * 3;
+    const b = (index?.[corner + 1] ?? corner + 1) * 3;
+    const c = (index?.[corner + 2] ?? corner + 2) * 3;
+    const abX = positions[b]! - positions[a]!, abY = positions[b + 1]! - positions[a + 1]!, abZ = positions[b + 2]! - positions[a + 2]!;
+    const acX = positions[c]! - positions[a]!, acY = positions[c + 1]! - positions[a + 1]!, acZ = positions[c + 2]! - positions[a + 2]!;
+    const nx = abY * acZ - abZ * acY;
+    const ny = abZ * acX - abX * acZ;
+    const nz = abX * acY - abY * acX;
+    const normalLength = Math.hypot(nx, ny, nz) || 1;
+    for (const vertex of [a, b, c]) {
+      const offset = (topRelativeToCenter - positions[vertex + 1]!) / normalLength;
+      const x = centerX + positions[vertex]! + offset * nx;
+      const z = centerZ + positions[vertex + 2]! + offset * nz;
+      values.push((x * cos + z * sin) / width, (z * cos - x * sin) / height);
+    }
+  }
+  return values;
 }
 
 export function customBodyStockVeneer(mod: Module): 'oak' | 'walnut' | undefined {

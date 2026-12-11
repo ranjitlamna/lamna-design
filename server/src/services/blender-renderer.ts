@@ -15,6 +15,7 @@ import { randomUUID } from 'node:crypto';
 import { readShotBlendReceipt, shotBlendPath, type ShotBlendReceipt } from './render-shot-blend.js';
 import { ArchitecturalLightStyleSchema, BeamSchema, CatalogAccessoryRefSchema, ColumnSchema, DecorInstanceSchema, FillerSchema, FinishSampleSizeSchema, SpaceSchema, StairSchema, SweepSolidSchema, TileFinishSchema } from '@lamna/types';
 import { architecturalLightGeometry, computeStair, moduleFittingPlacements, moduleRunnerPlacements, ogeeWorktopMesh, panelsOf, stairMonoStringerDropMm, stairTreadFront, wallLength } from '@lamna/parametric';
+import { linkedMassingWorktop, projectMassingWorktopFinish } from '@lamna/parametric';
 import { bedLinenMesh, drapedLinenMesh, builtInFurnitureModelUrl, furnitureModelUrl, furnitureModelFit, catalogFurnitureParts, furnitureLampSettings, supportsPendantPhotometry, supplierLampOptics, supplierUpholstery, supplierThrowUpholstery, furnitureSubject, type FurniturePart } from '@lamna/parametric';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -427,7 +428,8 @@ export function projectStateToScene(
       ? (r.moduleStyles as Array<{ moduleId?: string; toeKick?: { enabled?: boolean; height?: number; depth?: number } }>)
       : [];
     const selection = productionSelection(Array.isArray(r.modules) ? r.modules : []);
-    const worktops = (Array.isArray(r.worktops) ? r.worktops as NonNullable<Space['worktops']> : []).filter(t => selection.includesWorktop(t) && !t.hidden && t.polygon?.length >= 3);
+    const authoredWorktops = Array.isArray(r.worktops) ? r.worktops as NonNullable<Space['worktops']> : [];
+    const worktops = authoredWorktops.filter(t => selection.includesWorktop(t) && !t.hidden && t.polygon?.length >= 3);
     const automaticWorktops: Worktop[] = [];
     const subjects: NonNullable<BlenderSubjectRoom['subjects']> = [];
     const fittings: NonNullable<BlenderRoom['fittings']> = [];
@@ -480,6 +482,7 @@ export function projectStateToScene(
             });
           }
           const compiled = moduleToBlenderBoxes(mod, style, !covered && !automatic, inserts, photographicFronts, useSavedFronts, legacySkirtingFinish);
+          const finishWorktop = linkedMassingWorktop(mod, authoredWorktops);
           const color = typeof m.color === 'string' ? m.color : undefined;
           return compiled.map((b) => {
             const out: BlenderModule = {
@@ -499,7 +502,12 @@ export function projectStateToScene(
               ...(b.oakStockUvOrigin && { oakStockUvOrigin: b.oakStockUvOrigin }),
               ...(b.walnutStockUvOrigin && { walnutStockUvOrigin: b.walnutStockUvOrigin }),
               ...(b.verticalOakGrain && { verticalOakGrain: true }),
-              ...(b.geometry ? { geometry: b.geometry } : {}),
+              ...(b.geometry && { geometry: finishWorktop ? {
+                ...b.geometry,
+                worktopFinishUv: projectMassingWorktopFinish(b.geometry, [
+                  b.x + b.width / 2, b.y ?? b.height / 2, b.z + b.depth / 2,
+                ], finishWorktop),
+              } : b.geometry }),
               x: b.x,
               z: b.z,
               width: b.width,

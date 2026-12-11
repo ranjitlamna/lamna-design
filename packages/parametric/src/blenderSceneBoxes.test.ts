@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { matchFrontGrain, panelEdgeBandSurface, panelFinishKey, panelInnerFace, panelsOf, panelSolidToCutlistRow } from './panelsOf.js';
 import { cabinetRoughnessMapRange, laminateSampleUv } from './materialAppearance.js';
 import { roomFrontGrain } from './roomFrontGrain.js';
-import type { Module, WardrobeInternal } from '@lamna/types';
+import { WorktopSchema, type Module, type WardrobeInternal } from '@lamna/types';
 import { cabinetPullParts, looseRecordToModule, moduleToBlenderBoxes } from './blenderSceneBoxes.js';
-import { customBodyCornerUvMetres, groovedMassingProfile, meshCornerNormals } from './customBodyMesh.js';
+import { customBodyCornerUvMetres, groovedMassingProfile, linkedMassingWorktop, meshCornerNormals, projectMassingWorktopFinish } from './customBodyMesh.js';
 
 const base: Module = {
   id: 'm1',
@@ -791,6 +791,26 @@ describe('moduleToBlenderBoxes', () => {
       positions: [0, 0, 0, 1, 0, 0, 1, 1, 0], index: [0, 1, 2],
     } });
     expect(imported!.geometry!.localFinishSampleMm).toBeUndefined();
+  });
+
+  it('continues the worktop grain at its seam and follows the saved sample on the return', () => {
+    const worktop = WorktopSchema.parse({
+      id: 'island', polygon: [{ x: 0, y: 0 }, { x: 1000, y: 0 }, { x: 1000, y: 2000 }],
+      topZ: 1000, thickness: 40, materialId: 'travertine',
+    });
+    const mass = { ...base, type: 'massing' as const, localMaterialId: 'travertine', massingFinishWorktopId: 'island' };
+    expect(linkedMassingWorktop(mass, [worktop])).toEqual(worktop);
+    expect(linkedMassingWorktop(mass, [{ ...worktop, materialId: 'other' }])).toBeUndefined();
+    expect(linkedMassingWorktop(mass, [{ ...worktop, hidden: true }])).toBeUndefined();
+
+    const returnFace = { positions: [0, .5, 0, 0, -.5, 0, 0, .5, -1], index: [0, 1, 2] };
+    const position = [1000, 500, 2000] as const;
+    expect(projectMassingWorktopFinish(returnFace, position, worktop)).toEqual([1, 2, 2, 2, 1, 1]);
+    const rotated = projectMassingWorktopFinish(returnFace, position, {
+      ...worktop, finishRotationDeg: 90, finishRepeat: { widthMm: 2000, heightMm: 1000 },
+    });
+    const expected = [1, -1, 1, -2, .5, -1];
+    rotated.forEach((coordinate, index) => expect(coordinate).toBeCloseTo(expected[index]!, 10));
   });
 
   it('wraps curved bodies in physical perimeter metres with a single rear join', () => {

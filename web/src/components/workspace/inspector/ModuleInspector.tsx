@@ -26,6 +26,7 @@ import {
   customBodyStockVeneer,
   groovedMassingProfile,
   supportsMassingFinishRepeat,
+  massingFinishWorktops,
   resolveCabinetStack,
   setShutterRegionFinish,
   mergeShutterSplit,
@@ -101,6 +102,8 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
   const mod = resolved?.module;
   const room =
     resolved?.room ?? designState.rooms.find((r) => r.id === roomId);
+  const finishWorktops = mod ? massingFinishWorktops(mod, room?.worktops) : [];
+  const linkedFinishWorktop = finishWorktops.find(top => top.id === mod?.massingFinishWorktopId);
   const jaaliHoleCount = mod && room ? moduleJaaliHoles(mod, room).length : 0;
   const updateModule = useDesignStore((s) => s.updateModule);
   const removeModule = useDesignStore((s) => s.removeModule);
@@ -773,14 +776,25 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
           )}
           {supportsMassingFinishRepeat(mod) && <fieldset className="space-y-2">
             <legend className="text-xs font-medium">Finish sample size</legend>
-            <NumberField label="Sample width" min={50} max={10000}
-              value={mod.massingFinishRepeat?.widthMm ?? 1000}
-              onChange={widthMm => set({ massingFinishRepeat: { widthMm, heightMm: mod.massingFinishRepeat?.heightMm ?? 1000 } })} />
-            <NumberField label="Sample height" min={50} max={10000}
-              value={mod.massingFinishRepeat?.heightMm ?? 1000}
-              onChange={heightMm => set({ massingFinishRepeat: { widthMm: mod.massingFinishRepeat?.widthMm ?? 1000, heightMm } })} />
-            {mod.massingFinishRepeat && <button type="button" className="ws-btn"
-              onClick={() => set({ massingFinishRepeat: undefined })}>Use standard sample size</button>}
+            {finishWorktops.length > 0 && <label className="grid gap-1">
+              <span className="text-xs">Align finish sample with worktop</span>
+              <select className="ws-input w-full" value={linkedFinishWorktop?.id ?? ''}
+                onChange={event => set({ massingFinishWorktopId: event.target.value || undefined })}>
+                <option value="">Independent sample</option>
+                {finishWorktops.map((top, index) =>
+                  <option key={top.id} value={top.id}>Worktop {index + 1} · {top.material}</option>)}
+              </select>
+            </label>}
+            {!linkedFinishWorktop && <>
+              <NumberField label="Sample width" min={50} max={10000}
+                value={mod.massingFinishRepeat?.widthMm ?? 1000}
+                onChange={widthMm => set({ massingFinishRepeat: { widthMm, heightMm: mod.massingFinishRepeat?.heightMm ?? 1000 } })} />
+              <NumberField label="Sample height" min={50} max={10000}
+                value={mod.massingFinishRepeat?.heightMm ?? 1000}
+                onChange={heightMm => set({ massingFinishRepeat: { widthMm: mod.massingFinishRepeat?.widthMm ?? 1000, heightMm } })} />
+              {mod.massingFinishRepeat && <button type="button" className="ws-btn"
+                onClick={() => set({ massingFinishRepeat: undefined })}>Use standard sample size</button>}
+            </>}
           </fieldset>}
           <label className="flex items-center gap-2 text-xs">
             <input type="checkbox" checked={mod.massingRoughness !== undefined}

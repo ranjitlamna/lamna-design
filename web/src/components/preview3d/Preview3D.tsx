@@ -233,6 +233,9 @@ import {
   customBodyStockVeneer,
   customBodyVeneerUvMetres,
   supportsMassingFinishRepeat,
+  linkedMassingWorktop,
+  orientedCustomBodyMesh,
+  projectMassingWorktopFinish,
   lCornerExtents,
   panelsOf,
   cabinetPresentationPanels,
@@ -4963,6 +4966,7 @@ function ModuleMesh({
   const linkedMassingMaterial = supportsMassingFinishRepeat(mod)
     ? localMaterialFor(mod.material, mod.localMaterialId) : undefined;
   const massingSample = linkedMassingMaterial ? mod.massingFinishRepeat : undefined;
+  const finishWorktop = linkedMassingWorktop(mod, room.worktops);
   const toe = !isWall && !stacked ? style?.toeKick : undefined;
   const toeEnabled = Boolean(toe && toe.enabled !== false);
   const toeH = toeEnabled ? (toe?.height ?? 100) * M : 0;
@@ -5152,14 +5156,18 @@ function ModuleMesh({
         } else {
           const width = (massingSample?.widthMm ?? 1000) / 1000;
           const height = (massingSample?.heightMm ?? 1000) / 1000;
-          g.setAttribute(customFinish ? 'uv1' : 'uv',
-            new THREE.Float32BufferAttribute(metres.map((value, index) => .5 + value / (index % 2 ? height : width)), 2));
+          const orientedBody = finishWorktop && orientedCustomBodyMesh(mod);
+          const coordinates = orientedBody
+            ? projectMassingWorktopFinish(orientedBody, [center.x, baseY / M, center.y], finishWorktop)
+            : metres.map((value, index) => .5 + value / (index % 2 ? height : width));
+          g.setAttribute(customFinish ? 'uv1' : 'uv', new THREE.Float32BufferAttribute(coordinates, 2));
         }
       }
       return g;
     }
     return new THREE.BoxGeometry(w, bodyH, d);
-  }, [bodyMesh, bodyPbr?.albedo, customFinish, stockVeneer, bodySmoothAngle, linkedMassingMaterial, massingSample, mod, w, bodyH, d]);
+  }, [bodyMesh, bodyPbr?.albedo, customFinish, stockVeneer, bodySmoothAngle, linkedMassingMaterial,
+    massingSample, finishWorktop, center.x, center.y, baseY, mod, w, bodyH, d]);
 
   const getCarcassBaseGeometry = useCallback(() => {
     if (bodyMesh) {
