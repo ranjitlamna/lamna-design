@@ -108,6 +108,18 @@ describe('moduleToBlenderBoxes', () => {
     expect(rendered.filter(box => !box.cabinetFront)).toEqual(slab.filter(box => !box.cabinetFront));
     expect(candidate.find(box => box.cabinetFront)).toEqual(door);
   });
+  it('rounds only plain cabinet fronts at the requested radius', () => {
+    const unit = looseRecordToModule({ ...base, frontEdgeRadiusMm: 6 });
+    const slab = { doorStyle: 'slab' as const };
+    const standard = moduleToBlenderBoxes(base, slab);
+    const rounded = moduleToBlenderBoxes(unit, slab);
+    expect(rounded.some(box => box.cabinetFront && box.cornerRadiusMm === 6)).toBe(true);
+    expect(rounded).toEqual(standard.map(box => box.cabinetFront ? { ...box, cornerRadiusMm: 6 } : box));
+    for (const doorStyle of ['shaker', 'glass', 'open'] as const) {
+      expect(moduleToBlenderBoxes(unit, { doorStyle })).toEqual(moduleToBlenderBoxes(base, { doorStyle }));
+    }
+  });
+
   it('exports the raised preset without altering the front dimensions or pull mounts', () => {
     const unit = { ...base, orientation: 90 };
     const style = { doorStyle: 'raised' as const };

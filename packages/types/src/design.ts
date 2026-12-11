@@ -388,6 +388,8 @@ export const ModuleSchema = z.object({
   }).optional(),
   panelMaterials: z.record(z.string().max(240), PanelMaterialsSchema).optional(),
   panelSamples: z.record(z.string().max(240), PanelSampleSchema).optional(),
+  /** Presentation roundover on solid rectangular cabinet fronts. */
+  frontEdgeRadiusMm: z.number().min(1).max(8).optional(),
   panelSheen: z.record(z.string().max(240), z.object({
     outer: PanelSheenSchema.optional(),
     inner: PanelSheenSchema.optional(),

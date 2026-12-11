@@ -9,11 +9,12 @@ import { readIesPhotometry, typeCIntensitySampler, type IesPhotometry } from '..
 import { useQuery } from '@tanstack/react-query';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+import { RoundedBoxGeometry as PanelRoundoverGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { useOptionalDesignId } from '../workspace/dock/DesignContext';
 import { useAuthStore } from '../../stores/auth.store';
 import type React from 'react';
-import { architecturalHeadOutput, architecturalLightGeometry, architecturalLightTarget, cabinetPresetRecess, cabinetPullParts, fixtureBeamDegrees, moduleFittingPlacements, moduleRunnerPlacements, rectangularLightFrame, sensysPlatePreviews, spotBeamOptics, symmetricFixtureBeam, type CabinetPullPart, type ShutterRouterBit } from '@lamna/parametric';
+import { architecturalHeadOutput, architecturalLightGeometry, architecturalLightTarget, cabinetFrontEdgeRadius, cabinetPresetRecess, cabinetPullParts, fixtureBeamDegrees, moduleFittingPlacements, moduleRunnerPlacements, rectangularLightFrame, sensysPlatePreviews, spotBeamOptics, symmetricFixtureBeam, type CabinetPullPart, type ShutterRouterBit } from '@lamna/parametric';
 import { CABINET_GLASS_FILM_IOR, cabinetGlassParts, DEFAULT_CABINET_GLASS_ROUGHNESS, reededGlassMesh } from '@lamna/parametric';
 import { RoomTapeMeasure } from './RoomTapeMeasure';
 import { PreviewEnvironment, type PreviewLightReadiness } from './PreviewEnvironment';
@@ -299,8 +300,8 @@ function trackPanelPhotoCrop(geometries: THREE.BufferGeometry[], solid: PanelSol
   return () => { active = false; };
 }
 
-function MappedPanelBox({ solid, sample, bands, preset }: { solid: PanelSolid; sample?: import('@lamna/types').PanelSample;
-  bands?: import('@lamna/types').ProjectSettings['bands']; preset?: ShutterRouterBit }) {
+function MappedPanelBox({ solid, sample, bands, preset, edgeRadius }: { solid: PanelSolid; sample?: import('@lamna/types').PanelSample;
+  bands?: import('@lamna/types').ProjectSettings['bands']; preset?: ShutterRouterBit; edgeRadius?: number }) {
   const taped = useMemo(() => {
     const edge = panelEdgeBandSurface(solid);
     return edge && bands?.some(b => b.code === edge.code) ? edge.faces : [];
@@ -313,19 +314,22 @@ function MappedPanelBox({ solid, sample, bands, preset }: { solid: PanelSolid; s
     const withPhotoUvs = (g: THREE.BufferGeometry) => catalogue || taped.length
       ? addCatalogueMetreUvs(g, { sizeMm: solid.boxSize, anchor: panelPhotoAnchor(solid.id), tapeFaces: taped }) : g;
     if (routed) return withPhotoUvs(routed);
-    const g = new THREE.BoxGeometry(w*M, h*M, d*M);
+    const g = edgeRadius === undefined ? new THREE.BoxGeometry(w*M, h*M, d*M)
+      : new PanelRoundoverGeometry(w*M, h*M, d*M, 3, edgeRadius*M);
     const uv = g.getAttribute('uv');
     for (let face = 0; face < 6; face++) {
       const mapping = face === inner ? sample?.inner : sample?.outer;
       if (!mapping || taped.includes(face)) continue;
       const width = face < 2 ? d : w;
       const height = face === 2 || face === 3 ? d : h;
-      for (let i = face*4; i < face*4+4; i++) {
+      const start = edgeRadius === undefined ? face*4 : g.groups[face]!.start;
+      const count = edgeRadius === undefined ? 4 : g.groups[face]!.count;
+      for (let i = start; i < start+count; i++) {
         uv.setXY(i, ...laminateSampleUv((uv.getX(i)-.5)*width, (uv.getY(i)-.5)*height, mapping));
       }
     }
     return withPhotoUvs(g);
-  }, [solid, sample, taped, preset]);
+  }, [solid, sample, taped, preset, edgeRadius]);
   useEffect(() => {
     const outerId = solid.panelMaterials?.outer?.id ?? (solid.localMaterialId ? undefined : solid.panelMaterials?.inner?.id);
     if (!outerId) return;
@@ -5252,6 +5256,7 @@ function ModuleMesh({
         {compiledSolids.filter(s => !hiddenPanels[mod.id + ':' + s.id] && (!interiorPreview || !s.frontKey)).map((s) => {
           const glass = cabinetGlassParts(s, style);
           const preset = presetRecesses.get(s.id);
+          const edgeRadius = preset ? undefined : cabinetFrontEdgeRadius(s, mod.frontEdgeRadiusMm);
           return (
           <group
             key={s.id}
@@ -5275,8 +5280,8 @@ function ModuleMesh({
               receiveShadow
               userData={{ lamnaModuleId: mod.id, lamnaRoomId: roomId }}
             >
-              {(preset || s.shutterFace || mod.panelSamples?.[panelFinishKey(s)] || s.panelMaterials?.outer?.id || s.panelMaterials?.inner?.id || s.panelMaterials?.edgeBandCode) ?
-                <MappedPanelBox solid={s} sample={mod.panelSamples?.[panelFinishKey(s)]} bands={edgeBandSettings} preset={preset} /> :
+              {(edgeRadius !== undefined || preset || s.shutterFace || mod.panelSamples?.[panelFinishKey(s)] || s.panelMaterials?.outer?.id || s.panelMaterials?.inner?.id || s.panelMaterials?.edgeBandCode) ?
+                <MappedPanelBox solid={s} sample={mod.panelSamples?.[panelFinishKey(s)]} bands={edgeBandSettings} preset={preset} edgeRadius={edgeRadius} /> :
                 <boxGeometry args={[s.boxSize[0] * M, s.boxSize[1] * M, s.boxSize[2] * M]} />}
               {selectedModuleId === mod.id && selection.parentId === roomId &&
                 ((selection.kind === 'module-door-leaf' && selection.id === s.frontKey) ||

@@ -232,6 +232,13 @@ export function cabinetPullParts(solids: PanelSolid[], style?: PullStyle): Map<s
   return result;
 }
 
+/** A presentation roundover for plain rectangular door and drawer fronts. */
+export function cabinetFrontEdgeRadius(front: PanelSolid, requested: number | undefined) {
+  if (requested === undefined || front.shape || front.shutterFace ||
+      (front.role !== 'shutter' && front.role !== 'drawer-front')) return;
+  return Math.min(requested, Math.min(...front.boxSize) / 2);
+}
+
 /** Stock presentation cut inside the leaf datum. Authored machining takes precedence. */
 export function cabinetPresetRecess(front: PanelSolid, style?: ModuleStyle['doorStyle']): ShutterRouterBit | undefined {
   if (front.role !== 'shutter' || front.shutterFace || (style !== 'shaker' && style !== 'raised')) return;
@@ -340,6 +347,10 @@ export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Pu
       const recess = cabinetPresetRecess(s, style?.doorStyle);
       if (recess) box.shutterRoutes = [recess];
     }
+    if (!box.shutterRoutes) {
+      const edgeRadius = cabinetFrontEdgeRadius(s, mod.frontEdgeRadiusMm);
+      if (edgeRadius !== undefined) box.cornerRadiusMm = edgeRadius;
+    }
     return box;
   });
   for (const solid of solids) {
@@ -428,6 +439,7 @@ export function looseRecordToModule(m: Record<string, unknown>): Module {
   const edgeBands = m.edgeBands === undefined ? undefined : ModuleSchema.shape.edgeBands.safeParse(m.edgeBands);
   const worktopCutout = m.worktopCutout === undefined ? undefined : ModuleSchema.shape.worktopCutout.safeParse(m.worktopCutout);
   const localMaterialId = ModuleSchema.shape.localMaterialId.safeParse(m.localMaterialId);
+  const frontEdgeRadius = ModuleSchema.shape.frontEdgeRadiusMm.safeParse(m.frontEdgeRadiusMm);
   return {
     id: String(m.id ?? 'mod'),
     ...(edgeBands?.success ? { edgeBands: edgeBands.data } : {}),
@@ -469,6 +481,7 @@ export function looseRecordToModule(m: Record<string, unknown>): Module {
     massingPitchDeg: typeof m.massingPitchDeg === 'number' ? m.massingPitchDeg : undefined,
     massingRollDeg: typeof m.massingRollDeg === 'number' ? m.massingRollDeg : undefined,
     massingRoughness: typeof m.massingRoughness === 'number' ? m.massingRoughness : undefined,
+    ...(frontEdgeRadius.success && frontEdgeRadius.data !== undefined && { frontEdgeRadiusMm: frontEdgeRadius.data }),
     massingProfile: m.massingProfile as Module['massingProfile'],
     backThickMm: typeof m.backThickMm === 'number' ? m.backThickMm : undefined,
     backOffsetMm: typeof m.backOffsetMm === 'number' ? m.backOffsetMm : undefined,

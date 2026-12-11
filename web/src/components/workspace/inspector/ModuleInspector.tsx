@@ -11,7 +11,10 @@ import {
   wardrobeBoard,
   wallMounted,
   cabinetCeilingIssue,
+  cabinetFrontEdgeRadius,
   cabinetGlassParts,
+  cabinetPresentationPanels,
+  cabinetPresetRecess,
   DEFAULT_CABINET_GLASS_ROUGHNESS,
   DEFAULT_CABINET_GLASS_REED_DEPTH_MM,
   panelsOf,
@@ -822,6 +825,14 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
 
       </>}
       {(!section || section === 'fronts') && <>
+      {cabinetPresentationPanels(fronts, style?.doorStyle).some(front =>
+        cabinetFrontEdgeRadius(front, 2) !== undefined && !cabinetGlassParts(front, style)
+        && !cabinetPresetRecess(front, style?.doorStyle)) && <>
+        <NumberField label="Render front edge radius" min={1} max={8} value={mod.frontEdgeRadiusMm ?? 2}
+          onChange={frontEdgeRadiusMm => set({ frontEdgeRadiusMm })} />
+        {mod.frontEdgeRadiusMm !== undefined && <button type="button" className="ws-btn"
+          onClick={() => set({ frontEdgeRadiusMm: undefined })}>Use standard edge radius</button>}
+      </>}
       {hasNaturalOakFace &&
           <label className="grid gap-1">
             <span className="text-xs">Natural oak grain</span>
