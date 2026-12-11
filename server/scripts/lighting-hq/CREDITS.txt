@@ -17,5 +17,5 @@ https://polyhaven.com/a/suburban_garden
 
 city-night.exr and web/public/lighting/city-night.hdr are the original Shanghai
 Bund panorama by Greg Zaal, Poly Haven, CC0. The renderer uses the 4K source
-for the exterior backdrop and the web preview uses the 1K version.
+for exterior backdrops and environment lighting. The web preview uses the 1K version.
 https://polyhaven.com/a/shanghai_bund

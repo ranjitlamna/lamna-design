@@ -4971,7 +4971,7 @@ def load_environment_image(hdri_name, *, backdrop=False):
         candidates = [os.path.join(hdri_dir, hdri_name)] if hdri_dir else []
         # Keep the live editor on its lightweight HDR, and use the same panorama
         # at photographic resolution for the background and material reflections.
-        if hdri_name in ('park.hdr', 'courtyard.hdr') or (backdrop and hdri_name in ('night.hdr', 'city-night.hdr')):
+        if hdri_name in ('park.hdr', 'courtyard.hdr', 'city-night.hdr') or (backdrop and hdri_name == 'night.hdr'):
             candidates.append(os.path.join(script_dir, 'lighting-hq', hdri_name[:-4] + '.exr'))
         elif backdrop and hdri_name == 'suburban-garden.hdr':
             candidates.append(os.path.join(script_dir, 'lighting-hq', hdri_name))

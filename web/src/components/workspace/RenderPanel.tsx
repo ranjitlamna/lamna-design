@@ -81,10 +81,12 @@ const ENVIRONMENTS = [
   ['', 'Project lighting'], ['park.hdr', 'Park daylight'], ['city.hdr', 'City daylight'],
   ['courtyard.hdr', 'Residential courtyard'], ['suburban-garden.hdr', 'Suburban garden'],
   ['dawn.hdr', 'Dawn sky'], ['sunset.hdr', 'Sunset sky'], ['night.hdr', 'Night sky'],
+  ['city-night.hdr', 'City skyline at night'],
 ] as const;
 const NATIVE_EXPOSURE_DEFAULT: Record<TimeOfDay, number> = { dawn: -.5, noon: 0, dusk: -.3, night: -1 };
 const NATIVE_SKY_STRENGTH: Record<TimeOfDay, number> = { dawn: .4, noon: 1, dusk: .5, night: .035 };
 const DEFAULT_CUSTOM_SUN = { azimuthDeg: 180, elevationDeg: 25, strength: 4.6 };
+const CITY_NIGHT_SKY_STRENGTH = .006;
 const NIGHT_BACKDROP_EXPOSURE = -4.83; // Approximately the native night sky's 0.035 strength, in EV.
 const BACKDROPS = [
   ['', 'Use lighting environment'], ['park.hdr', 'Park'], ['city.hdr', 'City'], ['courtyard.hdr', 'Residential courtyard'],
@@ -400,6 +402,7 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
     sunWindows.length > 0 && sunWindows.every(({ aim }) =>
       Math.cos((customSun.azimuthDeg - aim.azimuthDeg) * Math.PI / 180) < -.02);
   const previewBackdropExposure = backdropExposure + (!independentBackdropExposure && !autoExposure ? exposure : 0);
+  const useCitySky = environment === 'city-night.hdr';
   const renderSettings = {
     engine,
     lighting: { timeOfDay, exposure, whiteBalanceKelvin, tone, eeveeIndirect,
@@ -410,7 +413,8 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
         meterWhiteBalance: true,
         ...(whiteBalanceCorrectionPercent !== 75 && { whiteBalanceCorrectionPercent }),
       }),
-      fixtureOutputPercent, presentationFill, hdriStrength,
+      fixtureOutputPercent, presentationFill,
+      hdriStrength: hdriStrength ?? (useCitySky ? CITY_NIGHT_SKY_STRENGTH : undefined),
       ...(environmentRotation !== 0 && { environmentRotationDeg: environmentRotation }),
       ...(environment && engine !== 'eevee' && skyColorPercent < 100 && { skyColorPercent }),
       ...(environment && engine !== 'eevee' && removeSkySun && { removeSkySun }),
@@ -1086,8 +1090,8 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
           <p className="text-[11px] text-slate-500">No architectural fixtures are on in {activeRoom.name}. Add a fixture below or switch one on.</p>
         )}
         <div className="border-y border-slate-200 py-1">
-          <NumberField label="Sky light strength" unit="×" value={hdriStrength ?? NATIVE_SKY_STRENGTH[timeOfDay]}
-            min={0} max={20} precision={3} step={.05} onChange={value => { setHdriStrength(value); setActivePresetId(null); }} />
+          <NumberField label="Sky light strength" unit="×" value={hdriStrength ?? (useCitySky ? CITY_NIGHT_SKY_STRENGTH : NATIVE_SKY_STRENGTH[timeOfDay])}
+            min={0} max={20} precision={3} step={useCitySky ? .001 : .05} onChange={value => { setHdriStrength(value); setActivePresetId(null); }} />
           {hdriStrength !== undefined && <button type="button" className="text-[11px] underline"
             onClick={() => setHdriStrength(undefined)}>Reset sky strength</button>}
         </div>
