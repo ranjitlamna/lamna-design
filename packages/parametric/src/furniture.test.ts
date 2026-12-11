@@ -106,6 +106,27 @@ it('resolves textured linen to a separate fitted shirt asset with PBR maps', () 
   );
 });
 
+it('resolves the clear calla vase finish with dielectric transmission and identical fit', () => {
+  const arrangement = { id: 'calla', catalogItemId: 'built-in:decor:studio-flowers-calla',
+    position: { x: 1200, y: 1600 }, orientation: 30, z: 900, scale: 0.8 };
+  const variant = { ...arrangement, supplierVariant: 'Clear glass' };
+  expect(furnitureFinishVariants(arrangement)).toEqual(['Clear glass']);
+  expect(furnitureModelUrl(arrangement)).toBe('/furniture/studio-flowers-calla.glb');
+  expect(furnitureModelUrl(variant)).toBe('/furniture/studio-flowers-calla-clear-glass.glb');
+  expect(furnitureModelFit(variant)).toEqual(furnitureModelFit(arrangement));
+  const glb = readFileSync(new URL('../../../web/public' + furnitureModelUrl(variant), import.meta.url));
+  const asset = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)));
+  const materialIndex = asset.materials.findIndex((material: { name: string }) => material.name === 'Clear glass vase');
+  const material = asset.materials[materialIndex];
+  expect(material.extensions.KHR_materials_transmission.transmissionFactor).toBe(1);
+  expect(material.pbrMetallicRoughness.metallicFactor).toBe(0);
+  const extension = 'KHR_materials_variants';
+  expect(asset.extensions[extension].variants).toEqual([{ name: 'Clear glass' }]);
+  expect(asset.meshes.flatMap((mesh: { primitives: unknown[] }) => mesh.primitives)).toContainEqual(
+    expect.objectContaining({ extensions: { [extension]: { mappings: [{ material: materialIndex, variants: [0] }] } } }),
+  );
+});
+
 it('keeps the six fitted chandelier bulbs at the scaled and rotated mesh positions', () => {
   const lamp = { id: 'light', catalogItemId: 'built-in:decor:lt-chandelier-classic',
     position: { x: 1900, y: 1200 }, z: 1700, orientation: 0, scale: 1.1,
