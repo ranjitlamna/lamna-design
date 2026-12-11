@@ -51,6 +51,13 @@ export function cabinetRoughnessMapRange(roughness: number): [number, number] {
 export function floorFinishRoughness(sheen: NonNullable<Space['floorFinishSheen']>): number {
   return { matte: .64, satin: .36, polished: .14 }[sheen];
 }
+/** Lower bound and span of the stock floor-tile roughness texture. */
+export function floorTileRoughnessBand(preset: number, center?: number): [number, number] {
+  const range: [number, number] = preset < .2 ? [.09, .10] : preset > .5 ? [.52, .24] : [.24, .24];
+  if (center === undefined) return range;
+  const halfSpan = Math.min(range[1] / 2, center, 1 - center);
+  return [center - halfSpan, 2 * halfSpan];
+}
 
 /** Display fallback for catalogue finishes without a measured albedo texture. */
 const swatches: Record<string, string> = {

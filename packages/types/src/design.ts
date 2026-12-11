@@ -1068,6 +1068,8 @@ export const FloorTilingSchema = TileSurfaceSchema.extend({
   woodGrain: z.literal('plain').optional(),
   woodRepeatMm: z.number().min(50).max(10000).optional(),
   woodSheenPercent: z.number().int().min(0).max(100).optional(),
+  /** Mean face roughness before the tile texture varies it locally. */
+  surfaceRoughness: z.number().min(0).max(1).optional(),
   /** Physical repeat of the selected room photo, independently of tile size. */
   roomFinishRepeat: FinishSampleSizeSchema.optional(),
   hidden: z.boolean().optional(),

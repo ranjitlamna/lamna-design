@@ -3012,11 +3012,15 @@ def tile_surface_material(tile):
     elif stone or concrete:
         default_repeat = 4000 if concrete else 1200 if stone == 'travertine-beige' else 1000
         repeat = tile.get('stoneRepeatMm', default_repeat)
-    key = ('floor-tile', surface, plain_oak, repeat, directional_sheen, tile['color'], pitch_x, pitch_y, gap, pattern, finish, grout_color,
+    rough_center = tile.get('surfaceRoughness')
+    key = ('floor-tile', surface, plain_oak, repeat, directional_sheen, tile['color'], pitch_x, pitch_y, gap, pattern, finish, grout_color, rough_center,
            photo_bounds, mirrored, *(room_finish.get(field) for field in ('color', 'albedo', 'roughnessMap', 'normalMap')))
     if key in material_cache:
         return material_cache[key]
     rough_min, rough_span = {'matte': (.52, .24), 'polished': (.09, .10)}.get(finish, (.24, .24))
+    if rough_center is not None:
+        half_span = min(rough_span / 2, rough_center, 1 - rough_center)
+        rough_min, rough_span = rough_center - half_span, 2 * half_span
     mat = make_pbr_material('Floor finish', room_finish.get('color', tile['color']),
         albedo_path=room_finish.get('albedo'), plan_mapping=bool(room_finish), panel_uv=bool(room_finish),
         cabinet_roughness=room_finish.get('roughnessMap'), cabinet_normal=room_finish.get('normalMap'),

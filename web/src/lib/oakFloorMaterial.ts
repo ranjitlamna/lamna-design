@@ -1,9 +1,10 @@
 import * as THREE from 'three';
+import { floorTileRoughnessBand } from '@lamna/parametric';
 import { floorTileNoise } from './floorTileNoise';
 
 export function oakFloorMaterial(options: {
   color: string; groutColor: string; pitchX: number; pitchY: number; gap: number; courses: number;
-  repeat: number; roughness: number; sealed: boolean; plainGrain: boolean; texture: (suffix: string) => THREE.Texture;
+  repeat: number; roughness: number; roughnessBand?: [number, number]; sealed: boolean; plainGrain: boolean; texture: (suffix: string) => THREE.Texture;
 }) {
   const { color, groutColor, pitchX, pitchY, gap, courses, repeat, roughness, sealed, plainGrain, texture } = options;
   const [clearcoat, clearcoatRoughness] = roughness < .2 ? [.55, .14]
@@ -17,8 +18,7 @@ export function oakFloorMaterial(options: {
     shader.uniforms.jointWidth = { value: gap };
     shader.uniforms.sampleWidth = { value: repeat };
     shader.uniforms.jointColor = { value: new THREE.Color(groutColor) };
-    shader.uniforms.oakRoughness = { value: new THREE.Vector2(...(roughness < .2 ? [.09,.10] as const :
-      roughness > .5 ? [.52,.24] as const : [.24,.24] as const)) };
+    shader.uniforms.oakRoughness = { value: new THREE.Vector2(...(options.roughnessBand ?? floorTileRoughnessBand(roughness))) };
     shader.fragmentShader = floorTileNoise + `
       uniform vec2 boardPitch, oakRoughness;
       uniform float boardCourses, jointWidth, sampleWidth;

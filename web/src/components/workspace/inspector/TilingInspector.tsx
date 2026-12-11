@@ -1,6 +1,6 @@
 import { useDesignStore } from '../../../stores/design.store';
 import { NumberField, ColorField, SectionHeader } from './Field';
-import { patternedTileIssue, tileJointOrigin, worktopDefaultRepeatMm, worktopMarbleTexture } from '@lamna/parametric';
+import { floorFinishRoughness, patternedTileIssue, tileJointOrigin, worktopDefaultRepeatMm, worktopMarbleTexture } from '@lamna/parametric';
 import { FloorSurfaceMaterialSchema, TileFinishSchema, TilingPatternSchema, WallTileMaterialSchema, type FloorTiling, type WallTreatment } from '@lamna/types';
 
 type TileAppearance = Pick<FloorTiling, 'finish' | 'groutColor'>;
@@ -93,6 +93,11 @@ export function TilingInspector({ wallId }: { wallId: string }) {
       <NumberField label="Layout rotation" value={floor.rotation ?? 0} min={-180} max={180} unit="°" onChange={rotation => updateFloor(roomId,wallId,{ rotation, origin })} />
       <ColorField label="Tile colour" value={floor.color} onChange={color => updateFloor(roomId,wallId,{ color })} />
       <TileAppearanceFields tile={floor} onChange={appearance => updateFloor(roomId, wallId, appearance)} />
+      <NumberField label="Tile face roughness" unit="" min={0} max={1} step={.01} precision={2}
+        value={floor.surfaceRoughness ?? floorFinishRoughness(floor.finish ?? 'satin')}
+        onChange={surfaceRoughness => updateFloor(roomId, wallId, { surfaceRoughness })} />
+      {floor.surfaceRoughness !== undefined && <button type="button" className="ws-btn" onClick={() =>
+        updateFloor(roomId, wallId, { surfaceRoughness: undefined })}>Use preset roughness</button>}
       {issue && <p role="status" className="text-xs text-amber-700">{issue}</p>}
     </div>;
   }

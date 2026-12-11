@@ -1,12 +1,13 @@
 import * as THREE from 'three';
+import { floorTileRoughnessBand } from '@lamna/parametric';
 import { floorTileNoise } from './floorTileNoise';
 
 export function ceramicFloorMaterial(options: {
   color: string; groutColor: string; pitchX: number; pitchY: number; gap: number; courses: number;
-  roughness: number; tone: THREE.Texture; roughnessMap: THREE.Texture;
+  roughness: number; roughnessBand?: [number, number]; tone: THREE.Texture; roughnessMap: THREE.Texture;
 }) {
   const { color, groutColor, pitchX, pitchY, gap, courses, roughness, tone, roughnessMap } = options;
-  const limits: [number, number] = roughness < .2 ? [.09, .10] : roughness > .5 ? [.52, .24] : [.24, .24];
+  const limits = options.roughnessBand ?? floorTileRoughnessBand(roughness);
   const material = new THREE.MeshStandardMaterial({ color, map: tone, roughnessMap, bumpMap: tone,
     bumpScale: .0002 * (roughness < .2 ? .14 : .35) });
   material.onBeforeCompile = shader => {
