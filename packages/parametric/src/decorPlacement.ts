@@ -6,6 +6,7 @@ import { automaticWorktopForDisplay, automaticWorktopWithCutout, modulePlanCente
 import { catalogFurnitureOutline, catalogFurnitureParts, furnitureModelFit, furnitureModelUrl, placedFurnitureModel, roundedSofaModelUrl } from './furniture.js';
 import { beddingAccessoryElevation, sofaSurfaceHeight } from './drapedLinen.js';
 import { wallChord } from './wallSolids.js';
+import { ceilingFixtureHeightAt } from './ceilingLighting.js';
 import { roomPolygon } from './roomPolygon.js';
 import { studioPropById } from './studioProps.js';
 import { collectionById } from './kitchenCollections.js';
@@ -185,6 +186,16 @@ export function snapshotFurnitureModel(item: CatalogItem): DecorInstance['catalo
     ...(item.decorKind === 'sofa' && item.supplierSupportGrid && { supplierSupportGrid: item.supplierSupportGrid }),
     ...(item.modelUrl && FurnitureModelUrlSchema.safeParse(item.modelUrl).success && { modelUrl: item.modelUrl }),
     defaultWidth: item.defaultWidth, defaultDepth: item.defaultDepth, defaultHeight: item.defaultHeight };
+}
+
+export function ceilingDecorElevation(room: Space, item: DecorInstance): number | undefined {
+  const id = item.catalogItemId;
+  const mount = studioPropById.get(id)?.mount ?? collectionById.get(id)?.mount;
+  if (mount !== 'ceiling' && !/^built-in:decor:lt-(chandelier|pendant)/.test(id)) return;
+  const fit = furnitureModelFit(item);
+  if (!fit) return;
+  const elevation = ceilingFixtureHeightAt(room, item.position) - fit.height - (fit.bottom - item.z);
+  if (elevation >= 0) return elevation;
 }
 
 export function canRestOnSurface(item: DecorInstance): boolean {

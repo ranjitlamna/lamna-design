@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { DecorInstanceSchema, type Module, type Space } from '@lamna/types';
 import { DECOR_SEED } from './decorCatalog.js';
-import { placeCatalogDecor, refitCurtainToWindow } from './decorPlacement.js';
+import { ceilingDecorElevation, placeCatalogDecor, refitCurtainToWindow } from './decorPlacement.js';
 import { catalogFurnitureParts } from './furniture.js';
 import { bedLinenMesh } from './bedLinen.js';
 import { beddingAccessoryElevation, drapedLinenMesh, sofaSurfaceHeight } from './drapedLinen.js';
@@ -10,6 +10,21 @@ import { residentialSupportHeight } from './residentialSupport.js';
 const entry = (slug: string) => DECOR_SEED.find(x => x.id === 'built-in:decor:' + slug)!;
 const room = { walls: [{ height: 2800 }], modules: [], decor: [], falseCeiling: { enabled: true, dropMm: 120 } } as unknown as Space;
 const point = { x: 4200, y: 2300 };
+
+it('aligns a resized pendant to the local finished ceiling', () => {
+  const testRoom = { ...room, falseCeiling: {
+    enabled: true, dropMm: 120,
+    polygon: [{ x: 0, y: 0 }, { x: 3000, y: 0 }, { x: 3000, y: 3000 }, { x: 0, y: 3000 }],
+  } } as Space;
+  const pendant = placeCatalogDecor(entry('studio-frosted-dome-pendant'),
+    { ...testRoom, falseCeiling: undefined }, point, 'pendant');
+  const resized = { ...pendant, scale: .5, sizeFactors: { width: 1, depth: 1, height: 1.25 } };
+  expect(ceilingDecorElevation(testRoom, resized)).toBe(2205);
+  expect(ceilingDecorElevation(testRoom, { ...resized, position: { x: 1000, y: 1000 } })).toBe(2085);
+  expect(ceilingDecorElevation(testRoom, { ...resized, scale: 10 })).toBeUndefined();
+  const vase = placeCatalogDecor(entry('studio-ceramic-vase-02'), testRoom, point, 'vase');
+  expect(ceilingDecorElevation(testRoom, vase)).toBeUndefined();
+});
 
 it('places a timber slat panel against a solid wall and keeps its physical gaps and adjustable finish', () => {
   const wall = { id: 'back', start: { x: 0, y: 0 }, end: { x: 4000, y: 0 }, height: 2700, thickness: 120 };
