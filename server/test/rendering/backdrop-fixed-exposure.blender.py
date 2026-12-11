@@ -80,14 +80,14 @@ assert (scene.render.image_settings.file_format, scene.render.image_settings.col
 print('Verified pre-metered exposure, temporary file cleanup and preserved final settings.')
 
 compensate = worker['backdrop_highlight_compensation']
-def interior(u, _v):
-    return u < .5
+def backdrop(u, _v):
+    return u >= .5
 
 pixels = [value for _ in range(16) for value in ([50.] * 24 + [.35] * 24)]
-assert compensate(pixels, 16, 16, 3, interior, 1) == 0
-assert math.isclose(compensate(pixels, 16, 16, 3, interior, 4), -2)
-assert compensate(pixels, 16, 16, 3, interior, 10) == -4
-assert compensate(pixels, 16, 16, 3, lambda u, v: True, 10) == 0
+assert compensate(pixels, 16, 16, 3, backdrop, 1) == 0
+assert math.isclose(compensate(pixels, 16, 16, 3, backdrop, 4), -2)
+assert compensate(pixels, 16, 16, 3, backdrop, 10) == -4
+assert compensate(pixels, 16, 16, 3, lambda u, v: False, 10) == 0
 
 lighting = {
     'timeOfDay': 'noon', 'hdri': 'park.hdr', 'backdropHdri': 'park.hdr',

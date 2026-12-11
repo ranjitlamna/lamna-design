@@ -32,7 +32,7 @@ for aspect, shift in (((160,90), .08), ((96,128), -.09)):
     camera.shift_y = .04
     # Track the lower-left corner of a pane that occupies over half of the
     # centre. The opaque foreground screen hides some pane pixels.
-    quad('Wall',(-20,-20,20,20),-4)
+    wall = quad('Wall',(-20,-20,20,20),-4)
     glass = quad('Window',(-.75,-4,.7,4),-3)
     glass['lamna_window_glazing'] = True
     quad('Foreground cabinet',(-.12,-4,.06,4),-2)
@@ -56,4 +56,29 @@ for aspect, shift in (((160,90), .08), ((96,128), -.09)):
     assert worker['meter_exposure'](pixels,width,height,3,include=lambda u,v:False)==old
     dim_backdrop = array('f', (.003 if value >= 4 else value for value in pixels))
     assert worker['meter_exposure'](dim_backdrop,width,height,3,include=mask)==corrected
-print('Window exclusion, dark and bright backdrops, foreground occlusion, shifted landscape, portrait and fallback passed.')
+    # The room exposure excludes the whole window. The backdrop exposure
+    # samples only rays that continue past the glazing to the world.
+    backdrop_mask = worker['daylight_meter_mask'](s, backdrop=True)
+    for u in (.2,.4,.6,.8):
+        assert not backdrop_mask(u,.5)  # The wall is behind the pane.
+    wall.visible_camera = False
+    # Block the bottom half of the visible window with exterior paving.
+    lower = quad('Exterior paving',(-20,-20,20,0),-3.8)
+    bpy.context.view_layer.update()
+    edge = world_to_camera_view(s,eye,Vector((0,0,-3.8))).y
+    backdrop_mask = worker['daylight_meter_mask'](s, backdrop=True)
+    samples = 0
+    for u in (.2,.3,.4,.5,.6,.7,.8):
+        if not (window[0].x < u < window[1].x and not cupboard[0].x < u < cupboard[1].x):
+            continue
+        assert backdrop_mask(u,(edge+1)/2)
+        assert not backdrop_mask(u,edge/2)
+        glass['lamna_window_diffuser'] = True
+        bpy.context.view_layer.update()
+        assert not worker['daylight_meter_mask'](s, backdrop=True)(u,(edge+1)/2)
+        del glass['lamna_window_diffuser']
+        bpy.context.view_layer.update()
+        samples += 1
+    assert samples > 0
+    bpy.data.objects.remove(lower, do_unlink=True)
+print('Room and backdrop masks passed for shifted landscape and portrait, foreground occlusion, opaque exterior surfaces and frosted glazing.')

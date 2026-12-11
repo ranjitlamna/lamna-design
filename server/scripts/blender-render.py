@@ -4278,6 +4278,8 @@ def build_scene(scene, use_ies=True):
                 pane = add_custom_body(f'Window-{i}', m, position, material=window_glazing(finish))
                 pane.rotation_euler.z = -rot
                 pane['lamna_window_glazing'] = True
+                if finish == 'frosted':
+                    pane['lamna_window_diffuser'] = True
             elif m.get('cabinetGlass'):
                 pane = add_custom_body(f"Mod{i}", m, position, material=cabinet_glazing(
                     tint=m.get('cabinetGlassTint'), thickness_mm=m['depth'], parallel=False,
@@ -4340,7 +4342,10 @@ def build_scene(scene, use_ies=True):
 
         if m.get('kind') == 'window':
             box['lamna_window_glazing'] = True
-            box.data.materials[0] = window_glazing(m.get('glazing', 'clear'))
+            finish = m.get('glazing', 'clear')
+            if finish == 'frosted':
+                box['lamna_window_diffuser'] = True
+            box.data.materials[0] = window_glazing(finish)
 
     for fitting in room.get('fittings', []):
         add_catalogue_hinge(fitting)
@@ -5785,7 +5790,8 @@ def meter_softbox(scene, light, target_percent, output, shadow_floor_percent=Non
         print(f'[lamna-softbox-result] {mode} {energy:.8g}', file=sys.stderr, flush=True)
 
 
-def daylight_meter_mask(scene, cutaway_room=None):
+def daylight_meter_mask(scene, cutaway_room=None, *, backdrop=False):
+    """Classify the first room surface, or an unobstructed path to the photo plate."""
     camera = scene.camera
     if not camera or camera.data.type != 'PERSP' or scene.render.use_border:
         return None
@@ -5797,37 +5803,44 @@ def daylight_meter_mask(scene, cutaway_room=None):
     eye, rotation = camera.matrix_world.translation, camera.matrix_world.to_quaternion()
     near, far = camera.data.clip_start, camera.data.clip_end
 
-    def in_room(u, v):
+    def sample(u, v):
         ray = Vector((left+(right-left)*u, bottom+(top-bottom)*v, z)).normalized()
         start, remaining = near / -ray.z, (far - near) / -ray.z
         inset = .02 / -ray.z
         ray = rotation @ ray
         origin = eye + ray * start
-        if cutaway_room is not None:
+        if cutaway_room is not None and not backdrop:
             point = origin + ray * inset
             if not inside_room((point.x, -point.y, point.z), *cutaway_room):
                 return False
         for _ in range(8):
             hit, at, _, _, obj, _ = scene.ray_cast(depsgraph, origin, ray, distance=remaining)
             if not hit:
-                return False
+                return backdrop
             if obj.visible_camera and not obj.hide_render:
-                if obj.get('lamna_window_glazing', False):
+                window = obj.get('lamna_window_glazing', False)
+                if backdrop:
+                    # Continue through clear panes. Diffusing panes and scene
+                    # geometry are illuminated by the scene, not the photo plate.
+                    if not window or obj.get('lamna_window_diffuser', False):
+                        return False
+                elif window:
                     return False
-                if cutaway_room is not None:
+                elif cutaway_room is not None:
                     outline, height = cutaway_room
                     # Include the floor and ceiling surfaces on the room boundary.
                     if not -.02 <= at.z <= height + .02:
                         return False
                     return inside_room((at.x, -at.y, min(max(at.z, .001), height - .001)), outline, height)
-                return True
+                else:
+                    return True
             remaining -= (at - origin).length + .0001
             if remaining <= 0:
                 break
             origin = at + ray * .0001
         return False
 
-    return in_room
+    return sample
 
 
 def cutaway_meter_room(scene, camera, room, height):
@@ -6107,12 +6120,12 @@ def meter_exposure(pixels, width, height, channels, offset=0, include=None):
     return round(min(limit, max(-limit, math.log2(METERED_MIDTONE / level) + offset)), 2)
 
 
-def backdrop_highlight_compensation(pixels, width, height, channels, interior, exposure):
+def backdrop_highlight_compensation(pixels, width, height, channels, is_backdrop, exposure):
     """Reduce only the brightest visible backdrop when the room exposure would wash it out."""
     visible = []
     for y in range(0, height, max(1, height // 64)):
         for x in range(0, width, max(1, width // 64)):
-            if interior((x + .5) / width, (y + .5) / height):
+            if not is_backdrop((x + .5) / width, (y + .5) / height):
                 continue
             i = (y * width + x) * channels
             value = .2126 * pixels[i] + .7152 * pixels[i + 1] + .0722 * pixels[i + 2]
@@ -6160,9 +6173,9 @@ def pre_meter_backdrop_exposure(scene, output, exclude_window, cutaway_room=None
             backdrop_ev = offset if exposure is None else exposure
             if fixed_backdrop and meter_interior:
                 backdrop_ev = 0
+            backdrop = daylight_meter_mask(scene, backdrop=True) if protect_highlights and exclude_window else None
             compensation = (backdrop_highlight_compensation(
-                pixels, *image.size, image.channels, include, backdrop_ev)
-                if protect_highlights and include is not None else 0)
+                pixels, *image.size, image.channels, backdrop, backdrop_ev) if backdrop is not None else 0)
             return exposure, compensation
     except (RuntimeError, OSError, ValueError) as exc:
         print(f'[lamna-render] Backdrop exposure measurement unavailable: {exc}', file=sys.stderr)
