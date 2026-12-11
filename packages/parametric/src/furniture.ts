@@ -208,6 +208,11 @@ export function furnitureModelUrl(item: DecorInstance) {
   return builtInFurnitureModelUrl(item.catalogItemId, item.supplierVariant);
 }
 
+export function supportsSmokedOvenGlazing(item: DecorInstance): boolean {
+  const family = collectionFamily(item.catalogItemId);
+  return !item.catalogModel?.modelUrl && (family === 'oven' || family === 'double');
+}
+
 export function supportsBackSilveredMirror(item: DecorInstance): boolean {
   return !item.catalogModel?.modelUrl
     && (item.catalogItemId === 'built-in:decor:art-vanity-mirror' || catalogueMirrorKind(item.catalogItemId) !== undefined);
@@ -452,7 +457,7 @@ export interface FurniturePart {
   color: string;
   roughness: number;
   metalness?: number;
-  finish?: 'wood' | 'stained-teak-veneer' | 'rug-binding' | 'rug-pile' | 'rug-heathered-pile' | 'rug-chevron-weave' | 'brushed-steel' | 'appliance-enamel' | 'lamp-shade' | 'mattress-ticking' | 'pendant-clear-globe' | 'pendant-etched-globe' | 'pendant-inner-lamp';
+  finish?: 'wood' | 'stained-teak-veneer' | 'rug-binding' | 'rug-pile' | 'rug-heathered-pile' | 'rug-chevron-weave' | 'brushed-steel' | 'appliance-enamel' | 'lamp-shade' | 'mattress-ticking' | 'pendant-clear-globe' | 'pendant-etched-globe' | 'pendant-inner-lamp' | 'oven-door-glass';
   veneerRoughnessOverride?: true;
   cornerRadiusMm?: number;
   welting?: { radiusMm: number; paths: Array<Array<[number, number, number]>> };
@@ -751,7 +756,7 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
       const mirror = !item.catalogModel?.modelUrl
         ? catalogueMirrorParts(item.catalogItemId, w, h, d, item.tint, silveredDepthMm)
         : [];
-      const props = family ? kitchenObjectParts(family,w,h,d,item.tint ?? collection?.color ?? '#aeb4b9',furnitureLampSettings(item),collection?.design,collection?.doorFinish)
+      const props = family ? kitchenObjectParts(family,w,h,d,item.tint ?? collection?.color ?? '#aeb4b9',furnitureLampSettings(item),collection?.design,collection?.doorFinish,item.ovenDoorGlazing === 'smoked')
         : mirror.length ? mirror : homePropParts(item.catalogItemId, w, d, h, item.tint, furnitureLampSettings(item),
           item.curtainOpeningPercent, supportsPendantCableExtension(item) ? (item.pendantCableExtensionMm ?? 0) / sy : 0);
       if (!props.length) box(0, item.catalogModel?.modelUrl || studioPropById.has(item.catalogItemId) || item.catalogItemId.endsWith(':art-vanity-mirror') ? h / 2 : 1500, 0, w, h, d, tint);

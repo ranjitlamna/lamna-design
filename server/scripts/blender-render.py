@@ -4427,9 +4427,12 @@ def build_scene(scene, use_ies=True):
                 finish = part.get('upholstery') or part.get('finish', '')
                 if finish == 'wood':
                     finish = 'teak-veneer'
-                add_box(name, (w, d, h), location, -part['yaw'], part['color'], part['roughness'], part.get('metalness', 0),
-                        finish=finish, corner_radius=part.get('cornerRadiusMm', 0) / 1000, sheen=part.get('sheen', 0),
-                        veneer_roughness_override=part.get('veneerRoughnessOverride', False))
+                furniture_box = add_box(name, (w, d, h), location, -part['yaw'], part['color'], part['roughness'], part.get('metalness', 0),
+                                        finish=finish, corner_radius=part.get('cornerRadiusMm', 0) / 1000, sheen=part.get('sheen', 0),
+                                        veneer_roughness_override=part.get('veneerRoughnessOverride', False))
+                if finish == 'oven-door-glass':
+                    furniture_box.data.materials[0] = cabinet_glazing(
+                        tint=part['color'], thickness_mm=d * 1000, roughness=part['roughness'])
                 if part.get('welting'):
                     add_furniture_welting(name, part, location)
                 continue

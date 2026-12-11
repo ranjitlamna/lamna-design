@@ -2764,6 +2764,10 @@ function chevronWeaveMaterial(part: FurniturePart, scaled: boolean) {
 }
 
 function FurniturePartMaterial({ part, sheen = 0 }: { part: FurniturePart; sheen?: number }) {
+  if (part.finish === 'oven-door-glass') {
+    return <meshPhysicalMaterial transmission={1} ior={1.5} roughness={part.roughness}
+      thickness={part.size[2] * M} attenuationColor={part.color} attenuationDistance={0.005} />;
+  }
   return <meshPhysicalMaterial color={part.color} roughness={part.roughness} metalness={part.metalness ?? 0}
     clearcoat={part.finish === 'appliance-enamel' ? .35 : 0} clearcoatRoughness={.18}
     sheen={sheen} sheenColor={part.color}
@@ -2791,14 +2795,15 @@ function FurnitureRoundedPart({ part }: { part: FurniturePart }) {
 
 function FurniturePrimitivePart({ part }: { part: FurniturePart }) {
   const brushed = part.finish === 'brushed-steel';
+  const ovenGlass = part.finish === 'oven-door-glass';
   const brushTangents = brushed ? addFurnitureBrushTangents : undefined;
   return <mesh position={[part.center[0]*M, part.center[1]*M, part.center[2]*M]}
     rotation={[0, part.yaw, 0]} scale={[part.size[0]*M, part.size[1]*M, part.size[2]*M]}
     material={part.finish === 'rug-chevron-weave' ? chevronWeaveMaterial(part, true)
-      : part.emission || brushed ? undefined : mat(part.color, { roughness: part.roughness, metalness: part.metalness })}
-    castShadow={part.finish !== 'pendant-inner-lamp'} receiveShadow>
+      : part.emission || brushed || ovenGlass ? undefined : mat(part.color, { roughness: part.roughness, metalness: part.metalness })}
+    castShadow={part.finish !== 'pendant-inner-lamp' && !ovenGlass} receiveShadow>
     {part.emission ? <meshStandardMaterial color={part.color} roughness={part.roughness} emissive={part.color} emissiveIntensity={part.emission} /> :
-      brushed ? <FurniturePartMaterial part={part} /> : null}
+      brushed || ovenGlass ? <FurniturePartMaterial part={part} /> : null}
     {part.profile ? <latheGeometry ref={brushTangents} args={[part.profile.map(([r, y]) => new THREE.Vector2(r, y)), 48]} /> :
       part.shape === 'sphere' ? <sphereGeometry ref={brushTangents} args={[0.5, 24, 16]} /> :
       part.shape === 'cylinder' ? <cylinderGeometry ref={brushTangents} args={[0.5, 0.5, 1, 32]} /> : <boxGeometry ref={brushTangents} />}

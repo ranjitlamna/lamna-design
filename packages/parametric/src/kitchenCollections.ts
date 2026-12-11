@@ -167,6 +167,7 @@ export function kitchenObjectParts(
   lamp?: DecorInstance['lamp'],
   design = 0,
   doorFinish?: 'appliance-enamel',
+  smokedOvenGlazing = false,
 ): FurniturePart[] {
   if (lamp && design > 0) {
     const heads = design + 1;
@@ -249,17 +250,49 @@ export function kitchenObjectParts(
     if (lamp?.on) p.lightBulb = { lumens: lamp.lumens / count, radiusMm: Math.min(...p.size) / 2 };
   }
   if (['oven', 'double', 'microwave', 'range'].includes(key)) {
-    const chassis = part(0, 0.5, -0.025, 1, 1, 0.95, color, 'box', 0.6);
+    const transparentDoor = smokedOvenGlazing && (key === 'oven' || key === 'double');
+    const chassis = part(0, 0.5, transparentDoor ? -0.475 : -0.025, 1, 1, transparentDoor ? 0.05 : 0.95, color, 'box', 0.6);
     if (color.toLowerCase() === '#aeb4b9') chassis.finish = 'brushed-steel';
+    if (transparentDoor) {
+      for (const side of [-1, 1]) part(side * 0.44, 0.5, -0.01, 0.12, 1, 0.89, color, 'box', 0.6);
+      // Restore the continuous fascia behind the knobs and the lower trim.
+      // The glazing opening starts at 19.5% of the height within each compartment.
+      for (const [y, height] of [[0.91, 0.18], [0.065, 0.13]] as const) {
+        const fascia = part(0, y, 0.4275, 1, height, 0.045, color, 'box', 0.6);
+        fascia.finish = chassis.finish;
+      }
+      if (key === 'double') {
+        const divider = part(0, 0.5, 0.4275, 1, 0.06, 0.045, color, 'box', 0.6);
+        divider.finish = chassis.finish;
+      }
+    }
     const n = key === 'double' ? 2 : 1,
       micro = key === 'microwave';
     const builtIn = key === 'oven' || key === 'double';
     for (let i = 0; i < n; i++) {
       const y = i / n,
         span = 1 / n;
-      part(micro ? -0.09 : 0, y + 0.47 * span, builtIn ? 0.454 : 0.466, micro ? 0.78 : 0.96, 0.77 * span, 0.05, glass);
-      const glazing = part(micro ? -0.09 : 0, y + 0.44 * span, builtIn ? 0.486 : 0.494, micro ? 0.62 : 0.74, 0.49 * span, 0.009, '#161f27');
-      glazing.roughness = builtIn ? 0.15 : 0.085;
+      if (!transparentDoor) part(micro ? -0.09 : 0, y + 0.47 * span, builtIn ? 0.454 : 0.466, micro ? 0.78 : 0.96, 0.77 * span, 0.05, glass);
+      const glazing = part(micro ? -0.09 : 0, y + 0.44 * span, builtIn ? 0.486 : 0.494, micro ? 0.62 : 0.74, 0.49 * span,
+        transparentDoor ? Math.min(0.009, 5 / d) : 0.009, transparentDoor ? '#91979d' : '#161f27');
+      glazing.roughness = builtIn && !transparentDoor ? 0.15 : 0.085;
+      if (transparentDoor) {
+        glazing.finish = 'oven-door-glass';
+        glazing.cornerRadiusMm = undefined;
+        const cavity = '#282b2e';
+        part(0, y + 0.44 * span, -0.425, 0.76, 0.55 * span, 0.05, cavity);
+        for (const boundary of [0.105, 0.775]) {
+          part(0, y + boundary * span, 0.005, 0.76, 0.18 * span, 0.9, cavity);
+        }
+        for (const level of [0.31, 0.49]) {
+          for (const edge of [-0.28, 0.31]) {
+            part(0, y + level * span, edge, 0.71, 0.01 * span, 0.012, metal, 'box', 0.8);
+          }
+          for (let bar = -4; bar <= 4; bar++) {
+            part(bar * 0.081, y + level * span, 0.015, 0.009, 0.007 * span, 0.59, metal, 'box', 0.8);
+          }
+        }
+      }
       if (micro) {
         for (let j = 0; j < 12; j++)
           part(

@@ -74,6 +74,29 @@ describe('kitchen collection', () => {
       }
     },
   );
+  it.each([['app-oven-built', 1], ['app-oven-double', 2]] as const)(
+    'opens a recessed optical cavity for each %s glazed door',
+    (slug, compartments) => {
+      const instance = atOrigin('built-in:decor:' + slug);
+      const opaque = catalogFurnitureParts(instance);
+      const parts = catalogFurnitureParts({ ...instance, ovenDoorGlazing: 'smoked' });
+      const panes = parts.filter(part => part.finish === 'oven-door-glass');
+      expect(panes).toHaveLength(compartments);
+      expect(opaque.some(part => part.finish === 'oven-door-glass')).toBe(false);
+      expect(parts.filter(part => part.finish === 'brushed-steel' && part.metalness === 0.8)).toEqual(
+        opaque.filter(part => part.finish === 'brushed-steel' && part.metalness === 0.8),
+      );
+      for (const pane of panes) {
+        expect(pane.size[2]).toBeCloseTo(5);
+        const rayY = pane.center[1];
+        const blockers = parts.filter(part => part !== pane &&
+          Math.abs(part.center[0]) < part.size[0] / 2 &&
+          Math.abs(part.center[1] - rayY) < part.size[1] / 2 &&
+          part.center[2] > -200);
+        expect(blockers).toEqual([]);
+      }
+    },
+  );
   it('places an under-cabinet bar on the underside of the selected wall unit', () => {
     const bar = DECOR_SEED.find((e) => e.id === 'built-in:decor:collection-strip-2-0-0')!;
     const module = {
