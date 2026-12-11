@@ -1360,7 +1360,7 @@ export const LeafSchema = z.object({
 });
 export type Leaf = z.infer<typeof LeafSchema>;
 
-export const CabinetGlassCoatingSchema = z.enum(['anti-reflective', 'low-reflection']);
+export const CabinetGlassCoatingSchema = z.enum(['anti-reflective', 'low-reflection', 'reflective']);
 export type CabinetGlassCoating = z.infer<typeof CabinetGlassCoatingSchema>;
 
 export const ModuleStyleSchema = z.object({

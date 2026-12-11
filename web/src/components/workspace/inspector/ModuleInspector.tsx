@@ -6,7 +6,7 @@ import { DrawingNoteField, NumberField, TextField, SectionHeader } from './Field
 import { HardwareSheetButton } from '../HardwareSheetButton';
 import { ManufacturerFitting, HingeDatumEditor } from '../ManufacturerFitting';
 import { ShutterInlaySketch } from './ShutterInlaySketch';
-import { ModuleStyleSchema } from '@lamna/types';
+import { CabinetGlassCoatingSchema, ModuleStyleSchema } from '@lamna/types';
 import type { DoorStyle, Module, ModuleStyle, WardrobeInternal, ModuleType } from '@lamna/types';
 import {
   wardrobeBoard,
@@ -931,9 +931,9 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
               <span className="text-xs">Glass coating</span>
               <select aria-label="Glass coating" className="ws-input w-full" value={style.glassCoating ?? 'uncoated'}
                 onChange={event => setModuleStyle(roomId, { ...style,
-                  glassCoating: event.target.value === 'uncoated' ? undefined
-                    : event.target.value === 'low-reflection' ? 'low-reflection' : 'anti-reflective' })}>
+                  glassCoating: CabinetGlassCoatingSchema.safeParse(event.target.value).data })}>
                 <option value="uncoated">Uncoated</option>
+                <option value="reflective">Reflective</option>
                 <option value="low-reflection">Low reflection</option>
                 <option value="anti-reflective">Anti-reflective</option>
               </select>

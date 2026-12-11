@@ -64,6 +64,14 @@ assert np.isclose(low_surface.inputs['Thin Film IOR'].default_value, 1.38)
 assert np.isclose(low_surface.inputs['Thin Film Thickness'].default_value, 550 / (4 * 1.38))
 assert glass(parallel=False, coating='low-reflection') == glass(parallel=False)
 assert glass(etched=True, coating='low-reflection') == glass(etched=True)
+reflective = glass(coating='reflective')
+reflective_surface = reflective.node_tree.nodes.get('Principled BSDF')
+assert reflective not in (clear, coated, low_reflection)
+assert reflective_surface.inputs['IOR'].default_value == clear_surface.inputs['IOR'].default_value
+assert np.isclose(reflective_surface.inputs['Thin Film IOR'].default_value, 1.68)
+assert np.isclose(reflective_surface.inputs['Thin Film Thickness'].default_value, 550 / (4 * 1.68))
+assert glass(parallel=False, coating='reflective') == glass(parallel=False)
+assert glass(etched=True, coating='reflective') == glass(etched=True)
 
 def direct_green(material, ramp_label):
     ramp = next(node.color_ramp for node in material.node_tree.nodes if node.label == ramp_label)
@@ -74,6 +82,9 @@ coated_green = direct_green(coated, 'Coated glass direct transmission per face')
 low_green = direct_green(low_reflection, 'Coated glass direct transmission per face')
 assert clear_green < low_green < coated_green
 assert np.isclose(low_green, .966, atol=.003)
+reflective_green = direct_green(reflective, 'Coated glass direct transmission per face')
+assert reflective_green < clear_green
+assert np.isclose(reflective_green, .839, atol=.003)
 slabs = []
 for x, thickness in ((-1.35, .005), (-.45, .005), (.45, .010), (1.35, .015)):
     bpy.ops.mesh.primitive_cube_add(size=1, location=(x, 0, 0))
@@ -108,6 +119,7 @@ with tempfile.TemporaryDirectory() as folder:
 
     slabs[0].data.materials[0] = coated
     slabs[1].data.materials[0] = glass(tint='#dbdee2', coating='anti-reflective')
+    slabs[2].data.materials[0] = reflective
     scene.render.filepath = str(Path(folder) / 'coated.exr')
     bpy.ops.render.render(write_still=True)
     image = bpy.data.images.load(scene.render.filepath, check_existing=False)
@@ -119,6 +131,8 @@ with tempfile.TemporaryDirectory() as folder:
     bare, smoke = [np.mean(frame[17:31, x - 6:x + 6, :3], axis=(0, 1)) for x in (31, 74)]
     assert np.allclose(bare / unoccluded, (0.983, 0.990, 0.992), atol=.02)
     assert np.allclose(smoke / bare, native['hex_to_rgba']('#dbdee2')[:3], atol=.025)
+    reflective_sample = np.mean(frame[17:31, 111:123, :3], axis=(0, 1))
+    assert np.allclose(reflective_sample / unoccluded, (.847, .839, .839), atol=.025)
 
 native['build_scene']({'rooms': [{'modules': [
     {'x': 100, 'z': 100, 'y': 800, 'width': 500, 'depth': 5, 'height': 1200,

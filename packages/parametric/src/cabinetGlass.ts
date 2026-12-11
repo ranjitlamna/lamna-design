@@ -10,6 +10,7 @@ export const CABINET_GLASS_AR_FILM_NM = 550 / (4 * CABINET_GLASS_AR_FILM_IOR);
 export const CABINET_GLASS_FILM_IOR: Record<CabinetGlassCoating, number> = {
   'anti-reflective': CABINET_GLASS_AR_FILM_IOR,
   'low-reflection': 1.38,
+  reflective: 1.68,
 };
 const cabinetGlassFrameFinishes = {
   'powder-coated-black': { color: '#303234', roughness: .48, metalness: 0, radiusMm: .6 },
