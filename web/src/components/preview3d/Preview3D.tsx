@@ -387,6 +387,7 @@ function panelSurfaceMaterials(s: PanelSolid, pbrFor: (name: string, localId?: s
 }
 
 interface MatOpts extends CabinetSurfaceMaps {
+  cabinetNormalStrength?: number;
   cabinetRoughnessRange?: [number, number];
   catalogueMetres?: boolean;
   catalogueMirror?: boolean;
@@ -543,6 +544,7 @@ function mat(color: string, opts?: MatOpts): THREE.MeshStandardMaterial {
     opts?.cabinetRoughness ?? '',
     opts?.cabinetRoughnessRange?.join(',') ?? '',
     opts?.cabinetNormal ?? '',
+    opts?.cabinetNormalStrength ?? 1,
     oak ?? '',
     walnut ?? '',
     opts?.surfaceRelief ?? '',
@@ -619,6 +621,7 @@ function mat(color: string, opts?: MatOpts): THREE.MeshStandardMaterial {
     }
     if (opts?.cabinetNormal) {
       m.normalMap = loadTex(opts.cabinetNormal, false, 1, true, mirror);
+      m.normalScale.setScalar(opts.cabinetNormalStrength ?? 1);
     } else if (pbr?.normal) {
       const t = loadTex(pbr.normal, false, repeat, stockScan || mirror, mirror);
       m.normalMap = t;
@@ -3286,7 +3289,10 @@ function marbleWorktopMaterial(stone: keyof typeof marbleScanMeanRoughness, roug
   const material = new THREE.MeshStandardMaterial({
     map: texture('color'), roughness: cabinetRoughness ? 1 : roughness,
     roughnessMap: cabinetRoughness ? loadTex(cabinetRoughness, false, 1) : texture('roughness'),
-    ...(cabinetNormal ? { normalMap: loadTex(cabinetNormal, false, 1) } : {
+    ...(cabinetNormal ? {
+      normalMap: loadTex(cabinetNormal, false, 1),
+      normalScale: new THREE.Vector2().setScalar(reliefPercent / 100),
+    } : {
       bumpMap: travertine ? loadTex(travertineHeight, false, 1) : texture('height'),
       bumpScale: (travertine ? .000133 : .000072) * reliefPercent / 100,
     }),
@@ -3386,6 +3392,7 @@ function WorktopMesh({ worktop, roomId, ownerModuleId }: { worktop: Worktop; roo
       material={stone ? marbleWorktopMaterial(stone, roughness, mapped, worktop.renderBaseColor, worktop.stoneReliefPercent) : mat(pbr?.albedo ? '#ffffff' : colour, {
         roughness, metalness: stock?.metalness ?? pbr?.metalnessScalar ?? 0, clearcoat: stock?.clearcoat,
         ...mapped,
+        cabinetNormalStrength: mappedNormal ? (worktop.stoneReliefPercent ?? 100) / 100 : undefined,
         pbr: worktop.finishRepeat && pbr ? { ...pbr, repeat: 1 } : pbr,
       })}
       castShadow

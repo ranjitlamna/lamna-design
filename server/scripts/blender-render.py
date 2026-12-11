@@ -1342,6 +1342,7 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                 color = combined.outputs['Color']
             normal = nodes.new('ShaderNodeNormalMap')
             normal.space = 'TANGENT'
+            normal.inputs['Strength'].default_value = stone_relief_percent / 100
             if photo_uv_map:
                 normal.uv_map = photo_uv_map
             links.new(color, normal.inputs['Color'])

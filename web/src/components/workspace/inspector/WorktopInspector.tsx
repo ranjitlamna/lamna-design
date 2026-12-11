@@ -138,11 +138,8 @@ export function WorktopInspector({ worktopId, roomId }: { worktopId: string; roo
       {selected?.cabinetRoughness && <p className="text-xs text-[color:var(--muted-foreground)]">
         {worktop.renderRoughness === undefined ? 'Uses the library roughness map.' : 'The roughness setting adjusts the library map while retaining surface variation.'}
       </p>}
-      {selected?.cabinetNormal && <p className="text-xs text-[color:var(--muted-foreground)]">
-        Uses the library normal map for surface relief.
-      </p>}
-      {worktopMarbleTexture(finish) && !selected?.pbr?.albedo && !selected?.cabinetNormal && (
-        <NumberField label="Stone surface relief" value={worktop.stoneReliefPercent ?? 100}
+      {((worktop.materialId && selected?.cabinetNormal) || (worktopMarbleTexture(finish) && !selected?.pbr?.albedo)) && (
+        <NumberField label="Surface relief" value={worktop.stoneReliefPercent ?? 100}
           onChange={stoneReliefPercent => set({ stoneReliefPercent })} min={0} max={250} step={5} unit="%" />
       )}
       <NumberField label="Finish rotation" value={worktop.finishRotationDeg ?? 0}

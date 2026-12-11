@@ -95,6 +95,12 @@ for profile in ('bullnose', 'eased', 'square'):
     tree = top.data.materials[0].node_tree
     normal = next(n for n in tree.nodes if n.type == 'NORMAL_MAP')
     assert normal.space == 'TANGENT'
+    assert normal.inputs['Strength'].default_value == 1
+    for relief in (0, 40, 250):
+        adjusted = w['add_worktop']({**definition, 'id': f'relief-{relief}',
+            'normalMap': str(assets / 'marble-grey-height.jpg'), 'stoneReliefPercent': relief})
+        adjusted_normal = next(n for n in adjusted.data.materials[0].node_tree.nodes if n.type == 'NORMAL_MAP')
+        assert math.isclose(adjusted_normal.inputs['Strength'].default_value, relief / 100, abs_tol=1e-6)
     data_map = normal.inputs['Color'].links[0].from_node
     colour = next(n for n in tree.nodes if n.type == 'TEX_IMAGE' and n != data_map)
     assert data_map.image.colorspace_settings.name == 'Non-Color'
