@@ -88,6 +88,11 @@ it('resolves textured linen to a separate fitted shirt asset with PBR maps', () 
   expect(furnitureModelUrl(shirt)).toBe('/furniture/studio-hanging-linen-shirt.glb');
   expect(furnitureModelUrl(alternative)).toBe('/furniture/studio-hanging-linen-shirt-woven.glb');
   expect(furnitureModelFit(alternative)).toEqual(furnitureModelFit(shirt));
+  const tint = '#817963';
+  expect(supplierUpholstery({ ...shirt, tint })).toMatchObject({ materialPrefix: 'Stone linen', color: tint });
+  expect(supplierUpholstery({ ...alternative, tint })).toMatchObject({
+    materialPrefix: supplierVariant, color: tint, keepBaseColorTexture: true,
+  });
   const glb = readFileSync(new URL('../../../web/public' + furnitureModelUrl(alternative), import.meta.url));
   const asset = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)));
   const extension = 'KHR_materials_variants';

@@ -113,6 +113,9 @@ function hasStudioSofaWeave(item: DecorInstance) {
 
 function studioPropFabricSlot(item: DecorInstance) {
   if (item.catalogModel?.modelUrl) return;
+  if (item.catalogItemId === linenShirtId && item.supplierVariant === wovenShirtFinish) {
+    return wovenShirtFinish;
+  }
   const model = studioPropById.get(item.catalogItemId);
   if (model?.kind === 'bed' && model.slug.startsWith('studio-bed-')) return 'Washed linen';
   return model && studioPropFabric.get(model.slug);
