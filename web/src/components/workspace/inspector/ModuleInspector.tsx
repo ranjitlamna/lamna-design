@@ -13,6 +13,7 @@ import {
   cabinetCeilingIssue,
   cabinetFrontEdgeRadius,
   cabinetGlassParts,
+  isCabinetGlassShelf,
   cabinetPresentationPanels,
   cabinetPresetRecess,
   DEFAULT_CABINET_GLASS_ROUGHNESS,
@@ -941,6 +942,11 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
       </>}
       {(!section || section === 'construction') && <>
       <SectionHeader title="Storage" />
+      {panels.some(isCabinetGlassShelf) && <label className="flex items-center gap-2 text-xs">
+        <input type="checkbox" checked={mod.clearGlassShelves === true}
+          onChange={e => set({ clearGlassShelves: e.target.checked ? true : undefined })} />
+        Show standard shelves as clear glass
+      </label>}
       <NumberField label="Shelves" value={mod.shelves} onChange={(shelves) => set({ shelves })} min={0} max={50} step={1} unit="" />
       <NumberField label="Drawers" value={mod.drawers} onChange={(drawers) => set({ drawers })} min={0} max={50} step={1} unit="" />
       </>}

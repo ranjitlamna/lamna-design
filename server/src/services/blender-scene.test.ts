@@ -376,6 +376,18 @@ describe('projectStateToScene panelsOf', () => {
     expect(scene.camera).toEqual(cam);
   });
 
+  it('exports the vertical optical thickness of a horizontal glass shelf', () => {
+    const source = JSON.parse(state);
+    const room = source.rooms[0];
+    Object.assign(room.modules[0], { shelves: 1, clearGlassShelves: true });
+    room.moduleStyles = [{ moduleId: room.modules[0].id, doorStyle: 'glass', glassFrameWidthMm: 24 }];
+    const glass = projectStateToScene(JSON.stringify(source)).rooms[0]!.modules.filter(part => part.cabinetGlass);
+    expect(glass).toHaveLength(2);
+    const shelf = glass.find(part => part.cabinetGlassThicknessMm !== undefined);
+    expect(shelf).toMatchObject({ height: 18, cabinetGlassThicknessMm: 18 });
+    expect(shelf!.depth).toBeGreaterThan(shelf!.height);
+  });
+
   it('exports optical tint only on glass fronts, with identical framed geometry', () => {
     const source = JSON.parse(state);
     const room = source.rooms[0];

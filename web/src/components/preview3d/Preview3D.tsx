@@ -15,7 +15,7 @@ import { useOptionalDesignId } from '../workspace/dock/DesignContext';
 import { useAuthStore } from '../../stores/auth.store';
 import type React from 'react';
 import { architecturalHeadOutput, architecturalLightGeometry, architecturalLightTarget, cabinetFrontEdgeRadius, cabinetPresetRecess, cabinetPullParts, fixtureBeamDegrees, moduleFittingPlacements, moduleRunnerPlacements, rectangularLightFrame, sensysPlatePreviews, spotBeamOptics, symmetricFixtureBeam, type CabinetPullPart, type ShutterRouterBit } from '@lamna/parametric';
-import { CABINET_GLASS_FILM_IOR, cabinetGlassParts, DEFAULT_CABINET_GLASS_ROUGHNESS, reededGlassMesh } from '@lamna/parametric';
+import { CABINET_GLASS_FILM_IOR, cabinetGlassParts, DEFAULT_CABINET_GLASS_ROUGHNESS, isCabinetGlassShelf, reededGlassMesh } from '@lamna/parametric';
 import { RoomTapeMeasure } from './RoomTapeMeasure';
 import { PreviewEnvironment, type PreviewLightReadiness } from './PreviewEnvironment';
 import { ViewportMirrorBudget, ViewportMirrorPane } from './ViewportMirror';
@@ -5255,6 +5255,7 @@ function ModuleMesh({
         </Suspense>
         {compiledSolids.filter(s => !hiddenPanels[mod.id + ':' + s.id] && (!interiorPreview || !s.frontKey)).map((s) => {
           const glass = cabinetGlassParts(s, style);
+          const glassShelf = mod.clearGlassShelves && isCabinetGlassShelf(s);
           const preset = presetRecesses.get(s.id);
           const edgeRadius = preset ? undefined : cabinetFrontEdgeRadius(s, mod.frontEdgeRadiusMm);
           return (
@@ -5273,7 +5274,13 @@ function ModuleMesh({
                 { kind: 'module-panel', parentId: roomId, id: s.id });
             }}
           >
-            {glass ? <CabinetGlassPreview parts={glass} solid={s} moduleId={mod.id} roomId={roomId} /> : <mesh
+            {glassShelf ? <mesh name="Clear glass shelf" userData={{ lamnaModuleId: mod.id, lamnaRoomId: roomId }}>
+              <boxGeometry args={[s.boxSize[0] * M, s.boxSize[1] * M, s.boxSize[2] * M]} />
+              <meshPhysicalMaterial transmission={1} ior={1.5}
+                roughness={DEFAULT_CABINET_GLASS_ROUGHNESS} thickness={s.boxSize[1] * M} />
+              {selectedModuleId === mod.id && selection.parentId === roomId &&
+                selection.kind === 'module-panel' && selection.id === s.id && <Edges color="#0284c7" />}
+            </mesh> : glass ? <CabinetGlassPreview parts={glass} solid={s} moduleId={mod.id} roomId={roomId} /> : <mesh
               material={panelSurfaceMaterials(s, pbrFor, mod.panelSheen?.[panelFinishKey(s)], edgeBandSettings,
                 mod.panelSamples?.[panelFinishKey(s)], cabinetMapsFor(s.material, s.localMaterialId), !!preset, style?.oakGrainDirection === 'vertical')}
               castShadow

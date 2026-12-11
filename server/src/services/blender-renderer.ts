@@ -68,6 +68,7 @@ interface BlenderModule {
   sample?: import('@lamna/types').PanelSample;
   cabinetFront?: true;
   cabinetGlass?: true;
+  cabinetGlassThicknessMm?: number;
   wardrobeRail?: true;
   cabinetGlassTint?: string;
   cabinetGlassRoughness?: number;
@@ -484,6 +485,7 @@ export function projectStateToScene(
             const out: BlenderModule = {
               ...(b.cabinetFront && { cabinetFront: true }),
               ...(b.cabinetGlass && { cabinetGlass: true }),
+              ...(b.cabinetGlassThicknessMm !== undefined && { cabinetGlassThicknessMm: b.cabinetGlassThicknessMm }),
               ...(b.wardrobeRail && { wardrobeRail: true }),
               ...(b.cabinetGlassTint && { cabinetGlassTint: b.cabinetGlassTint }),
               ...(b.cabinetGlassRoughness !== undefined && { cabinetGlassRoughness: b.cabinetGlassRoughness }),

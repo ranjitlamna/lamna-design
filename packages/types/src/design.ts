@@ -390,6 +390,8 @@ export const ModuleSchema = z.object({
   panelSamples: z.record(z.string().max(240), PanelSampleSchema).optional(),
   /** Presentation roundover on solid rectangular cabinet fronts. */
   frontEdgeRadiusMm: z.number().min(1).max(8).optional(),
+  /** Render standard horizontal shelves as clear glass. */
+  clearGlassShelves: z.literal(true).optional(),
   panelSheen: z.record(z.string().max(240), z.object({
     outer: PanelSheenSchema.optional(),
     inner: PanelSheenSchema.optional(),

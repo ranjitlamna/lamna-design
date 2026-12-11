@@ -23,6 +23,7 @@ export interface BlenderSceneBox {
   sample?: import('@lamna/types').PanelSample;
   cabinetFront?: true;
   cabinetGlass?: true;
+  cabinetGlassThicknessMm?: number;
   wardrobeRail?: true;
   cabinetGlassTint?: string;
   cabinetGlassRoughness?: number;
@@ -233,6 +234,10 @@ export function cabinetPullParts(solids: PanelSolid[], style?: PullStyle): Map<s
 }
 
 /** A presentation roundover for plain rectangular door and drawer fronts. */
+export function isCabinetGlassShelf(panel: PanelSolid): boolean {
+  return panel.role === 'shelf' && Math.abs(panel.thicknessAxis[1]) === 1 && !panel.shape;
+}
+
 export function cabinetFrontEdgeRadius(front: PanelSolid, requested: number | undefined) {
   if (requested === undefined || front.shape || front.shutterFace ||
       (front.role !== 'shutter' && front.role !== 'drawer-front')) return;
@@ -307,6 +312,10 @@ export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Pu
   // nominal tile allowance under the plinth without moving the cabinet or top.
   const floorAllowance = photographic && !wallMounted(mod) ? stack.floorTileMm : 0;
   const boxes = solids.flatMap(s => {
+    if (mod.clearGlassShelves && isCabinetGlassShelf(s)) {
+      const shelf = solidToBox(mod, { origin: s.origin, boxSize: s.boxSize, material: 'Clear cabinet glass' }, center);
+      return { ...shelf, cabinetGlass: true as const, cabinetGlassThicknessMm: s.boxSize[1] };
+    }
     const box = solidToBox(mod, s, center);
     if (box.cabinetFront && style?.oakGrainDirection === 'vertical') box.verticalOakGrain = true;
     if (floorAllowance && stack.skirtingMm > 0 && s.id.startsWith(`${mod.id}-skirt-`) &&
@@ -481,6 +490,7 @@ export function looseRecordToModule(m: Record<string, unknown>): Module {
     massingPitchDeg: typeof m.massingPitchDeg === 'number' ? m.massingPitchDeg : undefined,
     massingRollDeg: typeof m.massingRollDeg === 'number' ? m.massingRollDeg : undefined,
     massingRoughness: typeof m.massingRoughness === 'number' ? m.massingRoughness : undefined,
+    ...(m.clearGlassShelves === true && { clearGlassShelves: true as const }),
     ...(frontEdgeRadius.success && frontEdgeRadius.data !== undefined && { frontEdgeRadiusMm: frontEdgeRadius.data }),
     massingProfile: m.massingProfile as Module['massingProfile'],
     backThickMm: typeof m.backThickMm === 'number' ? m.backThickMm : undefined,

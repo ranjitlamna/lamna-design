@@ -4272,7 +4272,7 @@ def build_scene(scene, use_ies=True):
         if m.get('cabinetGlass'):
             box.data.materials.clear()
             box.data.materials.append(cabinet_glazing(
-                tint=m.get('cabinetGlassTint'), thickness_mm=m['depth'],
+                tint=m.get('cabinetGlassTint'), thickness_mm=m.get('cabinetGlassThicknessMm', m['depth']),
                 roughness=m.get('cabinetGlassRoughness'),
                 coating=m.get('cabinetGlassCoating')))
 

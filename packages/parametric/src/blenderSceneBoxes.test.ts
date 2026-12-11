@@ -108,6 +108,15 @@ describe('moduleToBlenderBoxes', () => {
     expect(rendered.filter(box => !box.cabinetFront)).toEqual(slab.filter(box => !box.cabinetFront));
     expect(candidate.find(box => box.cabinetFront)).toEqual(door);
   });
+  it('renders a saved clear shelf without replacing its supports or changing its dimensions', () => {
+    const stock = moduleToBlenderBoxes(base);
+    const glazed = moduleToBlenderBoxes(looseRecordToModule({ ...base, clearGlassShelves: true }));
+    const shelfIndex = glazed.findIndex(box => box.cabinetGlass);
+    const { x, y, z, width, depth, height } = stock[shelfIndex]!;
+    expect(glazed[shelfIndex]).toMatchObject({ x, y, z, width, depth, height,
+      cabinetGlass: true, cabinetGlassThicknessMm: height, materialName: 'Clear cabinet glass' });
+    expect(glazed.filter((_, i) => i !== shelfIndex)).toEqual(stock.filter((_, i) => i !== shelfIndex));
+  });
   it('rounds only plain cabinet fronts at the requested radius', () => {
     const unit = looseRecordToModule({ ...base, frontEdgeRadiusMm: 6 });
     const slab = { doorStyle: 'slab' as const };
