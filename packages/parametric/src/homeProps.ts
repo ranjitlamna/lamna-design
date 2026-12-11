@@ -5,7 +5,7 @@ import { curtainPanelWidth } from './bedLinen.js';
 
 /** Local millimetres, measured from the supporting surface to the top of the prop. */
 export function homePropParts(catalogId: string, w: number, d: number, h: number,
-  tint?: string, lamp?: DecorInstance['lamp'], curtainOpeningPercent = 100): FurniturePart[] {
+  tint?: string, lamp?: DecorInstance['lamp'], curtainOpeningPercent = 100, pendantCableExtension = 0): FurniturePart[] {
   const id = catalogId.replace('built-in:decor:', '');
   const parts: FurniturePart[] = [];
   const part = (shape: FurniturePart['shape'], x: number, y: number, z: number,
@@ -128,8 +128,9 @@ export function homePropParts(catalogId: string, w: number, d: number, h: number
     addBulb(0, recessDepth - lensHeight / 2, 0, aperture, lensHeight, aperture);
   } else if (id === 'lt-pendant-bell') {
     const shadeHeight = Math.min(h * .36, w * 1.06);
-    part('cylinder',0,h-9,0,74,18,74,brass,.31,.76);
-    part('cylinder',0,(h+shadeHeight-18)/2,0,4,h-shadeHeight-18,4,'#383632',.73);
+    const canopyTop = h + pendantCableExtension;
+    part('cylinder',0,canopyTop-9,0,74,18,74,brass,.31,.76);
+    part('cylinder',0,(canopyTop+shadeHeight-18)/2,0,4,canopyTop-shadeHeight-18,4,'#383632',.73);
     const shade = part('cylinder',0,shadeHeight/2,0,w,shadeHeight,d,tint ?? '#a89f92',.34,.48);
     shade.profile = [[.49,-.5],[.5,-.48],[.495,-.40],[.45,-.08],[.34,.22],[.19,.39],
       [.16,.48],[.13,.50],[.12,.46],[.17,.37],[.32,.20],[.43,-.09],[.48,-.41],[.48,-.5],[.49,-.5]];

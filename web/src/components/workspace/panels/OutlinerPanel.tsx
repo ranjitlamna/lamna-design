@@ -11,7 +11,7 @@ import { moduleDisplayName } from '../../../lib/moduleDisplayName';
 import { snapshotFurnitureModel, placedFurnitureModel, builtInFurnitureModelUrl, furnitureModelUrl, furnitureFinishVariants, hasApplianceFinishOptions, hasEditableUpholstery, supportsSupplierUpholstery, supportsSupplierFabricColor, furnishingMark, sectionalKind, drawingUnitLabel, drawingUnitNumbers } from '@lamna/parametric';
 import { CurtainFabricSchema, HatchPatternSchema, RugPileSchema, type DraftPolyline } from '@lamna/types';
 import { ColorField, Field, NumberField } from '../inspector/Field';
-import { beddingAccessoryElevation, cabinetShelfSupports, ceilingDecorElevation, canRestOnBedding, canRestOnSurface, diningChairOrientation, insetBasinWorktopOpening, refitCurtainToWindow, refrigeratorWorktopConflicts, rugSupportElevation, surfaceAccessoryElevation, supportsDiningTableEdge, supportsFurnitureWoodGrain, wardrobeGarmentPlacement, worktopPlumbingElevation } from '@lamna/parametric';
+import { beddingAccessoryElevation, cabinetShelfSupports, ceilingDecorElevation, canRestOnBedding, canRestOnSurface, diningChairOrientation, insetBasinWorktopOpening, pendantCableExtensionToCeiling, refitCurtainToWindow, refrigeratorWorktopConflicts, rugSupportElevation, surfaceAccessoryElevation, supportsDiningTableEdge, supportsFurnitureWoodGrain, supportsPendantCableExtension, wardrobeGarmentPlacement, worktopPlumbingElevation } from '@lamna/parametric';
 import { DEFAULT_DUVET_THROW_COLOR, relaxedBedModelUrl, roundedSofaModelUrl, supplierThrowUpholstery, supportsBedFrameFinish, supportsDuvetStyle } from '@lamna/parametric';
 
 const hatchNames = { solid: 'Solid', hatch_45: 'Diagonal', cross_hatch: 'Crosshatch', dot: 'Dots', concrete: 'Concrete', sand: 'Sand', tile: 'Tile' };
@@ -192,6 +192,7 @@ export function OutlinerPanel() {
                       const shelves = !canRestOnBedding(item) && cabinetShelfSupports(room, item);
                       const rugElevation = rugSupportElevation(room, item);
                       const ceilingElevation = ceilingDecorElevation(room, item);
+                      const cableExtension = pendantCableExtensionToCeiling(room, item);
                       const railPlacement = wardrobeGarmentPlacement(room, item);
                       const chairAngle = diningChairOrientation(room, item);
                       const updateFinish = (patch: { finishReference?: string; tint?: string; keepWoodGrain?: boolean; fabricSheenPercent?: number }) =>
@@ -213,6 +214,13 @@ export function OutlinerPanel() {
                         {ceilingElevation !== undefined && Math.abs(item.z - ceilingElevation) > .001 &&
                           <button type="button" className="ws-btn" disabled={workflowLocked} onClick={() =>
                             useDesignStore.getState().updateDecor(room.id, item.id, { z: ceilingElevation })}>Align to ceiling</button>}
+                        {supportsPendantCableExtension(item) &&
+                          <NumberField label="Extra pendant cable" unit="mm" min={0} max={10000}
+                            value={item.pendantCableExtensionMm ?? 0} reviewSharedChanges onChange={pendantCableExtensionMm =>
+                              useDesignStore.getState().updateDecor(room.id, item.id, { pendantCableExtensionMm })} />}
+                        {cableExtension !== undefined && Math.abs((item.pendantCableExtensionMm ?? 0) - cableExtension) > .001 &&
+                          <button type="button" className="ws-btn" disabled={workflowLocked} onClick={() =>
+                            useDesignStore.getState().updateDecor(room.id, item.id, { pendantCableExtensionMm: cableExtension })}>Extend cable to ceiling</button>}
                         {rugElevation !== undefined && Math.abs(item.z - rugElevation) > .001 &&
                           <button type="button" className="ws-btn" disabled={workflowLocked} onClick={() =>
                             useDesignStore.getState().updateDecor(room.id, item.id, { z: rugElevation })}>Rest on rug</button>}

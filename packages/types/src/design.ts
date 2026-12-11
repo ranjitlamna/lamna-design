@@ -1766,6 +1766,7 @@ export const DecorInstanceSchema = z.object({
   sofaArmShape: z.literal('rounded').optional(),
   curtainFabric: CurtainFabricSchema.optional(),
   curtainOpeningPercent: z.number().min(0).max(100).optional(),
+  pendantCableExtensionMm: z.number().min(0).max(10000).optional(),
   chaiseSide: z.enum(['left', 'right']).optional(),
   /** Furniture placed before separate drawing prefixes keeps its issued AP mark. */
   drawingPrefix: z.enum(['AP', 'FF']).optional(),

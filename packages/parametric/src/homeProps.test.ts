@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { DecorInstanceSchema, type Module, type Space } from '@lamna/types';
 import { DECOR_SEED } from './decorCatalog.js';
-import { ceilingDecorElevation, placeCatalogDecor, refitCurtainToWindow } from './decorPlacement.js';
+import { ceilingDecorElevation, pendantCableExtensionToCeiling, placeCatalogDecor, refitCurtainToWindow } from './decorPlacement.js';
 import { catalogFurnitureParts } from './furniture.js';
 import { bedLinenMesh } from './bedLinen.js';
 import { beddingAccessoryElevation, drapedLinenMesh, sofaSurfaceHeight } from './drapedLinen.js';
@@ -24,6 +24,35 @@ it('aligns a resized pendant to the local finished ceiling', () => {
   expect(ceilingDecorElevation(testRoom, { ...resized, scale: 10 })).toBeUndefined();
   const vase = placeCatalogDecor(entry('studio-ceramic-vase-02'), testRoom, point, 'vase');
   expect(ceilingDecorElevation(testRoom, vase)).toBeUndefined();
+});
+
+it('extends the resized bell pendant cable to the finished ceiling without moving the shade or bulb', () => {
+  const testRoom = { ...room, falseCeiling: {
+    enabled: true, dropMm: 120,
+    polygon: [{ x: 0, y: 0 }, { x: 5000, y: 0 }, { x: 5000, y: 3000 }, { x: 0, y: 3000 }],
+  } } as Space;
+  const pendant = {
+    ...placeCatalogDecor(entry('lt-pendant-bell'), testRoom, point, 'bell'),
+    z: 1850,
+    scale: .8,
+    sizeFactors: { width: 1, depth: 1, height: 1.1 },
+  };
+  const extension = pendantCableExtensionToCeiling(testRoom, pendant)!;
+  expect(extension).toBeCloseTo(64.4);
+  const extended = DecorInstanceSchema.parse({ ...pendant, pendantCableExtensionMm: extension });
+  const [canopy, cable, ...fixture] = catalogFurnitureParts(extended);
+  const [stockCanopy, stockCable, ...stockFixture] = catalogFurnitureParts(pendant);
+  expect(canopy!.center[1] + canopy!.size[1] / 2).toBeCloseTo(2680);
+  expect(canopy!.size).toEqual(stockCanopy!.size);
+  expect(cable!.size[1] - stockCable!.size[1]).toBeCloseTo(extension);
+  expect(cable!.center[1] - cable!.size[1] / 2)
+    .toBeCloseTo(stockCable!.center[1] - stockCable!.size[1] / 2);
+  expect(fixture).toEqual(stockFixture);
+  expect(ceilingDecorElevation(testRoom, extended)).toBeCloseTo(pendant.z);
+  expect(pendantCableExtensionToCeiling(testRoom, { ...pendant, z: 2500 })).toBeUndefined();
+  const tube = placeCatalogDecor(entry('lt-pendant-tube'), testRoom, point, 'tube');
+  expect(pendantCableExtensionToCeiling(testRoom, tube)).toBeUndefined();
+  expect(catalogFurnitureParts({ ...tube, pendantCableExtensionMm: 150 })).toEqual(catalogFurnitureParts(tube));
 });
 
 it('places a timber slat panel against a solid wall and keeps its physical gaps and adjustable finish', () => {

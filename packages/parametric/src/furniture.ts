@@ -176,6 +176,10 @@ export function furnitureModelUrl(item: DecorInstance) {
   return builtInFurnitureModelUrl(item.catalogItemId, item.supplierVariant);
 }
 
+export function supportsPendantCableExtension(item: DecorInstance): boolean {
+  return item.catalogItemId === 'built-in:decor:lt-pendant-bell' && !item.catalogModel?.modelUrl;
+}
+
 /** The shower's catalogue height is its installation height above the finished floor.
  * Its lowest visible part is the hose loop, 390 mm above that datum at nominal size. */
 export function furnitureModelFit(item: DecorInstance) {
@@ -186,7 +190,8 @@ export function furnitureModelFit(item: DecorInstance) {
   return {
     width: model.defaultWidth * item.scale * (item.sizeFactors?.width ?? 1),
     depth: model.defaultDepth * item.scale * (item.sizeFactors?.depth ?? 1),
-    height: (model.defaultHeight - clearance) * sy,
+    height: (model.defaultHeight - clearance) * sy
+      + (supportsPendantCableExtension(item) ? item.pendantCableExtensionMm ?? 0 : 0),
     bottom: item.z + clearance * sy,
   };
 }
@@ -694,7 +699,7 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
       const mirror = !item.catalogModel?.modelUrl ? catalogueMirrorParts(item.catalogItemId, w, h, d, item.tint) : [];
       const props = family ? kitchenObjectParts(family,w,h,d,item.tint ?? collection?.color ?? '#aeb4b9',furnitureLampSettings(item),collection?.design,collection?.doorFinish)
         : mirror.length ? mirror : homePropParts(item.catalogItemId, w, d, h, item.tint, furnitureLampSettings(item),
-          item.curtainOpeningPercent);
+          item.curtainOpeningPercent, supportsPendantCableExtension(item) ? (item.pendantCableExtensionMm ?? 0) / sy : 0);
       if (!props.length) box(0, item.catalogModel?.modelUrl || studioPropById.has(item.catalogItemId) || item.catalogItemId.endsWith(':art-vanity-mirror') ? h / 2 : 1500, 0, w, h, d, tint);
       for (const p of props) {
         const [x,y,z] = p.center, [pw,ph,pd] = p.size;

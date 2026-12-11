@@ -3,7 +3,7 @@ import { displayWorktopTopZ, moduleCarcassCenterYMm, resolveCabinetStack } from 
 import { pointInPolygon } from './placementWarnings.js';
 import { modulePlanOutline } from './planDrawScale.js';
 import { automaticWorktopForDisplay, automaticWorktopWithCutout, modulePlanCenter, worktopReplacesAutomaticTop } from './worktop.js';
-import { catalogFurnitureOutline, catalogFurnitureParts, furnitureModelFit, furnitureModelUrl, placedFurnitureModel, roundedSofaModelUrl } from './furniture.js';
+import { catalogFurnitureOutline, catalogFurnitureParts, furnitureModelFit, furnitureModelUrl, placedFurnitureModel, roundedSofaModelUrl, supportsPendantCableExtension } from './furniture.js';
 import { beddingAccessoryElevation, sofaSurfaceHeight } from './drapedLinen.js';
 import { wallChord } from './wallSolids.js';
 import { ceilingFixtureHeightAt } from './ceilingLighting.js';
@@ -196,6 +196,14 @@ export function ceilingDecorElevation(room: Space, item: DecorInstance): number 
   if (!fit) return;
   const elevation = ceilingFixtureHeightAt(room, item.position) - fit.height - (fit.bottom - item.z);
   if (elevation >= 0) return elevation;
+}
+
+export function pendantCableExtensionToCeiling(room: Space, item: DecorInstance): number | undefined {
+  if (!supportsPendantCableExtension(item)) return;
+  const nominalElevation = ceilingDecorElevation(room, { ...item, pendantCableExtensionMm: undefined });
+  if (nominalElevation === undefined) return;
+  const extension = nominalElevation - item.z;
+  if (extension >= 0 && extension <= 10000) return extension;
 }
 
 export function canRestOnSurface(item: DecorInstance): boolean {
