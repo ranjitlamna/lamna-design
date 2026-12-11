@@ -1774,7 +1774,7 @@ export const DecorInstanceSchema = z.object({
   rugFringeColor: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
   tableEdgeRadiusMm: z.number().min(0).max(18).optional(),
   tabletopRoughness: z.number().min(0).max(1).optional(),
-  duvetStyle: z.enum(['relaxed', 'long-drape', 'long-drape-throw', 'folded']).optional(),
+  duvetStyle: z.enum(['relaxed', 'long-drape', 'long-drape-throw', 'folded', 'folded-with-throw']).optional(),
   duvetThrowColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   beddingDrape: z.literal('hanging').optional(),
   bedFrameFabricColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),

@@ -10,7 +10,9 @@ export function roundedSofaAssetSlug(slug: string): string | undefined {
 }
 
 export function relaxedBedAssetSlug(slug: string, style: NonNullable<DecorInstance['duvetStyle']> = 'relaxed'): string | undefined {
-  if (style === 'folded') return slug === 'studio-bed-channel-floor-length' ? `${slug}-folded` : undefined;
+  if (style === 'folded' || style === 'folded-with-throw') {
+    return slug === 'studio-bed-channel-floor-length' ? slug + '-' + style : undefined;
+  }
   if (slug === 'studio-bed-channel' || (slug === 'studio-bed-channel-floor-length' && style === 'long-drape-throw')) {
     return `${slug}-${style}`;
   }

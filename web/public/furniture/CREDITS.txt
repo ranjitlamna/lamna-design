@@ -170,3 +170,4 @@ https://tevy.dev/models/refrigerator
 Meshopt buffers decoded and embedded Basis textures transcoded to PNG for native Blender import.
 
 Folded duvet geometry in studio-bed-channel-floor-length-folded.glb adapted from tevy, Single Bed with Rumpled Bedding (CC0 1.0), https://tevy.dev/models/rumpled-single-bed. The bed and washed-linen material are Lamna assets.
+studio-bed-channel-floor-length-folded-with-throw.glb uses the same folded duvet and adds a simulated Lamna woven throw.

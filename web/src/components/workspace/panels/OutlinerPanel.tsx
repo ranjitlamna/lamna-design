@@ -9,7 +9,7 @@ import { boundsForModule } from '../../../lib/planBounds';
 import { planEntityKey } from '../../../lib/planEntityHide';
 import { moduleDisplayName } from '../../../lib/moduleDisplayName';
 import { snapshotFurnitureModel, placedFurnitureModel, builtInFurnitureModelUrl, furnitureModelUrl, furnitureFinishVariants, hasApplianceFinishOptions, hasEditableUpholstery, supportsSupplierUpholstery, supportsSupplierFabricColor, furnishingMark, sectionalKind, drawingUnitLabel, drawingUnitNumbers } from '@lamna/parametric';
-import { CurtainFabricSchema, HatchPatternSchema, RugPileSchema, type DraftPolyline } from '@lamna/types';
+import { CurtainFabricSchema, DecorInstanceSchema, HatchPatternSchema, RugPileSchema, type DraftPolyline } from '@lamna/types';
 import { ColorField, Field, NumberField } from '../inspector/Field';
 import { beddingAccessoryElevation, cabinetShelfSupports, ceilingDecorElevation, canRestOnBedding, canRestOnSurface, diningChairOrientation, insetBasinWorktopOpening, pendantCableExtensionToCeiling, refitCurtainToWindow, refrigeratorWorktopConflicts, rugSupportElevation, surfaceAccessoryElevation, supportsDiningTableEdge, supportsFurnitureWoodGrain, supportsPendantCableExtension, wardrobeGarmentPlacement, worktopPlumbingElevation } from '@lamna/parametric';
 import { DEFAULT_DUVET_THROW_COLOR, relaxedBedModelUrl, roundedSofaModelUrl, supplierThrowUpholstery, supportsBedFrameFinish, supportsDuvetStyle } from '@lamna/parametric';
@@ -361,8 +361,8 @@ export function OutlinerPanel() {
                           <Field label="Duvet drape">
                             <select aria-label="Duvet drape" className="ws-input" value={item.duvetStyle ?? 'neat'} disabled={workflowLocked}
                               onChange={event => useDesignStore.getState().updateDecor(room.id, item.id, {
-                                duvetStyle: event.target.value === 'relaxed' || event.target.value === 'long-drape' || event.target.value === 'long-drape-throw' || event.target.value === 'folded'
-                                  ? event.target.value : undefined,
+                                duvetStyle: event.target.value === 'neat' ? undefined
+                                  : DecorInstanceSchema.shape.duvetStyle.parse(event.target.value),
                               })}>
                               <option value="neat">{hasRelaxedDuvet ? 'Neat' : 'Floor-length duvet'}</option>
                               {hasRelaxedDuvet && <option value="relaxed">Relaxed</option>}
@@ -372,6 +372,8 @@ export function OutlinerPanel() {
                                 <option value="long-drape-throw">Long drape with throw</option>}
                               {relaxedBedModelUrl(item.catalogItemId, 'folded') &&
                                 <option value="folded">Folded duvet</option>}
+                              {relaxedBedModelUrl(item.catalogItemId, 'folded-with-throw') &&
+                                <option value="folded-with-throw">Folded duvet with throw</option>}
                             </select>
                           </Field>}
                         {!workflowLocked && supplierThrowUpholstery(item) && <ColorField label="Throw color"
