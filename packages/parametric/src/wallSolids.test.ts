@@ -88,6 +88,23 @@ describe('opening geometry', () => {
     expect(openingInfill(host, frameless, 'window').height).toBe(800);
     expect(openingTrim(host, [], [frameless]).some(p => /seal-|rail$/.test(p.key))).toBe(false);
   });
+  it('fits divided glazing bars to both pane faces without changing the glass or frame', () => {
+    const host = { ...wall, end: { x: 0, y: 4000 } };
+    const win = { ...door, width: 1000, height: 800, sillHeight: 900, frameThickness: 60 };
+    const grid = { ...win, glazingColumns: 2, glazingRows: 3 };
+    const trim = openingTrim(host, [], [grid], '#515558', 'satin');
+    const bars = trim.filter(part => part.key.includes('-glazing-bar-'));
+    expect(bars).toHaveLength(10);
+    expect(trim.filter(part => !bars.includes(part))).toEqual(openingTrim(host, [], [win], '#515558', 'satin'));
+    expect(openingInfill(host, grid, 'window')).toEqual(openingInfill(host, win, 'window'));
+    for (const bar of bars) {
+      expect(Math.abs(bar.x + bar.width/2) - bar.depth/2).toBeCloseTo(3);
+      expect(bar).toMatchObject({ rotation: 90, color: '#515558', roughness: .4 });
+    }
+    const row = bars.filter(part => part.key.includes('-glazing-bar-1-row-1-'));
+    expect(row.reduce((span, bar) => span + bar.width, 0) + 26 + 2*5).toBe(940);
+    expect(openingTrim(host, [], [{ ...grid, frameThickness: 0 }]).some(part => part.key.includes('-glazing-bar-'))).toBe(false);
+  });
   it('changes the window casing and rails without repainting the door, sill or seal', () => {
     const win = { ...door, id: 'win', position: 1600, width: 1000, height: 800, sillHeight: 900 };
     const baseline = openingTrim(wall, [door], [win]);

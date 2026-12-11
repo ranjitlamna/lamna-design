@@ -1,7 +1,7 @@
 import { OpeningGeometryFields } from './OpeningGeometryFields';
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspaceStore } from '../../../stores/workspace.store';
-import { Field, SectionHeader } from './Field';
+import { Field, NumberField, SectionHeader } from './Field';
 import { WindowGlazingSchema } from '@lamna/types';
 import { TrashIcon } from '@heroicons/react/24/outline';
 
@@ -49,6 +49,12 @@ export function WindowInspector({ windowId }: { windowId: string }) {
           <option value="frosted">Frosted</option>
         </select>
       </Field>
+      {(win.frameThickness ?? 50) > 0 && <>
+        <NumberField label="Glazing grid columns" unit="" min={1} max={6} precision={0} value={win.glazingColumns ?? 1}
+          onChange={glazingColumns => updateWindow(roomId, windowId, { glazingColumns })} />
+        <NumberField label="Glazing grid rows" unit="" min={1} max={6} precision={0} value={win.glazingRows ?? 1}
+          onChange={glazingRows => updateWindow(roomId, windowId, { glazingRows })} />
+      </>}
       {win.glazing === 'rated-clear-t70-v1' && <p className="text-xs text-[color:var(--muted-foreground)]">
         IEA Task 70 reference assembly without blinds. Visible transmission is 66% straight on. Use it on the exterior boundary of a closed room and render with Cycles.
       </p>}

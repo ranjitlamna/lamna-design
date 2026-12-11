@@ -118,7 +118,7 @@ export function openingTrim(wall: Wall, doors: NonNullable<Space['doors']>, wind
     if (depth === null) continue;
     const push = (name: string, cx: number, cz: number, y: number, width: number, height: number, d: number, color: string) => {
       if (Math.min(width,height,d) <= 0) return;
-      const roughness = window && frameRoughness !== undefined && (name === 'left' || name === 'right' || name === 'head' || name.endsWith('-rail'))
+      const roughness = window && frameRoughness !== undefined && (name === 'left' || name === 'right' || name === 'head' || name.endsWith('-rail') || name.startsWith('glazing-bar-'))
         ? frameRoughness : undefined;
       const part = { key: o.id+'-'+name, x: cx-width/2, z: cz-d/2, y, width, height, depth: d, rotation, color,
         ...(roughness !== undefined && { roughness }) };
@@ -169,6 +169,35 @@ export function openingTrim(wall: Wall, doors: NonNullable<Space['doors']>, wind
       push('seal-right', cx+dx*offset, cz+dz*offset, sill+o.height/2, seal, paneHeight-2*seal, sealDepth, '#42413d');
       push('seal-top', cx, cz, paneTop-seal/2, paneWidth, seal, sealDepth, '#42413d');
       push('seal-bottom', cx, cz, paneBottom+seal/2, paneWidth, seal, sealDepth, '#42413d');
+
+      const opening = o as WindowOpening;
+      const columns = opening.glazingColumns ?? 1, rows = opening.glazingRows ?? 1;
+      // Fit applied bars to both faces of the same intact 6 mm pane.
+      const barDepth = Math.min(12, (depth - 6)/2);
+      if (barDepth <= 0 || (columns === 1 && rows === 1)) continue;
+      const barWidth = Math.min(26, rail, paneWidth/(4*columns), paneHeight/(4*rows));
+      const windowColor = frameColor ?? '#fafaf9';
+      const paneCenterY = sill + o.height/2;
+      for (const side of [-1, 1]) {
+        const faceOffset = side * (6 + barDepth)/2;
+        const faceX = cx - dz*faceOffset, faceZ = cz + dx*faceOffset;
+        for (let col = 1; col < columns; col++) {
+          const station = paneWidth * (col/columns - .5);
+          push(`glazing-bar-${side}-column-${col}`, faceX+dx*station, faceZ+dz*station,
+            paneCenterY, barWidth, paneHeight-2*seal, barDepth, windowColor);
+        }
+        // End each horizontal bar at a stile or seal to avoid overlapping visible faces.
+        for (let row = 1; row < rows; row++) {
+          const level = paneBottom + paneHeight*row/rows;
+          for (let col = 0; col < columns; col++) {
+            const left = paneWidth*(col/columns-.5) + (col === 0 ? seal : barWidth/2);
+            const right = paneWidth*((col+1)/columns-.5) - (col === columns-1 ? seal : barWidth/2);
+            const station = (left + right)/2;
+            push(`glazing-bar-${side}-row-${row}-${col}`, faceX+dx*station, faceZ+dz*station,
+              level, right-left, barWidth, barDepth, windowColor);
+          }
+        }
+      }
     }
   }
   return parts;
