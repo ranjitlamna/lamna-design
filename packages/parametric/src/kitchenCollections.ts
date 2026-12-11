@@ -253,12 +253,13 @@ export function kitchenObjectParts(
     if (color.toLowerCase() === '#aeb4b9') chassis.finish = 'brushed-steel';
     const n = key === 'double' ? 2 : 1,
       micro = key === 'microwave';
+    const builtIn = key === 'oven' || key === 'double';
     for (let i = 0; i < n; i++) {
       const y = i / n,
         span = 1 / n;
-      part(micro ? -0.09 : 0, y + 0.47 * span, 0.466, micro ? 0.78 : 0.96, 0.77 * span, 0.05, glass);
-      const glazing = part(micro ? -0.09 : 0, y + 0.44 * span, 0.494, micro ? 0.62 : 0.74, 0.49 * span, 0.009, '#161f27');
-      glazing.roughness = 0.085;
+      part(micro ? -0.09 : 0, y + 0.47 * span, builtIn ? 0.454 : 0.466, micro ? 0.78 : 0.96, 0.77 * span, 0.05, glass);
+      const glazing = part(micro ? -0.09 : 0, y + 0.44 * span, builtIn ? 0.486 : 0.494, micro ? 0.62 : 0.74, 0.49 * span, 0.009, '#161f27');
+      glazing.roughness = builtIn ? 0.15 : 0.085;
       if (micro) {
         for (let j = 0; j < 12; j++)
           part(
@@ -270,6 +271,19 @@ export function kitchenObjectParts(
             0.012,
             '#909398',
           );
+      } else if (builtIn) {
+        // The dark dielectric glass sits behind the rim. Wire racks should
+        // never appear as opaque bars on the exterior of an unlit door.
+        for (const side of [-1, 1]) {
+          part(side * 0.425, y + 0.47 * span, 0.488, 0.11, 0.77 * span, 0.028, glass);
+        }
+        part(0, y + 0.14 * span, 0.488, 0.74, 0.11 * span, 0.028, glass);
+        part(0, y + 0.77 * span, 0.488, 0.74, 0.17 * span, 0.028, glass);
+        const pullY = y + 0.76 * span;
+        for (const side of [-1, 1]) {
+          part(side * 0.31, pullY, 0.503, 0.032, 0.04 * span, 0.024, metal, 'box', 0.78);
+        }
+        part(0, pullY, 0.52, 0.8, 0.032 * span, 0.027, metal, 'box', 0.8).finish = 'brushed-steel';
       } else {
         part(0, y + 0.76 * span, 0.493, 0.8, 0.032 * span, 0.035, metal, 'box', 0.8);
         for (const rack of [0.31, 0.51]) part(0, y + rack * span, 0.5, 0.65, 0.008 * span, 0.006, '#566069');

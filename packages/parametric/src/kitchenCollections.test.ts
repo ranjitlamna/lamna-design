@@ -49,6 +49,31 @@ describe('kitchen collection', () => {
     expect(parts('collection-espresso-2-0-0').filter((p) => p.color === '#19232b').length).toBeGreaterThan(7);
     expect(parts('collection-bottom-2-0-0').filter((p) => p.finish === 'brushed-steel')).toHaveLength(2);
   });
+  it.each([['app-oven-built', 1], ['app-oven-double', 2]] as const)(
+    'recesses %s windows behind the rim and supports each exterior pull',
+    (slug, compartments) => {
+      const model = atOrigin('built-in:decor:' + slug);
+      const parts = catalogFurnitureParts({ ...model, orientation: 90, z: 760, scale: .92 });
+      const glass = parts.filter((p) => p.color === '#161f27');
+      const pulls = parts.filter((p) => p.finish === 'brushed-steel' && p.metalness === .8);
+      const rim = parts.filter((p) => p.color === '#19232b' && p.size[2] === 0.028 * 560 * .92);
+      const front = (p: (typeof parts)[number]) => p.center[0] + p.size[2] / 2;
+      expect(glass).toHaveLength(compartments);
+      expect(pulls).toHaveLength(compartments);
+      expect(rim).toHaveLength(4 * compartments);
+      expect(parts.some((p) => p.color === '#566069')).toBe(false);
+      for (const [i, pane] of glass.entries()) {
+        expect(pane.metalness ?? 0).toBe(0);
+        expect(pane.roughness).toBe(.15);
+        expect(front(pane)).toBeLessThan(front(rim[4 * i]!));
+        expect(front(pulls[i]!)).toBeGreaterThan(front(rim[4 * i]!));
+        const brackets = parts.filter((p) => p.metalness === .78 && p.center[1] === pulls[i]!.center[1]);
+        expect(brackets).toHaveLength(2);
+        expect(brackets.every((bracket) => front(bracket) > front(rim[4 * i]!) &&
+          front(bracket) > pulls[i]!.center[0] - pulls[i]!.size[2] / 2)).toBe(true);
+      }
+    },
+  );
   it('places an under-cabinet bar on the underside of the selected wall unit', () => {
     const bar = DECOR_SEED.find((e) => e.id === 'built-in:decor:collection-strip-2-0-0')!;
     const module = {
