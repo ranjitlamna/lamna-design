@@ -66,6 +66,15 @@ it('adds a saved and tintable throw to the floor-length duvet at the original be
   expect(heights.some(([before, after]) => after! > before! + 5)).toBe(true);
 });
 
+it('fits the folded duvet and provides sampled support without changing the bed envelope', () => {
+  const bed = placeCatalogDecor(model('studio-bed-channel-floor-length'), room, point, 'bed');
+  const folded = DecorInstanceSchema.parse({ ...bed, duvetStyle: 'folded' });
+  expect(furnitureModelUrl(folded)).toBe('/furniture/studio-bed-channel-floor-length-folded.glb');
+  expect(furnitureModelFit(folded)).toEqual(furnitureModelFit(bed));
+  expect(residentialSupportHeight(folded, point.x, point.y)).toBeGreaterThan(450);
+  expect(residentialSupportHeight(folded, point.x, point.y)).toBeLessThan(700);
+});
+
 it('places every residential style on the floor at its advertised dimensions, with a usable seat or mattress', () => {
   for (const collection of residentialCollections) for (const [slug,,width,depth,height] of collection.models) {
     const instance = placeCatalogDecor(model(slug),room,point,slug);

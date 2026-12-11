@@ -361,7 +361,7 @@ export function OutlinerPanel() {
                           <Field label="Duvet drape">
                             <select aria-label="Duvet drape" className="ws-input" value={item.duvetStyle ?? 'neat'} disabled={workflowLocked}
                               onChange={event => useDesignStore.getState().updateDecor(room.id, item.id, {
-                                duvetStyle: event.target.value === 'relaxed' || event.target.value === 'long-drape' || event.target.value === 'long-drape-throw'
+                                duvetStyle: event.target.value === 'relaxed' || event.target.value === 'long-drape' || event.target.value === 'long-drape-throw' || event.target.value === 'folded'
                                   ? event.target.value : undefined,
                               })}>
                               <option value="neat">{hasRelaxedDuvet ? 'Neat' : 'Floor-length duvet'}</option>
@@ -370,6 +370,8 @@ export function OutlinerPanel() {
                                 <option value="long-drape">Long drape</option>}
                               {relaxedBedModelUrl(item.catalogItemId, 'long-drape-throw') &&
                                 <option value="long-drape-throw">Long drape with throw</option>}
+                              {relaxedBedModelUrl(item.catalogItemId, 'folded') &&
+                                <option value="folded">Folded duvet</option>}
                             </select>
                           </Field>}
                         {!workflowLocked && supplierThrowUpholstery(item) && <ColorField label="Throw color"

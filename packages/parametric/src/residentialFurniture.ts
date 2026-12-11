@@ -1,3 +1,5 @@
+import type { DecorInstance } from '@lamna/types';
+
 /** Original residential furnishings. Dimensions are the overall envelopes in millimetres. */
 type Model = [style: string, name: string, width: number, depth: number, height: number];
 
@@ -7,7 +9,8 @@ export function roundedSofaAssetSlug(slug: string): string | undefined {
   if (slug === 'studio-sofa-chester' || slug === 'studio-sofa-camel') return `${slug}-rounded`;
 }
 
-export function relaxedBedAssetSlug(slug: string, style: 'relaxed' | 'long-drape' | 'long-drape-throw' = 'relaxed'): string | undefined {
+export function relaxedBedAssetSlug(slug: string, style: NonNullable<DecorInstance['duvetStyle']> = 'relaxed'): string | undefined {
+  if (style === 'folded') return slug === 'studio-bed-channel-floor-length' ? `${slug}-folded` : undefined;
   if (slug === 'studio-bed-channel' || (slug === 'studio-bed-channel-floor-length' && style === 'long-drape-throw')) {
     return `${slug}-${style}`;
   }
