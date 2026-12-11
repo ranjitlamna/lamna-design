@@ -1059,7 +1059,8 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                             fabric = camera.outputs[0]
                     links.new(fabric, output.inputs['Surface'])
             if finish == 'lamp-shade':
-                # Each side of the hollow shade attenuates direct light from the bulb.
+                # Cycles uses one diffusing fabric surface. The cloth redistributes
+                # the bulb's light instead of passing a second, unscattered beam.
                 translucent = nodes.new('ShaderNodeBsdfTranslucent')
                 links.new(dye.outputs[0], translucent.inputs['Color'])
                 fabric = nodes.new('ShaderNodeMixShader')
@@ -1068,12 +1069,10 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                 links.new(translucent.outputs[0], fabric.inputs[2])
                 shadow = nodes.new('ShaderNodeBsdfTransparent')
                 shadow.inputs['Color'].default_value = (.68, .62, .52, 1)
-                blend = nodes.new('ShaderNodeMixShader')
                 shadow_ray = nodes.new('ShaderNodeLightPath').outputs['Is Shadow Ray']
-                links.new(shadow_ray, blend.inputs[0])
-                links.new(fabric.outputs[0], blend.inputs[1])
-                links.new(shadow.outputs[0], blend.inputs[2])
-                links.new(blend.outputs[0], nodes.get('Material Output').inputs['Surface'])
+                output = nodes.get('Material Output')
+                output.target = 'CYCLES'
+                links.new(fabric.outputs[0], output.inputs['Surface'])
                 # EEVEE's translucent BSDF uses reversed normals without
                 # scattering through the liner. Weight that lobe more strongly
                 # to match the lit fabric while preserving shadow attenuation.
@@ -4258,6 +4257,10 @@ def build_scene(scene, use_ies=True):
                 continue
             if part.get('profile'):
                 profile = part['profile']
+                if part.get('finish') == 'lamp-shade' and bpy.context.scene.render.engine == 'CYCLES':
+                    # The catalogue section draws both boundaries of one fabric.
+                    # Use its exterior run once for thin-surface light transport.
+                    profile = profile[1:3]
                 segments = 48
                 verts = [(r * math.cos(2 * math.pi * i / segments),
                           r * math.sin(2 * math.pi * i / segments), height)
