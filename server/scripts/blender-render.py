@@ -1446,8 +1446,11 @@ def vanity_mirror_glass(meshes):
 
 def apply_back_silvered_mirror(meshes, outer):
     glass = vanity_mirror_glass(meshes)
-    if glass is None:
-        return
+    if glass is not None:
+        assign_back_silvered_faces(glass, outer, coplanar_frame=True)
+
+
+def assign_back_silvered_faces(glass, outer, coplanar_frame=False):
     bpy.context.view_layer.update()
     axes = outer.matrix_world.to_3x3()
     normal = (axes @ Vector((1, 0, 0))).cross(axes @ Vector((0, 0, 1))).normalized()
@@ -1459,12 +1462,12 @@ def apply_back_silvered_mirror(meshes, outer):
         return
     rear_tolerance = min(.00001, slab_depth * .1)
     rear_vertices = {index for index, depth in enumerate(face_depth) if depth - rear < rear_tolerance}
-    # The stock frame backing shares the pane's rear plane. Offset the coating
-    # towards the glass front by 0.05 mm so rays reach it before the frame.
-    clearance = glass.matrix_world.to_3x3().inverted() @ (normal * min(.00005, slab_depth * .05))
-    for index in rear_vertices:
-        glass.data.vertices[index].co += clearance
-    glass.data.update()
+    if coplanar_frame:
+        # Offset the imported oval coating so rays reach it before its coplanar frame.
+        clearance = glass.matrix_world.to_3x3().inverted() @ (normal * min(.00005, slab_depth * .05))
+        for index in rear_vertices:
+            glass.data.vertices[index].co += clearance
+        glass.data.update()
     glass.data.materials.clear()
     glass.data.materials.append(cabinet_glazing(roughness=.002))
     glass.data.materials.append(make_pbr_material('Mirror silver backing', '#f3f3f3', roughness=.002, metallic=1))
@@ -4376,7 +4379,7 @@ def build_scene(scene, use_ies=True):
                 if cols and rows:
                     fabric_width = map_linen_uvs(mesh, vertices, cols, rows, fabric_width, single_skin, fabric_length)
                 for face in mesh.polygons:
-                    face.use_smooth = True
+                    face.use_smooth = not part.get('backSilveredMirror', False)
                 obj = bpy.data.objects.new(name, mesh)
                 bpy.context.collection.objects.link(obj)
                 obj.location = blender_point(location)
@@ -4394,6 +4397,8 @@ def build_scene(scene, use_ies=True):
                     mesh.materials.append(make_pbr_material(name, part['color'], part['roughness'],
                         metallic=part.get('metalness', 0), finish=part.get('finish', ''),
                         veneer_roughness_override=part.get('veneerRoughnessOverride', False)))
+                    if part.get('backSilveredMirror') and bpy.context.scene.render.engine == 'CYCLES':
+                        assign_back_silvered_faces(obj, obj)
                     if part.get('planarMirror') and eevee_screen_reflection_scene() is not None:
                         add_planar_mirror_probe(obj, obj, name + '-reflection')
                     continue

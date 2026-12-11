@@ -39,7 +39,36 @@ it('limits back-silvered treatment to the stock mirrored glass mesh', () => {
   const oval = { id: 'oval', catalogItemId: 'built-in:decor:art-vanity-mirror', position: { x: 0, y: 0 },
     z: 0, scale: 1, orientation: 0 };
   expect(supportsBackSilveredMirror(oval)).toBe(true);
-  expect(supportsBackSilveredMirror({ ...oval, catalogItemId: 'built-in:decor:art-mirror-round' })).toBe(false);
+  expect(supportsBackSilveredMirror({ ...oval, catalogItemId: 'built-in:decor:art-frame-a4' })).toBe(false);
   expect(supportsBackSilveredMirror({ ...oval, catalogModel: { name: 'Custom mirror', decorKind: 'art',
     modelUrl: '/furniture/other-mirror.glb', defaultWidth: 640, defaultHeight: 900, defaultDepth: 30 } })).toBe(false);
+});
+
+it.each(['round', 'rect', 'arch'])('builds an enclosed back-silvered pane for the stock %s', kind => {
+  const item = { id: 'mirror', catalogItemId: `built-in:decor:art-mirror-${kind}`,
+    position: { x: 2000, y: 900 }, z: 120, scale: .8, orientation: 90 };
+  expect(supportsBackSilveredMirror(item)).toBe(true);
+  for (const depth of [1, .4]) {
+    const sized = { ...item, sizeFactors: { width: 1.2, height: .7, depth } };
+    const [originalFrame, originalPane] = catalogFurnitureParts(sized);
+    const [frame, pane] = catalogFurnitureParts({ ...sized, mirrorConstruction: 'back-silvered' });
+    expect(frame).toEqual(originalFrame);
+    expect(pane).toMatchObject({ center: originalPane!.center, size: originalPane!.size, planarMirror: true, backSilveredMirror: true });
+    const { positions, indices } = pane!.mesh!;
+    const depths = positions.filter((_, i) => i % 3 === 2);
+    expect(Math.max(...depths)).toBe(.4);
+    expect(Math.min(...depths)).toBeGreaterThan(.24);
+    expect((.4 - Math.min(...depths)) * pane!.size[2]).toBeCloseTo(Math.min(3, .14 * pane!.size[2]));
+    const edges = new Map<string, [number, number]>();
+    for (let i = 0; i < indices.length; i += 3) {
+      for (let j = 0; j < 3; j++) {
+        const a = indices[i + j]!, b = indices[i + (j + 1) % 3]!;
+        const key = [Math.min(a, b), Math.max(a, b)].join(',');
+        const tally = edges.get(key) ?? [0, 0];
+        tally[a < b ? 0 : 1]++;
+        edges.set(key, tally);
+      }
+    }
+    for (const tally of edges.values()) expect(tally).toEqual([1, 1]);
+  }
 });

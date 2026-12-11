@@ -2840,7 +2840,9 @@ function FurnitureAreaEmitter({ part, lumens }: { part: FurniturePart; lumens: n
 }
 
 function ProceduralFurniture({ inst, decor }: { inst: DecorInstance; decor?: DecorInstance[] }) {
-  const parts = useMemo(() => catalogFurnitureParts(inst), [inst]);
+  // The viewport uses the same flat mirror plane for both optical constructions.
+  const parts = useMemo(() => catalogFurnitureParts(inst.mirrorConstruction
+    ? { ...inst, mirrorConstruction: undefined } : inst), [inst]);
   return <group>{parts.map((part, index) => part.lightBulb && (part.lightBulb.downwardArea ?
     <FurnitureAreaEmitter key={'bulb-' + index} part={part} lumens={part.lightBulb.lumens} /> :
     <pointLight key={'bulb-' + index} position={[part.center[0]*M, part.center[1]*M, part.center[2]*M]}

@@ -1,7 +1,7 @@
 import { curtainGatherForWidth, curtainPanelWidth, type BedLinen, type CurtainPanel } from './bedLinen.js';
 import { rugFringeMesh } from './rugFringe.js';
 import { homePropParts } from './homeProps.js';
-import { catalogueMirrorParts } from './mirrorParts.js';
+import { catalogueMirrorKind, catalogueMirrorParts } from './mirrorParts.js';
 import { easedRoundTabletop } from './roundTabletop.js';
 import { appliancePullMesh, formedDoorMesh } from './applianceDoor.js';
 import type { DecorInstance } from '@lamna/types';
@@ -199,7 +199,8 @@ export function furnitureModelUrl(item: DecorInstance) {
 }
 
 export function supportsBackSilveredMirror(item: DecorInstance): boolean {
-  return item.catalogItemId === 'built-in:decor:art-vanity-mirror' && !item.catalogModel?.modelUrl;
+  return !item.catalogModel?.modelUrl
+    && (item.catalogItemId === 'built-in:decor:art-vanity-mirror' || catalogueMirrorKind(item.catalogItemId) !== undefined);
 }
 
 export function supportsPendantCableExtension(item: DecorInstance): boolean {
@@ -431,6 +432,7 @@ export interface FurniturePart {
   mesh?: { positions: number[]; indices: number[]; normals?: number[] };
   /** A single, forward-facing reflective plane, not a frame or other polished surface. */
   planarMirror?: true;
+  backSilveredMirror?: true;
   /** Revolved section, normalized radius and height. Used for hollow ceramic fittings. */
   profile?: Array<[number, number]>;
   center: [number, number, number]; // Editor X, height, plan depth, in mm.
@@ -734,7 +736,10 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
     }
     case 'art': {
       const collection = collectionById.get(item.catalogItemId);
-      const mirror = !item.catalogModel?.modelUrl ? catalogueMirrorParts(item.catalogItemId, w, h, d, item.tint) : [];
+      const silveredDepthMm = item.mirrorConstruction === 'back-silvered' ? d * sz : undefined;
+      const mirror = !item.catalogModel?.modelUrl
+        ? catalogueMirrorParts(item.catalogItemId, w, h, d, item.tint, silveredDepthMm)
+        : [];
       const props = family ? kitchenObjectParts(family,w,h,d,item.tint ?? collection?.color ?? '#aeb4b9',furnitureLampSettings(item),collection?.design,collection?.doorFinish)
         : mirror.length ? mirror : homePropParts(item.catalogItemId, w, d, h, item.tint, furnitureLampSettings(item),
           item.curtainOpeningPercent, supportsPendantCableExtension(item) ? (item.pendantCableExtensionMm ?? 0) / sy : 0);
@@ -746,6 +751,7 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
         placed.yaw += p.yaw;
         placed.mesh = p.mesh;
         if (p.planarMirror) placed.planarMirror = true;
+        if (p.backSilveredMirror) placed.backSilveredMirror = true;
         placed.profile = p.profile;
         placed.linen = p.linen;
         if ((p.linen === 'quilt' || p.linen === 'throw') && item.beddingDrape) placed.beddingDrape = item.beddingDrape;

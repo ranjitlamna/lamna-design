@@ -18,12 +18,12 @@ function outline(shape: Shape, width: number, height: number, inset: number): Po
   })];
 }
 
-function catalogueMirrorKind(id: string): Shape | undefined {
+export function catalogueMirrorKind(id: string): Shape | undefined {
   const match = /^built-in:decor:art-mirror-(round|rect|arch)$/.exec(id);
   return match?.[1] as Shape | undefined;
 }
 
-export function catalogueMirrorParts(id: string, width: number, height: number, depth: number, tint?: string): FurniturePart[] {
+export function catalogueMirrorParts(id: string, width: number, height: number, depth: number, tint?: string, installedSilveredDepthMm?: number): FurniturePart[] {
   const shape = catalogueMirrorKind(id);
   if (!shape) return [];
   const rim = outline(shape, width, height, 0);
@@ -51,12 +51,27 @@ export function catalogueMirrorParts(id: string, width: number, height: number, 
     quad(rimA, rimB, cavityB, cavityA);
     triangle(frame, [0, 0, -.5], backB, backA);
     triangle(frame, [0, 0, .24], cavityA, cavityB);
-    triangle(glass, [0, 0, .40], point(u, .40), point(v, .40));
+    if (installedSilveredDepthMm === undefined) triangle(glass, [0, 0, .40], point(u, .40), point(v, .40));
+  }
+  if (installedSilveredDepthMm !== undefined) {
+    // A nominal 3 mm sheet fits inside the same bezel, with clearance from the cavity back.
+    const back = .40 - Math.min(3 / installedSilveredDepthMm, .14);
+    const count = opening.length;
+    const vertices = [...opening.map(vertex => point(vertex, .40)), ...opening.map(vertex => point(vertex, back)),
+      [0, 0, .40], [0, 0, back]];
+    const indices: number[] = [];
+    for (let i = 0; i < count; i++) {
+      const j = (i + 1) % count;
+      indices.push(2 * count, i, j, 2 * count + 1, j + count, i + count);
+      indices.push(i, i + count, j + count, i, j + count, j);
+    }
+    glass.positions = vertices.flat();
+    glass.indices = indices;
   }
   // Keep the original catalogue fixture's centre for existing placements.
   const base = { shape: 'box' as const, center: [0, 1500, 0] as Vertex, size: [width, height, depth] as Vertex, yaw: 0 };
   return [
     { ...base, mesh: frame, color: tint ?? '#363639', roughness: .32, metalness: .8 },
-    { ...base, mesh: glass, color: '#f2f2f2', roughness: .008, metalness: 1, planarMirror: true },
+    { ...base, mesh: glass, color: '#f2f2f2', roughness: .008, metalness: 1, planarMirror: true, ...(installedSilveredDepthMm !== undefined && { backSilveredMirror: true }) },
   ];
 }

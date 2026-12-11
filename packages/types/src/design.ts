@@ -1783,7 +1783,7 @@ export const DecorInstanceSchema = z.object({
   beddingDrape: z.literal('hanging').optional(),
   bedFrameFabricColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   sofaArmShape: z.literal('rounded').optional(),
-  /** Use separate dielectric and reflective faces on the stock oval mirror. */
+  /** Use separate dielectric and reflective faces on supported stock mirrors. */
   mirrorConstruction: z.literal('back-silvered').optional(),
   curtainFabric: CurtainFabricSchema.optional(),
   /** Yarn width relative to the stock weave at fixed thread spacing. */
