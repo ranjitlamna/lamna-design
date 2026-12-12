@@ -715,6 +715,9 @@ it('keeps both rug layers inside the requested size, dye and elevation', () => {
   expect(catalogFurnitureParts({ ...rug, rugPile: 'chevron' })).toEqual([
     binding, { ...pile, finish: 'rug-chevron-weave' },
   ]);
+  expect(catalogFurnitureParts({ ...rug, rugPile: 'scanned-wool' })).toEqual([
+    binding, { ...pile, finish: 'rug-scanned-wool', sheen: .3 },
+  ]);
   expect(binding!.size[0] - pile!.size[0]).toBe(28);
   expect(binding!.center[1] - binding!.size[1]/2).toBeCloseTo(25);
   expect(pile!.center[1] + pile!.size[1]/2).toBeCloseTo(35);

@@ -553,6 +553,12 @@ def fabric_pore_visibility(nodes, links, thickness_ratio):
     return scalar('MULTIPLY', scalar('SUBTRACT', arc, chord), 2 / math.pi)
 
 
+RUG_MAPPED_SURFACES = {
+    'rug-chevron-weave': ('chevron-weave.png', .112),
+    'rug-scanned-wool': ('wool-rug-color.png', 1.7),
+}
+
+
 def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metallic: float = 0.0, albedo_path=None, finish='', plan_mapping=False, plan_rotation=0, plan_repeat=(1000, 1000), sheen=0, emission=0, curtain_fabric='linen', clearcoat=0, repeat_bounds=None, panel_uv=False, slab_top=None, surface_relief=None, mirror_photo=False, smooth_slab_return=False, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, photo_uv_map=None, brush_yaw=None, stone_tint=None, stone_relief_percent=100, veneer_roughness_override=False, plaster_variation_percent=100, curtain_yarn_width_percent=100, subsurface_mm=0):
     cabinet_roughness_range = tuple(cabinet_roughness_range) if cabinet_roughness and cabinet_roughness_range else None
     key = (color_hex, roughness, metallic, albedo_path, finish, plan_mapping, plan_rotation, plan_repeat, sheen, emission, curtain_fabric, clearcoat, repeat_bounds, panel_uv, slab_top, surface_relief, mirror_photo, smooth_slab_return, cabinet_roughness, cabinet_normal, cabinet_roughness_range, photo_uv_map, brush_yaw, stone_tint, stone_relief_percent, veneer_roughness_override, plaster_variation_percent, curtain_yarn_width_percent, subsurface_mm)
@@ -812,27 +818,40 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                 ramp[1].color = base
                 links.new(crystals.outputs['Fac'], aggregate.inputs['Fac'])
                 links.new(aggregate.outputs['Color'], bsdf.inputs['Base Color'])
-        if finish == 'rug-chevron-weave':
+        if finish in RUG_MAPPED_SURFACES:
+            texture_name, repeat_m = RUG_MAPPED_SURFACES[finish]
             nodes, links = mat.node_tree.nodes, mat.node_tree.links
             coordinates = nodes.new('ShaderNodeTexCoord')
             repeat = nodes.new('ShaderNodeVectorMath')
             repeat.operation = 'SCALE'
-            repeat.inputs['Scale'].default_value = 1 / .112
+            repeat.inputs['Scale'].default_value = 1 / repeat_m
             links.new(coordinates.outputs['Object'], repeat.inputs[0])
-            textile = surface_map(mat, 'chevron-weave.png', repeat.outputs[0])
-            tone = nodes.new('ShaderNodeMapRange')
-            tone.inputs['To Min'].default_value = .58
-            tone.inputs['To Max'].default_value = 1.04
-            links.new(textile, tone.inputs['Value'])
+            scanned = finish == 'rug-scanned-wool'
+            uv = repeat.outputs[0]
+            textile = surface_map(mat, texture_name, uv, color_space='sRGB' if scanned else 'Non-Color')
+            if scanned:
+                luminance = nodes.new('ShaderNodeRGBToBW')
+                links.new(textile, luminance.inputs[0])
+                tone = nodes.new('ShaderNodeMath')
+                tone.operation = 'DIVIDE'
+                tone.inputs[1].default_value = .4396  # Mean scene-linear luma of Carpet016.
+                links.new(luminance.outputs[0], tone.inputs[0])
+                links.new(surface_map(mat, 'wool-rug-roughness.png', uv), bsdf.inputs['Roughness'])
+            else:
+                tone = nodes.new('ShaderNodeMapRange')
+                tone.inputs['To Min'].default_value = .58
+                tone.inputs['To Max'].default_value = 1.04
+                links.new(textile, tone.inputs['Value'])
             dyed = nodes.new('ShaderNodeVectorMath')
             dyed.operation = 'SCALE'
             dyed.inputs[0].default_value = hex_to_rgba(color_hex)[:3]
             links.new(tone.outputs[0], dyed.inputs['Scale'])
             links.new(dyed.outputs[0], bsdf.inputs['Base Color'])
             weave = nodes.new('ShaderNodeBump')
-            weave.inputs['Distance'].default_value = .00065
-            weave.inputs['Strength'].default_value = .45
-            links.new(textile, weave.inputs['Height'])
+            weave.inputs['Distance'].default_value = .0012 if scanned else .00065
+            weave.inputs['Strength'].default_value = .6 if scanned else .45
+            relief = surface_map(mat, 'wool-rug-height.png', uv) if scanned else textile
+            links.new(relief, weave.inputs['Height'])
             links.new(weave.outputs['Normal'], bsdf.inputs['Normal'])
             bsdf.inputs['Sheen Roughness'].default_value = .82
         if finish in ('woven', 'curtain-linen', 'curtain-sheet', 'lamp-shade', 'rug-binding', 'rug-pile', 'rug-heathered-pile', 'throw-weave', 'cushion-weave', 'duvet-weave', 'pillow-weave', 'mattress-ticking'):
@@ -2292,7 +2311,7 @@ def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness
     # The press map uses metre-scale object coordinates and box normals. Keep
     # its local axes on the panel instead of baking the room yaw into the mesh.
     pressed = surface_relief == 'hpl-suede' or (inner_face or {}).get('surfaceRelief') == 'hpl-suede' or band_relief == 'hpl-suede'
-    bpy.ops.object.transform_apply(location=False, rotation=not pressed and finish != 'rug-chevron-weave', scale=True)
+    bpy.ops.object.transform_apply(location=False, rotation=not pressed and finish not in RUG_MAPPED_SURFACES, scale=True)
     if corner_radius > 0 or ((cabinet_front or name.startswith('Mod') or finish == 'teak-veneer') and min(size_m) > 0.003):
         bevel = obj.modifiers.new('Rounded edge', 'BEVEL')
         bevel.width = corner_radius or min(.002 if cabinet_front else .0012, min(size_m) / 8)
@@ -4518,7 +4537,7 @@ def build_scene(scene, use_ies=True):
             obj.name = name
             obj.scale = (w, d, h)
             obj.rotation_euler.z = part['yaw']
-            if part.get('finish') == 'rug-chevron-weave':
+            if part.get('finish') in RUG_MAPPED_SURFACES:
                 bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
             if (part['shape'] == 'cylinder' and part.get('finish') == 'wood'
                     and not (part.get('profile') or downward_area or part.get('upholstery'))):

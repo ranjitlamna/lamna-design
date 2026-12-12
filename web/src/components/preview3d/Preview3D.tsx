@@ -2750,26 +2750,50 @@ function FurnitureSurfaceGeometry({ mesh, brushed }: { mesh: NonNullable<Furnitu
   return <primitive attach="geometry" object={geometry} />;
 }
 
-function chevronWeaveMaterial(part: FurniturePart, scaled: boolean) {
+const mappedRugSurfaces = {
+  'rug-chevron-weave': { url: new URL('../../../../server/scripts/surfaces/chevron-weave.png', import.meta.url).href, repeat: .112 },
+  'rug-scanned-wool': { url: new URL('../../../../server/scripts/surfaces/wool-rug-color.png', import.meta.url).href, repeat: 1.7 },
+};
+type MappedRugFinish = keyof typeof mappedRugSurfaces;
+
+function isMappedRug(finish: FurniturePart['finish']): finish is MappedRugFinish {
+  return finish === 'rug-chevron-weave' || finish === 'rug-scanned-wool';
+}
+
+function mappedRugMaterial(part: FurniturePart, finish: MappedRugFinish, scaled: boolean) {
+  const surface = mappedRugSurfaces[finish];
   const width = scaled ? part.size[0] * M : 1;
   const depth = scaled ? part.size[2] * M : 1;
-  const key = ['chevron-weave', part.color, part.roughness, width, depth].join('|');
+  const key = [finish, part.color, part.roughness, width, depth].join('|');
   const cached = getCachedMaterial(key);
   if (cached) return cached;
-  const weave = loadTex(new URL('../../../../server/scripts/surfaces/chevron-weave.png', import.meta.url).href, false, 1);
+  const scanned = finish === 'rug-scanned-wool';
+  const weave = loadTex(surface.url, scanned, 1);
+  const relief = scanned
+    ? loadTex(new URL('../../../../server/scripts/surfaces/wool-rug-height.png', import.meta.url).href, false, 1)
+    : weave;
+  const roughnessMap = scanned
+    ? loadTex(new URL('../../../../server/scripts/surfaces/wool-rug-roughness.png', import.meta.url).href, false, 1)
+    : null;
   const material = new THREE.MeshPhysicalMaterial({
-    color: part.color, roughness: part.roughness, map: weave, bumpMap: weave, bumpScale: .000293,
+    color: part.color, roughness: scanned ? 1 : part.roughness, map: weave, roughnessMap,
+    bumpMap: relief, bumpScale: scanned ? .00072 : .000293,
     sheen: part.sheen, sheenColor: new THREE.Color(part.color), sheenRoughness: .82,
   });
-  material.customProgramCacheKey = () => ['chevron-weave', width, depth].join('|');
+  material.customProgramCacheKey = () => [finish, width, depth].join('|');
   material.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `
       #include <uv_vertex>
-      vMapUv = vec2(position.x * ${width.toFixed(6)}, -position.z * ${depth.toFixed(6)}) / 0.112;
+      vMapUv = vec2(position.x * ${width.toFixed(6)}, -position.z * ${depth.toFixed(6)}) / ${surface.repeat.toFixed(6)};
       vBumpMapUv = vMapUv;
+      #ifdef USE_ROUGHNESSMAP
+        vRoughnessMapUv = vMapUv;
+      #endif
     `);
     shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>',
-      'diffuseColor.rgb *= mix(0.58, 1.04, texture2D(map, vMapUv).r);');
+      scanned
+        ? 'diffuseColor.rgb *= dot(texture2D(map, vMapUv).rgb, vec3(0.2126, 0.7152, 0.0722)) / 0.4396;'
+        : 'diffuseColor.rgb *= mix(0.58, 1.04, texture2D(map, vMapUv).r);');
   };
   setCachedMaterial(key, material);
   return material;
@@ -2800,7 +2824,7 @@ function FurnitureRoundedPart({ part }: { part: FurniturePart }) {
     rotation={[0, part.yaw, 0]} castShadow receiveShadow>
     <RoundedBoxGeometry ref={part.finish === 'brushed-steel' ? addFurnitureBrushTangents : undefined}
       args={[part.size[0]*M, part.size[1]*M, part.size[2]*M]} radius={part.cornerRadiusMm!*M} smoothness={3} />
-    {part.finish === 'rug-chevron-weave' ? <primitive object={chevronWeaveMaterial(part, false)} attach="material" />
+    {isMappedRug(part.finish) ? <primitive object={mappedRugMaterial(part, part.finish, false)} attach="material" />
       : <FurniturePartMaterial part={part} sheen={part.sheen} />}
   </mesh>;
 }
@@ -2811,7 +2835,7 @@ function FurniturePrimitivePart({ part }: { part: FurniturePart }) {
   const brushTangents = brushed ? addFurnitureBrushTangents : undefined;
   return <mesh position={[part.center[0]*M, part.center[1]*M, part.center[2]*M]}
     rotation={[0, part.yaw, 0]} scale={[part.size[0]*M, part.size[1]*M, part.size[2]*M]}
-    material={part.finish === 'rug-chevron-weave' ? chevronWeaveMaterial(part, true)
+    material={isMappedRug(part.finish) ? mappedRugMaterial(part, part.finish, true)
       : part.emission || brushed || ovenGlass ? undefined : mat(part.color, { roughness: part.roughness, metalness: part.metalness })}
     castShadow={part.finish !== 'pendant-inner-lamp' && !ovenGlass} receiveShadow>
     {part.emission ? <meshStandardMaterial color={part.color} roughness={part.roughness} emissive={part.color} emissiveIntensity={part.emission} /> :

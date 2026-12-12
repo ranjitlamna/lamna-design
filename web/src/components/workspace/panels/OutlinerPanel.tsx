@@ -440,6 +440,7 @@ export function OutlinerPanel() {
                             <option value="uniform">Uniform</option>
                             <option value="heathered">Heathered wool</option>
                             <option value="chevron">Chevron flatweave</option>
+                            <option value="scanned-wool">Scanned wool</option>
                           </select>
                         </Field>}
                         {kind === 'rug' && !modelUrl && !item.catalogItemId.includes('round') && <>

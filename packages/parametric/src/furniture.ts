@@ -461,7 +461,7 @@ export interface FurniturePart {
   color: string;
   roughness: number;
   metalness?: number;
-  finish?: 'wood' | 'stained-teak-veneer' | 'rug-binding' | 'rug-pile' | 'rug-heathered-pile' | 'rug-chevron-weave' | 'brushed-steel' | 'appliance-enamel' | 'lamp-shade' | 'mattress-ticking' | 'pendant-clear-globe' | 'pendant-etched-globe' | 'pendant-inner-lamp' | 'oven-door-glass';
+  finish?: 'wood' | 'stained-teak-veneer' | 'rug-binding' | 'rug-pile' | 'rug-heathered-pile' | 'rug-chevron-weave' | 'rug-scanned-wool' | 'brushed-steel' | 'appliance-enamel' | 'lamp-shade' | 'mattress-ticking' | 'pendant-clear-globe' | 'pendant-etched-globe' | 'pendant-inner-lamp' | 'oven-door-glass';
   veneerRoughnessOverride?: true;
   cornerRadiusMm?: number;
   welting?: { radiusMm: number; paths: Array<Array<[number, number, number]>> };
@@ -814,10 +814,10 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
       box(0, (base+h)/2, 0, w-2*border, h-base, d-2*border, tint, .97, shape);
       const pile = parts[parts.length - 1]!;
       const rugFinishes = {
-        uniform: 'rug-pile', heathered: 'rug-heathered-pile', chevron: 'rug-chevron-weave',
+        uniform: 'rug-pile', heathered: 'rug-heathered-pile', chevron: 'rug-chevron-weave', 'scanned-wool': 'rug-scanned-wool',
       } as const;
       pile.finish = rugFinishes[item.rugPile ?? 'uniform'];
-      pile.sheen = .65;
+      pile.sheen = item.rugPile === 'scanned-wool' ? .3 : .65;
       if (shape === 'box') pile.cornerRadiusMm = Math.min(4, (h-base)/2) * Math.min(sx, sy, sz);
       const fringe = item.rugFringeMm;
       if (fringe && shape === 'box') {
