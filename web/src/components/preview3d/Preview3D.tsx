@@ -214,6 +214,8 @@ import {
   furnitureModelUrl,
   supplierUpholstery,
   supplierThrowUpholstery,
+  supportsCeramicGlaze,
+  CERAMIC_GLAZE,
   furnitureModelFit,
   supplierLampOptics,
   luxRampColor,
@@ -2554,6 +2556,7 @@ function SupplierFurnitureMesh({ inst, url, model }: { inst: DecorInstance; url:
   const bulbColor = light?.color;
   const bulbLumens = light?.lumens ?? 0;
   const upholsteries = useMemo(() => [supplierUpholstery(inst), supplierThrowUpholstery(inst)], [inst]);
+  const glaze = inst.ceramicGlaze === 'gloss' && supportsCeramicGlaze(inst);
   const valid = Math.min(size.x, size.y, size.z) > 0;
   useEffect(() => {
     if (!valid) return;
@@ -2564,10 +2567,19 @@ function SupplierFurnitureMesh({ inst, url, model }: { inst: DecorInstance; url:
       if (!(material instanceof THREE.MeshStandardMaterial)) return material;
       const upholstery = upholsteries.find(finish => finish && material.name.startsWith(finish.materialPrefix));
       const isBulb = material.name === bulbMaterial && bulbLumens;
-      if (!upholstery && !isBulb) return material;
+      if (!upholstery && !isBulb && !glaze) return material;
       let instance = materialCopies.get(material);
       if (!instance) {
-        const copy = material.clone();
+        const copy = glaze && !(material instanceof THREE.MeshPhysicalMaterial)
+          ? new THREE.MeshPhysicalMaterial() : material.clone();
+        if (glaze && copy instanceof THREE.MeshPhysicalMaterial) {
+          if (!(material instanceof THREE.MeshPhysicalMaterial)) {
+            THREE.MeshStandardMaterial.prototype.copy.call(copy, material);
+            copy.defines = { STANDARD: '', PHYSICAL: '' };
+          }
+          copy.clearcoat = CERAMIC_GLAZE.weight;
+          copy.clearcoatRoughness = CERAMIC_GLAZE.roughness;
+        }
         if (upholstery?.color) {
           copy.color.set(upholstery.color);
           if (!('keepBaseColorTexture' in upholstery && upholstery.keepBaseColorTexture)) copy.map = null;
@@ -2625,7 +2637,7 @@ function SupplierFurnitureMesh({ inst, url, model }: { inst: DecorInstance; url:
       if (live && (!inst.supplierVariant || index >= 0)) detach = registerSupplierInstance(inst.id, url + '#' + (inst.supplierVariant ?? ''));
     }).catch(() => { /* The capture readiness check reports an unavailable material. */ });
     return () => { live = false; detach?.(); materialCopies.forEach(copy => copy.dispose()); };
-  }, [valid, inst.id, inst.supplierVariant, url, parser, scene, root, bulbMaterial, bulbColor, bulbLumens, upholsteries]);
+  }, [valid, inst.id, inst.supplierVariant, url, parser, scene, root, bulbMaterial, bulbColor, bulbLumens, upholsteries, glaze]);
   if (!valid) return <ProceduralFurniture inst={inst} />;
   return <>
     <group position={[inst.position.x*M, fit.bottom*M, inst.position.y*M]} rotation={[0, THREE.MathUtils.degToRad(inst.orientation), 0]}>

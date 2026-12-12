@@ -1790,6 +1790,7 @@ export const DecorInstanceSchema = z.object({
   sofaArmShape: z.literal('rounded').optional(),
   /** Use separate dielectric and reflective faces on supported stock mirrors. */
   mirrorConstruction: z.literal('back-silvered').optional(),
+  ceramicGlaze: z.literal('gloss').optional(),
   ovenDoorGlazing: z.literal('smoked').optional(),
   curtainFabric: CurtainFabricSchema.optional(),
   /** Yarn width relative to the stock weave at fixed thread spacing. */

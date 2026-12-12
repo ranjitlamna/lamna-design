@@ -11,7 +11,7 @@ import { moduleDisplayName } from '../../../lib/moduleDisplayName';
 import { snapshotFurnitureModel, placedFurnitureModel, builtInFurnitureModelUrl, furnitureModelUrl, furnitureFinishVariants, hasApplianceFinishOptions, hasEditableUpholstery, supportsSupplierUpholstery, supportsSupplierFabricColor, furnishingMark, sectionalKind, drawingUnitLabel, drawingUnitNumbers } from '@lamna/parametric';
 import { CurtainFabricSchema, DecorInstanceSchema, HatchPatternSchema, RugPileSchema, type DraftPolyline } from '@lamna/types';
 import { ColorField, Field, NumberField } from '../inspector/Field';
-import { beddingAccessoryElevation, cabinetShelfSupports, ceilingDecorElevation, canRestOnBedding, canRestOnSurface, diningChairOrientation, insetBasinWorktopOpening, pendantCableExtensionToCeiling, refitCurtainToWindow, refrigeratorWorktopConflicts, rugSupportElevation, surfaceAccessoryElevation, supportsDiningTableEdge, supportsFurnitureWoodGrain, supportsPendantCableExtension, wardrobeGarmentPlacement, worktopPlumbingElevation, supportsBackSilveredMirror, supportsSmokedOvenGlazing } from '@lamna/parametric';
+import { beddingAccessoryElevation, cabinetShelfSupports, ceilingDecorElevation, canRestOnBedding, canRestOnSurface, diningChairOrientation, insetBasinWorktopOpening, pendantCableExtensionToCeiling, refitCurtainToWindow, refrigeratorWorktopConflicts, rugSupportElevation, surfaceAccessoryElevation, supportsDiningTableEdge, supportsFurnitureWoodGrain, supportsPendantCableExtension, wardrobeGarmentPlacement, worktopPlumbingElevation, supportsBackSilveredMirror, supportsSmokedOvenGlazing, supportsCeramicGlaze } from '@lamna/parametric';
 import { DEFAULT_DUVET_THROW_COLOR, relaxedBedModelUrl, roundedSofaModelUrl, supplierThrowUpholstery, supportsBedFrameFinish, supportsDuvetStyle } from '@lamna/parametric';
 
 const hatchNames = { solid: 'Solid', hatch_45: 'Diagonal', cross_hatch: 'Crosshatch', dot: 'Dots', concrete: 'Concrete', sand: 'Sand', tile: 'Tile' };
@@ -465,6 +465,13 @@ export function OutlinerPanel() {
                             Use material roughness
                           </button>}
                         </>}
+                        {supportsCeramicGlaze(item) && <Field label="Ceramic finish">
+                          <select aria-label="Ceramic finish" className="ws-input" value={item.ceramicGlaze ?? ''} disabled={workflowLocked}
+                            onChange={e => useDesignStore.getState().updateDecor(room.id, item.id, { ceramicGlaze: e.target.value === 'gloss' ? 'gloss' : undefined })}>
+                            <option value="">Catalogue finish</option>
+                            <option value="gloss">Gloss glaze</option>
+                          </select>
+                        </Field>}
                         <Field label="Finish reference">
                           <input className="ws-input" value={item.finishReference ?? ''} maxLength={160}
                             placeholder="Supplier / sample code" onChange={e => updateFinish({ finishReference: e.target.value || undefined })} />

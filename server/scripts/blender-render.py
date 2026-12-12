@@ -1888,7 +1888,8 @@ def import_supplier(item, lamp_output=1):
             if doc.get('animations') or doc.get('skins') or doc.get('cameras') or 'KHR_lights_punctual' in doc.get('extensionsUsed', []):
                 return False
             upholstery = [value for key in ('upholstery', 'throwUpholstery') if (value := model.get(key))]
-            if model.get('variant') or upholstery:
+            glaze = model.get('ceramicGlaze')
+            if model.get('variant') or upholstery or glaze:
                 import tempfile
                 import os
                 if model.get('variant'):
@@ -1903,6 +1904,16 @@ def import_supplier(item, lamp_output=1):
                                     break
                 for finish in upholstery:
                     apply_supplier_upholstery(doc, finish)
+                if glaze:
+                    coat = 'KHR_materials_clearcoat'
+                    used = doc.setdefault('extensionsUsed', [])
+                    if coat not in used:
+                        used.append(coat)
+                    for surface in doc.get('materials', []):
+                        surface.setdefault('extensions', {})[coat] = {
+                            'clearcoatFactor': glaze['weight'],
+                            'clearcoatRoughnessFactor': glaze['roughness'],
+                        }
                 body = json.dumps(doc, separators=(',', ':')).encode()
                 body += b' ' * (-len(body) % 4)
                 tail = asset.read()
