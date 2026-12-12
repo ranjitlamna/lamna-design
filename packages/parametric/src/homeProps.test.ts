@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { DecorInstanceSchema, type Module, type Space } from '@lamna/types';
 import { DECOR_SEED } from './decorCatalog.js';
-import { ceilingDecorElevation, pendantCableExtensionToCeiling, placeCatalogDecor, refitCurtainToWindow } from './decorPlacement.js';
+import { ceilingDecorElevation, pendantCableExtensionToCeiling, placeCatalogDecor, refitBlindToWindow, refitCurtainToWindow } from './decorPlacement.js';
 import { catalogFurnitureParts } from './furniture.js';
 import { bedLinenMesh } from './bedLinen.js';
 import { beddingAccessoryElevation, drapedLinenMesh, sofaSurfaceHeight } from './drapedLinen.js';
@@ -10,6 +10,37 @@ import { residentialSupportHeight } from './residentialSupport.js';
 const entry = (slug: string) => DECOR_SEED.find(x => x.id === 'built-in:decor:' + slug)!;
 const room = { walls: [{ height: 2800 }], modules: [], decor: [], falseCeiling: { enabled: true, dropMm: 120 } } as unknown as Space;
 const point = { x: 4200, y: 2300 };
+
+it('fits a blind inside a reversed wall with its rails at the window head and sill', () => {
+  const corners = [{ x: 4000, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 3000 }, { x: 4000, y: 3000 }];
+  const walls = corners.map((start, index) => ({ id: 'wall' + index, start, end: corners[(index + 1) % 4]!, thickness: 150, height: 2700 }));
+  const space = { ...room, walls, windows: [{ id: 'window', wallId: 'wall0', width: 1200,
+    height: 1200, position: 1300, sillHeight: 900 }] } as Space;
+  const blind = placeCatalogDecor(entry('acc-venetian-blind'), space, { x: 2100, y: 100 }, 'blind');
+  expect(blind.position.x).toBeCloseTo(2100);
+  expect(blind.position.y).toBeCloseTo(159);
+  expect(blind.orientation).toBe(0);
+  const [top, bottom] = catalogFurnitureParts(blind);
+  expect(top!.size[0]).toBeCloseTo(1232);
+  expect(top!.center[1] + top!.size[1] / 2).toBeCloseTo(2136);
+  expect(bottom!.center[1] - bottom!.size[1] / 2).toBeCloseTo(888);
+  expect(refitBlindToWindow(space, { ...blind, scale: 1.5 })).toMatchObject({ position: blind.position, scale: 1, z: blind.z });
+});
+
+it('keeps saved blind slat angles when the depth and drop are resized independently', () => {
+  const blind = placeCatalogDecor(entry('acc-venetian-blind'), room, point, 'blind');
+  const resized = { ...blind, sizeFactors: { width: .9, height: .45, depth: .7 } };
+  for (const tilt of [-72, 0, 72]) {
+    const item = DecorInstanceSchema.parse({ ...resized, blindSlatTiltDeg: tilt });
+    const slats = catalogFurnitureParts(item).find(part => part.mesh)!;
+    const { positions } = slats.mesh!;
+    const rise = (positions[13]! - positions[1]!) * slats.size[1];
+    const run = (positions[14]! - positions[2]!) * slats.size[2];
+    expect(Math.atan2(-rise, run) * 180 / Math.PI).toBeCloseTo(tilt);
+    expect(Math.hypot(rise, run)).toBeCloseTo(64 * .7 * .84);
+  }
+  expect(DecorInstanceSchema.safeParse({ ...resized, blindSlatTiltDeg: 81 }).success).toBe(false);
+});
 
 it('aligns a resized pendant to the local finished ceiling', () => {
   const testRoom = { ...room, falseCeiling: {

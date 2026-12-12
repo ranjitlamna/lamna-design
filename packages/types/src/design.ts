@@ -1804,6 +1804,8 @@ export const DecorInstanceSchema = z.object({
   /** Yarn width relative to the stock weave at fixed thread spacing. */
   curtainYarnWidthPercent: z.number().min(75).max(135).optional(),
   curtainOpeningPercent: z.number().min(0).max(100).optional(),
+  /** Positive angles tip the room-facing edge of the blind slats downward. */
+  blindSlatTiltDeg: z.number().min(-80).max(80).optional(),
   pendantCableExtensionMm: z.number().min(0).max(10000).optional(),
   chaiseSide: z.enum(['left', 'right']).optional(),
   /** Furniture placed before separate drawing prefixes keeps its issued AP mark. */

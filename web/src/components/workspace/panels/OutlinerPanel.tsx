@@ -11,7 +11,13 @@ import { moduleDisplayName } from '../../../lib/moduleDisplayName';
 import { snapshotFurnitureModel, placedFurnitureModel, builtInFurnitureModelUrl, furnitureModelUrl, furnitureFinishVariants, hasApplianceFinishOptions, hasEditableUpholstery, supportsSupplierUpholstery, supportsSupplierFabricColor, furnishingMark, sectionalKind, drawingUnitLabel, drawingUnitNumbers } from '@lamna/parametric';
 import { CurtainFabricSchema, CurtainFoldSchema, DecorInstanceSchema, HatchPatternSchema, RugPileSchema, type DraftPolyline } from '@lamna/types';
 import { ColorField, Field, NumberField } from '../inspector/Field';
-import { beddingAccessoryElevation, cabinetShelfSupports, ceilingDecorElevation, canRestOnBedding, canRestOnSurface, diningChairOrientation, insetBasinWorktopOpening, pendantCableExtensionToCeiling, refitCurtainToWindow, refrigeratorWorktopConflicts, rugSupportElevation, surfaceAccessoryElevation, supportsDiningTableEdge, supportsFurnitureWoodGrain, supportsPendantCableExtension, wardrobeGarmentPlacement, worktopPlumbingElevation, supportsBackSilveredMirror, supportsSmokedOvenGlazing, supportsCeramicGlaze } from '@lamna/parametric';
+import {
+  beddingAccessoryElevation, cabinetShelfSupports, ceilingDecorElevation, canRestOnBedding, canRestOnSurface,
+  diningChairOrientation, insetBasinWorktopOpening, pendantCableExtensionToCeiling, refitBlindToWindow, refitCurtainToWindow,
+  refrigeratorWorktopConflicts, rugSupportElevation, surfaceAccessoryElevation, supportsDiningTableEdge,
+  supportsFurnitureWoodGrain, supportsPendantCableExtension, wardrobeGarmentPlacement, worktopPlumbingElevation,
+  supportsBackSilveredMirror, supportsSmokedOvenGlazing, supportsCeramicGlaze, venetianBlindId,
+} from '@lamna/parametric';
 import { DEFAULT_DUVET_THROW_COLOR, relaxedBedModelUrl, roundedSofaModelUrl, supplierThrowUpholstery, supportsBedFrameFinish, supportsDuvetStyle } from '@lamna/parametric';
 
 const hatchNames = { solid: 'Solid', hatch_45: 'Diagonal', cross_hatch: 'Crosshatch', dot: 'Dots', concrete: 'Concrete', sand: 'Sand', tile: 'Tile' };
@@ -376,6 +382,16 @@ export function OutlinerPanel() {
                           <button type="button" className="ws-btn" onClick={() => {
                             const fit = refitCurtainToWindow(room, item);
                             if (!fit) { toast.info('Move the curtains near a visible window to fit them.'); return; }
+                            useDesignStore.getState().updateDecor(room.id, item.id, fit);
+                          }}>Fit to nearby window</button>
+                        </>}
+                        {item.catalogItemId === venetianBlindId && !modelUrl && <>
+                          <NumberField label="Blind slat tilt" unit="°" min={-80} max={80} precision={0}
+                            value={item.blindSlatTiltDeg ?? 0} disabled={workflowLocked}
+                            onChange={blindSlatTiltDeg => useDesignStore.getState().updateDecor(room.id, item.id, { blindSlatTiltDeg })} />
+                          <button type="button" className="ws-btn" disabled={workflowLocked} onClick={() => {
+                            const fit = refitBlindToWindow(room, item);
+                            if (!fit) { toast.info('Move the blind near a visible window to fit it.'); return; }
                             useDesignStore.getState().updateDecor(room.id, item.id, fit);
                           }}>Fit to nearby window</button>
                         </>}

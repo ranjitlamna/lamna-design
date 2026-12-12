@@ -249,6 +249,7 @@ const ACCESSORIES: CatalogItem[] = [
   make('acc-blanket-folded', 'Blanket · folded wool', 'art', 'decor-accessories', 680, 420, 84),
   make('acc-quilt', 'Quilt · channel stitched', 'art', 'decor-accessories', 1420, 1150, 160),
   make('acc-curtains', 'Curtains · double panel', 'art', 'decor-accessories', 1800, 130, 2300),
+  make('acc-venetian-blind', 'Venetian blind', 'art', 'decor-accessories', 1400, 64, 2200),
   make('acc-sculpture', 'Sculpture · small', 'art', 'decor-accessories', 250, 250, 350),
   make('acc-candle', 'Candle pillar set', 'art', 'decor-accessories', 200, 200, 250),
 ];

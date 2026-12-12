@@ -12,6 +12,7 @@ import { studioPropById } from './studioProps.js';
 import { collectionById } from './kitchenCollections.js';
 import { residentialSupportHeight } from './residentialSupport.js';
 import { panelsOf } from './panelsOf.js';
+import { venetianBlindId } from './venetianBlind.js';
 import polygonClipping, { type Polygon } from 'polygon-clipping';
 
 const countertopAppliance = /^built-in:decor:app-(?:hob-|induction-|cooktop-|mw-counter$|otg$)/;
@@ -19,11 +20,13 @@ const insetSinkId = 'built-in:decor:acc-inset-sink';
 const countertopMixerId = 'built-in:decor:studio-arched-mixer';
 const curtainId = 'built-in:decor:acc-curtains';
 
-function curtainWindowPlacement(room: Space, point: Point2D, dimensions: Pick<CatalogItem, 'defaultWidth' | 'defaultDepth' | 'defaultHeight'>) {
+function windowTreatmentPlacement(room: Space, point: Point2D, dimensions: Pick<CatalogItem, 'defaultWidth' | 'defaultDepth' | 'defaultHeight'>,
+  blind = false) {
+  if (!room.windows?.length) return;
   const ring = roomPolygon(room);
   let nearest = 1200;
   let result: Pick<DecorInstance, 'position' | 'orientation' | 'z' | 'sizeFactors'> | undefined;
-  for (const opening of room.windows ?? []) {
+  for (const opening of room.windows) {
     const wall = room.walls.find(candidate => candidate.id === opening.wallId && !candidate.hidden);
     if (!wall || opening.hidden) continue;
     const chord = wallChord(wall, opening.position, opening.width, 0, opening.height);
@@ -33,17 +36,19 @@ function curtainWindowPlacement(room: Space, point: Point2D, dimensions: Pick<Ca
     const cx = chord.x + dx * chord.length / 2, cy = chord.z + dy * chord.length / 2;
     const distance = Math.hypot(point.x - cx, point.y - cy);
     if (distance > nearest) continue;
-    nearest = distance;
     const clearance = wall.thickness / 2 + Math.max(opening.sillProjection ?? 40, 40) + dimensions.defaultDepth / 2 + 12;
     const side = pointInPolygon({ x: cx - dy * clearance, y: cy + dx * clearance }, ring) ? 1 : -1;
-    const z = 15;
+    const sill = opening.sillHeight ?? 900;
+    const z = blind ? Math.max(0, sill - 12) : 15;
     const ceiling = wall.height - (room.falseCeiling?.enabled ? room.falseCeiling.dropMm : 0);
-    const head = Math.min(ceiling - 25, (opening.sillHeight ?? 900) + opening.height + 120);
+    const head = Math.min(ceiling - 25, sill + opening.height + (blind ? 36 : 120));
+    if (blind && head <= z) continue;
+    nearest = distance;
     result = {
       position: { x: cx - side * dy * clearance, y: cy + side * dx * clearance },
-      orientation: chord.angleDeg === 0 ? 0 : -chord.angleDeg,
+      orientation: blind && side === -1 ? 180 - chord.angleDeg : chord.angleDeg === 0 ? 0 : -chord.angleDeg,
       z,
-      sizeFactors: { width: Math.min(10, (chord.length + 300) / dimensions.defaultWidth), depth: 1,
+      sizeFactors: { width: Math.min(10, (chord.length + (blind ? 32 : 300)) / dimensions.defaultWidth), depth: 1,
         height: Math.max(.02, Math.min(10, (head - z) / dimensions.defaultHeight)) },
     };
   }
@@ -55,7 +60,16 @@ export function refitCurtainToWindow(room: Space, item: DecorInstance) {
   if (item.catalogItemId !== curtainId || item.catalogModel?.modelUrl) return;
   const dimensions = placedFurnitureModel(item);
   if (!dimensions) return;
-  const placement = curtainWindowPlacement(room, item.position, dimensions);
+  const placement = windowTreatmentPlacement(room, item.position, dimensions);
+  return placement && { ...placement, scale: 1 };
+}
+
+/** Refit a stock blind to the nearest visible opening. */
+export function refitBlindToWindow(room: Space, item: DecorInstance) {
+  if (item.catalogItemId !== venetianBlindId || item.catalogModel?.modelUrl) return;
+  const dimensions = placedFurnitureModel(item);
+  if (!dimensions) return;
+  const placement = windowTreatmentPlacement(room, item.position, dimensions, true);
   return placement && { ...placement, scale: 1 };
 }
 
@@ -163,7 +177,7 @@ export function worktopMountedDecorElevations(room: Space, tops: Worktop[]): Map
     const appliance = countertopAppliance.test(id) || collectionById.get(id)?.key === 'induction';
     const mount = studioPropById.get(id)?.mount ?? collectionById.get(id)?.mount;
     if (!appliance && mount !== 'surface' && !/^built-in:decor:(acc-|plant-tabletop|lt-table)/.test(id)) continue;
-    if (id === 'built-in:decor:acc-curtains') continue;
+    if (id === curtainId || id === venetianBlindId) continue;
     const plumbing = id === insetSinkId || id === countertopMixerId ? plumbingSupportPoints(item) : undefined;
     const onSurface = (top: Worktop) => plumbing
       ? plumbingMountsOnTop(id, plumbing, top)
@@ -208,7 +222,7 @@ export function pendantCableExtensionToCeiling(room: Space, item: DecorInstance)
 
 export function canRestOnSurface(item: DecorInstance): boolean {
   const id = item.catalogItemId;
-  if (id === insetSinkId || id === countertopMixerId || id === 'built-in:decor:acc-curtains') return false;
+  if (id === insetSinkId || id === countertopMixerId || id === curtainId || id === venetianBlindId) return false;
   const mount = studioPropById.get(id)?.mount ?? collectionById.get(id)?.mount;
   return mount ? mount === 'surface' : /^built-in:decor:(acc-|plant-tabletop|lt-table)/.test(id);
 }
@@ -442,8 +456,8 @@ export function placeCatalogDecor(item: CatalogItem, room: Space, point: Point2D
       break;
     }
   }
-  if (catalogItemId === curtainId) {
-    return { ...instance, ...curtainWindowPlacement(room, point, item) };
+  if (catalogItemId === curtainId || catalogItemId === venetianBlindId) {
+    return { ...instance, ...windowTreatmentPlacement(room, point, item, catalogItemId === venetianBlindId) };
   }
   if (mount === 'ceiling' || /^built-in:decor:lt-(chandelier|pendant)/.test(catalogItemId)) {
     const ceiling = room.walls.length ? Math.max(...room.walls.map(w => w.height)) : 2700;

@@ -770,6 +770,7 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
       const props = family ? kitchenObjectParts(family,w,h,d,item.tint ?? collection?.color ?? '#aeb4b9',furnitureLampSettings(item),collection?.design,collection?.doorFinish,item.ovenDoorGlazing === 'smoked')
         : mirror.length ? mirror : homePropParts(item.catalogItemId, w, d, h, item.tint, furnitureLampSettings(item), {
           curtainOpeningPercent: item.curtainOpeningPercent,
+          blindSlatTiltDeg: item.blindSlatTiltDeg,
           sizeFactors: item.sizeFactors,
           pendantCableExtension: supportsPendantCableExtension(item) ? (item.pendantCableExtensionMm ?? 0) / sy : 0,
         });

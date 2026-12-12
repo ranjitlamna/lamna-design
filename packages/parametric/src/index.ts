@@ -52,6 +52,7 @@ export * from './roomSkirting.js';
 export * from './servicePointPlates.js';
 export * from './drapedLinen.js';
 export * from './decorPlacement.js';
+export { venetianBlindId } from './venetianBlind.js';
 export * from './mfgRules.js';
 export * from './constructionMethods.js';
 export * from './labelPayload.js';

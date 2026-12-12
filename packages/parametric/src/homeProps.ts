@@ -2,12 +2,14 @@ import type { FurniturePart } from './furniture.js';
 import type { DecorInstance } from '@lamna/types';
 import { kelvinToRgbHex } from './lighting.js';
 import { curtainPanelWidth } from './bedLinen.js';
+import { venetianBlindId, venetianBlindParts } from './venetianBlind.js';
 
 /** Local millimetres, measured from the supporting surface to the top of the prop. */
 export function homePropParts(catalogId: string, w: number, d: number, h: number,
   tint?: string, lamp?: DecorInstance['lamp'],
-  { curtainOpeningPercent = 100, sizeFactors, pendantCableExtension = 0 }:
-    Pick<DecorInstance, 'curtainOpeningPercent' | 'sizeFactors'> & { pendantCableExtension?: number } = {}): FurniturePart[] {
+  { curtainOpeningPercent = 100, blindSlatTiltDeg = 0, sizeFactors, pendantCableExtension = 0 }:
+    Pick<DecorInstance, 'curtainOpeningPercent' | 'blindSlatTiltDeg' | 'sizeFactors'> & { pendantCableExtension?: number } = {}): FurniturePart[] {
+  if (catalogId === venetianBlindId) return venetianBlindParts(w, d, h, tint ?? '#e2ded4', blindSlatTiltDeg, sizeFactors);
   const id = catalogId.replace('built-in:decor:', '');
   const parts: FurniturePart[] = [];
   const part = (shape: FurniturePart['shape'], x: number, y: number, z: number,
