@@ -84,6 +84,17 @@ export function cataloguePanelSheen(name: string, laminateMasterId?: number): 'g
   if (/\b(?:\d+[\s-]*sf|sf[\s-]*\d+)\b/i.test(name)) return 'suede-hpl';
 }
 
+export const WALNUT_VENEER_FINISHES = {
+  natural: 'Walnut Veneer',
+  smoked: 'Smoked Walnut Veneer',
+} as const;
+
+export function walnutVeneerFinish(name: string): keyof typeof WALNUT_VENEER_FINISHES | undefined {
+  const finish = name.trim().toLowerCase();
+  if (finish === 'walnut veneer') return 'natural';
+  if (finish === 'smoked walnut veneer') return 'smoked';
+}
+
 /** Median roughness of the bundled walnut veneer scan. */
 export const walnutVeneerRoughness = 147 / 255;
 
@@ -102,7 +113,7 @@ export function stockSurface(name: string, sheen?: PanelSheen, laminateMasterId?
   if (sheen === 'suede-hpl') return { roughness: .57, metalness: 0, surfaceRelief: 'hpl-suede' };
   if (stainless) return { roughness: .32, metalness: .8 };
   if (laminateMasterId) return { roughness: .45, metalness: 0 };
-  if (finish === 'walnut veneer') return { roughness: walnutVeneerRoughness, metalness: 0 };
+  if (walnutVeneerFinish(name)) return { roughness: walnutVeneerRoughness, metalness: 0 };
   return undefined;
 }
 
@@ -120,6 +131,7 @@ export function cabinetPanelSurface(name: string, sheen?: PanelSheen, laminateMa
 }
 function namedMaterialColor(lower: string): string | undefined {
   if (/^#[0-9a-f]{6}$/.test(lower)) return lower;
+  if (lower === 'smoked walnut veneer') return '#483322';
   if (lower === 'ss-finish') return swatches.steel!;
   if (lower.replace(/[\s_-]+/g, ' ') === 'beige travertine') return '#a59982';
   const words = lower.split(/[^a-z0-9]+/);

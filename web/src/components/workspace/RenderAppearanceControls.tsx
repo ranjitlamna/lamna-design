@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { LIGHT_DEFAULTS, drawingUnitNumbers, furnitureLampSettings, panelEdgeBandSurface, panelFinishKey, panelInnerFace, panelsOf, placedFurnitureModel } from '@lamna/parametric';
+import { LIGHT_DEFAULTS, drawingUnitNumbers, furnitureLampSettings, panelEdgeBandSurface, panelFinishKey, panelInnerFace, panelsOf, placedFurnitureModel, WALNUT_VENEER_FINISHES, walnutVeneerFinish } from '@lamna/parametric';
 import { EdgeBandSheenSchema, PanelSheenSchema, type Space } from '@lamna/types';
 import { useDesignStore } from '../../stores/design.store';
 import { moduleDisplayName } from '../../lib/moduleDisplayName';
@@ -67,6 +67,8 @@ function CabinetFinish({ room, designId }: { room: Space; designId: string }) {
   const part = parts.find(p => p.id === partId) ?? parts.find(p => p.frontKey) ?? parts[0];
   if (!unit) return null;
   const key = part && panelFinishKey(part);
+  const walnut = part && !part.frontKey && !part.localMaterialId && !part.panelMaterials?.outer && !part.panelMaterials?.inner
+    ? walnutVeneerFinish(part.material) : undefined;
   const sides: Array<'outer' | 'inner' | 'edge'> = ['outer'];
   if (part && panelInnerFace(part.role, part.boxSize) !== undefined) sides.push('inner');
   const edge = part && panelEdgeBandSurface(part);
@@ -79,6 +81,19 @@ function CabinetFinish({ room, designId }: { room: Space; designId: string }) {
     {part && key && <><label>Cabinet panel<select className="ws-input block w-full" value={part.id} onChange={e => setPartId(e.target.value)}>
       {parts.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
     </select></label>
+    {walnut && <label>Walnut finish
+      <select className="ws-input block w-full" value={walnut} onChange={event => {
+        const store = useDesignStore.getState();
+        if (store.workflowLocked) return;
+        const material = event.target.value === 'smoked' ? WALNUT_VENEER_FINISHES.smoked : WALNUT_VENEER_FINISHES.natural;
+        store.updateModule(room.id, unit.id, {
+          panelFinishes: { ...unit.panelFinishes, [key]: { ...unit.panelFinishes?.[key], material } },
+        });
+      }}>
+        <option value="natural">Natural walnut</option>
+        <option value="smoked">Smoked walnut</option>
+      </select>
+    </label>}
     {sides.map(side => <label key={side} className="block">{side === 'edge' ? 'Edge band sheen' : side === 'outer' ? 'Outer finish sheen' : 'Inner finish sheen'}
       <select className="ws-input block w-full" value={unit.panelSheen?.[key]?.[side] ?? ''} onChange={e => {
         const store = useDesignStore.getState();

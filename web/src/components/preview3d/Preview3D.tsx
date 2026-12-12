@@ -2,9 +2,9 @@ import { designApi } from '../../lib/api';
 import { getCataloguePhotoRevision, insetFramedSwatch, parseSwatchSpanMm, readSwatchPhoto,
   subscribeToCataloguePhotoChanges } from '../../lib/swatchPhoto';
 import { groupWorktopEdgeMaterial, worktopGeometry } from '../../lib/worktopGeometry';
-import { roomStructureBoxes, ROOM_STRUCTURE_COLOR } from '@lamna/parametric';
+import { roomStructureBoxes, ROOM_STRUCTURE_COLOR, walnutVeneerFinish } from '@lamna/parametric';
 import { oakFrontMapping, oakFrontMetreUvs, oakFrontRoughness, oakFrontScan, type OakFrontMapping } from '../../lib/oakFrontAppearance';
-import { walnutVeneerMapping, walnutVeneerMetreUvs, walnutVeneerScan } from '../../lib/walnutVeneerAppearance';
+import { smokedWalnutVeneerScan, walnutVeneerMapping, walnutVeneerMetreUvs, walnutVeneerScan } from '../../lib/walnutVeneerAppearance';
 import { readIesPhotometry, typeCIntensitySampler, type IesPhotometry } from '../../lib/iesPhotometry';
 import { useQuery } from '@tanstack/react-query';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -359,13 +359,13 @@ function panelSurfaceMaterials(s: PanelSolid, pbrFor: (name: string, localId?: s
     custom?: import('@lamna/types').LaminateSample, maps?: CabinetSurfaceMaps, localId?: string) => {
     const pbr = laminateMasterId ? undefined : pbrFor(name, localId);
     const oak = oakFrontMapping(s.role, name, laminateMasterId, pbr, !!custom, verticalOakGrain);
-    const walnut = !hasPreset && !laminateMasterId && !pbr?.albedo && name.trim().toLowerCase() === 'walnut veneer'
-      ? walnutVeneerMapping(s.boxSize, !!custom) : undefined;
+    const walnutTone = !hasPreset && !laminateMasterId && !pbr?.albedo ? walnutVeneerFinish(name) : undefined;
+    const walnut = walnutTone ? walnutVeneerMapping(s.boxSize, !!custom) : undefined;
     const front = s.role === 'shutter' || s.role === 'drawer-front';
     const appearance = cabinetPanelSurface(name, surface, laminateMasterId, front && !localId && !pbr);
     return mat(colorForMaterial(name, laminateMasterId), {
       roughness: oak ? .45 : .65, metalness: oak ? 0 : .05,
-      ...appearance, pbr, laminateMasterId, oakFront: oak, walnutVeneer: walnut,
+      ...appearance, pbr, laminateMasterId, oakFront: oak, walnutVeneer: walnut, smokedWalnut: walnutTone === 'smoked',
       catalogueMetres: !!laminateMasterId && !custom,
       catalogueMirror: custom?.wrap === 'mirror',
       ...(!laminateMasterId && maps),
@@ -408,6 +408,7 @@ interface MatOpts extends CabinetSurfaceMaps {
   mirrorFloorPhoto?: boolean;
   oakFront?: OakFrontMapping;
   walnutVeneer?: number | 'sample';
+  smokedWalnut?: boolean;
   surfaceRelief?: 'hpl-suede';
   laminateMasterId?: number;
   transparent?: boolean;
@@ -548,7 +549,8 @@ function mat(color: string, opts?: MatOpts): THREE.MeshStandardMaterial {
   const stockScan = !!oak || walnut !== undefined;
   const trimCatalogueFloorRim = Boolean(catalogueKey && opts?.mirrorFloorPhoto);
   // A catalogue ID owns the finish even when its swatch cannot be loaded.
-  const pbr = catalogueKey ? undefined : oak ? oakFrontScan : walnut !== undefined ? walnutVeneerScan : opts?.pbr;
+  const walnutScan = opts?.smokedWalnut ? smokedWalnutVeneerScan : walnutVeneerScan;
+  const pbr = catalogueKey ? undefined : oak ? oakFrontScan : walnut !== undefined ? walnutScan : opts?.pbr;
   const mirror = Boolean(opts?.mirrorFloorPhoto && pbr?.albedo);
   const key = [
     catalogueKey,
@@ -4776,8 +4778,8 @@ function ShutterFaceOverlays({ solid, hostMaterial, pbrFor, sheen, sample, lamin
     const localId = same ? solid.localMaterialId : undefined;
     const pbr = id ? undefined : pbrFor(face.material, localId);
     const oak = oakFrontMapping(solid.role, face.material, id, pbr, same && !!sample, verticalOakGrain);
-    const walnut = !id && !pbr?.albedo && face.material.trim().toLowerCase() === 'walnut veneer'
-      ? walnutVeneerMapping(solid.boxSize, same && !!sample) : undefined;
+    const walnutTone = !id && !pbr?.albedo ? walnutVeneerFinish(face.material) : undefined;
+    const walnut = walnutTone ? walnutVeneerMapping(solid.boxSize, same && !!sample) : undefined;
     const appearance = cabinetPanelSurface(face.material, same ? sheen : undefined, id, !localId && !pbr);
     const maps = id ? undefined : cabinetMapsFor?.(face.material, localId);
     return <mesh key={face.id} geometry={face.mesh} receiveShadow material={mat(colorForMaterial(face.material, id), {
@@ -4786,7 +4788,7 @@ function ShutterFaceOverlays({ solid, hostMaterial, pbrFor, sheen, sample, lamin
       cabinetRoughnessRange: same && sheen && appearance && maps?.cabinetRoughness
         ? cabinetRoughnessMapRange(appearance.roughness) : undefined,
       catalogueMetres: !!id && !sample, catalogueMirror: same && sample?.wrap === 'mirror', laminateMasterId: id, pbr,
-      oakFront: oak, walnutVeneer: walnut,
+      oakFront: oak, walnutVeneer: walnut, smokedWalnut: walnutTone === 'smoked',
     })} />;
   })}</>;
 }

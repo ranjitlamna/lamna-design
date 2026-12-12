@@ -6,6 +6,7 @@ import type { PbrMaps } from '@lamna/types';
 import { woodFaceMetreUvs } from './oakFrontAppearance';
 
 export const walnutVeneerScan: PbrMaps = { albedo: color, normal, roughness };
+export const smokedWalnutVeneerScan: PbrMaps = { ...walnutVeneerScan, tint: '#b8c2d0' };
 
 export function walnutVeneerMapping(size: PanelSolid['boxSize'], sample: boolean): number | 'sample' {
   if (sample) return 'sample';

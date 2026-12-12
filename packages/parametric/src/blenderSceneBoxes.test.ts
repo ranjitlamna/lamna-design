@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { colorForMaterialName } from './materialAppearance.js';
 import { matchFrontGrain, panelEdgeBandSurface, panelFinishKey, panelInnerFace, panelsOf, panelSolidToCutlistRow } from './panelsOf.js';
 import { cabinetRoughnessMapRange, laminateSampleUv } from './materialAppearance.js';
 import { roomFrontGrain } from './roomFrontGrain.js';
@@ -327,6 +328,22 @@ describe('moduleToBlenderBoxes', () => {
       localMaterialId: unit.localMaterialId, cabinetRoughnessRange: [0, .72],
       innerFace: { localMaterialId: unit.localMaterialId, cabinetRoughnessRange: [0, .28] },
     });
+  });
+
+  it('keeps the mapped stock walnut appearance when smoking just one lining', () => {
+    const cabinet = { ...base, material: 'Walnut Veneer' };
+    const back = panelsOf(cabinet).find(panel => panel.role === 'back')!;
+    const key = panelFinishKey(back);
+    const unaltered = moduleToBlenderBoxes(cabinet);
+    const tinted = moduleToBlenderBoxes({
+      ...cabinet, panelFinishes: { [key]: { material: 'Smoked Walnut Veneer' } },
+    });
+    const index = tinted.findIndex(panel => panel.materialName === 'Smoked Walnut Veneer');
+    expect(index).toBeGreaterThanOrEqual(0);
+    expect(tinted.filter(panel => panel.materialName === 'Smoked Walnut Veneer')).toHaveLength(1);
+    expect(tinted[index]).toEqual({ ...unaltered[index], materialName: 'Smoked Walnut Veneer' });
+    expect(tinted.map((panel, i) => i === index ? unaltered[index] : panel)).toEqual(unaltered);
+    expect(colorForMaterialName('Smoked Walnut Veneer')).toBe('#483322');
   });
 
   it('uses the stock dielectric finish for colour-only fronts and honours explicit sheen', () => {
