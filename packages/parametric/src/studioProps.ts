@@ -53,6 +53,7 @@ const collections: Collection[] = [
     ["studio-brass-vase-03", "Brass urn vase", 83, 83, 200],
     ["studio-brass-vase-04", "Hammered brass pitcher vase", 82, 61, 170],
     ["studio-ceramic-pot", "Ceramic pot", 656, 502, 372],
+    ["studio-fluted-glass-vase", "Fluted glass vase", 148, 146, 235],
   ] },
   { category: 'decor-tableware', mount: 'surface', kind: 'art', models: [
     ["studio-carved-wooden-plate", "Carved wooden plate", 272, 269, 38],
