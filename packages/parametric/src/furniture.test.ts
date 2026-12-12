@@ -4,6 +4,19 @@ import { builtInFurnitureModelUrl, catalogFurnitureOutline, catalogFurniturePart
 import { pointInPolygon } from './placementWarnings.js';
 import { DECOR_SEED } from './decorCatalog.js';
 
+it.each(['rug-150x210', 'rug-round-150'])('scales the mapped pile on %s without scaling the rug', slug => {
+  const item = { id: 'rug', catalogItemId: 'built-in:decor:' + slug,
+    position: { x: 1500, y: 1200 }, z: 0, orientation: 90, scale: 1.1, rugPile: 'scanned-wool' as const };
+  const original = catalogFurnitureParts(item);
+  const adjusted = catalogFurnitureParts({ ...item, rugTextureScalePercent: 160 });
+  expect(original.some(part => part.finish === 'rug-scanned-wool')).toBe(true);
+  expect(adjusted).toEqual(original.map(part => part.finish === 'rug-scanned-wool'
+    ? { ...part, rugTextureScalePercent: 160 } : part));
+  expect(catalogFurnitureParts({ ...item, rugTextureScalePercent: 100 })).toEqual(original);
+  const uniform = { ...item, rugPile: 'uniform' as const };
+  expect(catalogFurnitureParts({ ...uniform, rugTextureScalePercent: 160 })).toEqual(catalogFurnitureParts(uniform));
+});
+
 it('changes only the tabletop clearcoat when choosing varnished oak', () => {
   const table = { id: 'table', catalogItemId: 'built-in:decor:studio-ivory-oak-dining-table',
     position: { x: 1600, y: 1200 }, z: 0, orientation: 90, scale: 1.2 };

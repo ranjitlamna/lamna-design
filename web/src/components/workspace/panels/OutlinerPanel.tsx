@@ -479,6 +479,12 @@ export function OutlinerPanel() {
                             <option value="scanned-wool">Scanned wool</option>
                           </select>
                         </Field>}
+                        {kind === 'rug' && !modelUrl && (item.rugPile === 'scanned-wool' || item.rugPile === 'chevron') &&
+                          <NumberField label="Rug texture scale" unit="%" value={item.rugTextureScalePercent ?? 100}
+                            min={50} max={200} step={1} precision={0} disabled={workflowLocked} onChange={percent =>
+                              useDesignStore.getState().updateDecor(room.id, item.id, {
+                                rugTextureScalePercent: percent === 100 ? undefined : percent,
+                              })} />}
                         {kind === 'rug' && !modelUrl && !item.catalogItemId.includes('round') && <>
                           <NumberField label="Rug fringe length" value={item.rugFringeMm ?? 0} min={0} max={100}
                             disabled={workflowLocked} onChange={rugFringeMm =>

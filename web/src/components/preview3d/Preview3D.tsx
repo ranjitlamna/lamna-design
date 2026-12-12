@@ -2804,7 +2804,8 @@ function mappedRugMaterial(part: FurniturePart, finish: MappedRugFinish, scaled:
   const surface = mappedRugSurfaces[finish];
   const width = scaled ? part.size[0] * M : 1;
   const depth = scaled ? part.size[2] * M : 1;
-  const key = [finish, part.color, part.roughness, width, depth].join('|');
+  const repeatMetres = surface.repeat * (part.rugTextureScalePercent ?? 100) / 100;
+  const key = [finish, part.color, part.roughness, width, depth, repeatMetres].join('|');
   const cached = getCachedMaterial(key);
   if (cached) return cached;
   const scanned = finish === 'rug-scanned-wool';
@@ -2820,11 +2821,11 @@ function mappedRugMaterial(part: FurniturePart, finish: MappedRugFinish, scaled:
     bumpMap: relief, bumpScale: scanned ? .00072 : .000293,
     sheen: part.sheen, sheenColor: new THREE.Color(part.color), sheenRoughness: .82,
   });
-  material.customProgramCacheKey = () => [finish, width, depth].join('|');
+  material.customProgramCacheKey = () => [finish, width, depth, repeatMetres].join('|');
   material.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `
       #include <uv_vertex>
-      vMapUv = vec2(position.x * ${width.toFixed(6)}, -position.z * ${depth.toFixed(6)}) / ${surface.repeat.toFixed(6)};
+      vMapUv = vec2(position.x * ${width.toFixed(6)}, -position.z * ${depth.toFixed(6)}) / ${repeatMetres.toFixed(6)};
       vBumpMapUv = vMapUv;
       #ifdef USE_ROUGHNESSMAP
         vRoughnessMapUv = vMapUv;

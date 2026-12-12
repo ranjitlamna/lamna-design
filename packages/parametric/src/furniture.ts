@@ -481,6 +481,7 @@ export interface FurniturePart {
   metalness?: number;
   finish?: 'wood' | 'stained-teak-veneer' | 'rug-binding' | 'rug-pile' | 'rug-heathered-pile' | 'rug-chevron-weave' | 'rug-scanned-wool' | 'brushed-steel' | 'appliance-enamel' | 'lamp-shade' | 'mattress-ticking' | 'pendant-clear-globe' | 'pendant-etched-globe' | 'pendant-inner-lamp' | 'oven-door-glass';
   veneerRoughnessOverride?: true;
+  rugTextureScalePercent?: number;
   cornerRadiusMm?: number;
   welting?: { radiusMm: number; paths: Array<Array<[number, number, number]>> };
   linen?: BedLinen;
@@ -840,6 +841,10 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
       } as const;
       pile.finish = rugFinishes[item.rugPile ?? 'uniform'];
       pile.sheen = item.rugPile === 'scanned-wool' ? .3 : .65;
+      if ((item.rugPile === 'chevron' || item.rugPile === 'scanned-wool') &&
+          item.rugTextureScalePercent !== undefined && item.rugTextureScalePercent !== 100) {
+        pile.rugTextureScalePercent = item.rugTextureScalePercent;
+      }
       if (shape === 'box') pile.cornerRadiusMm = Math.min(4, (h-base)/2) * Math.min(sx, sy, sz);
       const fringe = item.rugFringeMm;
       if (fringe && shape === 'box') {
