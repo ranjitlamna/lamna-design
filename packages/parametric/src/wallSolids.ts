@@ -3,6 +3,7 @@ import { modulePlanCorners } from './planDrawScale.js';
 import { isArcWall, wallLength, wallPointAtDistance } from './arcs.js';
 import { pointInPolygon } from './placementWarnings.js';
 import { ROOM_WALL_JOIN_MM } from './roomPerimeter.js';
+import { wallPlasterVariationPercent } from './materialAppearance.js';
 import { buildWindowArch, type WindowProfileGeometry } from './windowArch.js';
 
 /** A solid wall chord, measured in plan millimetres with heights above finished floor. */
@@ -372,12 +373,12 @@ export function wallFinishSlices(part: ReturnType<typeof wallSolidChords>[number
       const tilePattern = laminate ? undefined : finish.tilePattern;
       const { paintColor } = finish;
       if (!laminate && !tilePattern && (!paintColor || (!mask && finish === treatment))) return;
+      const variation = wallPlasterVariationPercent(treatment);
       finishes.push({ side, from: (start - station) / span, to: (end - station) / span, width: end - start,
         bottom, top, u: start - u0, v: bottom - v0, layer, tilePattern, paintColor,
         ...(laminate && { laminate }),
         ...(treatment.paintSheen && { paintSheen: treatment.paintSheen }),
-        ...(treatment.paintSheen === 'fine-plaster' && treatment.plasterVariationPercent !== undefined &&
-          { plasterVariationPercent: treatment.plasterVariationPercent }) });
+        ...(variation !== undefined && { plasterVariationPercent: variation }) });
     };
     addFace(inside, treatment.inside);
     if (!mask || treatment.outside) addFace(-inside, treatment.outside);

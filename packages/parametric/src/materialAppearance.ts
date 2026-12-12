@@ -1,4 +1,4 @@
-import type { LaminateSample, PanelSheen, Space, WallPaintSheen } from '@lamna/types';
+import type { LaminateSample, PanelSheen, Space, WallPaintSheen, WallTreatment } from '@lamna/types';
 
 /** Fraction of the spare photo width/height before a panel cut. Numbered
  * siblings step through different cuts; editing room order cannot move them. */
@@ -24,6 +24,13 @@ export function laminateSampleUv(xMm: number, yMm: number, sample: LaminateSampl
 export function wallPaintRoughness(sheen?: WallPaintSheen): number {
   if (sheen === 'limewash') return .96;
   return sheen === 'satin' ? .38 : sheen === 'eggshell' ? .58 : .85;
+}
+
+export function wallPlasterVariationPercent(
+  treatment?: Pick<WallTreatment, 'paintSheen' | 'plasterVariationPercent' | 'clayTextureStrengthPercent'>,
+): number | undefined {
+  if (treatment?.paintSheen === 'trowelled-clay') return treatment.clayTextureStrengthPercent;
+  if (treatment?.paintSheen === 'fine-plaster') return treatment.plasterVariationPercent;
 }
 
 export function worktopRenderRoughness(material: string, override?: number): number {

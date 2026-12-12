@@ -1268,8 +1268,9 @@ export const useDesignStore = create<DesignStore>()(
         set(s => {
           const room = s.state.rooms.find(item => item.id === roomId);
           const treatment = room?.wallTreatments?.find(item => item.wallId === wallId && !item.shapeMask);
-          if (treatment?.paintSheen !== 'fine-plaster') return;
-          treatment.plasterVariationPercent = percent === 100 ? undefined : percent;
+          if (treatment?.paintSheen !== 'fine-plaster' && treatment?.paintSheen !== 'trowelled-clay') return;
+          const key = treatment.paintSheen === 'trowelled-clay' ? 'clayTextureStrengthPercent' : 'plasterVariationPercent';
+          treatment[key] = percent === 100 ? undefined : percent;
           s.revision += 1;
         }),
 

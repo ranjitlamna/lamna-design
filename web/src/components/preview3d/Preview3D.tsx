@@ -193,6 +193,7 @@ import {
   worktopMarbleTexture,
   worktopDefaultRepeatMm,
   wallPaintRoughness,
+  wallPlasterVariationPercent,
   shutterFaceSurfaces,
   laminateSampleUv,
   panelPhotoAnchor,
@@ -1794,7 +1795,7 @@ export function RoomScene({ room, localCoordinates = false }: { room: Space; loc
       {wallSegments.filter(seg => visibleWallIds.has(seg.wallId) &&
         (!seg.jointWithWallId || visibleWallIds.has(seg.jointWithWallId))).map((seg, i) => {
         const treatment = treatmentsByWall.get(seg.wallId);
-        const wallMat = wallPaintMaterial(treatment?.paintColor ?? '#e2e8f0', treatment?.paintSheen, treatment?.plasterVariationPercent);
+        const wallMat = wallPaintMaterial(treatment?.paintColor ?? '#e2e8f0', treatment?.paintSheen, wallPlasterVariationPercent(treatment));
         const wall = room.walls.find((w) => w.id === seg.wallId);
         // Multi-layer wall: split the slice perpendicular to the wall
         // axis into one box per layer (e.g. brick + insulation + drywall).
@@ -2032,11 +2033,11 @@ function wallPaintMaterial(color: string, sheen: Parameters<typeof wallPaintRoug
       : new URL('../../../../server/scripts/surfaces/paint-rough.png', import.meta.url).href, false, 1),
     bumpMap: loadTex(clay ? new URL('../../../../server/scripts/surfaces/clay-plaster-height.png', import.meta.url).href
       : new URL('../../../../server/scripts/surfaces/paint-displacement.png', import.meta.url).href, false, 1),
-    bumpScale: clay ? .0013 : .000273,
+    bumpScale: clay ? .0013 * plasterVariationPercent / 100 : .000273,
   });
   material.customProgramCacheKey = () => clay ? 'trowelled-clay' : 'fine-plaster';
   material.onBeforeCompile = shader => {
-    shader.uniforms.plasterVariation = { value: clay ? .7 : .55 * plasterVariationPercent / 100 };
+    shader.uniforms.plasterVariation = { value: (clay ? .7 : .55) * plasterVariationPercent / 100 };
     shader.fragmentShader = 'uniform float plasterVariation;\n' + shader.fragmentShader;
     shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `
       #include <uv_vertex>

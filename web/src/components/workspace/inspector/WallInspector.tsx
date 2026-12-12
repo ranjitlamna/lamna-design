@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { setoutMm, wallSetout, wallLength, drawingUnitNumbers, drawingUnitLabel } from '@lamna/parametric';
+import { setoutMm, wallSetout, wallLength, drawingUnitNumbers, drawingUnitLabel, wallPlasterVariationPercent } from '@lamna/parametric';
 import { WallLaminateSchema, WallPaintSheenSchema } from '@lamna/types';
 import { formatLengthMm } from '../../../lib/lengthDisplay';
 import { newId } from '../../../lib/ids';
@@ -276,8 +276,9 @@ export function WallInspector({ wallId }: { wallId: string }) {
           <option value="trowelled-clay">Trowelled clay</option>
         </select>
       </Field>
-      {treatment?.paintSheen === 'fine-plaster' && <NumberField label="Plaster colour variation" unit="%"
-        min={0} max={100} step={1} value={treatment.plasterVariationPercent ?? 100}
+      {(treatment?.paintSheen === 'fine-plaster' || treatment?.paintSheen === 'trowelled-clay') && <NumberField
+        label={treatment.paintSheen === 'trowelled-clay' ? 'Clay texture strength' : 'Plaster colour variation'} unit="%"
+        min={0} max={100} step={1} value={wallPlasterVariationPercent(treatment) ?? 100}
         onChange={percent => setWallPlasterVariation(roomId, wallId, percent)} />}
       {treatment?.paintColor && (
         <button

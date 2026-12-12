@@ -23,7 +23,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 import type { CabinetGlassCoating, LightFixture, RenderLightingInput, Space, Wall, WallTreatment, WindowOpening, Worktop } from '@lamna/types';
-import { automaticWorktopForDisplay, moduleCarcassCenterYMm, modulePlanCenter, worktopReplacesAutomaticTop, openingArchMasonry, openingInfill, openingTrim, displayWorktopTopZ, stockSurface, edgeBandStockSurface, colorForMaterialName, wallSolidChords, wallFinishSlices, wallPaintRoughness, type WallFinishSlice, blenderSunFromDesignState, looseRecordToModule, moduleToBlenderBoxes, roomServicePointPlates } from '@lamna/parametric';
+import { automaticWorktopForDisplay, moduleCarcassCenterYMm, modulePlanCenter, worktopReplacesAutomaticTop, openingArchMasonry, openingInfill, openingTrim, displayWorktopTopZ, stockSurface, edgeBandStockSurface, colorForMaterialName, wallSolidChords, wallFinishSlices, wallPaintRoughness, wallPlasterVariationPercent, type WallFinishSlice, blenderSunFromDesignState, looseRecordToModule, moduleToBlenderBoxes, roomServicePointPlates } from '@lamna/parametric';
 import { wardrobeLedStrip } from '@lamna/parametric';
 import { prisma } from '../db.js';
 import { env } from '../config/env.js';
@@ -1241,9 +1241,9 @@ function rebaseWallFinishes(source: BlenderWall, target: BlenderWall, faces: Ble
   });
 }
 
-function plasterVariation(treatment?: Pick<WallTreatment, 'paintSheen' | 'plasterVariationPercent'>) {
-  return treatment?.paintSheen === 'fine-plaster' && treatment.plasterVariationPercent !== undefined
-    ? { plasterVariationPercent: treatment.plasterVariationPercent } : {};
+function plasterVariation(treatment?: Pick<WallTreatment, 'paintSheen' | 'plasterVariationPercent' | 'clayTextureStrengthPercent'>) {
+  const variation = wallPlasterVariationPercent(treatment);
+  return variation === undefined ? {} : { plasterVariationPercent: variation };
 }
 
 function mergeSharedWallFinishes(owner: BlenderWall, adjacent: BlenderWall[], link: RenderPassage, roomHeight: number) {
@@ -1256,7 +1256,8 @@ function mergeSharedWallFinishes(owner: BlenderWall, adjacent: BlenderWall[], li
     const base: BlenderWallFinish[] = paintColor !== (owner.color ?? '#e9e3d8') || paintRoughness !== (owner.paintRoughness ?? .85) ||
       texturedFinish(wall.paintSheen) !== texturedFinish(owner.paintSheen) ||
       (wall.plasterVariationPercent ?? 100) !== (owner.plasterVariationPercent ?? 100)
-      ? [{ paintColor, paintRoughness, paintSheen: wall.paintSheen, ...plasterVariation(wall), side: link.adjacentSide, from: 0, to: 1, width: wall.length,
+      ? [{ paintColor, paintRoughness, paintSheen: wall.paintSheen, ...(wall.plasterVariationPercent !== undefined && { plasterVariationPercent: wall.plasterVariationPercent }),
+          side: link.adjacentSide, from: 0, to: 1, width: wall.length,
           bottom, top: bottom + (wall.height ?? roomHeight), u: 0, v: 0, layer: -1 }]
       : [];
     const inside = wall.finishes?.filter(face => face.side === link.adjacentSide) ?? [];

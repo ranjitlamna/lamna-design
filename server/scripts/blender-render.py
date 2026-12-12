@@ -653,8 +653,9 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
             links.new(albedo, luma.inputs[0])
             pigment = nodes.new('ShaderNodeMath')
             pigment.operation = 'MULTIPLY_ADD'
-            pigment.inputs[1].default_value = .7 / .298635
-            pigment.inputs[2].default_value = .3
+            variation = .7 * plaster_variation_percent / 100
+            pigment.inputs[1].default_value = variation / .298635
+            pigment.inputs[2].default_value = 1 - variation
             links.new(luma.outputs[0], pigment.inputs[0])
             color = nodes.new('ShaderNodeVectorMath')
             color.operation = 'SCALE'
@@ -668,7 +669,7 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
             relief = surface_map(mat, 'clay-plaster-height.png', coordinates, True)
             bump = nodes.new('ShaderNodeBump')
             bump.inputs['Distance'].default_value = .002
-            bump.inputs['Strength'].default_value = .65
+            bump.inputs['Strength'].default_value = .65 * plaster_variation_percent / 100
             links.new(relief, bump.inputs['Height'])
             links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
             links.new(surface_map(mat, 'clay-plaster-roughness.png', coordinates, True), bsdf.inputs['Roughness'])
