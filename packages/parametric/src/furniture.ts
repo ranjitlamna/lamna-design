@@ -252,6 +252,7 @@ export function furnitureFinishVariants(item: DecorInstance): string[] {
   if (item.catalogItemId === 'built-in:decor:studio-ivory-oak-dining-table') return ['Oiled oak tabletop'];
   if (item.catalogItemId === terraceBalustradeId) return ['Matte charcoal powder coat'];
   if (item.catalogItemId === 'built-in:decor:studio-potted-plant-02') return ['Graphite planter'];
+  if (item.catalogItemId === 'built-in:decor:studio-potted-olive-tree') return ['Terracotta planter'];
   return item.catalogItemId === 'built-in:decor:sofa-3seat'
     ? ['Champagne', 'Navy', 'Gray', 'Black', 'Pale Pink'] : [];
 }

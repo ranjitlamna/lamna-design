@@ -59,14 +59,17 @@ it('keeps the mixer seal and geometry when selecting a metal finish', () => {
   }
 });
 
-it('applies the graphite finish to the planter without recoloring the soil or foliage', () => {
-  const item = { id: 'plant', catalogItemId: 'built-in:decor:studio-potted-plant-02',
+it.each([
+  ['studio-potted-plant-02', 'Graphite planter', ['potted_plant_02_pot']],
+  ['studio-potted-olive-tree', 'Terracotta planter', ['Plain ceramic planter', 'Planter foot']],
+] as const)('maps the planter finish for %s without recoloring the soil or foliage', (slug, finish, nodes) => {
+  const item = { id: 'plant', catalogItemId: 'built-in:decor:' + slug,
     position: { x: 1500, y: 1200 }, z: 0, orientation: 0, scale: 1 };
   const [supplierVariant] = furnitureFinishVariants(item);
-  const graphite = { ...item, supplierVariant };
-  expect(supplierVariant).toBe('Graphite planter');
-  expect(furnitureModelFit(graphite)).toEqual(furnitureModelFit(item));
-  const glb = readFileSync(new URL('../../../web/public' + furnitureModelUrl(graphite), import.meta.url));
+  const edited = { ...item, supplierVariant };
+  expect(supplierVariant).toBe(finish);
+  expect(furnitureModelFit(edited)).toEqual(furnitureModelFit(item));
+  const glb = readFileSync(new URL('../../../web/public' + furnitureModelUrl(edited), import.meta.url));
   const asset = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)));
   const extension = 'KHR_materials_variants';
   expect(asset.extensions[extension].variants).toEqual([{ name: supplierVariant }]);
@@ -80,7 +83,7 @@ it('applies the graphite finish to the planter without recoloring the soil or fo
         })),
     );
   });
-  expect(mappedNodes).toEqual([{ node: 'potted_plant_02_pot', material: supplierVariant, variants: [0] }]);
+  expect(mappedNodes).toEqual(nodes.map(node => ({ node, material: supplierVariant, variants: [0] })));
 });
 
 it('retains wood grain on a stained tabletop without changing its shape or legs', () => {
