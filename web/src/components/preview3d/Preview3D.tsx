@@ -1861,7 +1861,9 @@ export function RoomScene({ room, localCoordinates = false }: { room: Space; loc
             userData={{ lamnaClearWindowPane: frame.glazing !== 'frosted' }}
             material={frame.glazing === 'frosted'
               ? mat('#e7edeb', { transparent: true, opacity: .96, roughness: .56 })
-              : mat('#bae6fd', { transparent: true, opacity: frame.glazing === 'anti-reflective' ? .12 : .45 })}
+              : mat(frame.glazing === 'bronze-tinted' ? '#c8a57d' : '#bae6fd', {
+                transparent: true, opacity: frame.glazing === 'anti-reflective' ? .12 : .45,
+              })}
           >
             {frame.geometry ? <OpeningProfileGeometry profile={frame.geometry} /> : <boxGeometry args={frame.size} />}
           </mesh>

@@ -58,6 +58,7 @@ export function WindowInspector({ windowId }: { windowId: string }) {
           updateWindow(roomId, windowId, { glazing: WindowGlazingSchema.parse(event.target.value) })}>
           <option value="clear">Clear</option>
           <option value="anti-reflective">Anti-reflective clear</option>
+          <option value="bronze-tinted">Bronze tint</option>
           <option value="rated-clear-t70-v1">Rated clear · 66% visible transmission</option>
           <option value="frosted">Frosted</option>
         </select>

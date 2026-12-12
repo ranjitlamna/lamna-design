@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { projectStateToScene, selectRenderRoom } from './blender-renderer.js';
 import { DOWNWARD_GLOBE_IES, kelvinToRgbHex, makeFixture } from '@lamna/parametric';
-import { LightFixtureSchema } from '@lamna/types';
+import { LightFixtureSchema, type WindowOpening } from '@lamna/types';
 
 it('keeps the saved module material binding for current renders and name binding for old proofs', () => {
   const module = {
@@ -454,7 +454,7 @@ it('clips a tiled wall mask around the window on the room-facing side of a rever
 it('passes the selected window glazing to the renderer without changing pane geometry', () => {
   const source = JSON.parse(state);
   const opening = { id: 'window', wallId: 'w1', position: 1500, width: 1000, height: 900, sillHeight: 900 };
-  const pane = (window: typeof opening & { glazing?: 'frosted' | 'anti-reflective' | 'rated-clear-t70-v1' }) => {
+  const pane = (window: typeof opening & { glazing?: WindowOpening['glazing'] }) => {
     source.rooms[0].windows = [window];
     return projectStateToScene(JSON.stringify(source)).rooms[0]!.trim?.find(part => part.kind === 'window');
   };
@@ -463,6 +463,7 @@ it('passes the selected window glazing to the renderer without changing pane geo
   expect(original).not.toHaveProperty('glazing');
   expect(pane({ ...opening, glazing: 'frosted' })).toEqual({ ...original, glazing: 'frosted' });
   expect(pane({ ...opening, glazing: 'anti-reflective' })).toEqual({ ...original, glazing: 'anti-reflective' });
+  expect(pane({ ...opening, glazing: 'bronze-tinted' })).toEqual({ ...original, glazing: 'bronze-tinted' });
   expect(pane({ ...opening, glazing: 'rated-clear-t70-v1' })).toEqual({ ...original, glazing: 'rated-clear-t70-v1' });
 });
 

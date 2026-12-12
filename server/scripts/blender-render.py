@@ -3962,7 +3962,7 @@ def angular_glazing_response(nodes, links, cosine, evaluate, label):
             element = ramp.elements[-1]
         else:
             element = ramp.elements.new(incidence)
-        element.color = (value, value, value, 1)
+        element.color = (*value, 1) if isinstance(value, tuple) else (value, value, value, 1)
     links.new(cosine, curve.inputs['Fac'])
     return curve.outputs['Color']
 
@@ -4161,13 +4161,31 @@ def rated_clear_glazing():
     return material
 
 
+def bronze_window_response(cosine):
+    """Linear-RGB transport through a generic, uncoated body-tinted glass pane."""
+    ior = 1.5
+    refracted_cosine = math.sqrt(1 - (1 - cosine**2) / ior**2)
+    # Single-pass bulk transmission at normal incidence, before surface reflection.
+    bulk = tuple(channel ** (1 / refracted_cosine) for channel in (.83, .73, .56))
+    interfaces = dielectric_interface_reflectance(cosine, ior)
+    transmission = tuple(sum(pane_transmittance(r, channel) for r in interfaces) / 2 for channel in bulk)
+    reflection = tuple(sum(r * (1 + channel * pane_transmittance(r, channel)) for r in interfaces) / 2
+                       for channel in bulk)
+    return transmission, reflection
+
+
 def window_glazing(finish):
     if finish == RATED_CLEAR_T70:
         return rated_clear_glazing()
     cycles = bpy.context.scene.render.engine == 'CYCLES'
     frosted = finish == 'frosted'
     coated = finish == 'anti-reflective'
-    name = 'Frosted window glazing' if frosted else 'Anti-reflective window glazing' if coated else 'Clear window glazing'
+    bronze = finish == 'bronze-tinted'
+    name = {
+        'frosted': 'Frosted window glazing',
+        'anti-reflective': 'Anti-reflective window glazing',
+        'bronze-tinted': 'Bronze tinted window glazing',
+    }.get(finish, 'Clear window glazing')
     existing = bpy.data.materials.get(name)
     if existing is not None:
         return existing
@@ -4220,21 +4238,28 @@ def window_glazing(finish):
         magnitude = nodes.new('ShaderNodeMath')
         magnitude.operation = 'ABSOLUTE'
         links.new(cosine.outputs['Value'], magnitude.inputs[0])
-        if cycles and coated:
-            response = nodes.new('ShaderNodeValToRGB')
-            response.label = 'Coated window sheet transmission'
-            for index, interface in enumerate(CABINET_AR_INTERFACE_REFLECTANCE):
-                elements = response.color_ramp.elements
-                entry = elements[-1 if index else 0] if index in (0, 20) else elements.new(index / 20)
-                entry.color = (*(pane_transmittance(channel, 1) for channel in interface), 1)
-            links.new(magnitude.outputs[0], response.inputs['Fac'])
-            transmission = response.outputs['Color']
+        if bronze or (cycles and coated):
+            if bronze:
+                transmission = angular_glazing_response(nodes, links, magnitude.outputs[0],
+                    lambda incidence: bronze_window_response(incidence)[0], 'Bronze window sheet transmission')
+                reflected_color = angular_glazing_response(nodes, links, magnitude.outputs[0],
+                    lambda incidence: bronze_window_response(incidence)[1], 'Bronze window sheet reflectance')
+            else:
+                response = nodes.new('ShaderNodeValToRGB')
+                response.label = 'Coated window sheet transmission'
+                for index, interface in enumerate(CABINET_AR_INTERFACE_REFLECTANCE):
+                    elements = response.color_ramp.elements
+                    entry = elements[-1 if index else 0] if index in (0, 20) else elements.new(index / 20)
+                    entry.color = (*(pane_transmittance(channel, 1) for channel in interface), 1)
+                links.new(magnitude.outputs[0], response.inputs['Fac'])
+                transmission = response.outputs['Color']
+                reflectance = nodes.new('ShaderNodeVectorMath')
+                reflectance.operation = 'SUBTRACT'
+                reflectance.inputs[0].default_value = (1, 1, 1)
+                links.new(transmission, reflectance.inputs[1])
+                reflected_color = reflectance.outputs['Vector']
             links.new(transmission, pass_through.inputs['Color'])
-            reflectance = nodes.new('ShaderNodeVectorMath')
-            reflectance.operation = 'SUBTRACT'
-            reflectance.inputs[0].default_value = (1, 1, 1)
-            links.new(transmission, reflectance.inputs[1])
-            links.new(reflectance.outputs['Vector'], reflection.inputs['Color'])
+            links.new(reflected_color, reflection.inputs['Color'])
             transport = nodes.new('ShaderNodeAddShader')
             links.new(pass_through.outputs[0], transport.inputs[0])
             links.new(reflection.outputs[0], transport.inputs[1])
