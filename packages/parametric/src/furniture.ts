@@ -51,6 +51,8 @@ const upholsteryProfiles = {
 const decorById = new Map(DECOR_SEED.map(entry=>[entry.id,entry]));
 const cloudSofaId = 'built-in:decor:studio-sofa-cloud';
 const cloudLinenFinish = 'Scanned oatmeal linen';
+const modernArmchairId = 'built-in:decor:studio-modern-arm-chair-01';
+const armchairFlaxFinish = 'Woven flax upholstery';
 const oakLinenChairId = 'built-in:decor:studio-oak-linen-dining-chair';
 const scannedOakFinishes = ['Scanned oak 1', 'Scanned oak 2'];
 const saddleStoolId = 'built-in:decor:studio-saddle-counter-stool';
@@ -99,6 +101,9 @@ export function builtInFurnitureModelUrl(catalogItemId: string, variant?: string
   }
   if (catalogItemId === callaArrangementId && variant === clearVaseFinish) {
     return '/furniture/studio-flowers-calla-clear-glass.glb';
+  }
+  if (catalogItemId === modernArmchairId && variant === armchairFlaxFinish) {
+    return '/furniture/studio-modern-arm-chair-01-flax.glb';
   }
   if (catalogItemId === oakLinenChairId && scannedOakFinishes.includes(variant ?? '')) {
     return '/furniture/studio-oak-linen-dining-chair-scan.glb';
@@ -248,6 +253,7 @@ export function furnitureFinishVariants(item: DecorInstance): string[] {
   if (item.catalogModel?.modelUrl) return item.catalogModel.variants ?? [];
   if (hasApplianceFinishOptions(item)) return [...fridgeFinishes.keys()];
   if (item.catalogItemId === cushionPairId) return [...cushionPairFinishes];
+  if (item.catalogItemId === modernArmchairId) return [armchairFlaxFinish];
   if (item.catalogItemId === oakLinenChairId) return [...scannedOakFinishes];
   if (item.catalogItemId === 'built-in:decor:studio-arched-mixer') return ['Polished chrome', 'Satin brass'];
   if (item.catalogItemId === cloudSofaId) return [cloudLinenFinish];

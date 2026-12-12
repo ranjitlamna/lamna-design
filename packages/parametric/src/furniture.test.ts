@@ -655,3 +655,32 @@ it('offers the Cloud sofa linen finish without replacing the original catalogue 
   expect(furnitureModelUrl(linenSofa)).toBe('/furniture/studio-sofa-cloud-scanned-linen.glb');
   expect(furnitureModelFit(linenSofa)).toEqual(furnitureModelFit(sofa));
 });
+
+it('preserves the Modern arm chair geometry when selecting the flax finish', () => {
+  const chair = { id: 'chair', catalogItemId: 'built-in:decor:studio-modern-arm-chair-01',
+    position: { x: 800, y: 1200 }, z: 0, orientation: 25, scale: .8 };
+  const supplierVariant = 'Woven flax upholstery';
+  const flax = { ...chair, supplierVariant };
+  const stockUrl = '/furniture/studio-modern-arm-chair-01.glb';
+  const flaxUrl = '/furniture/studio-modern-arm-chair-01-flax.glb';
+  expect(furnitureFinishVariants(chair)).toEqual([supplierVariant]);
+  expect(furnitureModelUrl(chair)).toBe(stockUrl);
+  expect(furnitureModelUrl(flax)).toBe(flaxUrl);
+  expect(furnitureModelFit(flax)).toEqual(furnitureModelFit(chair));
+
+  const [stock, variant] = [stockUrl, flaxUrl].map(url => {
+    const bytes = readFileSync(new URL('../../../web/public' + url, import.meta.url));
+    return JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)));
+  });
+  expect(variant.accessors).toEqual(stock.accessors);
+  expect(variant.materials.slice(0, stock.materials.length)).toEqual(stock.materials);
+  expect(variant.meshes[0].primitives[0]).toEqual(stock.meshes[0].primitives[0]);
+  const key = 'KHR_materials_variants';
+  expect(variant.extensions[key].variants).toEqual([{ name: supplierVariant }]);
+  const [selection] = variant.meshes[0].primitives[1].extensions[key].mappings;
+  expect(selection.variants).toEqual([0]);
+  const fabric = variant.materials[selection.material];
+  expect(fabric.name).toBe('Flax chair upholstery');
+  expect(fabric.pbrMetallicRoughness.metallicFactor).toBe(0);
+  expect(fabric.normalTexture.scale).toBeGreaterThan(0);
+});
