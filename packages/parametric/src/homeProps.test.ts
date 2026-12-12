@@ -266,6 +266,38 @@ it.each(['lt-pendant-large', 'lt-chandelier-linear'])('keeps the optical sources
     ? { ...part, finish: 'pendant-etched-globe' } : part));
 });
 
+it('resizes the curtain fabric and rail span while preserving hardware cross sections', () => {
+  const curtain = entry('acc-curtains');
+  const item = { id: 'curtain', catalogItemId: 'built-in:decor:acc-curtains',
+    position: { x: 900, y: 450 }, z: 600, orientation: 90, scale: 1.2 };
+  const original = catalogFurnitureParts(item);
+  const sizeFactors = { width: .8, height: .6, depth: .65 };
+  const resized = catalogFurnitureParts({ ...item, sizeFactors });
+  const originalRail = original[0]!;
+  const rail = resized[0]!;
+  expect(rail.size[0]).toBeCloseTo(originalRail.size[0] * sizeFactors.width);
+  expect(rail.size[1]).toBeCloseTo(18 * item.scale);
+  expect(rail.size[2]).toBeCloseTo(18 * item.scale);
+  const top = item.z + curtain.defaultHeight * item.scale * sizeFactors.height;
+  expect(rail.center[1] + rail.size[1] / 2).toBeCloseTo(top);
+  const rings = resized.filter(part => part.shape === 'cylinder');
+  expect(rings).toHaveLength(14);
+  for (const ring of rings) {
+    const [width, height, depth] = ring.size;
+    expect(width).toBeCloseTo(10 * item.scale);
+    expect(height).toBeCloseTo(28 * item.scale);
+    expect(depth).toBeCloseTo(10 * item.scale);
+    expect(ring.center[1]).toBeCloseTo(top - 15 * item.scale);
+  }
+  for (const fabric of resized.filter(part => part.linen === 'curtain')) {
+    expect(fabric.center[1] - fabric.size[1] / 2).toBeCloseTo(item.z);
+    expect(fabric.center[1] + fabric.size[1] / 2).toBeCloseTo(top - rail.size[1]);
+  }
+  const miniature = catalogFurnitureParts({ ...item, sizeFactors: { width: .001, depth: .001, height: .001 } });
+  expect(miniature).toHaveLength(resized.length);
+  expect(miniature.every(part => part.size.every(value => value > 0))).toBe(true);
+});
+
 it('fits curtains to the window and keeps both panels on the inside of a reversed wall', () => {
   const corners = [{x:4000,y:0},{x:0,y:0},{x:0,y:3000},{x:4000,y:3000}];
   const walls = corners.map((start,i) => ({ id:'w'+i, start, end:corners[(i+1)%4]!, thickness:150, height:2700 }));

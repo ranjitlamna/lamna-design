@@ -5,7 +5,9 @@ import { curtainPanelWidth } from './bedLinen.js';
 
 /** Local millimetres, measured from the supporting surface to the top of the prop. */
 export function homePropParts(catalogId: string, w: number, d: number, h: number,
-  tint?: string, lamp?: DecorInstance['lamp'], curtainOpeningPercent = 100, pendantCableExtension = 0): FurniturePart[] {
+  tint?: string, lamp?: DecorInstance['lamp'],
+  { curtainOpeningPercent = 100, sizeFactors, pendantCableExtension = 0 }:
+    Pick<DecorInstance, 'curtainOpeningPercent' | 'sizeFactors'> & { pendantCableExtension?: number } = {}): FurniturePart[] {
   const id = catalogId.replace('built-in:decor:', '');
   const parts: FurniturePart[] = [];
   const part = (shape: FurniturePart['shape'], x: number, y: number, z: number,
@@ -47,15 +49,30 @@ export function homePropParts(catalogId: string, w: number, d: number, h: number
       cloth.linen = id.includes('cushion') ? 'cushion' : id.includes('throw') ? 'throw' : id.includes('quilt') ? 'quilt' : 'pillow';
     }
   } else if (id === 'acc-curtains') {
-    part('box',0,h-9,0,w,18,18,'#786755',.34,.7);
+    // The rod spans the opening and the fabric changes drop. Keep the
+    // hardware cross sections fixed under independent axis resizing.
+    const widthFactor = sizeFactors?.width ?? 1;
+    const depthFactor = sizeFactors?.depth ?? 1;
+    const heightFactor = sizeFactors?.height ?? 1;
+    const railHeight = Math.min(18 / heightFactor, h / 2);
+    const railDepth = Math.min(18 / depthFactor, d);
+    const ringHeight = Math.min(28 / heightFactor, h);
+    const ringWidth = Math.min(10 / widthFactor, w / 14);
+    const ringDepth = Math.min(10 / depthFactor, railDepth);
+    const ringCenterY = h - Math.min(15 / heightFactor, h / 2);
+    const fabricHeight = h - railHeight;
+    part('box', 0, h - railHeight / 2, 0, w, railHeight, railDepth, '#786755', .34, .7);
     const closed = 1 - curtainOpeningPercent / 100;
     const panelWidth = curtainPanelWidth(w, curtainOpeningPercent);
     // Overlap the folded leading edges in the closed position.
     const panelOffset = w * (.37 - .152 * closed);
     const ringStep = w * (.03 + .0372 * closed);
     for (const side of [-1,1]) {
-      part('box',side*panelOffset,(h-18)/2,0,panelWidth,h-18,d,tint ?? '#c4b3a0',.91).linen='curtain';
-      for (let i=0; i<7; i++) part('cylinder',side*panelOffset+ringStep*(i-3),h-15,0,10,28,10,'#786755',.34,.7);
+      part('box', side * panelOffset, fabricHeight / 2, 0, panelWidth, fabricHeight, d, tint ?? '#c4b3a0', .91).linen = 'curtain';
+      for (let i = 0; i < 7; i++) {
+        part('cylinder', side * panelOffset + ringStep * (i - 3), ringCenterY, 0,
+          ringWidth, ringHeight, ringDepth, '#786755', .34, .7);
+      }
     }
   } else if (id === 'acc-inset-sink') {
     // The placement datum is the finished countertop. The bowl drops through its cutout.

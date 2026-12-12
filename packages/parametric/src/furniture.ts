@@ -761,8 +761,11 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
         ? catalogueMirrorParts(item.catalogItemId, w, h, d, item.tint, silveredDepthMm)
         : [];
       const props = family ? kitchenObjectParts(family,w,h,d,item.tint ?? collection?.color ?? '#aeb4b9',furnitureLampSettings(item),collection?.design,collection?.doorFinish,item.ovenDoorGlazing === 'smoked')
-        : mirror.length ? mirror : homePropParts(item.catalogItemId, w, d, h, item.tint, furnitureLampSettings(item),
-          item.curtainOpeningPercent, supportsPendantCableExtension(item) ? (item.pendantCableExtensionMm ?? 0) / sy : 0);
+        : mirror.length ? mirror : homePropParts(item.catalogItemId, w, d, h, item.tint, furnitureLampSettings(item), {
+          curtainOpeningPercent: item.curtainOpeningPercent,
+          sizeFactors: item.sizeFactors,
+          pendantCableExtension: supportsPendantCableExtension(item) ? (item.pendantCableExtensionMm ?? 0) / sy : 0,
+        });
       if (!props.length) box(0, item.catalogModel?.modelUrl || studioPropById.has(item.catalogItemId) || item.catalogItemId.endsWith(':art-vanity-mirror') ? h / 2 : 1500, 0, w, h, d, tint);
       for (const p of props) {
         const [x,y,z] = p.center, [pw,ph,pd] = p.size;
