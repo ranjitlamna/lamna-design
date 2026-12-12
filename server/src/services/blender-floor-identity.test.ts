@@ -1,4 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
+import { FloorTilingSchema } from '@lamna/types';
 import { applyPinnedFloorFinish, projectStateToScene, stampOrgAlbedoOnScene } from './blender-renderer.js';
 
 const { findMany, findImage, findMap } = vi.hoisted(() => ({ findMany: vi.fn(), findImage: vi.fn(), findMap: vi.fn() }));
@@ -74,6 +75,16 @@ it('exports the saved continuous floor sheen without changing tile finishes', ()
   expect(withSheen.floorFinish).toEqual({ ...defaults.floorFinish, roughness: .36, roughnessRange: [0, .72] });
   expect(withSheen.floorTilings).toEqual(defaults.floorTilings);
   expect(withSheen.floorTilings?.[0]?.finish).toBe('polished');
+});
+
+it('exports zero mapped tile relief without changing grout or roughness', () => {
+  const tile = FloorTilingSchema.parse({
+    id: 'tile', polygon: corners.map(([x, y]) => ({ x, y })),
+    tileWidth: 400, tileHeight: 400, grout: 2, finish: 'satin', surfaceMaterial: 'room-finish', color: '#a3a3a3',
+    surfaceRoughness: .24, roomFinishReliefPercent: 0,
+  });
+  const { floorTilings } = projectStateToScene(JSON.stringify({ rooms: [{ walls, floorTilings: [tile] }] })).rooms[0]!;
+  expect(floorTilings?.[0]).toMatchObject({ roomFinishReliefPercent: 0, surfaceRoughness: .24, grout: 2 });
 });
 
 it('uses pinned catalogue optics for continuous floors while respecting a saved sheen and legacy jobs', () => {

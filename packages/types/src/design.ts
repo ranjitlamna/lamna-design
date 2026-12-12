@@ -1090,6 +1090,8 @@ export const FloorTilingSchema = TileSurfaceSchema.extend({
   roomFinishRepeat: FinishSampleSizeSchema.optional(),
   /** Linear reflectance multiplier encoded as an sRGB hex colour. */
   roomFinishTint: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  /** Weight of the floor finish relief, independent of grout and roughness. */
+  roomFinishReliefPercent: z.number().min(0).max(100).optional(),
   hidden: z.boolean().optional(),
 });
 export type FloorTiling = z.infer<typeof FloorTilingSchema>;

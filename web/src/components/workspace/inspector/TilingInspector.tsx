@@ -79,6 +79,9 @@ export function TilingInspector({ wallId }: { wallId: string }) {
       {floor.surfaceMaterial === 'room-finish' && <>
         <ColorField label="Room finish tint" value={floor.roomFinishTint ?? '#ffffff'}
           onChange={roomFinishTint => updateFloor(roomId, wallId, { roomFinishTint: roomFinishTint === '#ffffff' ? undefined : roomFinishTint })} />
+        {roomFinish && <NumberField label="Finish relief" unit="%" min={0} max={100}
+          value={floor.roomFinishReliefPercent ?? 100}
+          onChange={value => updateFloor(roomId, wallId, { roomFinishReliefPercent: value === 100 ? undefined : value })} />}
         {!roomFinish && <p role="status" className="text-xs text-amber-700">Select a floor finish in Room settings.</p>}
         <NumberField label="Finish sample width" unit="mm" min={50} max={10000}
           value={floor.roomFinishRepeat?.widthMm ?? 1000}

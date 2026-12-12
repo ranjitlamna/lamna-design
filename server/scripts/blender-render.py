@@ -3166,6 +3166,7 @@ def tile_surface_material(tile):
     room_finish = tile.get('roomFinish') or {}
     finish_coat = room_finish.get('clearcoat', 0)
     room_tint = tile.get('roomFinishTint') if room_finish else None
+    relief_percent = tile.get('roomFinishReliefPercent', 100) if room_finish else 100
     photo_bounds = linked_floor_photo_bounds(room_finish)
     mirrored = bool(room_finish.get('mirrored') and room_finish.get('albedo'))
     repeat = None
@@ -3177,7 +3178,7 @@ def tile_surface_material(tile):
     rough_center = tile.get('surfaceRoughness')
     coat_roughness = tile.get('woodCoatRoughness') if oak and finish != 'matte' and not room_finish else None
     key = ('floor-tile', surface, plain_oak, repeat, directional_sheen, tile['color'], pitch_x, pitch_y, gap, pattern, finish, grout_color, rough_center,
-           photo_bounds, mirrored, finish_coat, coat_roughness, room_tint, *(room_finish.get(field) for field in ('color', 'albedo', 'roughnessMap', 'normalMap')))
+           photo_bounds, mirrored, finish_coat, coat_roughness, room_tint, relief_percent, *(room_finish.get(field) for field in ('color', 'albedo', 'roughnessMap', 'normalMap')))
     if key in material_cache:
         return material_cache[key]
     rough_min, rough_span = {'matte': (.52, .24), 'polished': (.09, .10)}.get(finish, (.24, .24))
@@ -3189,7 +3190,8 @@ def tile_surface_material(tile):
         albedo_path=room_finish.get('albedo'), plan_mapping=bool(room_finish), panel_uv=bool(room_finish),
         cabinet_roughness=room_finish.get('roughnessMap'), cabinet_normal=room_finish.get('normalMap'),
         cabinet_roughness_range=(rough_min, rough_min + rough_span),
-        repeat_bounds=photo_bounds, mirror_photo=mirrored, photo_uv_map='Room finish UV' if room_finish else None).copy()
+        repeat_bounds=photo_bounds, mirror_photo=mirrored, photo_uv_map='Room finish UV' if room_finish else None,
+        stone_relief_percent=relief_percent).copy()
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
     bsdf = nodes.get('Principled BSDF')
     coords = nodes.new('ShaderNodeSeparateXYZ')
@@ -3336,7 +3338,7 @@ def tile_surface_material(tile):
     else:
         finish_bump = nodes.new('ShaderNodeBump')
         finish_bump.inputs['Distance'].default_value = .001 if concrete else .00020
-        finish_bump.inputs['Strength'].default_value = .14 if finish == 'polished' else .35
+        finish_bump.inputs['Strength'].default_value = (.14 if finish == 'polished' else .35) * relief_percent / 100
         links.new(relief_map, finish_bump.inputs['Height'])
         normal = finish_bump.outputs['Normal']
 
