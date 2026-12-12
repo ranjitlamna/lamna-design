@@ -46,6 +46,16 @@ surface = ns['tile_surface_material']
 for finish, expected in [('matte', 0), ('satin', .24), ('polished', .55)]:
     bsdf = surface({**board, 'finish': finish}).node_tree.nodes['Principled BSDF']
     assert abs(bsdf.inputs['Coat Weight'].default_value - expected) < 1e-6
+preset = surface({**board, 'finish': 'satin'})
+assert abs(preset.node_tree.nodes['Principled BSDF'].inputs['Coat Roughness'].default_value - .27) < 1e-6
+for value in (0, .48):
+    adjustable = surface({**board, 'finish': 'satin', 'woodCoatRoughness': value})
+    adjustable_bsdf = adjustable.node_tree.nodes['Principled BSDF']
+    assert adjustable != preset
+    assert abs(adjustable_bsdf.inputs['Coat Roughness'].default_value - value) < 1e-6
+    assert abs(adjustable_bsdf.inputs['Coat Weight'].default_value - .24) < 1e-6
+    assert adjustable_bsdf.inputs['Roughness'].is_linked
+assert surface({**board, 'finish': 'matte', 'woodCoatRoughness': 0}) == surface({**board, 'finish': 'matte'})
 joint = surface({**board, 'grout': 1, 'finish': 'satin'}).node_tree.nodes['Principled BSDF']
 assert joint.inputs['Coat Weight'].is_linked
 for overrides in [{'surfaceMaterial': 'ceramic'}, {'roomFinish': {'color': '#cccccc'}}]:

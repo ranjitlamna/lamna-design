@@ -2188,7 +2188,7 @@ function RectangularFloorTilingMesh({ tiling, roomFinish }: FloorTilingProps) {
 }
 
 function useRectangularCeramicMaterial(
-  tile?: Pick<FloorTiling, 'tileWidth' | 'tileHeight' | 'grout' | 'groutColor' | 'color' | 'finish' | 'surfaceMaterial' | 'stoneRepeatMm' | 'woodGrain' | 'woodRepeatMm' | 'roomFinishRepeat' | 'surfaceRoughness'>,
+  tile?: Pick<FloorTiling, 'tileWidth' | 'tileHeight' | 'grout' | 'groutColor' | 'color' | 'finish' | 'surfaceMaterial' | 'stoneRepeatMm' | 'woodGrain' | 'woodRepeatMm' | 'roomFinishRepeat' | 'surfaceRoughness' | 'woodCoatRoughness'>,
   courses = 1,
   roomFinish?: FloorTilingProps['roomFinish'],
 ) {
@@ -2211,18 +2211,19 @@ function useRectangularCeramicMaterial(
   const stone = worktopMarbleTexture(tile?.surfaceMaterial ?? '');
   const concrete = tile?.surfaceMaterial === 'concrete-paver';
   const oak = tile?.surfaceMaterial === 'natural-oak';
+  const coatRoughness = oak && !roomColor && tile?.finish !== 'matte' ? tile?.woodCoatRoughness : undefined;
   const plainOak = oak && tile?.woodGrain === 'plain';
   const repeat = oak ? tile?.woodRepeatMm ?? 1800
     : tile?.stoneRepeatMm ?? (concrete ? 4000 : worktopDefaultRepeatMm(stone));
   const roomKey = roomColor ? JSON.stringify([photo, cataloguePhoto?.uuid, roomRoughness, roomNormal, repeatX, repeatY, mirror, roomCoat]) : '';
-  const cacheKey = color && `ceramicTile|${color}|${pitchX}x${pitchY}|${gap}|${courses}|${groutColor}|${roughness}|${roughnessCenter ?? ''}|${stone ?? (concrete ? 'concrete' : oak ? 'oak' : '')}|${repeat}|${roomKey}|${plainOak}`;
+  const cacheKey = color && `ceramicTile|${color}|${pitchX}x${pitchY}|${gap}|${courses}|${groutColor}|${roughness}|${roughnessCenter ?? ''}|${stone ?? (concrete ? 'concrete' : oak ? 'oak' : '')}|${repeat}|${roomKey}|${plainOak}|${coatRoughness ?? ''}`;
   const matRef = useMemo(() => {
     if (!cacheKey || !color) return undefined;
     const roughnessBand = floorTileRoughnessBand(roughness, roughnessCenter);
     let m = getCachedMaterial(cacheKey);
     if (!m && oak) {
       const texturePrefix = plainOak ? '/tile-surfaces/oak-front-' : '/tile-surfaces/oak-';
-      m = oakFloorMaterial({ color, groutColor, pitchX, pitchY, gap, courses, repeat, roughness, roughnessBand, sealed: !roomColor,
+      m = oakFloorMaterial({ color, groutColor, pitchX, pitchY, gap, courses, repeat, roughness, roughnessBand, coatRoughness, sealed: !roomColor,
         plainGrain: plainOak, texture: suffix => loadTex(texturePrefix + suffix + '.jpg', suffix === 'color', 1) });
       setCachedMaterial(cacheKey, m);
     }

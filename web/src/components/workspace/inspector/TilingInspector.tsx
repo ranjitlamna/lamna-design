@@ -98,6 +98,13 @@ export function TilingInspector({ wallId }: { wallId: string }) {
         onChange={surfaceRoughness => updateFloor(roomId, wallId, { surfaceRoughness })} />
       {floor.surfaceRoughness !== undefined && <button type="button" className="ws-btn" onClick={() =>
         updateFloor(roomId, wallId, { surfaceRoughness: undefined })}>Use preset roughness</button>}
+      {floor.surfaceMaterial === 'natural-oak' && floor.finish !== 'matte' && <>
+        <NumberField label="Oak coat roughness" unit="" min={0} max={1} step={.01} precision={2}
+          value={floor.woodCoatRoughness ?? (floor.finish === 'polished' ? .14 : .27)}
+          onChange={woodCoatRoughness => updateFloor(roomId, wallId, { woodCoatRoughness })} />
+        {floor.woodCoatRoughness !== undefined && <button type="button" className="ws-btn" onClick={() =>
+          updateFloor(roomId, wallId, { woodCoatRoughness: undefined })}>Use preset coat roughness</button>}
+      </>}
       {issue && <p role="status" className="text-xs text-amber-700">{issue}</p>}
     </div>;
   }

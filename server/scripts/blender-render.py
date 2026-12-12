@@ -3080,8 +3080,9 @@ def tile_surface_material(tile):
         default_repeat = 4000 if concrete else 1200 if stone == 'travertine-beige' else 1000
         repeat = tile.get('stoneRepeatMm', default_repeat)
     rough_center = tile.get('surfaceRoughness')
+    coat_roughness = tile.get('woodCoatRoughness') if oak and finish != 'matte' and not room_finish else None
     key = ('floor-tile', surface, plain_oak, repeat, directional_sheen, tile['color'], pitch_x, pitch_y, gap, pattern, finish, grout_color, rough_center,
-           photo_bounds, mirrored, finish_coat, *(room_finish.get(field) for field in ('color', 'albedo', 'roughnessMap', 'normalMap')))
+           photo_bounds, mirrored, finish_coat, coat_roughness, *(room_finish.get(field) for field in ('color', 'albedo', 'roughnessMap', 'normalMap')))
     if key in material_cache:
         return material_cache[key]
     rough_min, rough_span = {'matte': (.52, .24), 'polished': (.09, .10)}.get(finish, (.24, .24))
@@ -3249,7 +3250,9 @@ def tile_surface_material(tile):
     # Mapped room finishes keep their own material response.
     coat = {'satin': (.24, .27), 'polished': (.55, .14)}.get(finish) if oak and not room_finish else None
     if coat:
-        bsdf.inputs['Coat Weight'].default_value, bsdf.inputs['Coat Roughness'].default_value = coat
+        weight, preset_roughness = coat
+        bsdf.inputs['Coat Weight'].default_value = weight
+        bsdf.inputs['Coat Roughness'].default_value = preset_roughness if coat_roughness is None else coat_roughness
     if room_finish:
         base_color = bsdf.inputs['Base Color']
         if base_color.is_linked:

@@ -1082,6 +1082,8 @@ export const FloorTilingSchema = TileSurfaceSchema.extend({
   woodSheenPercent: z.number().int().min(0).max(100).optional(),
   /** Mean face roughness before the tile texture varies it locally. */
   surfaceRoughness: z.number().min(0).max(1).optional(),
+  /** Roughness of the clear finish on satin or polished natural oak. */
+  woodCoatRoughness: z.number().min(0).max(1).optional(),
   /** Physical repeat of the selected room photo, independently of tile size. */
   roomFinishRepeat: FinishSampleSizeSchema.optional(),
   hidden: z.boolean().optional(),

@@ -4,13 +4,14 @@ import { floorTileNoise } from './floorTileNoise';
 
 export function oakFloorMaterial(options: {
   color: string; groutColor: string; pitchX: number; pitchY: number; gap: number; courses: number;
-  repeat: number; roughness: number; roughnessBand?: [number, number]; sealed: boolean; plainGrain: boolean; texture: (suffix: string) => THREE.Texture;
+  repeat: number; roughness: number; roughnessBand?: [number, number]; coatRoughness?: number; sealed: boolean; plainGrain: boolean; texture: (suffix: string) => THREE.Texture;
 }) {
   const { color, groutColor, pitchX, pitchY, gap, courses, repeat, roughness, sealed, plainGrain, texture } = options;
-  const [clearcoat, clearcoatRoughness] = roughness < .2 ? [.55, .14]
+  const [clearcoat, presetCoatRoughness] = roughness < .2 ? [.55, .14]
     : roughness > .5 ? [0, .27] : [.24, .27];
   const material = new THREE.MeshPhysicalMaterial({ color, map: texture('color'),
-    normalMap: texture('normal'), roughnessMap: texture('roughness'), clearcoat: sealed ? clearcoat : 0, clearcoatRoughness });
+    normalMap: texture('normal'), roughnessMap: texture('roughness'), clearcoat: sealed ? clearcoat : 0,
+    clearcoatRoughness: options.coatRoughness ?? presetCoatRoughness });
   material.customProgramCacheKey = () => plainGrain ? 'oak-floor-plain' : 'oak-floor-cathedral';
   material.onBeforeCompile = shader => {
     shader.uniforms.boardPitch = { value: new THREE.Vector2(pitchX, pitchY) };
