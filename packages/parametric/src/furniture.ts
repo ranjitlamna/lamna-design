@@ -187,12 +187,18 @@ export function supplierUpholstery(item: DecorInstance) {
 
 export const DEFAULT_DUVET_THROW_COLOR = '#946b51';
 
-export function supplierThrowUpholstery(item: DecorInstance): ReturnType<typeof supplierUpholstery> {
+export function supplierThrowUpholstery(item: DecorInstance) {
   if (item.catalogModel?.modelUrl ||
       (item.duvetStyle !== 'long-drape-throw' && item.duvetStyle !== 'folded-with-throw' && item.duvetStyle !== 'folded-with-floor-throw') ||
       !relaxedBedModelUrl(item.catalogItemId, item.duvetStyle)) return;
-  return { materialPrefix: 'Woven accent throw', color: item.duvetThrowColor ?? DEFAULT_DUVET_THROW_COLOR,
-    keepBaseColorTexture: true, sheenTintWhiteShare: residentialFiberSheenWhiteShare };
+  const weavePercent = item.duvetThrowWeavePercent ?? 100;
+  return {
+    materialPrefix: 'Woven accent throw',
+    color: item.duvetThrowColor ?? DEFAULT_DUVET_THROW_COLOR,
+    keepBaseColorTexture: true,
+    sheenTintWhiteShare: residentialFiberSheenWhiteShare,
+    ...(weavePercent !== 100 && { textureRepeatScale: 100 / weavePercent }),
+  };
 }
 
 export function furnitureModelUrl(item: DecorInstance) {

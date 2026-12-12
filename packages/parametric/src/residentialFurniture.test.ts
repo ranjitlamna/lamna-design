@@ -66,6 +66,19 @@ it('adds a saved and tintable throw to the floor-length duvet at the original be
   expect(heights.some(([before, after]) => after! > before! + 5)).toBe(true);
 });
 
+it('stores the throw weave size independently of its stock texture, tint and geometry', () => {
+  const bed = placeCatalogDecor(model('studio-bed-channel-floor-length'), room, point, 'bed');
+  const baseline = DecorInstanceSchema.parse({ ...bed, duvetStyle: 'folded-with-floor-throw', duvetThrowColor: '#676676' });
+  const larger = DecorInstanceSchema.parse({ ...baseline, duvetThrowWeavePercent: 160 });
+  expect(supplierThrowUpholstery(larger)).toEqual({
+    ...supplierThrowUpholstery(baseline),
+    textureRepeatScale: .625,
+  });
+  expect(furnitureModelUrl(larger)).toBe(furnitureModelUrl(baseline));
+  expect(furnitureModelFit(larger)).toEqual(furnitureModelFit(baseline));
+  expect(supplierThrowUpholstery({ ...larger, duvetStyle: 'folded' })).toBeUndefined();
+});
+
 it('fits the folded duvet and provides sampled support without changing the bed envelope', () => {
   const bed = placeCatalogDecor(model('studio-bed-channel-floor-length'), room, point, 'bed');
   const folded = DecorInstanceSchema.parse({ ...bed, duvetStyle: 'folded' });

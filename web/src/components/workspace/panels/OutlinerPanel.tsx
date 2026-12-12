@@ -429,9 +429,15 @@ export function OutlinerPanel() {
                                 <option value="folded-with-floor-throw">Folded duvet with floor-length throw</option>}
                             </select>
                           </Field>}
-                        {!workflowLocked && supplierThrowUpholstery(item) && <ColorField label="Throw color"
-                          value={item.duvetThrowColor ?? DEFAULT_DUVET_THROW_COLOR}
-                          onChange={duvetThrowColor => useDesignStore.getState().updateDecor(room.id, item.id, { duvetThrowColor })} />}
+                        {!workflowLocked && supplierThrowUpholstery(item) && <>
+                          <ColorField label="Throw color" value={item.duvetThrowColor ?? DEFAULT_DUVET_THROW_COLOR}
+                            onChange={duvetThrowColor => useDesignStore.getState().updateDecor(room.id, item.id, { duvetThrowColor })} />
+                          <NumberField label="Throw weave scale" unit="%" min={50} max={200} precision={0}
+                            value={item.duvetThrowWeavePercent ?? 100}
+                            onChange={percent => useDesignStore.getState().updateDecor(room.id, item.id, {
+                              duvetThrowWeavePercent: percent === 100 ? undefined : percent,
+                            })} />
+                        </>}
                         {supportsBedFrameFinish(item) && <>
                           <Field label="Bed frame finish">
                             <select aria-label="Bed frame finish" className="ws-input"

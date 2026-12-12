@@ -1696,6 +1696,17 @@ def apply_supplier_upholstery(doc, upholstery):
                 sheen['sheenColorFactor'] = [
                     channel * (1 - white_share) + white_share for channel in pbr['baseColorFactor'][:3]
                 ]
+        repeat_scale = upholstery.get('textureRepeatScale')
+        if repeat_scale is not None:
+            transforms = 'KHR_texture_transform'
+            for texture in (pbr.get('baseColorTexture'), material.get('normalTexture')):
+                if not texture:
+                    continue
+                transform = texture.setdefault('extensions', {}).setdefault(transforms, {})
+                transform['scale'] = [axis * repeat_scale for axis in transform.get('scale', [1, 1])]
+                used = doc.setdefault('extensionsUsed', [])
+                if transforms not in used:
+                    used.append(transforms)
         profile = upholstery.get('profile')
         if profile:
             pbr['roughnessFactor'] = profile['roughness']

@@ -2567,6 +2567,7 @@ function SupplierFurnitureMesh({ inst, url, model }: { inst: DecorInstance; url:
     let live = true;
     let detach: (() => void) | undefined;
     const materialCopies = new Map<THREE.Material, THREE.Material>();
+    const textureCopies: THREE.Texture[] = [];
     const instanceMaterial = (material: THREE.Material) => {
       if (!(material instanceof THREE.MeshStandardMaterial)) return material;
       const upholstery = upholsteries.find(finish => finish && material.name.startsWith(finish.materialPrefix));
@@ -2605,8 +2606,18 @@ function SupplierFurnitureMesh({ inst, url, model }: { inst: DecorInstance; url:
             copy.sheenRoughness = profile.sheenRoughness;
           }
         }
-        if (upholstery?.sheenScale !== undefined && copy instanceof THREE.MeshPhysicalMaterial) {
+        if (upholstery && 'sheenScale' in upholstery && upholstery.sheenScale !== undefined && copy instanceof THREE.MeshPhysicalMaterial) {
           copy.sheenColor.multiplyScalar(upholstery.sheenScale);
+        }
+        if (upholstery && 'textureRepeatScale' in upholstery && upholstery.textureRepeatScale !== undefined) {
+          for (const slot of ['map', 'normalMap'] as const) {
+            const texture = copy[slot]?.clone();
+            if (!texture) continue;
+            texture.repeat.multiplyScalar(upholstery.textureRepeatScale);
+            texture.needsUpdate = true;
+            textureCopies.push(texture);
+            copy[slot] = texture;
+          }
         }
         if (isBulb) {
           copy.emissive.set(bulbColor!);
@@ -2640,7 +2651,12 @@ function SupplierFurnitureMesh({ inst, url, model }: { inst: DecorInstance; url:
     })).then(() => {
       if (live && (!inst.supplierVariant || index >= 0)) detach = registerSupplierInstance(inst.id, url + '#' + (inst.supplierVariant ?? ''));
     }).catch(() => { /* The capture readiness check reports an unavailable material. */ });
-    return () => { live = false; detach?.(); materialCopies.forEach(copy => copy.dispose()); };
+    return () => {
+      live = false;
+      detach?.();
+      materialCopies.forEach(copy => copy.dispose());
+      textureCopies.forEach(texture => texture.dispose());
+    };
   }, [valid, inst.id, inst.supplierVariant, url, parser, scene, root, bulbMaterial, bulbColor, bulbLumens, upholsteries, glaze]);
   if (!valid) return <ProceduralFurniture inst={inst} />;
   return <>
