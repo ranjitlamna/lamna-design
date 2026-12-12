@@ -77,6 +77,8 @@ export function TilingInspector({ wallId }: { wallId: string }) {
           onChange={value => updateFloor(roomId, wallId, { woodSheenPercent: value || undefined })} />
       </>}
       {floor.surfaceMaterial === 'room-finish' && <>
+        <ColorField label="Room finish tint" value={floor.roomFinishTint ?? '#ffffff'}
+          onChange={roomFinishTint => updateFloor(roomId, wallId, { roomFinishTint: roomFinishTint === '#ffffff' ? undefined : roomFinishTint })} />
         {!roomFinish && <p role="status" className="text-xs text-amber-700">Select a floor finish in Room settings.</p>}
         <NumberField label="Finish sample width" unit="mm" min={50} max={10000}
           value={floor.roomFinishRepeat?.widthMm ?? 1000}
@@ -91,7 +93,8 @@ export function TilingInspector({ wallId }: { wallId: string }) {
       <NumberField label="Joint origin X" value={origin.x} onChange={x => updateFloor(roomId,wallId,{ origin:{...origin,x} })} />
       <NumberField label="Joint origin Y" value={origin.y} onChange={y => updateFloor(roomId,wallId,{ origin:{...origin,y} })} />
       <NumberField label="Layout rotation" value={floor.rotation ?? 0} min={-180} max={180} unit="°" onChange={rotation => updateFloor(roomId,wallId,{ rotation, origin })} />
-      <ColorField label="Tile colour" value={floor.color} onChange={color => updateFloor(roomId,wallId,{ color })} />
+      {(floor.surfaceMaterial !== 'room-finish' || !roomFinish) &&
+        <ColorField label="Tile colour" value={floor.color} onChange={color => updateFloor(roomId,wallId,{ color })} />}
       <TileAppearanceFields tile={floor} onChange={appearance => updateFloor(roomId, wallId, appearance)} />
       <NumberField label="Tile face roughness" unit="" min={0} max={1} step={.01} precision={2}
         value={floor.surfaceRoughness ?? floorFinishRoughness(floor.finish ?? 'satin')}

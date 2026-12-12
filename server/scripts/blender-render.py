@@ -3122,6 +3122,7 @@ def tile_surface_material(tile):
     stone = MARBLE_MAPS.get(surface.replace('-', ' '))
     room_finish = tile.get('roomFinish') or {}
     finish_coat = room_finish.get('clearcoat', 0)
+    room_tint = tile.get('roomFinishTint') if room_finish else None
     photo_bounds = linked_floor_photo_bounds(room_finish)
     mirrored = bool(room_finish.get('mirrored') and room_finish.get('albedo'))
     repeat = None
@@ -3133,7 +3134,7 @@ def tile_surface_material(tile):
     rough_center = tile.get('surfaceRoughness')
     coat_roughness = tile.get('woodCoatRoughness') if oak and finish != 'matte' and not room_finish else None
     key = ('floor-tile', surface, plain_oak, repeat, directional_sheen, tile['color'], pitch_x, pitch_y, gap, pattern, finish, grout_color, rough_center,
-           photo_bounds, mirrored, finish_coat, coat_roughness, *(room_finish.get(field) for field in ('color', 'albedo', 'roughnessMap', 'normalMap')))
+           photo_bounds, mirrored, finish_coat, coat_roughness, room_tint, *(room_finish.get(field) for field in ('color', 'albedo', 'roughnessMap', 'normalMap')))
     if key in material_cache:
         return material_cache[key]
     rough_min, rough_span = {'matte': (.52, .24), 'polished': (.09, .10)}.get(finish, (.24, .24))
@@ -3311,6 +3312,14 @@ def tile_surface_material(tile):
         else:
             tint = nodes.new('ShaderNodeRGB').outputs[0]
             tint.default_value = base_color.default_value
+        if room_tint and room_tint.lower() != '#ffffff':
+            multiplier = nodes.new('ShaderNodeMixRGB')
+            multiplier.label = 'Room finish tint'
+            multiplier.blend_type = 'MULTIPLY'
+            multiplier.inputs[0].default_value = 1
+            multiplier.inputs[2].default_value = hex_to_rgba(room_tint)
+            links.new(tint, multiplier.inputs[1])
+            tint = multiplier.outputs[0]
         if bsdf.inputs['Roughness'].is_linked:
             roughness = bsdf.inputs['Roughness'].links[0].from_socket
         if bsdf.inputs['Normal'].is_linked:

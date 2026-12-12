@@ -2194,7 +2194,7 @@ function RectangularFloorTilingMesh({ tiling, roomFinish }: FloorTilingProps) {
 }
 
 function useRectangularCeramicMaterial(
-  tile?: Pick<FloorTiling, 'tileWidth' | 'tileHeight' | 'grout' | 'groutColor' | 'color' | 'finish' | 'surfaceMaterial' | 'stoneRepeatMm' | 'woodGrain' | 'woodRepeatMm' | 'roomFinishRepeat' | 'surfaceRoughness' | 'woodCoatRoughness'>,
+  tile?: Pick<FloorTiling, 'tileWidth' | 'tileHeight' | 'grout' | 'groutColor' | 'color' | 'finish' | 'surfaceMaterial' | 'stoneRepeatMm' | 'woodGrain' | 'woodRepeatMm' | 'roomFinishRepeat' | 'roomFinishTint' | 'surfaceRoughness' | 'woodCoatRoughness'>,
   courses = 1,
   roomFinish?: FloorTilingProps['roomFinish'],
 ) {
@@ -2204,6 +2204,7 @@ function useRectangularCeramicMaterial(
   const roomNormal = roomFinish?.pbr?.normal;
   const roomColor = roomFinish?.color;
   const roomCoat = roomFinish?.clearcoat ?? 0;
+  const roomTint = roomColor ? tile?.roomFinishTint : undefined;
   const mirror = Boolean(roomFinish?.mirrored && (photo || cataloguePhoto));
   const repeatX = tile?.roomFinishRepeat?.widthMm ?? 1000;
   const repeatY = tile?.roomFinishRepeat?.heightMm ?? 1000;
@@ -2221,7 +2222,7 @@ function useRectangularCeramicMaterial(
   const plainOak = oak && tile?.woodGrain === 'plain';
   const repeat = oak ? tile?.woodRepeatMm ?? 1800
     : tile?.stoneRepeatMm ?? (concrete ? 4000 : worktopDefaultRepeatMm(stone));
-  const roomKey = roomColor ? JSON.stringify([photo, cataloguePhoto?.uuid, roomRoughness, roomNormal, repeatX, repeatY, mirror, roomCoat]) : '';
+  const roomKey = roomColor ? JSON.stringify([photo, cataloguePhoto?.uuid, roomRoughness, roomNormal, repeatX, repeatY, mirror, roomCoat, roomTint]) : '';
   const cacheKey = color && `ceramicTile|${color}|${pitchX}x${pitchY}|${gap}|${courses}|${groutColor}|${roughness}|${roughnessCenter ?? ''}|${stone ?? (concrete ? 'concrete' : oak ? 'oak' : '')}|${repeat}|${roomKey}|${plainOak}|${coatRoughness ?? ''}`;
   const matRef = useMemo(() => {
     if (!cacheKey || !color) return undefined;
@@ -2237,7 +2238,8 @@ function useRectangularCeramicMaterial(
       const texture = (suffix: string) => loadTex('/tile-surfaces/' + stone + '-' + suffix + '.jpg', suffix === 'color', 1);
       const concreteTexture = () => loadTex('/tile-surfaces/ceiling-cast-concrete.png', true, 1);
       const options: THREE.MeshStandardMaterialParameters = {
-        color: photo || cataloguePhoto ? '#ffffff' : color,
+        color: roomTint ? new THREE.Color(photo || cataloguePhoto ? '#ffffff' : color).multiply(new THREE.Color(roomTint))
+          : photo || cataloguePhoto ? '#ffffff' : color,
         map: cataloguePhoto ?? (photo ? loadTex(photo, true, 1, true, mirror) : stone ? texture('color') : concrete ? concreteTexture() : null),
         roughnessMap: roomRoughness ? loadTex(roomRoughness, false, 1, true, mirror)
           : stone ? texture('roughness') : loadTex(ceramicRoughness, false, 1, true),
@@ -2306,7 +2308,7 @@ function useRectangularCeramicMaterial(
     }
     return m;
   }, [cacheKey, color, gap, pitchX, pitchY, courses, groutColor, roughness, roughnessCenter, stone, concrete, oak, plainOak, repeat,
-    cataloguePhoto, photo, roomColor, roomRoughness, roomNormal, repeatX, repeatY, mirror, roomCoat]);
+    cataloguePhoto, photo, roomColor, roomRoughness, roomNormal, repeatX, repeatY, mirror, roomCoat, roomTint]);
   useEffect(() => {
     if (!cacheKey) return;
     pinCachedMaterial(cacheKey);

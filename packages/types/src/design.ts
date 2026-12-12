@@ -1086,6 +1086,8 @@ export const FloorTilingSchema = TileSurfaceSchema.extend({
   woodCoatRoughness: z.number().min(0).max(1).optional(),
   /** Physical repeat of the selected room photo, independently of tile size. */
   roomFinishRepeat: FinishSampleSizeSchema.optional(),
+  /** Linear reflectance multiplier encoded as an sRGB hex colour. */
+  roomFinishTint: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   hidden: z.boolean().optional(),
 });
 export type FloorTiling = z.infer<typeof FloorTilingSchema>;
