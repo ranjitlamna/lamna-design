@@ -301,7 +301,7 @@ export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Pu
         color: colorForMaterialName(finish.name, finish.id), roughness: appearance?.roughness,
         metallic: appearance?.metalness, clearcoat: appearance?.clearcoat, surfaceRelief: appearance?.surfaceRelief }),
       ...(walnut && { roughness: walnut.roughness, metallic: walnut.metalness }),
-      geometry: angle == null ? geometry : { ...geometry, cornerNormals: meshCornerNormals(geometry, angle) } }];
+      geometry: angle == null || geometry.cornerNormals ? geometry : { ...geometry, cornerNormals: meshCornerNormals(geometry, angle) } }];
   }
   const stack = resolveCabinetStack(mod, style);
   const compiled = panelsOf(mod, undefined, { style, legacySkirtingFinish });
@@ -451,6 +451,7 @@ export function looseRecordToModule(m: Record<string, unknown>): Module {
   const localMaterialId = ModuleSchema.shape.localMaterialId.safeParse(m.localMaterialId);
   const frontEdgeRadius = ModuleSchema.shape.frontEdgeRadiusMm.safeParse(m.frontEdgeRadiusMm);
   const massingFinishRepeat = ModuleSchema.shape.massingFinishRepeat.safeParse(m.massingFinishRepeat);
+  const massingEdgeRadius = ModuleSchema.shape.massingEdgeRadiusMm.safeParse(m.massingEdgeRadiusMm);
   return {
     id: String(m.id ?? 'mod'),
     ...(edgeBands?.success ? { edgeBands: edgeBands.data } : {}),
@@ -492,6 +493,7 @@ export function looseRecordToModule(m: Record<string, unknown>): Module {
     massingPitchDeg: typeof m.massingPitchDeg === 'number' ? m.massingPitchDeg : undefined,
     massingRollDeg: typeof m.massingRollDeg === 'number' ? m.massingRollDeg : undefined,
     massingRoughness: typeof m.massingRoughness === 'number' ? m.massingRoughness : undefined,
+    ...(massingEdgeRadius.success && massingEdgeRadius.data !== undefined && { massingEdgeRadiusMm: massingEdgeRadius.data }),
     ...(massingFinishRepeat.success && massingFinishRepeat.data && { massingFinishRepeat: massingFinishRepeat.data }),
     massingFinishWorktopId: typeof m.massingFinishWorktopId === 'string' ? m.massingFinishWorktopId : undefined,
     massingOakGrainDirection: m.massingOakGrainDirection === 'horizontal' || m.massingOakGrainDirection === 'vertical'

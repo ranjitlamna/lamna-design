@@ -26,6 +26,7 @@ import {
   verticalGrooveFace,
   customBodyStockVeneer,
   groovedMassingProfile,
+  massingEdgeRadiusLimit,
   supportsMassingFinishRepeat,
   massingFinishWorktops,
   resolveCabinetStack,
@@ -766,6 +767,11 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
               <option value="vertical">Vertical</option>
             </select>
           </label>}
+          {massingEdgeRadiusLimit(mod) >= 0.1 && (
+            <NumberField label="Edge radius" min={0} max={massingEdgeRadiusLimit(mod)} step={0.1} precision={1}
+              value={Math.min(mod.massingEdgeRadiusMm ?? 0, massingEdgeRadiusLimit(mod))}
+              onChange={radius => set({ massingEdgeRadiusMm: radius || undefined })} />
+          )}
           {!mod.massingProfile && !mod.importMeshGeometry && mod.width >= 100 && mod.depth >= 12 && (
             <button
               type="button"

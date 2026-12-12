@@ -203,10 +203,65 @@ export function groovedMassingProfile(width: number, depth: number): Module['mas
   return { kind: 'polygon', uvPoints };
 }
 
+/** Keep an interior flat face even after a panel is resized. */
+export function massingEdgeRadiusLimit(mod: Module): number {
+  if (mod.type !== 'massing' || mod.massingProfile || mod.importMeshGeometry) return 0;
+  return Math.max(0, Math.min(30, .45 * Math.min(mod.width, mod.height, mod.depth)));
+}
+
+function roundedBodyMesh(mod: Module, radiusMm: number): RenderBodyMesh {
+  const halfSize = [mod.width / 2000, mod.height / 2000, mod.depth / 2000];
+  const radius = radiusMm / 1000;
+  const inset = halfSize.map(size => size - radius);
+  const divisions = 4;
+  const grid = halfSize.map((size, axis) => {
+    const edge = Array.from({ length: divisions + 1 }, (_, step) => size - radius * step / divisions);
+    edge[divisions] = inset[axis]!;
+    return [...edge.map(value => -value), ...edge.reverse()];
+  });
+  const rowLength = grid[0]!.length;
+  const positions: number[] = [];
+  const vertexNormals: number[][] = [];
+  const index: number[] = [];
+
+  for (let axis = 0; axis < 3; axis++) {
+    const u = (axis + 1) % 3, v = (axis + 2) % 3;
+    for (const side of [-1, 1]) {
+      const start = positions.length / 3;
+      for (const y of grid[v]!) {
+        for (const x of grid[u]!) {
+          const point = [0, 0, 0];
+          point[axis] = side * halfSize[axis]!;
+          point[u] = x;
+          point[v] = y;
+          const core = point.map((value, i) => Math.max(-inset[i]!, Math.min(inset[i]!, value)));
+          const offset = point.map((value, i) => value - core[i]!);
+          const distance = Math.hypot(...offset);
+          const normal = offset.map(value => value / distance);
+          positions.push(...core.map((value, i) => value + radius * normal[i]!));
+          vertexNormals.push(normal);
+        }
+      }
+      for (let row = 0; row < rowLength - 1; row++) {
+        for (let column = 0; column < rowLength - 1; column++) {
+          const a = start + row * rowLength + column;
+          const b = a + 1, c = b + rowLength, d = a + rowLength;
+          if (side > 0) index.push(a, b, c, a, c, d);
+          else index.push(a, c, b, a, d, c);
+        }
+      }
+    }
+  }
+
+  return { positions, index, cornerNormals: index.flatMap(vertex => vertexNormals[vertex]!) };
+}
+
 /** Module-local metres in the editor's Y-up frame. The profile is drawn in plan X/Z. */
 export function customBodyMesh(mod: Module): RenderBodyMesh | undefined {
   if (mod.importMeshGeometry) return mod.importMeshGeometry;
   if (mod.type !== 'massing') return undefined;
+  const radius = Math.min(mod.massingEdgeRadiusMm ?? 0, massingEdgeRadiusLimit(mod));
+  if (radius > 0) return roundedBodyMesh(mod, radius);
   const halfW = mod.width / 2;
   const halfD = mod.depth / 2;
   const profile = mod.massingProfile?.uvPoints;
@@ -315,15 +370,22 @@ export function orientedCustomBodyMesh(mod: Module): RenderBodyMesh | undefined 
   if (!ax && !ay && !az) return body;
   const cx = Math.cos(ax), sx = Math.sin(ax), cy = Math.cos(ay), sy = Math.sin(ay);
   const cz = Math.cos(az), sz = Math.sin(az);
-  const positions = new Array<number>(body.positions.length);
-  for (let i = 0; i < positions.length; i += 3) {
-    const x = body.positions[i]!, y = body.positions[i + 1]!, z = body.positions[i + 2]!;
-    const rx = cz * x - sz * y;
-    const ry = sz * x + cz * y;
-    const rz = -sy * rx + cy * z;
-    positions[i] = cy * rx + sy * z;
-    positions[i + 1] = cx * ry - sx * rz;
-    positions[i + 2] = sx * ry + cx * rz;
+  function rotateTriples(source: number[]): number[] {
+    const rotated = new Array<number>(source.length);
+    for (let i = 0; i < source.length; i += 3) {
+      const x = source[i]!, y = source[i + 1]!, z = source[i + 2]!;
+      const rx = cz * x - sz * y;
+      const ry = sz * x + cz * y;
+      const rz = -sy * rx + cy * z;
+      rotated[i] = cy * rx + sy * z;
+      rotated[i + 1] = cx * ry - sx * rz;
+      rotated[i + 2] = sx * ry + cx * rz;
+    }
+    return rotated;
   }
-  return { ...body, positions };
+  return {
+    ...body,
+    positions: rotateTriples(body.positions),
+    ...(body.cornerNormals && { cornerNormals: rotateTriples(body.cornerNormals) }),
+  };
 }

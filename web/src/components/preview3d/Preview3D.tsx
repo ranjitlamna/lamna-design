@@ -5212,7 +5212,14 @@ function ModuleMesh({
   const carcassGeometry = useMemo(() => {
     if (bodyMesh) {
       let g = importMeshToBufferGeometry(bodyMesh);
-      if (bodySmoothAngle != null) {
+      if (bodyMesh.cornerNormals) {
+        if (g.index) {
+          const unrolled = g.toNonIndexed();
+          g.dispose();
+          g = unrolled;
+        }
+        g.setAttribute('normal', new THREE.Float32BufferAttribute(bodyMesh.cornerNormals, 3));
+      } else if (bodySmoothAngle != null) {
         const smooth = recomputeSmoothNormals(g, bodySmoothAngle);
         g.dispose();
         g = smooth;

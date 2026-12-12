@@ -493,6 +493,8 @@ export const ModuleSchema = z.object({
   massingPitchDeg: z.number().min(-89).max(89).optional(),
   massingRollDeg: z.number().min(-89).max(89).optional(),
   massingRoughness: z.number().min(0).max(1).optional(),
+  /** Radius of the eased edges on a rectangular modeled body, in millimetres. */
+  massingEdgeRadiusMm: z.number().min(0).max(30).optional(),
   massingOakGrainDirection: z.enum(['horizontal', 'vertical']).optional(),
   /** Physical size of one repeat of the linked finish on a modeled surface. */
   massingFinishRepeat: FinishSampleSizeSchema.optional(),

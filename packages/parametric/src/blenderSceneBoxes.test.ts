@@ -745,6 +745,33 @@ describe('moduleToBlenderBoxes', () => {
     expect(groovedMassingProfile(1866, 8)).toBeUndefined();
   });
 
+  it('exports a saved rounded massing edge with matching rotation and material coordinates', () => {
+    const mass = { ...base, type: 'massing' as const, width: 1600, height: 100, depth: 30,
+      material: 'Natural Oak' };
+    const authored = { ...mass, massingEdgeRadiusMm: 20 };
+    const [flat] = moduleToBlenderBoxes(mass);
+    const [eased] = moduleToBlenderBoxes(looseRecordToModule(authored));
+    const body = eased!.geometry!;
+    expect([eased!.width, eased!.height, eased!.depth, eased!.materialName])
+      .toEqual([flat!.width, flat!.height, flat!.depth, flat!.materialName]);
+    expect(body.positions.length).toBeGreaterThan(flat!.geometry!.positions.length);
+    expect(body.cornerNormals).toHaveLength(body.index!.length * 3);
+    expect(body.cornerUvMetres).toHaveLength(body.index!.length * 2);
+    expect(body.positions.filter((_, i) => i % 3 === 2).reduce((max, z) => Math.max(max, z), 0))
+      .toBeCloseTo(.015, 8);
+    const largestEdge = .45 * mass.depth;
+    const [clamped] = moduleToBlenderBoxes({ ...mass, massingEdgeRadiusMm: largestEdge });
+    expect(clamped).toEqual(eased);
+    expect(moduleToBlenderBoxes({ ...mass, massingEdgeRadiusMm: 0 })).toEqual([flat]);
+    const [rotated] = moduleToBlenderBoxes({ ...authored, orientation: 90 });
+    const firstNormal = body.cornerNormals!.slice(0, 3);
+    const turnedNormal = rotated!.geometry!.cornerNormals!.slice(0, 3);
+    expect(turnedNormal[0]).toBeCloseTo(-firstNormal[2]!, 8);
+    expect(turnedNormal[1]).toBeCloseTo(firstNormal[1]!, 8);
+    expect(turnedNormal[2]).toBeCloseTo(firstNormal[0]!, 8);
+    expect(rotated!.geometry!.cornerUvMetres).toEqual(body.cornerUvMetres);
+  });
+
   it('keeps stock veneer coordinates and smooth side normals on a rotated curved massing body', () => {
     const uvPoints = Array.from({ length: 36 }, (_, segment) => ({
       u: 200 * Math.cos(segment * Math.PI / 18), v: 200 * Math.sin(segment * Math.PI / 18),
