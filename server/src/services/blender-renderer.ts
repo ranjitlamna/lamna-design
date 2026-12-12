@@ -1475,8 +1475,12 @@ export async function renderWithBlender(params: NativeRenderParams): Promise<{
   const cycles = params.kind === 'panorama_360' || params.engine === 'cycles-cpu' || params.engine === 'cycles-gpu';
   const device = params.engine === 'cycles-gpu' ? 'GPU' : 'CPU';
   const linearPath = path.join(renderDir, `.${params.jobId}.png.linear.exr`);
-  const attempt = (threads: number | undefined, target: 'CPU' | 'GPU', budget: number) => runBlender(
-    threads ? ['--threads', String(threads), ...blenderArgs] : blenderArgs,
+  const attempt = (threads: number | undefined, target: 'CPU' | 'GPU', budget: number, tiledGpu = false) => runBlender(
+    [
+      ...(threads ? ['--threads', String(threads)] : []),
+      ...blenderArgs,
+      ...(tiledGpu ? ['--gpu-memory-retry'] : []),
+    ],
     path.dirname(scriptPath),
     {
       ...(env.HDRI_DIR ? { HDRI_DIR: env.HDRI_DIR } : {}),
@@ -1490,16 +1494,24 @@ export async function renderWithBlender(params: NativeRenderParams): Promise<{
   const captured: Partial<Record<'shotBlend' | 'shotExr', ShotBlendReceipt>> = {};
   try {
     result = await attempt(params.threads, device, timeoutMs);
+    const timeRemaining = () => timeoutMs - (Date.now() - started);
+    const canRetry = () => cycles && !result.timedOut && result.allocationFailed && timeRemaining() > 0;
+    const retry = async (target: 'CPU' | 'GPU', threads: number | undefined, tiledGpu = false) => {
+      logger.warn({ jobId: params.jobId, target, threads, tiledGpu }, 'retrying Cycles after an allocation failure');
+      await Promise.all([outputPath, linearPath, ...captures.map(capture => capture.temp)]
+        .map(file => fs.rm(file, { force: true })));
+      const remaining = timeRemaining();
+      if (remaining > 0) result = await attempt(threads, target, remaining, tiledGpu);
+    };
+
+    const tryTiledGpu = device === 'GPU' && params.kind !== 'panorama_360' &&
+      scene.lighting?.cyclesDetail && canRetry();
+    if (tryTiledGpu) await retry('GPU', params.threads, true);
+
     const retryThreads = Math.min(params.threads ?? 6, 6);
     const canReduceMemory = device === 'GPU' || params.threads === undefined || params.threads > retryThreads;
-    if (cycles && canReduceMemory && !result.timedOut && result.allocationFailed &&
-        Date.now() - started < timeoutMs) {
-      logger.warn({ jobId: params.jobId, retryThreads }, 'retrying Cycles after an allocation failure');
-      await Promise.all([fs.rm(outputPath, { force: true }), fs.rm(linearPath, { force: true })]);
-      await Promise.all(captures.map(capture => fs.rm(capture.temp, { force: true })));
-      const remaining = timeoutMs - (Date.now() - started);
-      if (remaining > 0) result = await attempt(retryThreads, 'CPU', remaining);
-    }
+    const tiledGpuFailed = tryTiledGpu && result.code !== 0 && !result.timedOut && timeRemaining() > 0;
+    if (canReduceMemory && (canRetry() || tiledGpuFailed)) await retry('CPU', retryThreads);
     if (result.code === 0 && !result.allocationFailed && captures.length) {
       const image = await fs.stat(outputPath).catch(() => null);
       if (image?.size) {

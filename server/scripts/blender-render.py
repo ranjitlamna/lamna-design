@@ -78,6 +78,7 @@ def parse_args():
         argv = []
     p = argparse.ArgumentParser()
     p.add_argument('--probe-cycles-device', action='store_true')
+    p.add_argument('--gpu-memory-retry', action='store_true')
     p.add_argument("--scene")
     p.add_argument("--output")
     p.add_argument("--kind", default="still_4k")
@@ -6521,7 +6522,8 @@ def cycles_gpu_backend():
 
 
 def configure_render(kind, output_path, pano_res: str = "4k", eevee_indirect=True, sheer_curtains=False,
-                     still_format='landscape', cycles_detail=False, cycles_proof=False, interior_profile=None):
+                     still_format='landscape', cycles_detail=False, cycles_proof=False, interior_profile=None,
+                     gpu_memory_retry=False):
     scene = bpy.context.scene
     use_cycles = (kind == "panorama_360") or os.environ.get("BLENDER_USE_CYCLES") == "1"
     if use_cycles:
@@ -6560,9 +6562,8 @@ def configure_render(kind, output_path, pano_res: str = "4k", eevee_indirect=Tru
                     print("[lamna] no Cycles GPU device available — falling back to CPU")
             except Exception as e:  # pragma: no cover - depends on host
                 print(f"[lamna] Cycles GPU init failed: {e}")
-        if detail_still and scene.cycles.device == 'CPU':
-            # High Detail keeps 256 samples. Smaller tiles limit the per-tile
-            # render and denoising buffers on CPU and GPU-fallback jobs.
+        if detail_still and (scene.cycles.device == 'CPU' or gpu_memory_retry):
+            # Preserve sampling and denoising while reducing per-tile buffers.
             scene.cycles.use_auto_tile = True
             scene.cycles.tile_size = 512
     else:
@@ -6621,7 +6622,8 @@ def prepare_native_scene(scene_data, args):
                          eevee_indirect=lighting.get('eeveeIndirect', True), sheer_curtains=sheer_curtains,
                          still_format=args.still_format, cycles_detail=lighting.get('cyclesDetail', False),
                          cycles_proof=lighting.get('cyclesProof', False),
-                         interior_profile=lighting.get('interiorProfile'))
+                         interior_profile=lighting.get('interiorProfile'),
+                         gpu_memory_retry=getattr(args, 'gpu_memory_retry', False))
         if bpy.context.scene.render.engine != 'CYCLES' and any(
                 part.get('glazing') == RATED_CLEAR_T70
                 for candidate in scene_data.get('rooms', ()) for part in candidate.get('trim', ())):
