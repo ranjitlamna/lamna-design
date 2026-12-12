@@ -25,3 +25,23 @@ for limits in ([0, .72], [.52, 1]):
     assert material.inputs['Normal'].links[0].from_node.bl_idname == 'ShaderNodeNormalMap'
     assert not material.inputs['Base Color'].is_linked
 print('Passed: satin and matte remap the uploaded roughness, preserving the normal map and base colour.')
+
+def veneer_coat(roughness, limits, **coat):
+    material = worker['make_pbr_material']('Veneer shutter', '#eeeeee', finish='walnut-veneer-scan',
+        roughness=roughness, clearcoat=1, cabinet_roughness=sample, cabinet_normal=sample,
+        cabinet_roughness_range=limits, **coat)
+    return next(node for node in material.node_tree.nodes if node.bl_idname == 'ShaderNodeBsdfPrincipled')
+
+
+gloss = veneer_coat(.14, [0, .28])
+assert gloss.inputs['Coat Normal'].is_linked
+assert gloss.inputs['Coat Roughness'].is_linked
+
+filled = veneer_coat(.36, [0, .72], coat_roughness=.16)
+assert filled.inputs['Normal'].is_linked
+assert filled.inputs['Roughness'].is_linked
+assert not filled.inputs['Coat Normal'].is_linked
+assert not filled.inputs['Coat Roughness'].is_linked
+assert abs(filled.inputs['Coat Roughness'].default_value - .16) < 1e-6
+assert filled.inputs['Coat Weight'].default_value == 1
+print('Passed: filled-pore gloss retains mapped wood beneath a smooth coat with separate roughness.')

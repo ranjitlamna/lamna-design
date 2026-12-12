@@ -559,9 +559,9 @@ RUG_MAPPED_SURFACES = {
 }
 
 
-def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metallic: float = 0.0, albedo_path=None, finish='', plan_mapping=False, plan_rotation=0, plan_repeat=(1000, 1000), sheen=0, emission=0, curtain_fabric='linen', clearcoat=0, repeat_bounds=None, panel_uv=False, slab_top=None, surface_relief=None, mirror_photo=False, smooth_slab_return=False, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, photo_uv_map=None, brush_yaw=None, stone_tint=None, stone_relief_percent=100, veneer_roughness_override=False, plaster_variation_percent=100, curtain_yarn_width_percent=100, subsurface_mm=0):
+def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metallic: float = 0.0, albedo_path=None, finish='', plan_mapping=False, plan_rotation=0, plan_repeat=(1000, 1000), sheen=0, emission=0, curtain_fabric='linen', clearcoat=0, repeat_bounds=None, panel_uv=False, slab_top=None, surface_relief=None, mirror_photo=False, smooth_slab_return=False, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, photo_uv_map=None, brush_yaw=None, stone_tint=None, stone_relief_percent=100, veneer_roughness_override=False, plaster_variation_percent=100, curtain_yarn_width_percent=100, subsurface_mm=0, coat_roughness=None):
     cabinet_roughness_range = tuple(cabinet_roughness_range) if cabinet_roughness and cabinet_roughness_range else None
-    key = (color_hex, roughness, metallic, albedo_path, finish, plan_mapping, plan_rotation, plan_repeat, sheen, emission, curtain_fabric, clearcoat, repeat_bounds, panel_uv, slab_top, surface_relief, mirror_photo, smooth_slab_return, cabinet_roughness, cabinet_normal, cabinet_roughness_range, photo_uv_map, brush_yaw, stone_tint, stone_relief_percent, veneer_roughness_override, plaster_variation_percent, curtain_yarn_width_percent, subsurface_mm)
+    key = (color_hex, roughness, metallic, albedo_path, finish, plan_mapping, plan_rotation, plan_repeat, sheen, emission, curtain_fabric, clearcoat, repeat_bounds, panel_uv, slab_top, surface_relief, mirror_photo, smooth_slab_return, cabinet_roughness, cabinet_normal, cabinet_roughness_range, photo_uv_map, brush_yaw, stone_tint, stone_relief_percent, veneer_roughness_override, plaster_variation_percent, curtain_yarn_width_percent, subsurface_mm, coat_roughness)
     if key in material_cache:
         return material_cache[key]
     mat = bpy.data.materials.new(name=name)
@@ -581,7 +581,7 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
             bsdf.inputs["Sheen Weight"].default_value = sheen
         if clearcoat:
             bsdf.inputs["Coat Weight"].default_value = clearcoat
-            bsdf.inputs["Coat Roughness"].default_value = roughness * .7
+            bsdf.inputs["Coat Roughness"].default_value = roughness * .7 if coat_roughness is None else coat_roughness
         if subsurface_mm and bpy.context.scene.render.engine == 'CYCLES':
             # The scene is in metres. The saved length controls diffusion through
             # the stone's diffuse lobe without changing its surface reflection.
@@ -1413,7 +1413,7 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                 normal.uv_map = photo_uv_map
             links.new(color, normal.inputs['Color'])
             links.new(normal.outputs['Normal'], bsdf.inputs['Normal'])
-        if (clearcoat and finish in ('horizontal-oak-front', 'walnut-veneer-scan')
+        if (clearcoat and coat_roughness is None and finish in ('horizontal-oak-front', 'walnut-veneer-scan')
                 and bsdf.inputs['Normal'].is_linked and bsdf.inputs['Roughness'].is_linked):
             # A clear finish on these stock veneers follows the grain. Keep
             # its sharper highlight without losing the sampled surface detail.
@@ -2187,7 +2187,7 @@ def route_shutter(obj, cutters):
             bpy.data.meshes.remove(mesh)
 
 
-def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness=0.55, metallic=0.0, albedo=None, finish='', corner_radius=0, sheen=0, inner_face=None, clearcoat=0, laminate_mappings=None, laminate_master_id=None, edge_band=None, cabinet_front=False, panel_samples=None, shutter_routes=None, routed_core=None, surface_relief=None, photo_anchor=None, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, horizontal_brush=False, vertical_oak_grain=False, veneer_roughness_override=False, plaster_variation_percent=100):
+def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness=0.55, metallic=0.0, albedo=None, finish='', corner_radius=0, sheen=0, inner_face=None, clearcoat=0, laminate_mappings=None, laminate_master_id=None, edge_band=None, cabinet_front=False, panel_samples=None, shutter_routes=None, routed_core=None, surface_relief=None, photo_anchor=None, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, horizontal_brush=False, vertical_oak_grain=False, veneer_roughness_override=False, plaster_variation_percent=100, coat_roughness=None):
     bpy.ops.mesh.primitive_cube_add(size=1, location=blender_point(location_m))
     obj = bpy.context.active_object
     obj.name = name
@@ -2326,11 +2326,11 @@ def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness
         return dict(repeat_bounds=mapping[1] if mapping[1] != (0., 0., 1., 1.) else None,
                     mirror_photo=bool(master and (not custom or custom.get('wrap') == 'mirror')))
 
-    obj.data.materials.append(make_pbr_material(f"{name}-mat", color, roughness, metallic, albedo_path=albedo, finish=finish, sheen=sheen, clearcoat=clearcoat, panel_uv=bool((panel_samples or {}).get('outer')), surface_relief=surface_relief, cabinet_roughness=cabinet_roughness, cabinet_normal=cabinet_normal, cabinet_roughness_range=cabinet_roughness_range, photo_uv_map=routed_veneer_uv, brush_yaw=rotation_z if horizontal_brush else None, veneer_roughness_override=veneer_roughness_override, plaster_variation_percent=plaster_variation_percent, **photo_wrap('outer', albedo, laminate_master_id)))
+    obj.data.materials.append(make_pbr_material(f"{name}-mat", color, roughness, metallic, albedo_path=albedo, finish=finish, sheen=sheen, clearcoat=clearcoat, coat_roughness=coat_roughness, panel_uv=bool((panel_samples or {}).get('outer')), surface_relief=surface_relief, cabinet_roughness=cabinet_roughness, cabinet_normal=cabinet_normal, cabinet_roughness_range=cabinet_roughness_range, photo_uv_map=routed_veneer_uv, brush_yaw=rotation_z if horizontal_brush else None, veneer_roughness_override=veneer_roughness_override, plaster_variation_percent=plaster_variation_percent, **photo_wrap('outer', albedo, laminate_master_id)))
     if inner_face:
         obj.data.materials.append(make_pbr_material(name+'-inner', inner_face['color'], inner_face.get('roughness', .45),
                                 metallic=inner_face.get('metalness', 0), albedo_path=inner_face.get('albedo'),
-                                finish=inner_finish, clearcoat=inner_face.get('clearcoat', 0), panel_uv=bool((panel_samples or {}).get('inner')), surface_relief=inner_face.get('surfaceRelief'),
+                                finish=inner_finish, clearcoat=inner_face.get('clearcoat', 0), coat_roughness=inner_face.get('coatRoughness'), panel_uv=bool((panel_samples or {}).get('inner')), surface_relief=inner_face.get('surfaceRelief'),
                                 cabinet_roughness=inner_face.get('cabinetRoughness'), cabinet_normal=inner_face.get('cabinetNormal'),
                                 cabinet_roughness_range=inner_face.get('cabinetRoughnessRange'),
                                 **photo_wrap('inner', inner_face.get('albedo'), inner_face.get('id'))))
@@ -2519,7 +2519,7 @@ def add_custom_body(name, module, location, laminate_mappings=None, material=Non
     mesh.materials.append(make_pbr_material(
         name + '-mat', module.get('color') or '#a47551', module.get('roughness', 0.45),
         module.get('metallic', 0.0), albedo_path=module.get('albedo'), finish=finish,
-        clearcoat=module.get('clearcoat', 0), panel_uv=sampled, surface_relief=module.get('surfaceRelief'),
+        clearcoat=module.get('clearcoat', 0), coat_roughness=module.get('coatRoughness'), panel_uv=sampled, surface_relief=module.get('surfaceRelief'),
         cabinet_roughness=module.get('cabinetRoughness'), cabinet_normal=module.get('cabinetNormal'),
         cabinet_roughness_range=module.get('cabinetRoughnessRange'),
         mirror_photo=not aligned_to_worktop and (metres or automatic or bool(
@@ -4431,6 +4431,7 @@ def build_scene(scene, use_ies=True):
             corner_radius=float(m.get('cornerRadiusMm', 0)) / 1000,
             inner_face=m.get('innerFace'),
             clearcoat=m.get('clearcoat', 0),
+            coat_roughness=m.get('coatRoughness'),
             laminate_mappings=laminate_mappings,
             laminate_master_id=m.get('laminateMasterId'),
             photo_anchor=m.get('photoAnchor'),

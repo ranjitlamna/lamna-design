@@ -88,7 +88,7 @@ export function cataloguePanelSheen(name: string, laminateMasterId?: number): 'g
 export const walnutVeneerRoughness = 147 / 255;
 
 /** Nominal display properties when a catalogue entry has no measured PBR maps. */
-export function stockSurface(name: string, sheen?: PanelSheen, laminateMasterId?: number): { roughness: number; metalness: number; clearcoat?: number; surfaceRelief?: 'hpl-suede' } | undefined {
+export function stockSurface(name: string, sheen?: PanelSheen, laminateMasterId?: number): { roughness: number; metalness: number; clearcoat?: number; coatRoughness?: number; surfaceRelief?: 'hpl-suede' } | undefined {
   const finish = name.trim().toLowerCase();
   const stainless = !laminateMasterId && /^(?:ss-finish|stainless[- ]steel)(?:$|[- ])/.test(finish)
     && !/\b(?:laminate|hpl|print|printed|effect|look)\b/.test(finish);
@@ -97,6 +97,8 @@ export function stockSurface(name: string, sheen?: PanelSheen, laminateMasterId?
   if (sheen === 'low-sheen') return { roughness: .56, metalness: stainless ? .8 : 0 };
   if (sheen === 'satin') return { roughness: .36, metalness: stainless ? .8 : 0 };
   if (sheen === 'gloss') return stainless ? { roughness: .14, metalness: .8 } : { roughness: .14, metalness: 0, clearcoat: 1 };
+  if (sheen === 'filled-pore-gloss') return stainless ? { roughness: .14, metalness: .8 }
+    : { roughness: .36, metalness: 0, clearcoat: 1, coatRoughness: .16 };
   if (sheen === 'suede-hpl') return { roughness: .57, metalness: 0, surfaceRelief: 'hpl-suede' };
   if (stainless) return { roughness: .32, metalness: .8 };
   if (laminateMasterId) return { roughness: .45, metalness: 0 };

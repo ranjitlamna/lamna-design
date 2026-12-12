@@ -415,6 +415,7 @@ interface MatOpts extends CabinetSurfaceMaps {
   roughness?: number;
   metalness?: number;
   clearcoat?: number;
+  coatRoughness?: number;
   textureUrl?: string;
   concretePanelJoints?: boolean;
   /**
@@ -568,6 +569,7 @@ function mat(color: string, opts?: MatOpts): THREE.MeshStandardMaterial {
     opts?.roughness ?? 0.7,
     opts?.metalness ?? 0.05,
     opts?.clearcoat ?? 0,
+    opts?.coatRoughness ?? '',
     opts?.textureUrl ?? '',
     opts?.concretePanelJoints ?? false,
     pbr?.albedo ?? '',
@@ -592,7 +594,7 @@ function mat(color: string, opts?: MatOpts): THREE.MeshStandardMaterial {
       opacity: opts?.opacity ?? 1,
     };
     m = opts?.clearcoat ? new THREE.MeshPhysicalMaterial({
-      ...appearance, clearcoat: opts.clearcoat, clearcoatRoughness: nominalRoughness * .7,
+      ...appearance, clearcoat: opts.clearcoat, clearcoatRoughness: opts.coatRoughness ?? nominalRoughness * .7,
     }) : new THREE.MeshStandardMaterial(appearance);
     const repeat = pbr?.repeat ?? 1;
     if (catalogueKey) {
@@ -735,7 +737,7 @@ function mat(color: string, opts?: MatOpts): THREE.MeshStandardMaterial {
       };
       m.customProgramCacheKey = () => 'concrete-panel-joints';
     }
-    if (stockScan && m instanceof THREE.MeshPhysicalMaterial && m.clearcoat > 0) {
+    if (stockScan && opts?.coatRoughness === undefined && m instanceof THREE.MeshPhysicalMaterial && m.clearcoat > 0) {
       const compile = m.onBeforeCompile;
       const program = m.customProgramCacheKey();
       m.onBeforeCompile = function(shader, renderer) {
@@ -5142,7 +5144,7 @@ function ModuleMesh({
     const appearance = customFinish && stockSurface(customFinish.name, undefined, customFinish.id);
     const base = customFinish ? mat(colorForMaterial(customFinish.name, customFinish.id), {
       laminateMasterId: customFinish.id, catalogueMetres: true, metalness: appearance?.metalness,
-      roughness: massingRoughness ?? appearance?.roughness, clearcoat: appearance?.clearcoat, surfaceRelief: appearance?.surfaceRelief,
+      roughness: massingRoughness ?? appearance?.roughness, clearcoat: appearance?.clearcoat, coatRoughness: appearance?.coatRoughness, surfaceRelief: appearance?.surfaceRelief,
     }) : stockVeneer === 'oak' ? mat(color, { oakFront: 'sample', roughness: massingRoughness ?? .45, metalness: 0 })
       : stockVeneer === 'walnut' ? mat(color, { walnutVeneer: 'sample', roughness: massingRoughness ?? stockSurface('Walnut Veneer')?.roughness, metalness: 0 })
       : linkedMassingMaterial ? mat(color, {

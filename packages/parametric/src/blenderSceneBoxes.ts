@@ -45,13 +45,14 @@ export interface BlenderSceneBox {
   roughness?: number;
   cabinetRoughnessRange?: [number, number];
   clearcoat?: number;
+  coatRoughness?: number;
   surfaceRelief?: 'hpl-suede';
   cornerRadiusMm?: number;
   horizontalBrush?: true;
   materialName?: string;
   localMaterialId?: string;
   laminateMasterId?: number;
-  innerFace?: { index: number; id?: number; localMaterialId?: string; name: string; roughness?: number; metalness?: number; clearcoat?: number; surfaceRelief?: 'hpl-suede'; cabinetRoughnessRange?: [number, number] };
+  innerFace?: { index: number; id?: number; localMaterialId?: string; name: string; roughness?: number; metalness?: number; clearcoat?: number; coatRoughness?: number; surfaceRelief?: 'hpl-suede'; cabinetRoughnessRange?: [number, number] };
   edgeBand?: NonNullable<ReturnType<typeof panelEdgeBandSurface>> & { roughness?: number; clearcoat?: number };
   /** Vertical centre in mm. Omit to sit the box on the floor (`height/2`). */
   y?: number;
@@ -150,7 +151,7 @@ function solidToBox(mod: Module, s: Pick<PanelSolid, 'origin' | 'boxSize' | 'mat
     materialName: s.material,
     ...(s.localMaterialId && { localMaterialId: s.localMaterialId }),
     ...(sample && { sample }),
-    ...(surface && { roughness: surface.roughness, metallic: surface.metalness, clearcoat: surface.clearcoat, surfaceRelief: surface.surfaceRelief }),
+    ...(surface && { roughness: surface.roughness, metallic: surface.metalness, clearcoat: surface.clearcoat, ...(surface.coatRoughness !== undefined && { coatRoughness: surface.coatRoughness }), surfaceRelief: surface.surfaceRelief }),
     ...((inner || sheen?.inner || sample?.inner || sample?.outer) && index !== undefined && { innerFace: {
       index, id: innerId, name: innerName,
       ...(!innerId && s.localMaterialId && { localMaterialId: s.localMaterialId }),
@@ -387,7 +388,7 @@ export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Pu
         positions[i + 2] = rotated.z;
       }
       boxes.push({ ...box, innerFace: undefined, edgeBand: undefined, rotation: 0, materialName: face.material,
-        ...(face.material !== box.materialName && { clearcoat: undefined, roughness: undefined, cabinetRoughnessRange: undefined, metallic: undefined, surfaceRelief: undefined, sample: undefined,
+        ...(face.material !== box.materialName && { clearcoat: undefined, coatRoughness: undefined, roughness: undefined, cabinetRoughnessRange: undefined, metallic: undefined, surfaceRelief: undefined, sample: undefined,
           ...cabinetPanelSurface(face.material, undefined, undefined, true) }),
         laminateMasterId: face.material === box.materialName ? box.laminateMasterId : undefined,
         localMaterialId: face.material === box.materialName ? box.localMaterialId : undefined,

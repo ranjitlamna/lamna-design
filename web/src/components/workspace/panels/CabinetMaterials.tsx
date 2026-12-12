@@ -389,6 +389,7 @@ export function CabinetMaterials({ mod, roomId, selectionForm = false }: { mod: 
                     <option value="satin">Satin</option>
                     <option value="suede-hpl">Suede HPL (approximate)</option>
                     <option value="gloss">Gloss</option>
+                    <option value="filled-pore-gloss">Filled-pore gloss</option>
                   </select>
                 </Field>
                 {sheen && finish && <button type="button" className="ws-input text-xs"
