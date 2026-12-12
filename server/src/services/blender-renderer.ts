@@ -1246,7 +1246,7 @@ function plasterVariation(treatment?: Pick<WallTreatment, 'paintSheen' | 'plaste
 
 function mergeSharedWallFinishes(owner: BlenderWall, adjacent: BlenderWall[], link: RenderPassage, roomHeight: number) {
   const texturedFinish = (sheen: BlenderWall['paintSheen']) =>
-    sheen === 'limewash' || sheen === 'fine-plaster' ? sheen : undefined;
+    sheen === 'limewash' || sheen === 'fine-plaster' || sheen === 'trowelled-clay' ? sheen : undefined;
   const retained = owner.finishes?.filter(face => face.side === link.ownerSide) ?? [];
   const back = adjacent.flatMap(wall => {
     const bottom = wall.bottom ?? 0;

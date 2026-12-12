@@ -640,6 +640,38 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                 strength.inputs[1].default_value = .62
                 links.new(projection.outputs['Value'], strength.inputs[0])
                 links.new(strength.outputs['Value'], anisotropy)
+        if finish == 'trowelled-clay':
+            nodes, links = mat.node_tree.nodes, mat.node_tree.links
+            position = nodes.new('ShaderNodeNewGeometry').outputs['Position']
+            repeat = nodes.new('ShaderNodeVectorMath')
+            repeat.operation = 'SCALE'
+            repeat.inputs['Scale'].default_value = .5  # One 2 m scan tile.
+            links.new(position, repeat.inputs[0])
+            coordinates = repeat.outputs[0]
+            albedo = surface_map(mat, 'clay-plaster-color.jpg', coordinates, True, 'sRGB')
+            luma = nodes.new('ShaderNodeRGBToBW')
+            links.new(albedo, luma.inputs[0])
+            pigment = nodes.new('ShaderNodeMath')
+            pigment.operation = 'MULTIPLY_ADD'
+            pigment.inputs[1].default_value = .7 / .298635
+            pigment.inputs[2].default_value = .3
+            links.new(luma.outputs[0], pigment.inputs[0])
+            color = nodes.new('ShaderNodeVectorMath')
+            color.operation = 'SCALE'
+            color.inputs[0].default_value = hex_to_rgba(color_hex)[:3]
+            links.new(pigment.outputs[0], color.inputs['Scale'])
+            clamp = nodes.new('ShaderNodeVectorMath')
+            clamp.operation = 'MINIMUM'
+            clamp.inputs[1].default_value = (1, 1, 1)
+            links.new(color.outputs[0], clamp.inputs[0])
+            links.new(clamp.outputs[0], bsdf.inputs['Base Color'])
+            relief = surface_map(mat, 'clay-plaster-height.png', coordinates, True)
+            bump = nodes.new('ShaderNodeBump')
+            bump.inputs['Distance'].default_value = .002
+            bump.inputs['Strength'].default_value = .65
+            links.new(relief, bump.inputs['Height'])
+            links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
+            links.new(surface_map(mat, 'clay-plaster-roughness.png', coordinates, True), bsdf.inputs['Roughness'])
         if finish in ('interior-paint', 'limewash', 'fine-plaster'):
             # The scan covers a metre. World positions keep its scale continuous over wall openings.
             sheen_scale = roughness / .85
@@ -3377,7 +3409,7 @@ def add_wall_finish(name, face, start_x, start_y, length, thickness, angle):
 
 def wall_paint_finish(wall):
     sheen = wall.get('paintSheen')
-    return sheen if sheen in ('limewash', 'fine-plaster') else 'interior-paint'
+    return sheen if sheen in ('limewash', 'fine-plaster', 'trowelled-clay') else 'interior-paint'
 
 
 def ies_profile_flux(values):

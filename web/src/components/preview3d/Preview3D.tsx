@@ -2017,20 +2017,24 @@ function WallFinishSurface({ chord, face, thickness }: {
 }
 
 function wallPaintMaterial(color: string, sheen: Parameters<typeof wallPaintRoughness>[0], plasterVariationPercent = 100) {
-  if (sheen !== 'fine-plaster') return mat(color, { roughness: wallPaintRoughness(sheen) });
-  const key = 'fine-plaster|' + color + '|' + plasterVariationPercent;
+  const clay = sheen === 'trowelled-clay';
+  if (!clay && sheen !== 'fine-plaster') return mat(color, { roughness: wallPaintRoughness(sheen) });
+  const key = [sheen, color, plasterVariationPercent].join('|');
   const cached = getCachedMaterial(key);
   if (cached) return cached;
   const material = new THREE.MeshStandardMaterial({
     color, roughness: 1,
-    map: loadTex(new URL('../../../../server/scripts/surfaces/plaster-albedo.jpg', import.meta.url).href, true, 1),
-    roughnessMap: loadTex(new URL('../../../../server/scripts/surfaces/paint-rough.png', import.meta.url).href, false, 1),
-    bumpMap: loadTex(new URL('../../../../server/scripts/surfaces/paint-displacement.png', import.meta.url).href, false, 1),
-    bumpScale: .000273,
+    map: loadTex(clay ? new URL('../../../../server/scripts/surfaces/clay-plaster-color.jpg', import.meta.url).href
+      : new URL('../../../../server/scripts/surfaces/plaster-albedo.jpg', import.meta.url).href, true, 1),
+    roughnessMap: loadTex(clay ? new URL('../../../../server/scripts/surfaces/clay-plaster-roughness.png', import.meta.url).href
+      : new URL('../../../../server/scripts/surfaces/paint-rough.png', import.meta.url).href, false, 1),
+    bumpMap: loadTex(clay ? new URL('../../../../server/scripts/surfaces/clay-plaster-height.png', import.meta.url).href
+      : new URL('../../../../server/scripts/surfaces/paint-displacement.png', import.meta.url).href, false, 1),
+    bumpScale: clay ? .0013 : .000273,
   });
-  material.customProgramCacheKey = () => 'fine-plaster';
+  material.customProgramCacheKey = () => clay ? 'trowelled-clay' : 'fine-plaster';
   material.onBeforeCompile = shader => {
-    shader.uniforms.plasterVariation = { value: .55 * plasterVariationPercent / 100 };
+    shader.uniforms.plasterVariation = { value: clay ? .7 : .55 * plasterVariationPercent / 100 };
     shader.fragmentShader = 'uniform float plasterVariation;\n' + shader.fragmentShader;
     shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `
       #include <uv_vertex>
@@ -2039,15 +2043,17 @@ function wallPaintMaterial(color: string, sheen: Parameters<typeof wallPaintRoug
       vec2 plasterUv = plasterNormal.y > max(plasterNormal.x, plasterNormal.z)
         ? vec2(plasterPoint.x, -plasterPoint.z)
         : vec2(plasterNormal.x > plasterNormal.z ? -plasterPoint.z : plasterPoint.x, plasterPoint.y);
-      vMapUv = plasterUv;
-      vRoughnessMapUv = plasterUv;
-      vBumpMapUv = plasterUv;
+      vMapUv = plasterUv * ${clay ? '0.5' : '1.0'};
+      vRoughnessMapUv = vMapUv;
+      vBumpMapUv = vMapUv;
     `);
     shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>',
       THREE.ShaderChunk.map_fragment.replace('diffuseColor *= sampledDiffuseColor;',
-        'diffuseColor.rgb = min(vec3(1.0), diffuseColor.rgb * mix(1.0, dot(sampledDiffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)) / 0.248, plasterVariation));'));
-    shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>',
-      'float roughnessFactor = mix(0.51, 0.86, texture2D(roughnessMap, vRoughnessMapUv).g);');
+        `diffuseColor.rgb = min(vec3(1.0), diffuseColor.rgb * mix(1.0, dot(sampledDiffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)) / ${clay ? '0.298635' : '0.248'}, plasterVariation));`));
+    if (!clay) {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>',
+        'float roughnessFactor = mix(0.51, 0.86, texture2D(roughnessMap, vRoughnessMapUv).g);');
+    }
   };
   setCachedMaterial(key, material);
   return material;

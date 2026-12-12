@@ -949,7 +949,7 @@ export type WallSideTreatment = z.infer<typeof WallSideTreatmentSchema>;
 
 export const WindowFrameSheenSchema = z.enum(['matte', 'satin', 'gloss']);
 
-export const WallPaintSheenSchema = z.enum(['matte', 'eggshell', 'satin', 'limewash', 'fine-plaster']);
+export const WallPaintSheenSchema = z.enum(['matte', 'eggshell', 'satin', 'limewash', 'fine-plaster', 'trowelled-clay']);
 export type WallPaintSheen = z.infer<typeof WallPaintSheenSchema>;
 
 export const WallLaminateSchema = ProjectLaminateSchema.extend({

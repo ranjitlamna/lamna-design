@@ -273,6 +273,7 @@ export function WallInspector({ wallId }: { wallId: string }) {
           <option value="satin">Satin</option>
           <option value="limewash">Limewash</option>
           <option value="fine-plaster">Fine plaster</option>
+          <option value="trowelled-clay">Trowelled clay</option>
         </select>
       </Field>
       {treatment?.paintSheen === 'fine-plaster' && <NumberField label="Plaster colour variation" unit="%"

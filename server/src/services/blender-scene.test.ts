@@ -476,7 +476,7 @@ it('keeps wall paint colour and applies its sheen to both the base wall and a si
     finishes: [expect.objectContaining({ paintColor: '#dddddd', paintRoughness: .38 })] });
 });
 
-it.each([['limewash', .96], ['fine-plaster', .85]] as const)(
+it.each([['limewash', .96], ['fine-plaster', .85], ['trowelled-clay', .85]] as const)(
   'preserves a saved %s finish on wall chords and painted side overrides', (paintSheen, paintRoughness) => {
   const source = JSON.parse(state);
   const room = source.rooms[0];
