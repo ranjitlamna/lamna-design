@@ -167,7 +167,11 @@ export function homePropParts(catalogId: string, w: number, d: number, h: number
     const neckHeight = Math.min(18, globe * .09);
     const fitterHeight = lipDepth + neckHeight;
     const hub = multi ? Math.max(h*.34, globe + neckHeight + (linear ? h*.1 : 0)) : h-18;
-    part('cylinder',0,h-9,0,Math.min(w*.45,130),18,Math.min(d*.65,130),brass,.3,.77);
+    const canopyTop = h + pendantCableExtension;
+    part('cylinder',0,canopyTop-9,0,Math.min(w*.45,130),18,Math.min(d*.65,130),brass,.3,.77);
+    if (pendantCableExtension > 0) {
+      part('cylinder',0,h-18+pendantCableExtension/2,0,4,pendantCableExtension,4,'#383632',.73);
+    }
     if (multi) part('cylinder',0,(hub+h-18)/2,0,9,h-18-hub,9,brass,.29,.77);
     if (linear) part('box',0,hub,0,w-globe,14,14,brass,.29,.77);
     for (let i=0; i<count; i++) {

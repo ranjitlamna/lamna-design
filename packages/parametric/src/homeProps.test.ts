@@ -55,6 +55,33 @@ it('extends the resized bell pendant cable to the finished ceiling without movin
   expect(catalogFurnitureParts({ ...tube, pendantCableExtensionMm: 150 })).toEqual(catalogFurnitureParts(tube));
 });
 
+it.each(['lt-pendant-small', 'lt-pendant-large'])('extends %s without moving the globe, fitter or optical source', slug => {
+  const testRoom = { ...room, falseCeiling: {
+    enabled: true, dropMm: 120,
+    polygon: [{ x: 0, y: 0 }, { x: 5000, y: 0 }, { x: 5000, y: 3000 }, { x: 0, y: 3000 }],
+  } } as Space;
+  const pendant = {
+    ...placeCatalogDecor(entry(slug), testRoom, point, 'globe'),
+    z: 1840,
+    scale: .8,
+    sizeFactors: { width: .9, depth: .9, height: 1.15 },
+    lamp: { on: true, lumens: 150, kelvin: 2800, globeFinish: 'etched' as const },
+  };
+  const extension = pendantCableExtensionToCeiling(testRoom, pendant)!;
+  expect(extension).toBeGreaterThan(0);
+  const extended = DecorInstanceSchema.parse({ ...pendant, pendantCableExtensionMm: extension });
+  const [stockCanopy, ...stockFixture] = catalogFurnitureParts(pendant);
+  const [canopy, cable, ...fixture] = catalogFurnitureParts(extended);
+  const top = (part: typeof canopy) => part!.center[1] + part!.size[1] / 2;
+  expect(top(canopy)).toBeCloseTo(2680);
+  expect(canopy!.size).toEqual(stockCanopy!.size);
+  expect(cable!.size[1]).toBeCloseTo(extension);
+  expect(top(cable)).toBeCloseTo(top(canopy) - canopy!.size[1]);
+  expect(top(cable) - cable!.size[1]).toBeCloseTo(top(stockCanopy) - stockCanopy!.size[1]);
+  expect(fixture).toEqual(stockFixture);
+  expect(ceilingDecorElevation(testRoom, extended)).toBeCloseTo(pendant.z);
+});
+
 it('places a timber slat panel against a solid wall and keeps its physical gaps and adjustable finish', () => {
   const wall = { id: 'back', start: { x: 0, y: 0 }, end: { x: 4000, y: 0 }, height: 2700, thickness: 120 };
   const testRoom = { ...room, walls: [wall,

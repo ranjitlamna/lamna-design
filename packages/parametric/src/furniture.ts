@@ -219,7 +219,7 @@ export function supportsBackSilveredMirror(item: DecorInstance): boolean {
 }
 
 export function supportsPendantCableExtension(item: DecorInstance): boolean {
-  return item.catalogItemId === 'built-in:decor:lt-pendant-bell' && !item.catalogModel?.modelUrl;
+  return !item.catalogModel?.modelUrl && /^built-in:decor:lt-pendant-(bell|small|large)$/.test(item.catalogItemId);
 }
 
 /** The shower's catalogue height is its installation height above the finished floor.
