@@ -2121,6 +2121,7 @@ export const SpaceSchema = z.object({
   floorFinishMirror: z.boolean().optional(),
   floorFinishSheen: TileFinishSchema.optional(),
   structurePaintColor: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
+  ceilingPaintColor: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
   windowFrameColor: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
   windowFrameSheen: WindowFrameSheenSchema.optional(),
   wallSkirting: z.object({

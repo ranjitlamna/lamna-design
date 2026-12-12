@@ -32,6 +32,7 @@ export function RoomInspector() {
   const addFloorTiling = useDesignStore((s) => s.addFloorTiling);
   const setRoomWallSkirting = useDesignStore((s) => s.setRoomWallSkirting);
   const setRoomStructurePaint = useDesignStore((s) => s.setRoomStructurePaint);
+  const setRoomCeilingPaint = useDesignStore((s) => s.setRoomCeilingPaint);
   const setRoomWindowFrameColor = useDesignStore((s) => s.setRoomWindowFrameColor);
   const setRoomWindowFrameSheen = useDesignStore((s) => s.setRoomWindowFrameSheen);
   const setRoomServicePoints = useDesignStore((s) => s.setRoomServicePoints);
@@ -240,6 +241,13 @@ export function RoomInspector() {
           {room.structurePaintColor && <ColorField label="Beam and column paint" value={room.structurePaintColor}
             onChange={color => setRoomStructurePaint(roomId, color)} />}
         </>
+      )}
+      <ColorField label="Structural ceiling colour" value={room.ceilingPaintColor ?? ROOM_CEILING_PAINT_COLOR}
+        onChange={color => setRoomCeilingPaint(roomId, color === ROOM_CEILING_PAINT_COLOR ? undefined : color)} />
+      {room.ceilingPaintColor && (
+        <button type="button" className="ws-btn" onClick={() => setRoomCeilingPaint(roomId, undefined)}>
+          Use default ceiling colour
+        </button>
       )}
       <Field label="Floor material">
         <select className="ws-input" aria-label="Floor material" value={room.floorFinishId ?? ''} onChange={event => {

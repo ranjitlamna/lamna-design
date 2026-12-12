@@ -218,6 +218,7 @@ interface BlenderRoom {
     coveHeight: number; coveColor: string;
     concealedCove?: typeof CONCEALED_COVE_GEOMETRY;
   };
+  ceilingPaintColor?: Space['ceilingPaintColor'];
   floorOutline?: Array<{x: number; y: number}>;
   floorFinish?: { polygon: Array<{x: number; y: number}>; materialId: string; materialName: string; color: string;
     repeat?: Space['floorFinishRepeat']; mirrored?: boolean; albedo?: string; roughnessMap?: string; normalMap?: string;
@@ -734,6 +735,7 @@ export function projectStateToScene(
       return beam.success ? [beam.data] : [];
     }) : [];
     const structurePaint = SpaceSchema.shape.structurePaintColor.safeParse(r.structurePaintColor);
+    const ceilingPaint = SpaceSchema.shape.ceilingPaintColor.safeParse(r.ceilingPaintColor);
     const structures = roomStructureBoxes({ columns, beams,
       structurePaintColor: structurePaint.success ? structurePaint.data : undefined }, height);
     const sweeps = Array.isArray(r.sweepSolids) ? r.sweepSolids.flatMap(raw => {
@@ -819,6 +821,7 @@ export function projectStateToScene(
           canUseConcealedCove(ceilingRoom) && { concealedCove: CONCEALED_COVE_GEOMETRY }),
       } : undefined,
       ...(floorOutline && { floorOutline }),
+      ...(floorOutline && ceilingPaint.success && ceilingPaint.data && { ceilingPaintColor: ceilingPaint.data }),
       ...(floorOutline && floorId && floorName && { floorFinish: { materialId: floorId, materialName: floorName,
         color: floorFinishFallbackColor(floorName, floorId.startsWith('lp-')), polygon: floorOutline,
         ...(floorRoughness !== undefined && { roughness: floorRoughness, roughnessRange: cabinetRoughnessMapRange(floorRoughness) }),

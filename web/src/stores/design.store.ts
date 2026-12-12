@@ -183,6 +183,7 @@ export interface DesignStore {
   setRoomFloorFinishMirror: (id: string, mirror: boolean) => void;
   setRoomWallSkirting: (id: string, skirting: Space['wallSkirting']) => void;
   setRoomStructurePaint: (id: string, color: Space['structurePaintColor']) => void;
+  setRoomCeilingPaint: (id: string, color: Space['ceilingPaintColor']) => void;
   setRoomWindowFrameColor: (id: string, color: Space['windowFrameColor']) => void;
   setRoomWindowFrameSheen: (id: string, sheen: Space['windowFrameSheen']) => void;
   setRoomServicePoints: (id: string, points: NonNullable<Space['servicePoints']>) => void;
@@ -824,6 +825,15 @@ export const useDesignStore = create<DesignStore>()(
           const r = s.state.rooms.find((x) => x.id === id);
           if (!r) return;
           r.wallSkirting = skirting;
+          s.revision += 1;
+        }),
+
+      setRoomCeilingPaint: (id, color) =>
+        set((s) => {
+          const room = s.state.rooms.find(room => room.id === id);
+          if (!room || room.ceilingPaintColor === color) return;
+          if (color) room.ceilingPaintColor = color;
+          else delete room.ceilingPaintColor;
           s.revision += 1;
         }),
 

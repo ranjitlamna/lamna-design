@@ -4337,7 +4337,8 @@ def build_scene(scene, use_ies=True):
             # Above-ceiling views retain the open-top cutaway.
             physical_ceiling = rh + (.001 if room.get('ceiling') else 0)
             lid = horizontal_surface('Room ceiling', outline, physical_ceiling, facing_up=False)
-            lid.materials.append(make_pbr_material('Ceiling paint', '#f8f6f2', roughness=0.85, finish='interior-paint'))
+            lid.materials.append(make_pbr_material('Ceiling paint', room.get('ceilingPaintColor', '#f8f6f2'),
+                                                   roughness=0.85, finish='interior-paint'))
     else:
         add_box('Floor', (rw, rd, 0.02), (room.get('minX', 0)/1000 + rw/2, room.get('minZ', 0)/1000 + rd/2, -0.01),
                 color='#cbb18a', roughness=0.7)
