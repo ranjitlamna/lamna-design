@@ -4,6 +4,27 @@ import { builtInFurnitureModelUrl, catalogFurnitureOutline, catalogFurniturePart
 import { pointInPolygon } from './placementWarnings.js';
 import { DECOR_SEED } from './decorCatalog.js';
 
+it('changes only the tabletop clearcoat when choosing varnished oak', () => {
+  const table = { id: 'table', catalogItemId: 'built-in:decor:studio-ivory-oak-dining-table',
+    position: { x: 1600, y: 1200 }, z: 0, orientation: 90, scale: 1.2 };
+  const oiled = 'Oiled oak tabletop';
+  const varnished = 'Varnished oak tabletop';
+  expect(furnitureFinishVariants(table)).toEqual([oiled, varnished]);
+  expect(furnitureModelFit({ ...table, supplierVariant: varnished })).toEqual(furnitureModelFit(table));
+  const glb = readFileSync(new URL('../../../web/public/furniture/studio-ivory-oak-dining-table.glb', import.meta.url));
+  const asset = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)));
+  const variants = 'KHR_materials_variants';
+  const coating = 'KHR_materials_clearcoat';
+  expect(asset.extensions[variants].variants).toEqual([{ name: oiled }, { name: varnished }]);
+  const [top, frame] = asset.meshes[0].primitives;
+  const [{ material: base }, { material: sealed }] = top.extensions[variants].mappings;
+  expect(top.extensions[variants].mappings).toEqual([{ material: base, variants: [0] }, { material: sealed, variants: [1] }]);
+  expect(frame.extensions?.[variants]).toBeUndefined();
+  expect(asset.materials[base].extensions[coating]).toEqual({ clearcoatFactor: .25, clearcoatRoughnessFactor: .23 });
+  expect(asset.materials[sealed]).toEqual({ ...asset.materials[base], name: varnished,
+    extensions: { ...asset.materials[base].extensions, [coating]: { clearcoatFactor: .9, clearcoatRoughnessFactor: .23 } } });
+});
+
 it.each([
   'studio-channel-lumbar', 'studio-quilted-euro', 'studio-linen-bolster',
   'studio-round-tufted-cushion', 'studio-layered-bed-pillows', 'studio-hanging-linen-shirt',

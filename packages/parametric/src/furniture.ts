@@ -249,7 +249,7 @@ export function furnitureFinishVariants(item: DecorInstance): string[] {
   if (item.catalogItemId === linenShirtId) return [wovenShirtFinish];
   if (item.catalogItemId === callaArrangementId) return [clearVaseFinish];
   if (item.catalogItemId === leaningLinenPillowId) return [fullLoftFinish];
-  if (item.catalogItemId === 'built-in:decor:studio-ivory-oak-dining-table') return ['Oiled oak tabletop'];
+  if (item.catalogItemId === 'built-in:decor:studio-ivory-oak-dining-table') return ['Oiled oak tabletop', 'Varnished oak tabletop'];
   if (item.catalogItemId === terraceBalustradeId) return ['Matte charcoal powder coat'];
   if (item.catalogItemId === 'built-in:decor:studio-potted-plant-02') return ['Graphite planter'];
   if (item.catalogItemId === 'built-in:decor:studio-potted-olive-tree') return ['Terracotta planter'];
