@@ -479,6 +479,8 @@ export interface FurniturePart {
   color: string;
   roughness: number;
   metalness?: number;
+  clearcoat?: number;
+  coatRoughness?: number;
   finish?: 'wood' | 'stained-teak-veneer' | 'rug-binding' | 'rug-pile' | 'rug-heathered-pile' | 'rug-chevron-weave' | 'rug-scanned-wool' | 'brushed-steel' | 'appliance-enamel' | 'lamp-shade' | 'mattress-ticking' | 'pendant-clear-globe' | 'pendant-etched-globe' | 'pendant-inner-lamp' | 'oven-door-glass';
   veneerRoughnessOverride?: true;
   rugTextureScalePercent?: number;
@@ -765,9 +767,13 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
       const editableTable = supportsDiningTableEdge(item);
       const tabletopRoughness = editableTable ? item.tabletopRoughness : undefined;
       box(0, h - 22.5, 0, w, 45, d, item.tint ?? wood, tabletopRoughness ?? .6, round ? 'cylinder' : 'box');
-      if (stain && tabletopRoughness !== undefined) parts.at(-1)!.veneerRoughnessOverride = true;
+      const top = parts.at(-1)!;
+      if (stain && tabletopRoughness !== undefined) top.veneerRoughnessOverride = true;
+      if (editableTable && item.tabletopVarnish) {
+        top.clearcoat = .9;
+        top.coatRoughness = item.tabletopVarnish === 'gloss' ? .14 : .32;
+      }
       if (item.tableEdgeRadiusMm && editableTable) {
-        const top = parts.at(-1)!;
         top.cornerRadiusMm = item.tableEdgeRadiusMm * Math.min(sx, sy, sz);
         if (round) top.mesh = easedRoundTabletop(...top.size, top.cornerRadiusMm);
       }

@@ -2848,7 +2848,8 @@ function FurniturePartMaterial({ part, sheen = 0 }: { part: FurniturePart; sheen
       thickness={part.size[2] * M} attenuationColor={part.color} attenuationDistance={0.005} />;
   }
   return <meshPhysicalMaterial color={part.color} roughness={part.roughness} metalness={part.metalness ?? 0}
-    clearcoat={part.finish === 'appliance-enamel' ? .35 : 0} clearcoatRoughness={.18}
+    clearcoat={part.finish === 'appliance-enamel' ? .35 : part.clearcoat ?? 0}
+    clearcoatRoughness={part.coatRoughness ?? .18}
     sheen={sheen} sheenColor={part.color}
     {...(part.finish === 'brushed-steel' ? furnitureBrush : {})} />;
 }
@@ -2879,7 +2880,9 @@ function FurniturePrimitivePart({ part }: { part: FurniturePart }) {
   return <mesh position={[part.center[0]*M, part.center[1]*M, part.center[2]*M]}
     rotation={[0, part.yaw, 0]} scale={[part.size[0]*M, part.size[1]*M, part.size[2]*M]}
     material={isMappedRug(part.finish) ? mappedRugMaterial(part, part.finish, true)
-      : part.emission || brushed || ovenGlass ? undefined : mat(part.color, { roughness: part.roughness, metalness: part.metalness })}
+      : part.emission || brushed || ovenGlass ? undefined : mat(part.color, {
+        roughness: part.roughness, metalness: part.metalness, clearcoat: part.clearcoat, coatRoughness: part.coatRoughness,
+      })}
     castShadow={part.finish !== 'pendant-inner-lamp' && !ovenGlass} receiveShadow>
     {part.emission ? <meshStandardMaterial color={part.color} roughness={part.roughness} emissive={part.color} emissiveIntensity={part.emission} /> :
       brushed || ovenGlass ? <FurniturePartMaterial part={part} /> : null}

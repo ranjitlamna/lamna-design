@@ -506,6 +506,19 @@ export function OutlinerPanel() {
                             onClick={() => useDesignStore.getState().updateDecor(room.id, item.id, { tabletopRoughness: undefined })}>
                             Use material roughness
                           </button>}
+                          <Field label="Tabletop varnish">
+                            <select aria-label="Tabletop varnish" className="ws-input" value={item.tabletopVarnish ?? ''} disabled={workflowLocked}
+                              onChange={event => {
+                                const choice = event.target.value;
+                                useDesignStore.getState().updateDecor(room.id, item.id, {
+                                  tabletopVarnish: choice === 'satin' || choice === 'gloss' ? choice : undefined,
+                                });
+                              }}>
+                              <option value="">Material default</option>
+                              <option value="satin">Satin varnish</option>
+                              <option value="gloss">Gloss varnish</option>
+                            </select>
+                          </Field>
                         </>}
                         {supportsCeramicGlaze(item) && <Field label="Ceramic finish">
                           <select aria-label="Ceramic finish" className="ws-input" value={item.ceramicGlaze ?? ''} disabled={workflowLocked}

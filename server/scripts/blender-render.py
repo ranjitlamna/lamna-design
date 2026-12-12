@@ -4584,6 +4584,7 @@ def build_scene(scene, use_ies=True):
                             for j in range(0, len(ns), 3)])
                     mesh.materials.append(make_pbr_material(name, part['color'], part['roughness'],
                         metallic=part.get('metalness', 0), finish=part.get('finish', ''),
+                        clearcoat=part.get('clearcoat', 0), coat_roughness=part.get('coatRoughness'),
                         veneer_roughness_override=part.get('veneerRoughnessOverride', False)))
                     if part.get('backSilveredMirror') and bpy.context.scene.render.engine == 'CYCLES':
                         assign_back_silvered_faces(obj, obj)
@@ -4609,6 +4610,7 @@ def build_scene(scene, use_ies=True):
                     finish = 'teak-veneer'
                 furniture_box = add_box(name, (w, d, h), location, -part['yaw'], part['color'], part['roughness'], part.get('metalness', 0),
                                         finish=finish, corner_radius=part.get('cornerRadiusMm', 0) / 1000, sheen=part.get('sheen', 0),
+                                        clearcoat=part.get('clearcoat', 0), coat_roughness=part.get('coatRoughness'),
                                         rug_texture_scale_percent=part.get('rugTextureScalePercent', 100),
                                         veneer_roughness_override=part.get('veneerRoughnessOverride', False))
                 if finish == 'oven-door-glass':
@@ -4689,6 +4691,7 @@ def build_scene(scene, use_ies=True):
                 shade = make_pbr_material(name, surface_color, part['roughness'], part.get('metalness', 0),
                     finish=part.get('upholstery') or part.get('finish', ''), sheen=part.get('sheen', 0),
                     emission=part.get('emission', 0) * lamp_output,
+                    clearcoat=part.get('clearcoat', 0), coat_roughness=part.get('coatRoughness'),
                     rug_texture_scale_percent=part.get('rugTextureScalePercent', 100),
                     veneer_roughness_override=part.get('veneerRoughnessOverride', False))
             if not glass_globe and (part.get('lightBulb') or inner_lamp) and lamp_output > 0 and use_ies:
