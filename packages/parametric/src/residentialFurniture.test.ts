@@ -75,16 +75,17 @@ it('fits the folded duvet and provides sampled support without changing the bed 
   expect(residentialSupportHeight(folded, point.x, point.y)).toBeLessThan(700);
 });
 
-it('preserves the folded duvet footprint and tints a draped woven throw independently', () => {
-  const bed = placeCatalogDecor(model('studio-bed-channel-floor-length'), room, point, 'bed');
-  const folded = DecorInstanceSchema.parse({ ...bed, duvetStyle: 'folded' });
-  const draped = DecorInstanceSchema.parse({ ...folded, duvetStyle: 'folded-with-throw', duvetThrowColor: '#5b554b' });
-  expect(furnitureModelUrl(draped)).toBe('/furniture/studio-bed-channel-floor-length-folded-with-throw.glb');
-  expect(furnitureModelFit(draped)).toEqual(furnitureModelFit(folded));
-  expect(supplierThrowUpholstery(draped)).toMatchObject({ color: '#5b554b', materialPrefix: 'Woven accent throw' });
-  expect(supplierThrowUpholstery(folded)).toBeUndefined();
-  expect(residentialSupportHeight(draped, point.x, point.y)).toBeGreaterThan(450);
-});
+it.each(['folded-with-throw', 'folded-with-floor-throw'] as const)(
+  'preserves the folded duvet footprint and tints the woven throw in %s', duvetStyle => {
+    const bed = placeCatalogDecor(model('studio-bed-channel-floor-length'), room, point, 'bed');
+    const folded = DecorInstanceSchema.parse({ ...bed, duvetStyle: 'folded' });
+    const draped = DecorInstanceSchema.parse({ ...folded, duvetStyle, duvetThrowColor: '#5b554b' });
+    expect(furnitureModelUrl(draped)).toBe(`/furniture/studio-bed-channel-floor-length-${duvetStyle}.glb`);
+    expect(furnitureModelFit(draped)).toEqual(furnitureModelFit(folded));
+    expect(supplierThrowUpholstery(draped)).toMatchObject({ color: '#5b554b', materialPrefix: 'Woven accent throw' });
+    expect(supplierThrowUpholstery(folded)).toBeUndefined();
+    expect(residentialSupportHeight(draped, point.x, point.y)).toBeGreaterThan(450);
+  });
 
 it('places every residential style on the floor at its advertised dimensions, with a usable seat or mattress', () => {
   for (const collection of residentialCollections) for (const [slug,,width,depth,height] of collection.models) {

@@ -2,6 +2,7 @@
 
 After Blender's -- separator, pass the folded bed GLB, output GLB and
 long-drape-with-throw GLB in that order. The latter supplies the fabric.
+Append --floor-throw to bake the longer and heavier drop.
 """
 import math
 from pathlib import Path
@@ -11,7 +12,9 @@ import bpy
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-source, output, material_source = map(Path, sys.argv[sys.argv.index("--") + 1:])
+arguments = sys.argv[sys.argv.index("--") + 1:]
+floor_throw = arguments[-1:] == ["--floor-throw"]
+source, output, material_source = map(Path, arguments[:-1] if floor_throw else arguments)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=str(source))
 bpy.context.view_layer.update()
@@ -59,13 +62,16 @@ def cloth_surface(obj):
 
 duvet_surface = cloth_surface(folded)
 rows, columns = 73, 51
+left_x, width, foot_offset = (-.54, 1.16, .66) if floor_throw else (-.48, 1.04, .60)
+foot_y, length, diagonal = (-1.48, 1.32, .18) if floor_throw else (-1.38, 1.21, .17)
+fold_depth, fold_frequency, fold_phase = (.052, 25, 16) if floor_throw else (.039, 29, 15)
 vertices, faces, coordinates = [], [], []
 for row in range(rows):
     t = row/(rows-1)
     for col in range(columns):
         s = col/(columns-1)
-        x = -.48 + 1.04*s + .60*(1-t)
-        y = -1.38 + 1.21*t + .17*(s-.48)
+        x = left_x + width*s + foot_offset*(1-t)
+        y = foot_y + length*t + diagonal*(s-.48)
         # Bias the fabric diagonally and feed a little slack into the foot
         # and shoulder. The simulation resolves the sheet against the bed.
         x += .042*math.sin(2.9*t+.42) * (2*s-1)**2
@@ -73,7 +79,7 @@ for row in range(rows):
         foot = max(0, (-y-.84)/.55)
         z = .74 + .09*math.exp(-((t-.78-.12*s)/.12)**2)*(.37+.63*math.sin(math.pi*s)**2)
         z += .043*math.sin(16*s+13*t) * math.sin(math.pi*t) * (.35+.65*side)
-        z += .039*math.sin(29*s-15*t)*min(1, side+foot)
+        z += fold_depth*math.sin(fold_frequency*s-fold_phase*t)*min(1, side+foot)
         if row >= rows - 14:
             below, _, _, _ = duvet_surface.ray_cast(Vector((x, y, 1)), Vector((0, 0, -1)))
             if below is not None:
@@ -101,11 +107,11 @@ for row in range(rows-4,rows):
         hold.add([row*columns+col],(.08,.21,.31,.56)[row-(rows-4)],"REPLACE")
 cloth = duvet.modifiers.new("Linen settle", "CLOTH")
 cloth.settings.quality = 8
-cloth.settings.mass = .32
+cloth.settings.mass = .43 if floor_throw else .32
 cloth.settings.tension_stiffness = 25
 cloth.settings.compression_stiffness = 21
 cloth.settings.shear_stiffness = 11
-cloth.settings.bending_stiffness = .25
+cloth.settings.bending_stiffness = .34 if floor_throw else .25
 cloth.settings.vertex_group_mass = hold.name
 cloth.collision_settings.distance_min = .009
 cloth.collision_settings.use_self_collision = True
@@ -114,7 +120,7 @@ cloth.collision_settings.collision_quality = 4
 
 scene = bpy.context.scene
 scene.render.fps = 24
-for frame in range(1, 43):
+for frame in range(1, 49 if floor_throw else 43):
     scene.frame_set(frame)
     if frame % 6 == 0:
         print("Settled frame", frame, flush=True)
