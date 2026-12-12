@@ -253,6 +253,7 @@ export function furnitureFinishVariants(item: DecorInstance): string[] {
   if (item.catalogItemId === terraceBalustradeId) return ['Matte charcoal powder coat'];
   if (item.catalogItemId === 'built-in:decor:studio-potted-plant-02') return ['Graphite planter'];
   if (item.catalogItemId === 'built-in:decor:studio-potted-olive-tree') return ['Terracotta planter'];
+  if (item.catalogItemId === 'built-in:decor:studio-coffee-table-round-01') return ['Polished stone tabletop'];
   return item.catalogItemId === 'built-in:decor:sofa-3seat'
     ? ['Champagne', 'Navy', 'Gray', 'Black', 'Pale Pink'] : [];
 }

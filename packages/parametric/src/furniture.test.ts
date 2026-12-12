@@ -86,6 +86,33 @@ it.each([
   expect(mappedNodes).toEqual(nodes.map(node => ({ node, material: supplierVariant, variants: [0] })));
 });
 
+it('limits the polished coffee table finish to the stone slab', () => {
+  const table = { id: 'coffee', catalogItemId: 'built-in:decor:studio-coffee-table-round-01',
+    position: { x: 1500, y: 1200 }, z: 0, orientation: 0, scale: 1 };
+  const [supplierVariant] = furnitureFinishVariants(table);
+  expect(supplierVariant).toBe('Polished stone tabletop');
+  const polished = { ...table, supplierVariant };
+  expect(furnitureModelUrl(polished)).toBe(furnitureModelUrl(table));
+  expect(furnitureModelFit(polished)).toEqual(furnitureModelFit(table));
+  const bytes = readFileSync(new URL('../../../web/public' + furnitureModelUrl(table), import.meta.url));
+  const asset = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)));
+  const extension = 'KHR_materials_variants';
+  expect(asset.extensions[extension].variants).toEqual([{ name: supplierVariant }]);
+  const [slab, support] = asset.meshes[0].primitives;
+  expect(slab.material).toBe(support.material);
+  expect(slab.attributes).toEqual(support.attributes);
+  expect(support.extensions?.[extension]).toBeUndefined();
+  const slabIndices = asset.accessors[slab.indices];
+  const supportIndices = asset.accessors[support.indices];
+  expect(slabIndices.bufferView).toBe(supportIndices.bufferView);
+  expect(supportIndices.byteOffset).toBe(slabIndices.count * 2);
+  const [mapping] = slab.extensions[extension].mappings;
+  expect(mapping.variants).toEqual([0]);
+  const original = asset.materials[slab.material].pbrMetallicRoughness;
+  const finish = asset.materials[mapping.material].pbrMetallicRoughness;
+  expect(finish).toEqual({ ...original, roughnessFactor: .46, metallicFactor: 0 });
+});
+
 it('retains wood grain on a stained tabletop without changing its shape or legs', () => {
   const table = { id: 'table', catalogItemId: 'built-in:decor:dining-6',
     position: { x: 1500, y: 1200 }, z: 0, orientation: 90, scale: 1, tint: '#857568' };
