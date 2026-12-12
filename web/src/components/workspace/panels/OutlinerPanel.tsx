@@ -389,6 +389,9 @@ export function OutlinerPanel() {
                           <NumberField label="Blind slat tilt" unit="°" min={-80} max={80} precision={0}
                             value={item.blindSlatTiltDeg ?? 0} disabled={workflowLocked}
                             onChange={blindSlatTiltDeg => useDesignStore.getState().updateDecor(room.id, item.id, { blindSlatTiltDeg })} />
+                          <NumberField label="Blind drop" unit="%" min={0} max={100} precision={0}
+                            value={item.blindDropPercent ?? 100} disabled={workflowLocked}
+                            onChange={blindDropPercent => useDesignStore.getState().updateDecor(room.id, item.id, { blindDropPercent })} />
                           <button type="button" className="ws-btn" disabled={workflowLocked} onClick={() => {
                             const fit = refitBlindToWindow(room, item);
                             if (!fit) { toast.info('Move the blind near a visible window to fit it.'); return; }

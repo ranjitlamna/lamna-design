@@ -14,7 +14,7 @@ const corners = [
 
 /** The preview and renderer use the same solid slat geometry. */
 export function venetianBlindParts(width: number, depth: number, height: number, color: string,
-  tiltDeg: number, factors: DecorInstance['sizeFactors']): FurniturePart[] {
+  tiltDeg: number, dropPercent: number, factors: DecorInstance['sizeFactors']): FurniturePart[] {
   const heightFactor = factors?.height ?? 1;
   const depthFactor = factors?.depth ?? 1;
   const drop = height * heightFactor;
@@ -26,14 +26,23 @@ export function venetianBlindParts(width: number, depth: number, height: number,
   const thickness = Math.min(.9, chord * .075);
   const count = Math.max(1, Math.floor(span / 44));
   const margin = Math.min(span / 2, (chord + thickness) / 2 + .5);
+  const stackPitch = Math.min(thickness + .65, span / (2 * count));
+  const lift = (span - count * stackPitch) * (1 - dropPercent / 100);
+  const openSpan = span - lift;
   const tilt = tiltDeg * Math.PI / 180;
   const sin = Math.sin(tilt), cos = Math.cos(tilt);
+  const slatHalfHeight = (thickness * cos + chord * Math.abs(sin)) / 2;
   const mesh: NonNullable<FurniturePart['mesh']> = { positions: [], indices: [] };
   for (let index = 0; index < count; index++) {
     const y = count === 1 ? 0 : -span / 2 + margin + index * (span - 2 * margin) / (count - 1);
+    // Rising bottom rail collects the lowest slats into a flat stack.
+    const stacked = -span / 2 + lift + (index + .5) * stackPitch;
+    const collected = lift > 0 && stacked >= y - slatHalfHeight;
+    const centre = Math.max(y, stacked) - lift / 2;
+    const sinSlat = collected ? 0 : sin, cosSlat = collected ? 1 : cos;
     const vertices = corners.map(([x, side, edge]) => [x * .5,
-      (y + side * thickness / 2 * cos - edge * chord / 2 * sin) / span,
-      (side * thickness / 2 * sin + edge * chord / 2 * cos) / railDepth]);
+      (centre + side * thickness / 2 * cosSlat - edge * chord / 2 * sinSlat) / openSpan,
+      (side * thickness / 2 * sinSlat + edge * chord / 2 * cosSlat) / railDepth]);
     for (const face of faces) {
       const offset = mesh.positions.length / 3;
       for (const corner of face) mesh.positions.push(...vertices[corner]!);
@@ -44,11 +53,11 @@ export function venetianBlindParts(width: number, depth: number, height: number,
     shape: 'box', center: [x, y / heightFactor, 0], size: [w, h / heightFactor, d / depthFactor],
     color: finish, roughness, metalness, yaw: 0,
   });
-  const centre = foot + span / 2;
+  const centre = foot + lift + openSpan / 2;
   return [
     box(0, drop - head / 2, width, head, railDepth, color, .36, 0),
-    box(0, foot / 2, width, foot, chord, color, .36, 0),
-    { ...box(0, centre, width, span, railDepth, color, .36, 0), mesh },
-    ...[-.3, .3].map(position => box(width * position, centre, width * .0014, span, Math.min(1.5, railDepth / 8), '#867b6c', .85, 0)),
+    box(0, lift + foot / 2, width, foot, chord, color, .36, 0),
+    { ...box(0, centre, width, openSpan, railDepth, color, .36, 0), mesh },
+    ...[-.3, .3].map(position => box(width * position, centre, width * .0014, openSpan, Math.min(1.5, railDepth / 8), '#867b6c', .85, 0)),
   ];
 }

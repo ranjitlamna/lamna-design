@@ -42,6 +42,27 @@ it('keeps saved blind slat angles when the depth and drop are resized independen
   expect(DecorInstanceSchema.safeParse({ ...resized, blindSlatTiltDeg: 81 }).success).toBe(false);
 });
 
+it('lifts the bottom rail and gathers the slats below a fixed headrail', () => {
+  const blind = placeCatalogDecor(entry('acc-venetian-blind'), room, point, 'blind');
+  const tilted = { ...blind, blindSlatTiltDeg: 60 };
+  const closed = catalogFurnitureParts(tilted);
+  const full = catalogFurnitureParts({ ...tilted, blindDropPercent: 100 });
+  const half = catalogFurnitureParts(DecorInstanceSchema.parse({ ...tilted, blindDropPercent: 50 }));
+  const raised = catalogFurnitureParts({ ...tilted, blindDropPercent: 0 });
+
+  expect(full).toEqual(closed);
+  expect(half[0]).toEqual(closed[0]);
+  expect(raised[0]).toEqual(closed[0]);
+  expect(half[1]!.center[1] - closed[1]!.center[1]).toBeCloseTo((raised[1]!.center[1] - closed[1]!.center[1]) / 2);
+  expect(raised[2]!.size[1]).toBeLessThan(100);
+  expect(raised[2]!.mesh!.indices).toEqual(closed[2]!.mesh!.indices);
+  expect(raised[2]!.mesh!.positions.every((value, index) => index % 3 !== 1 || Math.abs(value) <= .5)).toBe(true);
+  const raisedMesh = raised[2]!.mesh!.positions;
+  expect(raisedMesh[13]).toBeCloseTo(raisedMesh[1]!);
+  expect(half[3]!.size[1]).toBeCloseTo(half[2]!.size[1]);
+  expect(DecorInstanceSchema.safeParse({ ...tilted, blindDropPercent: 101 }).success).toBe(false);
+});
+
 it('aligns a resized pendant to the local finished ceiling', () => {
   const testRoom = { ...room, falseCeiling: {
     enabled: true, dropMm: 120,

@@ -771,6 +771,7 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
         : mirror.length ? mirror : homePropParts(item.catalogItemId, w, d, h, item.tint, furnitureLampSettings(item), {
           curtainOpeningPercent: item.curtainOpeningPercent,
           blindSlatTiltDeg: item.blindSlatTiltDeg,
+          blindDropPercent: item.blindDropPercent,
           sizeFactors: item.sizeFactors,
           pendantCableExtension: supportsPendantCableExtension(item) ? (item.pendantCableExtensionMm ?? 0) / sy : 0,
         });
