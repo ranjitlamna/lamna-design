@@ -123,6 +123,26 @@ describe('opening geometry', () => {
       }
       expect([...edges.values()].every(count => count === 2)).toBe(true);
     }
+    for (const { geometry } of caps) {
+      const { positions, index, cornerNormals } = geometry;
+      expect(cornerNormals).toHaveLength(index.length * 3);
+      const crownDirections: number[][] = [];
+      for (const [corner, vertex] of index.entries()) {
+        const normal = cornerNormals!.slice(corner * 3, corner * 3 + 3);
+        expect(Math.hypot(...normal)).toBeCloseTo(1);
+        const face = Math.floor(corner / 3) * 3;
+        const followsArc = index.slice(face, face + 3).some(i => positions[i * 3 + 1]! < .9);
+        if (positions[vertex * 3] === 0 && normal[2] === 0 && followsArc) crownDirections.push(normal);
+      }
+      expect(crownDirections.length).toBeGreaterThan(0);
+      for (const [x, y, z] of crownDirections) {
+        expect(x).toBeCloseTo(0);
+        expect(y).toBeCloseTo(-1);
+        expect(z).toBe(0);
+      }
+    }
+    expect(head?.geometry?.cornerNormals).toHaveLength(head!.geometry!.index.length * 3);
+    expect(pane.geometry?.cornerNormals).toBeUndefined();
     expect(caps).toHaveLength(2);
     expect(caps.every(cap => cap.rotation === 90 && cap.depth === 150)).toBe(true);
     expect(head).toMatchObject({ rotation: 90, roughness: .4, color: '#515558' });

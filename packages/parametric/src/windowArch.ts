@@ -1,11 +1,12 @@
 import type { Wall, WindowOpening } from '@lamna/types';
 import { isArcWall, wallLength } from './arcs.js';
 
-export type WindowProfileGeometry = { positions: number[]; index: number[] };
+export type WindowProfileGeometry = { positions: number[]; index: number[]; cornerNormals?: number[] };
 type Point = readonly [number, number];
+type ArcNormal = { curve: 'inner' | 'outer'; outward: Point };
 
 /** Closed extrusion of the boundary of a triangulated counterclockwise profile. */
-function profileGeometry(points: Point[], faces: number[], depth: number): WindowProfileGeometry {
+function profileGeometry(points: Point[], faces: number[], depth: number, arcNormals?: (ArcNormal | null)[]): WindowProfileGeometry {
   const positions = points.flatMap(([x, y]) => [x / 1000, y / 1000, depth / 2000]);
   const index = [...faces];
   if (depth <= 0) return { positions, index };
@@ -22,15 +23,35 @@ function profileGeometry(points: Point[], faces: number[], depth: number): Windo
     edge(c, a);
     index.push(c + count, b + count, a + count);
   }
+  const cornerNormals = arcNormals ? [
+    ...faces.flatMap(() => [0, 0, 1]),
+    ...faces.flatMap(() => [0, 0, -1]),
+  ] : undefined;
   for (const [a, b] of boundary.values()) {
     index.push(a, b + count, b, a, a + count, b + count);
+    if (!cornerNormals) continue;
+    const [x1, y1] = points[a]!;
+    const [x2, y2] = points[b]!;
+    const length = Math.hypot(x2 - x1, y2 - y1);
+    const side = [(y2 - y1) / length, (x1 - x2) / length, 0] as const;
+    const start = arcNormals?.[a];
+    const end = arcNormals?.[b];
+    if (start && end && start.curve === end.curve) {
+      // Use the analytic ellipse normal while keeping the front and back faces flat.
+      const sign = side[0] * start.outward[0] + side[1] * start.outward[1] >= 0 ? 1 : -1;
+      const atStart = [sign * start.outward[0], sign * start.outward[1], 0];
+      const atEnd = [sign * end.outward[0], sign * end.outward[1], 0];
+      cornerNormals.push(...atStart, ...atEnd, ...atEnd, ...atStart, ...atStart, ...atEnd);
+    } else {
+      cornerNormals.push(...side, ...side, ...side, ...side, ...side, ...side);
+    }
   }
-  return { positions, index };
+  return cornerNormals ? { positions, index, cornerNormals } : { positions, index };
 }
 
-function triangleFan(points: Point[], depth: number) {
+function triangleFan(points: Point[], depth: number, arcNormals?: (ArcNormal | null)[]) {
   const faces = points.slice(2).flatMap((_, i) => [0, i + 1, i + 2]);
-  return profileGeometry(points, faces, depth);
+  return profileGeometry(points, faces, depth, arcNormals);
 }
 
 export function windowArchLimit(wall: Wall, win: WindowOpening) {
@@ -62,6 +83,14 @@ export function buildWindowArch(wall: Wall, win: WindowOpening) {
     ];
   });
   const outer = arch(0), inner = arch(rail);
+  const arcNormals = (points: Point[], inset: number, curve: ArcNormal['curve']): ArcNormal[] =>
+    points.map(([x, y]) => {
+      const nx = x / (half - inset) ** 2;
+      const ny = (y - spring) / (rise - inset) ** 2;
+      const length = Math.hypot(nx, ny);
+      return { curve, outward: [nx / length, ny / length] };
+    });
+  const outerNormals = arcNormals(outer, 0, 'outer');
   const ring = outer.slice(0, -1).flatMap((_, i) => [
     i, i + outer.length, i + outer.length + 1, i, i + outer.length + 1, i + 1,
   ]);
@@ -72,10 +101,10 @@ export function buildWindowArch(wall: Wall, win: WindowOpening) {
     ...glassTop.slice().reverse()];
   return {
     masonry: [
-      triangleFan([[-half, top], ...outer.slice(0, middle + 1)], wall.thickness),
-      triangleFan([[half, top], ...outer.slice(middle)], wall.thickness),
+      triangleFan([[-half, top], ...outer.slice(0, middle + 1)], wall.thickness, [null, ...outerNormals.slice(0, middle + 1)]),
+      triangleFan([[half, top], ...outer.slice(middle)], wall.thickness, [null, ...outerNormals.slice(middle)]),
     ],
-    frame: rail > 0 && depth > 0 ? profileGeometry([...outer, ...inner], ring, depth) : undefined,
+    frame: rail > 0 && depth > 0 ? profileGeometry([...outer, ...inner], ring, depth, [...outerNormals, ...arcNormals(inner, rail, 'inner')]) : undefined,
     glass: triangleFan(glass, 0),
     solidGlass: triangleFan(glass, 6),
     spring,

@@ -3116,7 +3116,11 @@ function OpeningProfileGeometry({ profile }: { profile: WindowProfileGeometry })
     const indexed = importMeshToBufferGeometry(profile);
     const result = indexed.toNonIndexed();
     indexed.dispose();
-    result.computeVertexNormals();
+    if (profile.cornerNormals) {
+      result.setAttribute('normal', new THREE.Float32BufferAttribute(profile.cornerNormals, 3));
+    } else {
+      result.computeVertexNormals();
+    }
     return result;
   }, [profile]);
   useEffect(() => () => geometry.dispose(), [geometry]);
