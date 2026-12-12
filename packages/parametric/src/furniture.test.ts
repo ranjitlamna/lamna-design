@@ -17,25 +17,32 @@ it.each(['rug-150x210', 'rug-round-150'])('scales the mapped pile on %s without 
   expect(catalogFurnitureParts({ ...uniform, rugTextureScalePercent: 160 })).toEqual(catalogFurnitureParts(uniform));
 });
 
-it('changes only the tabletop clearcoat when choosing varnished oak', () => {
+it('keeps tabletop geometry and maps across its three stock finishes', () => {
   const table = { id: 'table', catalogItemId: 'built-in:decor:studio-ivory-oak-dining-table',
     position: { x: 1600, y: 1200 }, z: 0, orientation: 90, scale: 1.2 };
   const oiled = 'Oiled oak tabletop';
   const varnished = 'Varnished oak tabletop';
-  expect(furnitureFinishVariants(table)).toEqual([oiled, varnished]);
+  const smoked = 'Smoked oak tabletop';
+  expect(furnitureFinishVariants(table)).toEqual([oiled, varnished, smoked]);
+  expect(furnitureModelFit({ ...table, supplierVariant: smoked })).toEqual(furnitureModelFit(table));
   expect(furnitureModelFit({ ...table, supplierVariant: varnished })).toEqual(furnitureModelFit(table));
   const glb = readFileSync(new URL('../../../web/public/furniture/studio-ivory-oak-dining-table.glb', import.meta.url));
   const asset = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)));
   const variants = 'KHR_materials_variants';
   const coating = 'KHR_materials_clearcoat';
-  expect(asset.extensions[variants].variants).toEqual([{ name: oiled }, { name: varnished }]);
+  expect(asset.extensions[variants].variants).toEqual([{ name: oiled }, { name: varnished }, { name: smoked }]);
   const [top, frame] = asset.meshes[0].primitives;
-  const [{ material: base }, { material: sealed }] = top.extensions[variants].mappings;
-  expect(top.extensions[variants].mappings).toEqual([{ material: base, variants: [0] }, { material: sealed, variants: [1] }]);
+  const [{ material: base }, { material: sealed }, { material: stained }] = top.extensions[variants].mappings;
+  expect(top.extensions[variants].mappings).toEqual([
+    { material: base, variants: [0] }, { material: sealed, variants: [1] }, { material: stained, variants: [2] },
+  ]);
   expect(frame.extensions?.[variants]).toBeUndefined();
   expect(asset.materials[base].extensions[coating]).toEqual({ clearcoatFactor: .25, clearcoatRoughnessFactor: .23 });
   expect(asset.materials[sealed]).toEqual({ ...asset.materials[base], name: varnished,
     extensions: { ...asset.materials[base].extensions, [coating]: { clearcoatFactor: .9, clearcoatRoughnessFactor: .23 } } });
+  const varnishedMap = asset.materials[sealed].pbrMetallicRoughness;
+  expect(asset.materials[stained]).toEqual({ ...asset.materials[sealed], name: smoked,
+    pbrMetallicRoughness: { ...varnishedMap, baseColorFactor: [.3864, .4332, .84 * .59, 1] } });
 });
 
 it.each([
