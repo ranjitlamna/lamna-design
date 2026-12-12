@@ -1,4 +1,4 @@
-"""Check stock travertine maps and the editable sample repeat."""
+"""Check stock and imported worktop maps, sample repeat, and colour filters."""
 from math import isclose
 from pathlib import Path
 import runpy
@@ -64,3 +64,33 @@ for profile in ('square', 'eased', 'bullnose'):
         assert isclose(low + (high - low) * .026, target, abs_tol=1e-6)
     assert any(face.normal.z > .99 and face.material_index == 0 for face in slab.data.polygons)
     assert any(abs(face.normal.z) < .01 and face.material_index == 1 for face in slab.data.polygons)
+
+
+surfaces = Path(__file__).resolve().parents[2] / 'scripts' / 'surfaces'
+mapped_spec = {
+    **spec, 'material': 'Imported travertine', 'edgeProfile': 'eased', 'renderEdgeRoughness': .8,
+    'albedo': str(surfaces / 'travertine-beige-color.jpg'),
+    'roughnessMap': str(surfaces / 'travertine-beige-roughness.jpg'),
+    'normalMap': str(surfaces / 'oak-front-normal.jpg'),
+}
+for tint in (None, '#ffffff', '#eae5dd'):
+    fields = {'renderBaseColor': tint} if tint else {}
+    slab = worker['add_worktop']({**mapped_spec, **fields})
+    assert len(slab.data.materials) == 2
+    for material in slab.data.materials:
+        shader = material.node_tree.nodes.get('Principled BSDF')
+        source = shader.inputs['Base Color'].links[0].from_node
+        if tint == '#eae5dd':
+            assert source.type == 'VECT_MATH' and source.operation == 'MULTIPLY'
+            expected = worker['hex_to_rgba'](tint)[:3]
+            assert all(isclose(value, target, rel_tol=1e-6)
+                       for value, target in zip(source.inputs[1].default_value, expected))
+            source = source.inputs[0].links[0].from_node
+        assert source.type == 'TEX_IMAGE'
+        assert Path(source.image.filepath).name == 'travertine-beige-color.jpg'
+        assert source.image.colorspace_settings.name == 'sRGB'
+        roughness = shader.inputs['Roughness'].links[0].from_node
+        normal = shader.inputs['Normal'].links[0].from_node
+        assert roughness.type == 'MAP_RANGE'
+        assert normal.type == 'NORMAL_MAP'
+        assert Path(normal.inputs['Color'].links[0].from_node.image.filepath).name == 'oak-front-normal.jpg'
