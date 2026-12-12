@@ -3,6 +3,28 @@ import { ogeeWorktopMesh } from '@lamna/parametric';
 import type { Worktop } from '@lamna/types';
 import { bullnoseWorktop } from './bullnoseWorktop';
 
+/** Assign caps to slot zero and the perimeter and cutouts to slot one. */
+export function groupWorktopEdgeMaterial(geometry: THREE.BufferGeometry, thickness: number) {
+  const positions = geometry.getAttribute('position');
+  const indices = geometry.getIndex();
+  const count = indices?.count ?? positions.count;
+  function materialIndex(start: number) {
+    const z = [0, 1, 2].map(offset => positions.getZ(indices ? indices.getX(start + offset) : start + offset));
+    return z.every(value => Math.abs(value) < .000001) ||
+      z.every(value => Math.abs(value - thickness) < .000001) ? 0 : 1;
+  }
+  geometry.clearGroups();
+  let start = 0, material = materialIndex(0);
+  for (let i = 3; i < count; i += 3) {
+    const next = materialIndex(i);
+    if (material === next) continue;
+    geometry.addGroup(start, i - start, material);
+    start = i;
+    material = next;
+  }
+  geometry.addGroup(start, count - start, material);
+}
+
 /** Plan-space metres. Depth runs from the finished top at zero into the slab. */
 export function worktopGeometry(shape: THREE.Shape, thickness: number, profile: Worktop['edgeProfile']) {
   if (profile === 'bullnose') return bullnoseWorktop(shape, thickness);

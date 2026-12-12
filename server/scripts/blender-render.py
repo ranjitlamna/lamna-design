@@ -2553,17 +2553,36 @@ def is_quartz_finish(finish):
     return bool(re.search(r'\bquartz\b', finish.lower().replace('_', ' ')))
 
 
+def evaluated_worktop_mesh(slab):
+    if slab.type == 'MESH' and not slab.modifiers:
+        return slab
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    mesh = bpy.data.meshes.new_from_object(slab.evaluated_get(depsgraph))
+    name, location = slab.name, slab.location.copy()
+    bpy.data.objects.remove(slab, do_unlink=True)
+    slab = bpy.data.objects.new(name, mesh)
+    bpy.context.collection.objects.link(slab)
+    slab.location = location
+    return slab
+
+
+def assign_worktop_edge_finish(slab, thickness, material):
+    slab = evaluated_worktop_mesh(slab)
+    mesh = slab.data
+    edge_slot = len(mesh.materials)
+    mesh.materials.append(material)
+    half = thickness / 2000
+    for face in mesh.polygons:
+        levels = [mesh.vertices[index].co.z for index in face.vertices]
+        is_cap = any(all(abs(z - cap) < .000001 for z in levels) for cap in (-half, half))
+        if not is_cap:
+            face.material_index = edge_slot
+    return slab
+
+
 def worktop_tangents(slab, top, repeat, smooth_return):
     # The normal map needs UV derivatives in the same frame as the stone photo.
-    # Evaluate the edge modifier first so its bevel faces get their own tangents.
-    if slab.type != 'MESH' or slab.modifiers:
-        depsgraph = bpy.context.evaluated_depsgraph_get()
-        mesh = bpy.data.meshes.new_from_object(slab.evaluated_get(depsgraph))
-        name, location = slab.name, slab.location.copy()
-        bpy.data.objects.remove(slab, do_unlink=True)
-        slab = bpy.data.objects.new(name, mesh)
-        bpy.context.collection.objects.link(slab)
-        slab.location = location
+    slab = evaluated_worktop_mesh(slab)
     mesh = slab.data
     angle = math.radians(top.get('finishRotationDeg', 0))
     c, s = math.cos(angle), math.sin(angle)
@@ -2609,21 +2628,32 @@ def add_worktop(top):
     roughness = top.get('renderRoughness', .25 if quartz else .35)
     mapped_roughness = top.get('roughnessMap')
     mapped_normal = top.get('normalMap')
-    roughness_range = (max(0, 2*roughness-1), min(1, 2*roughness)) if mapped_roughness and 'renderRoughness' in top else None
+    edge_roughness = top.get('renderEdgeRoughness')
     marble = stone is not None
     bullnose = top.get('edgeProfile') == 'bullnose'
     profile = top.get('profileMesh') if top.get('edgeProfile') == 'ogee' else None
     plan_uv = profile.get('loopPlanUV') if profile else None
-    curve.materials.append(make_pbr_material('Worktop finish', top['color'], roughness=roughness,
-        metallic=top.get('metallic', 0), clearcoat=top.get('clearcoat', 0),
-        albedo_path=top.get('albedo'), finish='engineered-quartz' if quartz else finish, plan_mapping=True,
-        stone_tint=top.get('renderBaseColor') if marble else None,
-        stone_relief_percent=top.get('stoneReliefPercent', 100),
-        subsurface_mm=top.get('renderSubsurfaceMm', 0),
-        panel_uv=bool(plan_uv), smooth_slab_return=bullnose,
-        cabinet_roughness=mapped_roughness, cabinet_normal=mapped_normal, cabinet_roughness_range=roughness_range,
-        plan_rotation=top.get('finishRotationDeg', 0), plan_repeat=(repeat.get('widthMm', 1000), repeat.get('heightMm', 1000)),
-        slab_top=top['topZ']/1000 if marble or top.get('albedo') or mapped_roughness or mapped_normal or top.get('finishRotationDeg') or repeat.get('widthMm', 1000) != 1000 or repeat.get('heightMm', 1000) != 1000 else None))
+
+    def finish_material(value, remap):
+        roughness_range = (max(0, 2*value-1), min(1, 2*value)) if mapped_roughness and remap else None
+        return make_pbr_material('Worktop finish', top['color'], roughness=value,
+            metallic=top.get('metallic', 0), clearcoat=top.get('clearcoat', 0),
+            albedo_path=top.get('albedo'), finish='engineered-quartz' if quartz else finish, plan_mapping=True,
+            stone_tint=top.get('renderBaseColor') if marble else None,
+            stone_relief_percent=top.get('stoneReliefPercent', 100),
+            subsurface_mm=top.get('renderSubsurfaceMm', 0),
+            panel_uv=bool(plan_uv), smooth_slab_return=bullnose,
+            cabinet_roughness=mapped_roughness, cabinet_normal=mapped_normal, cabinet_roughness_range=roughness_range,
+            plan_rotation=top.get('finishRotationDeg', 0), plan_repeat=(repeat.get('widthMm', 1000), repeat.get('heightMm', 1000)),
+            slab_top=top['topZ']/1000 if marble or top.get('albedo') or mapped_roughness or mapped_normal or top.get('finishRotationDeg') or repeat.get('widthMm', 1000) != 1000 or repeat.get('heightMm', 1000) != 1000 else None)
+
+    def edge_finish(slab):
+        if edge_roughness is None:
+            return slab
+        material = finish_material(edge_roughness, True)
+        return assign_worktop_edge_finish(slab, top['thickness'], material)
+
+    curve.materials.append(finish_material(roughness, 'renderRoughness' in top))
     if profile:
         mesh = bpy.data.meshes.new('Ogee worktop')
         mesh.from_pydata([(x/1000, -y/1000, (top['thickness']/2-d)/1000) for x, y, d in profile['vertices']], [], profile['faces'])
@@ -2646,7 +2676,7 @@ def add_worktop(top):
         bpy.data.objects.remove(obj, do_unlink=True)
         bpy.data.curves.remove(curve)
         slab.name = 'Worktop-' + top['id']
-        return slab
+        return edge_finish(slab)
     if bullnose or (top.get('edgeProfile') == 'eased' and top['thickness'] >= 6):
         # Weld the cap and perimeter so the profile cuts into the drawn slab.
         import bmesh
@@ -2690,7 +2720,8 @@ def add_worktop(top):
             bevel.harden_normals = True
     else:
         slab = obj
-    return worktop_tangents(slab, top, repeat, bullnose) if mapped_normal else slab
+    slab = worktop_tangents(slab, top, repeat, bullnose) if mapped_normal else slab
+    return edge_finish(slab)
 
 
 def horizontal_surface(name, ring, z, facing_up, thickness=0):

@@ -1553,6 +1553,7 @@ export const WorktopSchema = z.object({
   renderBaseColor: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
   /** Reflective roughness of the finished worktop surface in the editor and native stills. */
   renderRoughness: z.number().min(0).max(1).optional(),
+  renderEdgeRoughness: z.number().min(0).max(1).optional(),
   /** Relative microrelief of a stock stone worktop. */
   stoneReliefPercent: z.number().min(0).max(250).optional(),
   renderSubsurfaceMm: z.number().min(0).max(10).optional(),

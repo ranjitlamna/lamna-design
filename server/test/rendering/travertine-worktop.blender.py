@@ -49,3 +49,18 @@ for node in images.values():
 laminate = worker['add_box']('Catalogue board', (.9, .02, .9), (1.4, .3, .45),
                              finish='Beige Travertine', laminate_master_id=123)
 assert not any(node.type == 'TEX_IMAGE' for node in laminate.data.materials[0].node_tree.nodes)
+
+for profile in ('square', 'eased', 'bullnose'):
+    slab = worker['add_worktop']({**spec, 'edgeProfile': profile, 'renderEdgeRoughness': .8})
+    assert len(slab.data.materials) == 2
+    for index, target in ((0, .55), (1, .8)):
+        nodes = slab.data.materials[index].node_tree.nodes
+        images = {node.image.name for node in nodes if node.type == 'TEX_IMAGE'}
+        assert images == {'travertine-beige-color.jpg', 'travertine-beige-roughness.jpg',
+                          'travertine-recovered-height.png'}
+        shader = next(node for node in nodes if node.type == 'BSDF_PRINCIPLED')
+        mapped = shader.inputs['Roughness'].links[0].from_node
+        low, high = (mapped.inputs[key].default_value for key in ('To Min', 'To Max'))
+        assert isclose(low + (high - low) * .026, target, abs_tol=1e-6)
+    assert any(face.normal.z > .99 and face.material_index == 0 for face in slab.data.polygons)
+    assert any(abs(face.normal.z) < .01 and face.material_index == 1 for face in slab.data.polygons)

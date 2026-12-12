@@ -135,6 +135,11 @@ export function WorktopInspector({ worktopId, roomId }: { worktopId: string; roo
         <button type="button" className="ws-btn" onClick={() => set({ renderRoughness: .55 })}>Honed</button>
         <button type="button" className="ws-btn" onClick={() => set({ renderRoughness: undefined })}>Material default</button>
       </div>
+      <NumberField label="Edge roughness"
+        value={worktop.renderEdgeRoughness ?? worktopRenderRoughness(worktop.material, worktop.renderRoughness)}
+        onChange={renderEdgeRoughness => set({ renderEdgeRoughness })} min={0} max={1} step={.01} precision={2} unit="" />
+      {worktop.renderEdgeRoughness !== undefined && <button type="button" className="ws-btn"
+        onClick={() => set({ renderEdgeRoughness: undefined })}>Match surface roughness</button>}
       {selected?.cabinetRoughness && <p className="text-xs text-[color:var(--muted-foreground)]">
         {worktop.renderRoughness === undefined ? 'Uses the library roughness map.' : 'The roughness setting adjusts the library map while retaining surface variation.'}
       </p>}

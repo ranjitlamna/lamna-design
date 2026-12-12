@@ -1,7 +1,7 @@
 import { designApi } from '../../lib/api';
 import { getCataloguePhotoRevision, insetFramedSwatch, parseSwatchSpanMm, readSwatchPhoto,
   subscribeToCataloguePhotoChanges } from '../../lib/swatchPhoto';
-import { worktopGeometry } from '../../lib/worktopGeometry';
+import { groupWorktopEdgeMaterial, worktopGeometry } from '../../lib/worktopGeometry';
 import { roomStructureBoxes, ROOM_STRUCTURE_COLOR } from '@lamna/parametric';
 import { oakFrontMapping, oakFrontMetreUvs, oakFrontRoughness, oakFrontScan, type OakFrontMapping } from '../../lib/oakFrontAppearance';
 import { walnutVeneerMapping, walnutVeneerMetreUvs, walnutVeneerScan } from '../../lib/walnutVeneerAppearance';
@@ -3440,11 +3440,8 @@ function WorktopMesh({ worktop, roomId, ownerModuleId }: { worktop: Worktop; roo
   const roughness = worktopRenderRoughness(materialName, worktop.renderRoughness ?? stock?.roughness ?? pbr?.roughnessScalar);
   const mappedRoughness = worktop.materialId ? selected?.cabinetRoughness : undefined;
   const mappedNormal = worktop.materialId ? selected?.cabinetNormal : undefined;
-  const mapped = {
-    cabinetRoughness: mappedRoughness,
-    cabinetNormal: mappedNormal,
-    cabinetRoughnessRange: mappedRoughness && worktop.renderRoughness !== undefined ? cabinetRoughnessMapRange(roughness) : undefined,
-  };
+  const edgeRoughness = worktop.renderEdgeRoughness;
+  const hasEdgeFinish = edgeRoughness !== undefined;
   const shape = useMemo(() => {
     const s = new THREE.Shape();
     const poly = worktop.polygon;
@@ -3464,7 +3461,9 @@ function WorktopMesh({ worktop, roomId, ownerModuleId }: { worktop: Worktop; roo
   }, [worktop.polygon, worktop.cutouts]);
   const geom = useMemo(() => {
     if (!shape) return null;
-    const geometry = worktopGeometry(shape, worktop.thickness * M, worktop.edgeProfile);
+    const thickness = worktop.thickness * M;
+    const geometry = worktopGeometry(shape, thickness, worktop.edgeProfile);
+    if (hasEdgeFinish) groupWorktopEdgeMaterial(geometry, thickness);
     const angle = THREE.MathUtils.degToRad(worktop.finishRotationDeg ?? 0);
     const cos = Math.cos(angle), sin = Math.sin(angle);
     const defaultRepeat = worktopDefaultRepeatMm(stone || undefined);
@@ -3480,10 +3479,25 @@ function WorktopMesh({ worktop, roomId, ownerModuleId }: { worktop: Worktop; roo
       uv.setXY(i, (x * cos + y * sin) * scaleU, (y * cos - x * sin) * scaleV * (stone ? -1 : 1));
     }
     return geometry;
-  }, [shape, worktop.thickness, worktop.edgeProfile, worktop.finishRotationDeg, worktop.finishRepeat, stone]);
+  }, [shape, worktop.thickness, worktop.edgeProfile, worktop.finishRotationDeg, worktop.finishRepeat, stone, hasEdgeFinish]);
   useEffect(() => () => geom?.dispose(), [geom]);
   const colour = worktop.renderBaseColor ?? colorForMaterial(materialName);
   if (!geom) return null;
+  const finishMaterial = (value: number, remapRoughness: boolean) => {
+    const mapped = {
+      cabinetRoughness: mappedRoughness,
+      cabinetNormal: mappedNormal,
+      cabinetRoughnessRange: mappedRoughness && remapRoughness ? cabinetRoughnessMapRange(value) : undefined,
+    };
+    return stone ? marbleWorktopMaterial(stone, value, mapped, worktop.renderBaseColor, worktop.stoneReliefPercent)
+      : mat(pbr?.albedo ? '#ffffff' : colour, {
+        roughness: value, metalness: stock?.metalness ?? pbr?.metalnessScalar ?? 0, clearcoat: stock?.clearcoat,
+        ...mapped,
+        cabinetNormalStrength: mappedNormal ? (worktop.stoneReliefPercent ?? 100) / 100 : undefined,
+        pbr: worktop.finishRepeat && pbr ? { ...pbr, repeat: 1 } : pbr,
+      });
+  };
+  const surface = finishMaterial(roughness, worktop.renderRoughness !== undefined);
   return (
     <mesh
       position={[0, worktop.topZ * M, 0]}
@@ -3498,12 +3512,7 @@ function WorktopMesh({ worktop, roomId, ownerModuleId }: { worktop: Worktop; roo
       }}
       rotation={[Math.PI / 2, 0, 0]}
       geometry={geom}
-      material={stone ? marbleWorktopMaterial(stone, roughness, mapped, worktop.renderBaseColor, worktop.stoneReliefPercent) : mat(pbr?.albedo ? '#ffffff' : colour, {
-        roughness, metalness: stock?.metalness ?? pbr?.metalnessScalar ?? 0, clearcoat: stock?.clearcoat,
-        ...mapped,
-        cabinetNormalStrength: mappedNormal ? (worktop.stoneReliefPercent ?? 100) / 100 : undefined,
-        pbr: worktop.finishRepeat && pbr ? { ...pbr, repeat: 1 } : pbr,
-      })}
+      material={edgeRoughness === undefined ? surface : [surface, finishMaterial(edgeRoughness, true)]}
       castShadow
       receiveShadow
     />

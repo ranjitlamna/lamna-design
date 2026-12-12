@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { expect, it } from 'vitest';
-import { worktopGeometry } from './worktopGeometry';
+import { groupWorktopEdgeMaterial, worktopGeometry } from './worktopGeometry';
 
 it.each([.006, .04, .055])('keeps the finished envelope and through-opening for a %s m eased slab', thickness => {
   const points = (xy: number[][]) => xy.map(([x,y]) => new THREE.Vector2(x,y));
@@ -43,4 +43,23 @@ it('cuts an ogee into the outer rim but leaves the sink wall vertical', () => {
   expect(hit(.19999)?.point.z).toBeCloseTo(0,6);
   expect(hit(.20001)).toBeUndefined();
   mesh.material.dispose();geometry.dispose();
+});
+
+
+it.each(['square', 'eased', 'bullnose', 'ogee'] as const)('groups the cap and cut edges of the %s slab', profile => {
+  const ring = (x: number, y: number, w: number, h: number) =>
+    [[x, y], [x + w, y], [x + w, y + h], [x, y + h]].map(([a, b]) => new THREE.Vector2(a, b));
+  const shape = new THREE.Shape(ring(0, 0, 1, .6));
+  shape.holes.push(new THREE.Path(ring(.3, .2, .4, .2)));
+  const geometry = worktopGeometry(shape, .036, profile);
+  groupWorktopEdgeMaterial(geometry, .036);
+  const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+  const slab = new THREE.Mesh(geometry, [material, material]);
+  const slot = (start: THREE.Vector3, direction: THREE.Vector3) =>
+    new THREE.Raycaster(start, direction).intersectObject(slab)[0]?.face?.materialIndex;
+  expect(slot(new THREE.Vector3(.5, .12, -.1), new THREE.Vector3(0, 0, 1))).toBe(0);
+  expect(slot(new THREE.Vector3(-.1, .12, .018), new THREE.Vector3(1, 0, 0))).toBe(1);
+  expect(slot(new THREE.Vector3(.5, .3, .018), new THREE.Vector3(0, 1, 0))).toBe(1);
+  material.dispose();
+  geometry.dispose();
 });
