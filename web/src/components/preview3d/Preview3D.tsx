@@ -3507,6 +3507,11 @@ function WorktopMesh({ worktop, roomId, ownerModuleId }: { worktop: Worktop; roo
   useEffect(() => () => geom?.dispose(), [geom]);
   const colour = worktop.renderBaseColor ?? colorForMaterial(materialName);
   if (!geom) return null;
+  const surfaceMaps = pbr && {
+    ...pbr,
+    repeat: worktop.finishRepeat ? 1 : pbr.repeat,
+    tint: pbr.albedo ? worktop.renderBaseColor ?? pbr.tint : pbr.tint,
+  };
   const finishMaterial = (value: number, remapRoughness: boolean) => {
     const mapped = {
       cabinetRoughness: mappedRoughness,
@@ -3518,7 +3523,7 @@ function WorktopMesh({ worktop, roomId, ownerModuleId }: { worktop: Worktop; roo
         roughness: value, metalness: stock?.metalness ?? pbr?.metalnessScalar ?? 0, clearcoat: stock?.clearcoat,
         ...mapped,
         cabinetNormalStrength: mappedNormal ? (worktop.stoneReliefPercent ?? 100) / 100 : undefined,
-        pbr: worktop.finishRepeat && pbr ? { ...pbr, repeat: 1 } : pbr,
+        pbr: surfaceMaps,
       });
   };
   const surface = finishMaterial(roughness, worktop.renderRoughness !== undefined);

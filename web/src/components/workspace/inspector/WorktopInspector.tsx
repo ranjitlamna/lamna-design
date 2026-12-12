@@ -29,7 +29,9 @@ export function WorktopInspector({ worktopId, roomId }: { worktopId: string; roo
   const library = materials.data ?? [];
   const selected = library.find(m => m.id === worktop.materialId);
   const finish = selected?.name ?? worktop.material;
-  const defaultRepeat = worktopDefaultRepeatMm(selected?.pbr?.albedo ? undefined : worktopMarbleTexture(finish));
+  const libraryAlbedo = selected?.pbr?.albedo;
+  const stockStone = !libraryAlbedo && worktopMarbleTexture(finish);
+  const defaultRepeat = worktopDefaultRepeatMm(stockStone || undefined);
   const clearance = worktopCabinetClearance(worktop, room);
 
   const xs = worktop.polygon.map((p) => p.x);
@@ -118,15 +120,11 @@ export function WorktopInspector({ worktopId, roomId }: { worktopId: string; roo
         {selected?.pbr?.albedo && <img className="mt-1 h-12 w-20 rounded object-cover" src={selected.pbr.albedo} alt={selected.name + ' library sample'} />}
       </Field>
 
-      {!selected?.pbr?.albedo && (
-        <>
-          <ColorField label={worktopMarbleTexture(finish) ? 'Stone colour filter' : 'Worktop base colour'}
-            value={worktop.renderBaseColor ?? (worktopMarbleTexture(finish) ? '#ffffff' : colorForMaterialName(finish))}
-            onChange={renderBaseColor => set({ renderBaseColor })} />
-          {worktop.renderBaseColor && <button type="button" className="ws-btn"
-            onClick={() => set({ renderBaseColor: undefined })}>Use material colour</button>}
-        </>
-      )}
+      <ColorField label={libraryAlbedo ? 'Surface colour filter' : stockStone ? 'Stone colour filter' : 'Worktop base colour'}
+        value={worktop.renderBaseColor ?? (libraryAlbedo ? selected.pbr?.tint ?? '#ffffff' : stockStone ? '#ffffff' : colorForMaterialName(finish))}
+        onChange={renderBaseColor => set({ renderBaseColor })} />
+      {worktop.renderBaseColor && <button type="button" className="ws-btn"
+        onClick={() => set({ renderBaseColor: undefined })}>Use material colour</button>}
 
       <NumberField label="Surface roughness" value={worktopRenderRoughness(worktop.material, worktop.renderRoughness)}
         onChange={renderRoughness => set({ renderRoughness })} min={0} max={1} step={.01} precision={2} unit="" />

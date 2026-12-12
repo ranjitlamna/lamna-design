@@ -264,6 +264,16 @@ def stone_coordinates(mat, panel_uv, rotation, repeat, slab_top=None, photo_plan
     return position
 
 
+def tint_albedo(nodes, links, albedo, tint):
+    if not tint or tint.lower() == '#ffffff':
+        return albedo
+    color_filter = nodes.new('ShaderNodeVectorMath')
+    color_filter.operation = 'MULTIPLY'
+    color_filter.inputs[1].default_value = hex_to_rgba(tint)[:3]
+    links.new(albedo, color_filter.inputs[0])
+    return color_filter.outputs[0]
+
+
 def apply_marble_maps(mat, shader, prefix, roughness, position, box_projection, tint=None, relief_percent=100):
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
     # One repeat represents one metre. World coordinates align the veins on
@@ -276,13 +286,7 @@ def apply_marble_maps(mat, shader, prefix, roughness, position, box_projection, 
         shade.inputs[1].default_value = hex_to_rgba('#1b1b1c')
         links.new(albedo, shade.inputs[2])
         albedo = shade.outputs[0]
-    if tint and tint.lower() != '#ffffff':
-        color_filter = nodes.new('ShaderNodeVectorMath')
-        color_filter.operation = 'MULTIPLY'
-        color_filter.inputs[1].default_value = hex_to_rgba(tint)[:3]
-        links.new(albedo, color_filter.inputs[0])
-        albedo = color_filter.outputs[0]
-    links.new(albedo, shader.inputs['Base Color'])
+    links.new(tint_albedo(nodes, links, albedo, tint), shader.inputs['Base Color'])
     polish = nodes.new('ShaderNodeMapRange')
     # The stock scans have different average roughness values. Centre each
     # around the selected finish so a honed white stone does not read polished.
@@ -567,9 +571,9 @@ RUG_MAPPED_SURFACES = {
 }
 
 
-def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metallic: float = 0.0, albedo_path=None, finish='', plan_mapping=False, plan_rotation=0, plan_repeat=(1000, 1000), sheen=0, emission=0, curtain_fabric='linen', clearcoat=0, repeat_bounds=None, panel_uv=False, slab_top=None, surface_relief=None, mirror_photo=False, smooth_slab_return=False, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, photo_uv_map=None, brush_yaw=None, stone_tint=None, stone_relief_percent=100, veneer_roughness_override=False, plaster_variation_percent=100, curtain_yarn_width_percent=100, subsurface_mm=0, coat_roughness=None, rug_texture_scale_percent=100):
+def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metallic: float = 0.0, albedo_path=None, finish='', plan_mapping=False, plan_rotation=0, plan_repeat=(1000, 1000), sheen=0, emission=0, curtain_fabric='linen', clearcoat=0, repeat_bounds=None, panel_uv=False, slab_top=None, surface_relief=None, mirror_photo=False, smooth_slab_return=False, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, photo_uv_map=None, brush_yaw=None, surface_tint=None, stone_relief_percent=100, veneer_roughness_override=False, plaster_variation_percent=100, curtain_yarn_width_percent=100, subsurface_mm=0, coat_roughness=None, rug_texture_scale_percent=100):
     cabinet_roughness_range = tuple(cabinet_roughness_range) if cabinet_roughness and cabinet_roughness_range else None
-    key = (color_hex, roughness, metallic, albedo_path, finish, plan_mapping, plan_rotation, plan_repeat, sheen, emission, curtain_fabric, clearcoat, repeat_bounds, panel_uv, slab_top, surface_relief, mirror_photo, smooth_slab_return, cabinet_roughness, cabinet_normal, cabinet_roughness_range, photo_uv_map, brush_yaw, stone_tint, stone_relief_percent, veneer_roughness_override, plaster_variation_percent, curtain_yarn_width_percent, subsurface_mm, coat_roughness, rug_texture_scale_percent)
+    key = (color_hex, roughness, metallic, albedo_path, finish, plan_mapping, plan_rotation, plan_repeat, sheen, emission, curtain_fabric, clearcoat, repeat_bounds, panel_uv, slab_top, surface_relief, mirror_photo, smooth_slab_return, cabinet_roughness, cabinet_normal, cabinet_roughness_range, photo_uv_map, brush_yaw, surface_tint, stone_relief_percent, veneer_roughness_override, plaster_variation_percent, curtain_yarn_width_percent, subsurface_mm, coat_roughness, rug_texture_scale_percent)
     if key in material_cache:
         return material_cache[key]
     mat = bpy.data.materials.new(name=name)
@@ -820,7 +824,7 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                 scale.inputs['Scale'].default_value = 1 / 1.2
                 mat.node_tree.links.new(position, scale.inputs[0])
                 position = scale.outputs[0]
-            apply_marble_maps(mat, bsdf, marble, roughness, position, box_projection, stone_tint, stone_relief_percent)
+            apply_marble_maps(mat, bsdf, marble, roughness, position, box_projection, surface_tint, stone_relief_percent)
         if finish == 'engineered-quartz':
             nodes, links = mat.node_tree.nodes, mat.node_tree.links
             if plan_mapping and panel_uv and slab_top is not None and (plan_rotation or plan_repeat != (1000, 1000)):
@@ -1244,7 +1248,8 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                         mat.node_tree.links.new(vector, scale.inputs[0])
                         vector = scale.outputs[0]
                     mat.node_tree.links.new(vector, tex.inputs['Vector'])
-                mat.node_tree.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+                albedo = tint_albedo(mat.node_tree.nodes, mat.node_tree.links, tex.outputs["Color"], surface_tint)
+                mat.node_tree.links.new(albedo, bsdf.inputs["Base Color"])
                 photo_texture = tex
             except Exception:
                 pass
@@ -2666,7 +2671,7 @@ def add_worktop(top):
         return make_pbr_material('Worktop finish', top['color'], roughness=value,
             metallic=top.get('metallic', 0), clearcoat=top.get('clearcoat', 0),
             albedo_path=top.get('albedo'), finish='engineered-quartz' if quartz else finish, plan_mapping=True,
-            stone_tint=top.get('renderBaseColor') if marble else None,
+            surface_tint=top.get('renderBaseColor'),
             stone_relief_percent=top.get('stoneReliefPercent', 100),
             subsurface_mm=top.get('renderSubsurfaceMm', 0),
             panel_uv=bool(plan_uv), smooth_slab_return=bullnose,
