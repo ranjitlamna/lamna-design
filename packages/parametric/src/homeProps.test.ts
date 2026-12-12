@@ -412,6 +412,32 @@ it('fits curtains to the window and keeps both panels on the inside of a reverse
   }
 });
 
+it('retains wave-fold curtain width while the panel opens', () => {
+  const curtain = { id: 'wave', catalogItemId: 'built-in:decor:acc-curtains', position: point,
+    orientation: 0, z: 0, scale: 1, curtainFold: 'wave' as const };
+  const panel = (curtainOpeningPercent: number) => catalogFurnitureParts({ ...curtain, curtainOpeningPercent })
+    .find(part => part.linen === 'curtain')!;
+  const closed = panel(0), open = panel(90);
+  expect(open.curtainFold).toBe('wave');
+  expect(open.curtainGather).toBeGreaterThan(1);
+  const meshFor = (part: typeof closed) => bedLinenMesh('curtain', part.curtainPanel, part.curtainGather, part.curtainFold);
+  const width = (part: typeof closed) => {
+    const mesh = meshFor(part);
+    const start = 3 * Math.floor(mesh.rows / 2) * mesh.columns;
+    let length = 0;
+    for (let i = start + 3; i < start + mesh.columns * 3; i += 3) {
+      length += Math.hypot((mesh.positions[i]! - mesh.positions[i - 3]!) * part.size[0],
+        (mesh.positions[i + 2]! - mesh.positions[i - 1]!) * part.size[2]);
+    }
+    return length;
+  };
+  expect(width(open) / width(closed)).toBeCloseTo(1, 2);
+  const wave = meshFor(closed);
+  expect(wave.positions).not.toEqual(bedLinenMesh('curtain', closed.curtainPanel).positions);
+  const hem = 3 * wave.columns * (wave.rows - 1);
+  expect(new Set(wave.positions.slice(hem, hem + 3 * wave.columns).filter((_, i) => i % 3 === 1)).size).toBe(1);
+});
+
 it('rests books on a rotated coffee table and positions the draped cloth over the support', () => {
   const table = { ...placeCatalogDecor(entry('table-coffee-rect'), room, point, 'table'), orientation: 90 };
   const furnished = { ...room, decor: [table] };

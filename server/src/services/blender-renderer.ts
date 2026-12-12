@@ -806,7 +806,7 @@ export function projectStateToScene(
         const lampOptics = supplier && supplierLampOptics(d);
         return parts.length ? [{ id: d.id, supplier, ...(iesText && { iesText }), ...(lampOptics?.lumens && { lampOptics }), parts: parts.map(part =>
           part.linen ? { ...part, linen: part.linen === 'relaxed-duvet' ? 'duvet' : part.linen,
-            mesh: drapedLinenMesh(part, decor) ?? bedLinenMesh(part.linen, part.curtainPanel, part.curtainGather) } : part) }] : [];
+            mesh: drapedLinenMesh(part, decor) ?? bedLinenMesh(part.linen, part.curtainPanel, part.curtainGather, part.curtainFold) } : part) }] : [];
       }) }),
       subjects,
       trim,

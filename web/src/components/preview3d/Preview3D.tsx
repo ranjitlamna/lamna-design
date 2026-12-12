@@ -2880,14 +2880,14 @@ function CurtainViewportMaterial({ part }: { part: FurniturePart }) {
 }
 
 function CurtainViewportGeometry({ part }: { part: FurniturePart }) {
-  const { curtainPanel, curtainGather } = part;
+  const { curtainPanel, curtainGather, curtainFold } = part;
   const [width, height, depth] = part.size;
   const geometry = useMemo(() => {
-    const sheet = curtainViewportSheet(bedLinenMesh('curtain', curtainPanel, curtainGather));
+    const sheet = curtainViewportSheet(bedLinenMesh('curtain', curtainPanel, curtainGather, curtainFold));
     const mesh = clothGeometry(sheet);
     mesh.setAttribute('uv', new THREE.BufferAttribute(curtainWeaveUv(sheet, [width, height, depth]), 2));
     return mesh;
-  }, [curtainPanel, curtainGather, width, height, depth]);
+  }, [curtainPanel, curtainGather, curtainFold, width, height, depth]);
   useEffect(() => () => geometry.dispose(), [geometry]);
   return <primitive object={geometry} attach="geometry" />;
 }

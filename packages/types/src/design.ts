@@ -1748,6 +1748,8 @@ const supplierSupportGrid = z.string()
 const supplierVariants = z.array(z.string().min(1).max(120)).max(64).optional();
 const decorKindSchema = z.enum(['sofa', 'bed', 'dining', 'chair', 'rug', 'plant', 'art', 'appliance']);
 export const CurtainFabricSchema = z.enum(['linen', 'sheer', 'dim-out']);
+export const CurtainFoldSchema = z.enum(['relaxed', 'wave']);
+export type CurtainFold = z.infer<typeof CurtainFoldSchema>;
 export const FurnitureModelUrlSchema = z.string().regex(
   /^\/(?:(?:uploads|api\/v1\/catalog\/personal-models)\/[a-f\d-]{36}|uploads\/imports\/[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})\.glb$/i,
 );
@@ -1796,6 +1798,7 @@ export const DecorInstanceSchema = z.object({
   ceramicGlaze: z.literal('gloss').optional(),
   ovenDoorGlazing: z.literal('smoked').optional(),
   curtainFabric: CurtainFabricSchema.optional(),
+  curtainFold: CurtainFoldSchema.optional(),
   /** Yarn width relative to the stock weave at fixed thread spacing. */
   curtainYarnWidthPercent: z.number().min(75).max(135).optional(),
   curtainOpeningPercent: z.number().min(0).max(100).optional(),

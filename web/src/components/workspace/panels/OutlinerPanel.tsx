@@ -9,7 +9,7 @@ import { boundsForModule } from '../../../lib/planBounds';
 import { planEntityKey } from '../../../lib/planEntityHide';
 import { moduleDisplayName } from '../../../lib/moduleDisplayName';
 import { snapshotFurnitureModel, placedFurnitureModel, builtInFurnitureModelUrl, furnitureModelUrl, furnitureFinishVariants, hasApplianceFinishOptions, hasEditableUpholstery, supportsSupplierUpholstery, supportsSupplierFabricColor, furnishingMark, sectionalKind, drawingUnitLabel, drawingUnitNumbers } from '@lamna/parametric';
-import { CurtainFabricSchema, DecorInstanceSchema, HatchPatternSchema, RugPileSchema, type DraftPolyline } from '@lamna/types';
+import { CurtainFabricSchema, CurtainFoldSchema, DecorInstanceSchema, HatchPatternSchema, RugPileSchema, type DraftPolyline } from '@lamna/types';
 import { ColorField, Field, NumberField } from '../inspector/Field';
 import { beddingAccessoryElevation, cabinetShelfSupports, ceilingDecorElevation, canRestOnBedding, canRestOnSurface, diningChairOrientation, insetBasinWorktopOpening, pendantCableExtensionToCeiling, refitCurtainToWindow, refrigeratorWorktopConflicts, rugSupportElevation, surfaceAccessoryElevation, supportsDiningTableEdge, supportsFurnitureWoodGrain, supportsPendantCableExtension, wardrobeGarmentPlacement, worktopPlumbingElevation, supportsBackSilveredMirror, supportsSmokedOvenGlazing, supportsCeramicGlaze } from '@lamna/parametric';
 import { DEFAULT_DUVET_THROW_COLOR, relaxedBedModelUrl, roundedSofaModelUrl, supplierThrowUpholstery, supportsBedFrameFinish, supportsDuvetStyle } from '@lamna/parametric';
@@ -354,6 +354,15 @@ export function OutlinerPanel() {
                               <option value="linen">Linen</option>
                               <option value="sheer">Sheer</option>
                               <option value="dim-out">Dim-out</option>
+                            </select>
+                          </Field>
+                          <Field label="Curtain folds">
+                            <select className="ws-input" value={item.curtainFold ?? 'relaxed'}
+                              onChange={e => useDesignStore.getState().updateDecor(room.id, item.id, {
+                                curtainFold: e.target.value === 'relaxed' ? undefined : CurtainFoldSchema.parse(e.target.value),
+                              })}>
+                              <option value="relaxed">Relaxed</option>
+                              <option value="wave">Wave folds</option>
                             </select>
                           </Field>
                           {item.curtainFabric !== 'dim-out' && <NumberField label="Curtain yarn width" unit="%"

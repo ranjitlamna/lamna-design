@@ -1,3 +1,5 @@
+import type { CurtainFold } from '@lamna/types';
+
 /** Shared cloth surface in local unit coordinates, with Y up. */
 export type BedLinen = 'duvet' | 'relaxed-duvet' | 'pillow' | 'cushion' | 'throw' | 'quilt' | 'fold' | 'curtain';
 export type CurtainPanel = 'left' | 'right';
@@ -13,7 +15,13 @@ export function curtainPanelWidth(railWidth: number, openingPercent: number): nu
   return railWidth * (.25 + .31 * (1 - openingPercent / 100));
 }
 
-function curtainSection(u: number, drop: number, hand: number, gather: number) {
+function curtainSection(u: number, drop: number, hand: number, gather: number, foldStyle?: CurtainFold) {
+  if (foldStyle === 'wave') {
+    const guide = 1 - Math.exp(-15 * drop);
+    const x = u * (.425 + .050 * drop);
+    const phase = Math.PI * 3.55 * u * (1 + (gather - 1) * guide);
+    return { x, z: (.065 + .28 * guide) * Math.sin(phase) };
+  }
   const innerEdge = ((1 + hand * u) / 2) ** 5;
   const fan = Math.sin(Math.PI * drop * .84);
   // The heading stays at the ring positions as folds collect below the tape.
@@ -36,13 +44,13 @@ function curtainSection(u: number, drop: number, hand: number, gather: number) {
   return { x, z };
 }
 
-function averageCurtainWidth(width: number, depth: number, hand: number, gather: number): number {
+function averageCurtainWidth(width: number, depth: number, hand: number, gather: number, foldStyle?: CurtainFold): number {
   const steps = 144;
   let length = 0;
   for (const drop of curtainFitDrops) {
-    let previous = curtainSection(-1, drop, hand, gather);
+    let previous = curtainSection(-1, drop, hand, gather, foldStyle);
     for (let i = 1; i <= steps; i++) {
-      const point = curtainSection(2 * i / steps - 1, drop, hand, gather);
+      const point = curtainSection(2 * i / steps - 1, drop, hand, gather, foldStyle);
       length += Math.hypot((point.x - previous.x) * width, (point.z - previous.z) * depth);
       previous = point;
     }
@@ -51,17 +59,17 @@ function averageCurtainWidth(width: number, depth: number, hand: number, gather:
 }
 
 /** Retain the developed fabric width across the panel body as it opens. */
-export function curtainGatherForWidth(width: number, depth: number, closedWidth: number, panel: CurtainPanel): number {
+export function curtainGatherForWidth(width: number, depth: number, closedWidth: number, panel: CurtainPanel, foldStyle?: CurtainFold): number {
   if (!(width > 0 && depth > 0 && closedWidth > width)) return 1;
-  const key = [width, depth, closedWidth, panel].join(':');
+  const key = [width, depth, closedWidth, panel, foldStyle ?? 'relaxed'].join(':');
   const cached = curtainGatherFits.get(key);
   if (cached !== undefined) return cached;
   const hand = panel === 'left' ? 1 : -1;
-  const target = averageCurtainWidth(closedWidth, depth, hand, 1);
+  const target = averageCurtainWidth(closedWidth, depth, hand, 1, foldStyle);
   let low = 1, high = maximumCurtainGather;
   for (let i = 0; i < 13; i++) {
     const middle = (low + high) / 2;
-    if (averageCurtainWidth(width, depth, hand, middle) < target) low = middle;
+    if (averageCurtainWidth(width, depth, hand, middle, foldStyle) < target) low = middle;
     else high = middle;
   }
   const gather = Math.round((low + high) * 50) / 100;
@@ -70,9 +78,9 @@ export function curtainGatherForWidth(width: number, depth: number, closedWidth:
   return gather;
 }
 
-export function bedLinenMesh(kind: BedLinen, panel: CurtainPanel = 'left', gather = 1): LinenMesh {
+export function bedLinenMesh(kind: BedLinen, panel: CurtainPanel = 'left', gather = 1, foldStyle?: CurtainFold): LinenMesh {
   const isCurtain = kind === 'curtain';
-  const key = isCurtain ? `${panel}:${gather}` : kind;
+  const key = isCurtain ? [panel, gather, foldStyle ?? 'relaxed'].join(':') : kind;
   const cache = isCurtain ? curtainSurfaces : surfaces;
   const cached = cache.get(key);
   if (cached) return cached;
@@ -116,9 +124,9 @@ export function bedLinenMesh(kind: BedLinen, panel: CurtainPanel = 'left', gathe
         } else if (kind === 'curtain') {
           const drop = (1 + v) / 2;
           const hand = panel === 'left' ? 1 : -1;
-          const section = curtainSection(u, drop, hand, gather);
+          const section = curtainSection(u, drop, hand, gather, foldStyle);
           x = section.x;
-          y = -.496 * v + .004 * Math.pow(drop, 4) * (1 + .75 * Math.sin(6.3 * u + hand));
+          y = -.496 * v + (foldStyle === 'wave' ? 0 : .004 * Math.pow(drop, 4) * (1 + .75 * Math.sin(6.3 * u + hand)));
           z = section.z - (lower ? .014 : 0);
         } else if (kind === 'fold') {
           x = u * (.495 - .012 * Math.pow(v, 8));
