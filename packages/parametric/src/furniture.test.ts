@@ -113,6 +113,32 @@ it('limits the polished coffee table finish to the stone slab', () => {
   expect(finish).toEqual({ ...original, roughnessFactor: .46, metallicFactor: 0 });
 });
 
+it('applies the abstract artwork only to the framed pigment print', () => {
+  const frame = { id: 'art', catalogItemId: 'built-in:decor:studio-framed-magnolias',
+    position: { x: 1500, y: 1200 }, z: 1600, orientation: 0, scale: 1 };
+  const [supplierVariant] = furnitureFinishVariants(frame);
+  expect(supplierVariant).toBe('Abstract curves');
+  const variant = { ...frame, supplierVariant };
+  expect(furnitureModelUrl(variant)).toBe(furnitureModelUrl(frame));
+  expect(furnitureModelFit(variant)).toEqual(furnitureModelFit(frame));
+  const bytes = readFileSync(new URL('../../../web/public' + furnitureModelUrl(frame), import.meta.url));
+  const asset = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)));
+  const extension = 'KHR_materials_variants';
+  expect(asset.extensions[extension].variants).toEqual([{ name: supplierVariant }]);
+  const changed = asset.meshes[0].primitives.filter(
+    (primitive: { extensions?: Record<string, unknown> }) => primitive.extensions?.[extension],
+  );
+  expect(changed).toHaveLength(1);
+  const pigment = asset.materials[changed[0].material];
+  expect(pigment.name).toBe('Pigment print');
+  const [mapping] = changed[0].extensions[extension].mappings;
+  expect(mapping.variants).toEqual([0]);
+  const finished = asset.materials[mapping.material];
+  expect(finished.name).toBe(supplierVariant);
+  expect(finished.pbrMetallicRoughness.roughnessFactor).toBe(pigment.pbrMetallicRoughness.roughnessFactor);
+  expect(finished.pbrMetallicRoughness.baseColorTexture.index).not.toBe(pigment.pbrMetallicRoughness.baseColorTexture.index);
+});
+
 it('retains wood grain on a stained tabletop without changing its shape or legs', () => {
   const table = { id: 'table', catalogItemId: 'built-in:decor:dining-6',
     position: { x: 1500, y: 1200 }, z: 0, orientation: 90, scale: 1, tint: '#857568' };
