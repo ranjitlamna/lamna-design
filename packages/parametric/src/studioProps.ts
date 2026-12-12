@@ -158,6 +158,7 @@ const collections: Collection[] = [
     ["studio-metal-stool-03", "Green steel stool with back", 461, 471, 1023],
     ["studio-chinese-stool", "Chinese stool", 599, 506, 631],
     ["studio-ottoman-01", "Ottoman", 885, 621, 624],
+    ['studio-pleated-linen-ottoman', 'Pleated linen ottoman', 640, 640, 453],
     ["studio-rockingchair-01", "Timber rocking chair", 708, 833, 995],
   ] },
   { category: 'decor-tables', mount: 'floor', kind: 'dining', models: [
