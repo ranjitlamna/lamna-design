@@ -312,6 +312,23 @@ describe('moduleToBlenderBoxes', () => {
       innerFace: { roughness: .14, cabinetRoughnessRange: [0, .28] } });
   });
 
+  it('exports independent sheen ranges for a cabinet lining with an uploaded PBR finish', () => {
+    const unit = { ...base, material: 'Scanned Walnut', localMaterialId: 'walnut-scan' };
+    const side = panelsOf(unit).find(panel => panel.role === 'side-L')!;
+    const key = panelFinishKey(side);
+    const unedited = moduleToBlenderBoxes(unit);
+    expect(unedited.every(box => box.cabinetRoughnessRange === undefined)).toBe(true);
+    const edited = moduleToBlenderBoxes({
+      ...unit, panelSheen: { [key]: { outer: 'satin', inner: 'gloss' } },
+    });
+    const affected = edited.filter(box => box.cabinetRoughnessRange !== undefined);
+    expect(affected).toHaveLength(1);
+    expect(affected[0]).toMatchObject({
+      localMaterialId: unit.localMaterialId, cabinetRoughnessRange: [0, .72],
+      innerFace: { localMaterialId: unit.localMaterialId, cabinetRoughnessRange: [0, .28] },
+    });
+  });
+
   it('uses the stock dielectric finish for colour-only fronts and honours explicit sheen', () => {
     const unit = { ...base, material: '#70756a' };
     const front = panelsOf(unit).find(panel => panel.role === 'shutter')!;

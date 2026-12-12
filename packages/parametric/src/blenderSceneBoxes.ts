@@ -124,13 +124,13 @@ function solidToBox(mod: Module, s: Pick<PanelSolid, 'origin' | 'boxSize' | 'mat
   const outerId = s.panelMaterials?.outer?.id ?? (s.localMaterialId ? undefined : inner?.id);
   const cabinetFront = s.role === 'shutter' || s.role === 'drawer-front';
   const surface = cabinetPanelSurface(s.material, sheen?.outer, outerId, cabinetFront && !s.localMaterialId);
-  const roughnessRange = (cabinetFront || outerId) && sheen?.outer && surface
+  const roughnessRange = (cabinetFront || outerId || s.localMaterialId) && sheen?.outer && surface
     ? cabinetRoughnessMapRange(surface.roughness) : undefined;
   const innerName = inner?.name ?? s.material;
   const innerId = inner?.id ?? s.panelMaterials?.outer?.id;
   const innerSheen = sheen?.inner ?? (!inner ? sheen?.outer : undefined);
   const innerSurface = cabinetPanelSurface(innerName, innerSheen, inner?.id ?? outerId, cabinetFront && !s.localMaterialId);
-  const innerRoughnessRange = (innerId || (cabinetFront && !outerId)) && innerSheen && innerSurface
+  const innerRoughnessRange = (innerId || (!outerId && (cabinetFront || s.localMaterialId))) && innerSheen && innerSurface
     ? cabinetRoughnessMapRange(innerSurface.roughness) : undefined;
   const index = s.role && panelInnerFace(s.role, s.boxSize);
   const w = s.boxSize[0];
