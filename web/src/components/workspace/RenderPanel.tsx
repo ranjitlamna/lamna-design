@@ -247,6 +247,7 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
   const [nightHighlightRolloff, setNightHighlightRolloff] = useState<boolean>();
   const [daylightHighlightRolloff, setDaylightHighlightRolloff] = useState(false);
   const [daylightHighlightRolloffPercent, setDaylightHighlightRolloffPercent] = useState(50);
+  const [daylightWideShoulder, setDaylightWideShoulder] = useState(false);
   const previousExposure = useRef<{ manual?: number; compensation?: number }>({});
   const softboxPowerSource = useRef<SoftboxPowerSource>({});
   const [sunSource, setSunSource] = useState<'project' | 'custom' | 'diffuse'>('project');
@@ -432,6 +433,7 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
       ...(timeOfDay !== 'night' && daylightHighlightRolloff && {
         daylightHighlightRolloff,
         ...(daylightHighlightRolloffPercent !== 50 && { daylightHighlightRolloffPercent }),
+        ...(daylightWideShoulder && { daylightWideShoulder }),
       }),
       ...(hasFixtureBalance && { fixtureOutputOverrides }),
       ...(hasConnectedFixtureBalance && { connectedFixtureOutputOverrides }),
@@ -593,6 +595,7 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
     setNightHighlightRolloff(lighting.nightHighlightRolloff);
     setDaylightHighlightRolloff(lighting.daylightHighlightRolloff ?? false);
     setDaylightHighlightRolloffPercent(lighting.daylightHighlightRolloffPercent ?? 50);
+    setDaylightWideShoulder(lighting.daylightWideShoulder ?? false);
     setExposure(lighting.exposure ?? NATIVE_EXPOSURE_DEFAULT[time]);
     setWhiteBalanceKelvin(lighting.whiteBalanceKelvin);
     setWhiteBalanceTint(lighting.whiteBalanceTint ?? 10);
@@ -1645,6 +1648,11 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
             }}
             className="block w-full mt-0.5"
           />
+        </label>}
+        {timeOfDay !== 'night' && daylightHighlightRolloff && <label className="block text-[11px] text-slate-500">
+          <input type="checkbox" checked={daylightWideShoulder} onChange={event => {
+            setDaylightWideShoulder(event.target.checked); setActivePresetId(null);
+          }} /> Wide daylight highlight shoulder
         </label>}
         <label className="block text-[11px] text-slate-500">
           {autoExposure ? 'Exposure compensation' : 'Exposure'} <span className="font-mono">{exposure.toFixed(2)} EV</span>

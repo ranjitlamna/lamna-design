@@ -6441,7 +6441,8 @@ def pre_meter_backdrop_exposure(scene, output, exclude_window, cutaway_room=None
          cycles.samples, cycles.use_adaptive_sampling) = original
 
 
-def compress_still_highlights(pixels, channels, exposure, *, daylight=False, daylight_strength=50):
+def compress_still_highlights(pixels, channels, exposure, *, daylight=False, daylight_strength=50,
+                              daylight_wide_shoulder=False):
     """Apply a scene-linear shoulder while retaining RGB ratios."""
     if daylight and daylight_strength == 0:
         return False
@@ -6452,10 +6453,13 @@ def compress_still_highlights(pixels, channels, exposure, *, daylight=False, day
     # Relative to the metered midtone of 0.34. Preserve RGB ratios so the
     # shoulder does not independently clip the channels of warm fixtures.
     knee, headroom = (.72, .48) if daylight else (.8, 1.6)
-    if daylight and daylight_strength > 50:
-        extra = (daylight_strength - 50) / 50
-        knee -= .09 * extra
-        headroom -= .17 * extra
+    if daylight:
+        extra = max(0, (daylight_strength - 50) / 50)
+        if daylight_wide_shoulder:
+            # Start earlier and retain a larger slope through the highlights.
+            knee, headroom = .57 - .12 * extra, .65 - .08 * extra
+        else:
+            knee, headroom = .72 - .09 * extra, .48 - .17 * extra
     adjusted = False
     for start in range(0, len(rgb), 1_000_000):
         block = rgb[start:start + 1_000_000]
@@ -6552,7 +6556,7 @@ def render_native_frame(scene, write_still=False, raw_output=None):
 
 
 def render_exposed_still(scene, output, night=False, meter=True, exclude_window=False, raw_output=None, cutaway_room=None,
-                         *, daylight=False, daylight_strength=50):
+                         *, daylight=False, daylight_strength=50, daylight_wide_shoulder=False):
     settings = scene.render.image_settings
     original = settings.file_format, settings.color_mode, settings.color_depth
     offset = scene.view_settings.exposure
@@ -6576,7 +6580,8 @@ def render_exposed_still(scene, output, night=False, meter=True, exclude_window=
             result = meter_exposure(pixels, *image.size, image.channels, offset, include)
         grade_exposure = offset if result is None else result
         if (night or daylight) and compress_still_highlights(
-                pixels, image.channels, grade_exposure, daylight=daylight, daylight_strength=daylight_strength):
+                pixels, image.channels, grade_exposure, daylight=daylight, daylight_strength=daylight_strength,
+                daylight_wide_shoulder=daylight_wide_shoulder):
             image.pixels.foreach_set(pixels)
             highlight_image = image
     except (OSError, RuntimeError, ValueError) as exc:
@@ -6864,6 +6869,7 @@ def main():
     rolloff = lighting.get('timeOfDay') == 'night' and lighting.get('nightHighlightRolloff', meter)
     daylight_rolloff = lighting.get('timeOfDay') != 'night' and lighting.get('daylightHighlightRolloff', False)
     daylight_strength = lighting.get('daylightHighlightRolloffPercent', 50)
+    daylight_wide_shoulder = lighting.get('daylightWideShoulder', False)
     if args.kind != 'panorama_360':
         fixed_backdrop = backdrop_strength is not None and lighting.get('independentBackdropExposure')
         protect_backdrop = (backdrop_strength is not None and (not fixed_backdrop or shoulder is not None) and
@@ -6900,7 +6906,7 @@ def main():
     if (meter or rolloff or daylight_rolloff) and args.kind != 'panorama_360':
         render_exposed_still(scene, args.output, night=rolloff, meter=meter, exclude_window=exclude_window,
                              raw_output=args.capture_shot_exr, cutaway_room=cutaway_room, daylight=daylight_rolloff,
-                             daylight_strength=daylight_strength)
+                             daylight_strength=daylight_strength, daylight_wide_shoulder=daylight_wide_shoulder)
     else:
         render_native_frame(scene, write_still=True, raw_output=args.capture_shot_exr)
     if args.capture_shot_blend:
@@ -6911,6 +6917,8 @@ def main():
         scene['lamna_png_daylight_rolloff_requested'] = bool(daylight_rolloff)
         if daylight_rolloff:
             scene['lamna_png_daylight_rolloff_percent'] = daylight_strength
+            if daylight_wide_shoulder:
+                scene['lamna_png_daylight_wide_shoulder'] = True
         bpy.ops.file.pack_all()
         missing = [image.name for image in bpy.data.images
                    if image.users and image.source == 'FILE' and image.filepath and not image.packed_file]

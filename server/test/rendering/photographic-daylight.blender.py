@@ -110,6 +110,17 @@ for sample, strength in [(weak, 25), (standard, 50), (strong, 100)]:
 assert standard == daylight
 assert strong[4] < standard[4] < weak[4] < strength_sample[4]
 
+highlight_ramp = array('f', [.25, .25, .25, 1., 1.10, 1.10, 1.10, 1., 1.67, 1.67, 1.67, 1.])
+ordinary, wider, wider_off = [array('f', highlight_ramp) for _ in range(3)]
+assert renderer.compress_still_highlights(ordinary, 4, 0, daylight=True, daylight_strength=100)
+assert renderer.compress_still_highlights(wider, 4, 0, daylight=True, daylight_strength=100,
+                                          daylight_wide_shoulder=True)
+assert not renderer.compress_still_highlights(wider_off, 4, 0, daylight=True, daylight_strength=0,
+                                              daylight_wide_shoulder=True)
+assert wider_off == highlight_ramp and ordinary[:4] == wider[:4] == highlight_ramp[:4]
+assert wider[8] - wider[4] > ordinary[8] - ordinary[4]
+assert abs(wider[4] - ordinary[4]) < .07
+
 os.environ.pop('BLENDER_USE_CYCLES', None)
 for kind, landscape, square in [('still_hd', (1280, 720), 960), ('still_fhd', (1920, 1080), 1440),
                                 ('still_4k', (3840, 2160), 2880)]:

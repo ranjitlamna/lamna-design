@@ -42,6 +42,7 @@ export const RenderLightingSchema = z
     nightHighlightRolloff: z.boolean().optional(),
     daylightHighlightRolloff: z.boolean().optional(),
     daylightHighlightRolloffPercent: z.number().int().min(0).max(100).optional(),
+    daylightWideShoulder: z.boolean().optional(),
     presentationFill: z.boolean().optional(),
     presentationFillPercent: z.number().min(.01).max(200).optional(),
     softbox: z.object({

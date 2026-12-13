@@ -297,6 +297,7 @@ export interface BlenderLighting {
   nightHighlightRolloff?: boolean;
   daylightHighlightRolloff?: boolean;
   daylightHighlightRolloffPercent?: number;
+  daylightWideShoulder?: boolean;
   hdriStrength?: number;
   presentationFill?: boolean;
   presentationFillPercent?: number;
