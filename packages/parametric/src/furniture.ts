@@ -60,6 +60,8 @@ const saddleLinenFinish = 'Woven oatmeal linen';
 const saddleEbonizedFinish = 'Ebonized oak and linen';
 const linenShirtId = 'built-in:decor:studio-hanging-linen-shirt';
 const wovenShirtFinish = 'Textured linen with pocket';
+const woolCoatId = 'built-in:decor:studio-hanging-wool-coat';
+const woolTwillFinish = 'Wool twill';
 const callaArrangementId = 'built-in:decor:studio-flowers-calla';
 const clearVaseFinish = 'Clear glass';
 const glassCoffeeTableId = 'built-in:decor:studio-clear-glass-coffee-table';
@@ -102,6 +104,9 @@ export function builtInFurnitureModelUrl(catalogItemId: string, variant?: string
   }
   if (catalogItemId === linenShirtId && variant === wovenShirtFinish) {
     return '/furniture/studio-hanging-linen-shirt-woven.glb';
+  }
+  if (catalogItemId === woolCoatId && variant === woolTwillFinish) {
+    return '/furniture/studio-hanging-wool-coat-twill.glb';
   }
   if (catalogItemId === leaningLinenPillowId && variant === fullLoftFinish) {
     return '/furniture/studio-leaning-linen-pillow-full-loft.glb';
@@ -277,6 +282,7 @@ export function furnitureFinishVariants(item: DecorInstance): string[] {
   if (item.catalogItemId === cloudSofaId) return [cloudLinenFinish];
   if (item.catalogItemId === saddleStoolId) return [saddleLinenFinish, saddleEbonizedFinish];
   if (item.catalogItemId === linenShirtId) return [wovenShirtFinish];
+  if (item.catalogItemId === woolCoatId) return [woolTwillFinish];
   if (item.catalogItemId === callaArrangementId) return [clearVaseFinish];
   if (item.catalogItemId === glassCoffeeTableId) return [warmSmokeGlassFinish];
   if (item.catalogItemId === leaningLinenPillowId) return [fullLoftFinish];

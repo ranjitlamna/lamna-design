@@ -1,4 +1,4 @@
-"""Build Lamna's original hanging linen shirt for the furniture catalogue."""
+"""Build Lamna's original hanging garments for the furniture catalogue."""
 from copy import deepcopy
 import json
 from math import cos, dist, exp, pi, sin, sqrt
@@ -10,6 +10,8 @@ import bpy
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 woven_shirt = '--woven-shirt' in sys.argv
+textured_wool = '--textured-wool' in sys.argv
+wool_repeat = .008
 weave_repeat = .0096
 
 
@@ -67,6 +69,39 @@ if woven_shirt:
     add_linen_weave()
 
 
+def add_wool_weave(wool):
+    size = 160
+    normal_pixels, roughness_pixels = [], []
+    for row in range(size):
+        v = 2 * pi * row / size
+        for column in range(size):
+            u = 2 * pi * column / size
+            # The diagonal repeat modulates the warp and weft. Small slopes
+            # model the compact, napped yarn surface of a tailored coat.
+            twill = cos(2 * (u - v))
+            nx = .095 * sin(8 * u) * (.72 + .28 * twill)
+            ny = .075 * sin(8 * v) * (.72 - .28 * twill)
+            nz = sqrt(1 - nx * nx - ny * ny)
+            normal_pixels.extend((.5 + .5 * nx, .5 + .5 * ny, .5 + .5 * nz, 1))
+            roughness = .82 + .038 * twill + .013 * cos(8 * v)
+            roughness_pixels.extend((roughness, roughness, roughness, 1))
+
+    nodes, links = wool.node_tree.nodes, wool.node_tree.links
+    shader = nodes.get('Principled BSDF')
+    for name, pixels in [('Wool twill normal', normal_pixels), ('Wool twill roughness', roughness_pixels)]:
+        image = bpy.data.images.new(name, size, size)
+        image.colorspace_settings.name = 'Non-Color'
+        image.pixels.foreach_set(pixels)
+        image.pack()
+        texture = nodes.new('ShaderNodeTexImage')
+        texture.image = image
+        if pixels is normal_pixels:
+            normal = nodes.new('ShaderNodeNormalMap')
+            links.new(texture.outputs['Color'], normal.inputs['Color'])
+            links.new(normal.outputs['Normal'], shader.inputs['Normal'])
+        else:
+            links.new(texture.outputs['Color'], shader.inputs['Roughness'])
+
 def solid(name, vertices, faces, finish, thickness):
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(vertices, [], faces)
@@ -82,13 +117,13 @@ def solid(name, vertices, faces, finish, thickness):
     return obj
 
 
-def weave_uv(mesh, coordinate):
-    layer = mesh.uv_layers.new(name='Linen yarns')
+def weave_uv(mesh, coordinate, repeat=weave_repeat, name='Linen yarns'):
+    layer = mesh.uv_layers.new(name=name)
     for face in mesh.polygons:
         for loop_index in face.loop_indices:
             loop = mesh.loops[loop_index]
             u, v = coordinate(face, loop.vertex_index)
-            layer.data[loop_index].uv = (u / weave_repeat, v / weave_repeat)
+            layer.data[loop_index].uv = (u / repeat, v / repeat)
 
 
 def seam_curve(name, points, radius, finish):
@@ -105,13 +140,13 @@ def seam_curve(name, points, radius, finish):
     obj.data.materials.append(finish)
 
 
-def skin_rings(name, rings, thickness, finish=linen, closed=True):
+def skin_rings(name, rings, thickness, finish=linen, closed=True, surface_repeat=None):
     count = len(rings[0])
     faces = [(j * count + i, j * count + (i + 1) % count,
               (j + 1) * count + (i + 1) % count, (j + 1) * count + i)
              for j in range(len(rings) - 1) for i in range(count if closed else count - 1)]
     obj = solid(name, [vertex for ring in rings for vertex in ring], faces, finish, thickness)
-    if woven_shirt and finish == linen:
+    if surface_repeat is not None or (woven_shirt and finish == linen):
         along, down = [], [0]
         for row, ring in enumerate(rings):
             steps = [0]
@@ -127,7 +162,8 @@ def skin_rings(name, rings, thickness, finish=linen, closed=True):
                 column = count
             return along[row][column], down[row]
 
-        weave_uv(obj.data, coordinate)
+        weave_uv(obj.data, coordinate, surface_repeat or weave_repeat,
+                 name='Wool yarns' if surface_repeat is not None else 'Linen yarns')
 
 
 def build_cardigan():
@@ -189,6 +225,9 @@ def build_cardigan():
 def build_coat():
     wool = material('Camel wool', (.29, .167, .087), .82)
     edge = material('Topstitched wool', (.227, .118, .057), .88)
+    if textured_wool:
+        add_wool_weave(wool)
+    surface_repeat = wool_repeat if textured_wool else None
     panels = []
     for row in range(57):
         t = row / 56
@@ -204,7 +243,7 @@ def build_coat():
             z = .883 * t + .012 * (1 - t) ** 4 * sin(3 * phi + .7)
             ring.append((x, y, z))
         panels.append(ring)
-    skin_rings('Hanging wool coat body', panels, .0032, wool, closed=False)
+    skin_rings('Hanging wool coat body', panels, .0032, wool, closed=False, surface_repeat=surface_repeat)
     seam_curve('Coat hem', panels[0], .0026, edge)
     for side, column in ((1, 0), (-1, -1)):
         seam_curve('Topstitched front edge', [ring[column] for ring in panels], .0028, edge)
@@ -215,7 +254,9 @@ def build_coat():
             spread = .064 * sin(pi * t) ** .8
             lapel.extend([(x, y, z), (x + side * spread, y - .012 * sin(pi * t), z - .017 * sin(pi * t))])
         faces = [(2*i, 2*i+1, 2*i+3, 2*i+2) for i in range(24)]
-        solid('Turned lapel', lapel, faces, wool, .0034)
+        lapel_mesh = solid('Turned lapel', lapel, faces, wool, .0034)
+        if surface_repeat:
+            weave_uv(lapel_mesh.data, lambda _face, i: (lapel[i][0], lapel[i][2]), surface_repeat, name='Wool yarns')
         seam_curve('Lapel edge', lapel[1::2], .0021, edge)
         sleeve = []
         for row in range(43):
@@ -230,7 +271,7 @@ def build_coat():
                              (.65 + .25 * shoulder) * radius * sin(phi) - .014 * t ** 2,
                              .744 - (.566 + side * .012) * t + .37 * radius * cos(phi)))
             sleeve.append(ring)
-        skin_rings('Tapered wool sleeve', sleeve, .0034, wool)
+        skin_rings('Tapered wool sleeve', sleeve, .0034, wool, surface_repeat=surface_repeat)
         seam_curve('Cuff stitching', sleeve[-1] + sleeve[-1][:1], .0024, edge)
     for z in (.44, .53, .62):
         bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=8, radius=1, location=(.031, -.066, z))
@@ -245,16 +286,67 @@ def build_coat():
     seam_curve('Metal hanger hook', hook, .0032, metal)
 
 
-root = Path(__file__).resolve().parents[1] / 'web/public/furniture'
+def read_glb(path):
+    data = path.read_bytes()
+    json_size = struct.unpack_from('<I', data, 12)[0]
+    return json.loads(data[20:20 + json_size]), data[20 + json_size:]
+
+
+def write_glb_variant(path, model, binary_chunk):
+    encoded = json.dumps(model, separators=(',', ':')).encode('utf-8')
+    encoded += b' ' * (-len(encoded) % 4)
+    header = struct.pack('<4sIII4s', b'glTF', 2, 20 + len(encoded) + len(binary_chunk), len(encoded), b'JSON')
+    path.write_bytes(header + encoded + binary_chunk)
+
+
+def set_material_variant(model, name, original_index, selected_index):
+    extension = 'KHR_materials_variants'
+    model.setdefault('extensionsUsed', []).append(extension)
+    model.setdefault('extensions', {})[extension] = {'variants': [{'name': name}]}
+    for mesh in model['meshes']:
+        for primitive in mesh['primitives']:
+            if primitive.get('material') == original_index:
+                primitive.setdefault('extensions', {})[extension] = {
+                    'mappings': [{'material': selected_index, 'variants': [0]}],
+                }
+
+
+def finish_wool_variant(path, stock_path):
+    model, binary_chunk = read_glb(path)
+    stock, _ = read_glb(stock_path)
+    sheen = 'KHR_materials_sheen'
+    stock_materials = {reference['name']: reference for reference in stock['materials']}
+    for surface in model['materials']:
+        finish = stock_materials[surface['name']].get('extensions', {}).get(sheen)
+        if finish is not None:
+            surface.setdefault('extensions', {})[sheen] = finish
+    model.setdefault('extensionsUsed', []).append(sheen)
+    raw_index = next(index for index, surface in enumerate(model['materials']) if surface['name'] == 'Camel wool')
+    smooth_wool = model['materials'][raw_index]
+    twill_wool = deepcopy(smooth_wool)
+    twill_wool['name'] = 'Camel wool twill'
+    del smooth_wool['normalTexture']
+    del smooth_wool['pbrMetallicRoughness']['metallicRoughnessTexture']
+    smooth_wool['pbrMetallicRoughness']['roughnessFactor'] = .82
+    twill_index = len(model['materials'])
+    model['materials'].append(twill_wool)
+    set_material_variant(model, 'Wool twill', raw_index, twill_index)
+    write_glb_variant(path, model, binary_chunk)
+
+catalogue_root = Path(__file__).resolve().parents[1] / 'web/public/furniture'
+root = catalogue_root
 if '--output-directory' in sys.argv:
     root = Path(sys.argv[sys.argv.index('--output-directory') + 1]).resolve()
 if '--cardigan' in sys.argv:
     build_cardigan()
     bpy.ops.export_scene.gltf(filepath=str(root / 'studio-hanging-cardigan.glb'), export_format='GLB', export_apply=True)
     sys.exit(0)
-if '--coat' in sys.argv:
+if '--coat' in sys.argv or textured_wool:
     build_coat()
-    bpy.ops.export_scene.gltf(filepath=str(root / 'studio-hanging-wool-coat.glb'), export_format='GLB', export_apply=True)
+    coat = root / ('studio-hanging-wool-coat-twill.glb' if textured_wool else 'studio-hanging-wool-coat.glb')
+    bpy.ops.export_scene.gltf(filepath=str(coat), export_format='GLB', export_apply=True)
+    if textured_wool:
+        finish_wool_variant(coat, catalogue_root / 'studio-hanging-wool-coat.glb')
     sys.exit(0)
 
 
@@ -363,10 +455,7 @@ output = root / ('studio-hanging-linen-shirt-woven.glb' if woven_shirt else 'stu
 bpy.ops.export_scene.gltf(filepath=str(output), export_format='GLB', export_apply=True)
 
 if woven_shirt:
-    data = output.read_bytes()
-    json_size = struct.unpack_from('<I', data, 12)[0]
-    model = json.loads(data[20:20 + json_size])
-    binary_chunk = data[20 + json_size:]
+    model, binary_chunk = read_glb(output)
     material_index = next(i for i, entry in enumerate(model['materials']) if entry['name'] == linen.name)
     smooth_linen = model['materials'][material_index]
     textured_linen = deepcopy(smooth_linen)
@@ -375,16 +464,5 @@ if woven_shirt:
     del smooth_linen['pbrMetallicRoughness']['metallicRoughnessTexture']
     textured_index = len(model['materials'])
     model['materials'].append(textured_linen)
-    extension = 'KHR_materials_variants'
-    model.setdefault('extensionsUsed', []).append(extension)
-    model.setdefault('extensions', {})[extension] = {'variants': [{'name': textured_linen['name']}]}
-    for mesh in model['meshes']:
-        for primitive in mesh['primitives']:
-            if primitive.get('material') == material_index:
-                primitive.setdefault('extensions', {})[extension] = {
-                    'mappings': [{'material': textured_index, 'variants': [0]}],
-                }
-    encoded = json.dumps(model, separators=(',', ':')).encode('utf-8')
-    encoded += b' ' * (-len(encoded) % 4)
-    header = struct.pack('<4sIII4s', b'glTF', 2, 20 + len(encoded) + len(binary_chunk), len(encoded), b'JSON')
-    output.write_bytes(header + encoded + binary_chunk)
+    set_material_variant(model, textured_linen['name'], material_index, textured_index)
+    write_glb_variant(output, model, binary_chunk)

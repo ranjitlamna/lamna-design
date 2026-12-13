@@ -307,6 +307,17 @@ it('resolves textured linen to a separate fitted shirt asset with PBR maps', () 
   );
 });
 
+it('offers wool twill without changing the hanging coat fit or tint slot', () => {
+  const coat = { id: 'coat', catalogItemId: 'built-in:decor:studio-hanging-wool-coat',
+    position: { x: 1500, y: 1200 }, z: 550, orientation: 65, scale: .88, tint: '#393c39' };
+  const supplierVariant = 'Wool twill';
+  const textured = { ...coat, supplierVariant };
+  expect(furnitureFinishVariants(coat)).toEqual([supplierVariant]);
+  expect(furnitureModelUrl(coat)).toBe('/furniture/studio-hanging-wool-coat.glb');
+  expect(furnitureModelUrl(textured)).toBe('/furniture/studio-hanging-wool-coat-twill.glb');
+  expect(furnitureModelFit(textured)).toEqual(furnitureModelFit(coat));
+  expect(supplierUpholstery(textured)).toMatchObject({ materialPrefix: 'Camel wool', color: coat.tint });
+});
 it('keeps the sewn loft pillow fitted and tintable', () => {
   const pillow = { id: 'pillow', catalogItemId: 'built-in:decor:studio-leaning-linen-pillow',
     position: { x: 1200, y: 1400 }, orientation: 15, z: 590, scale: .83, tint: '#8f8472' };
