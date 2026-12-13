@@ -540,7 +540,8 @@ export function supportsFurnitureWoodGrain(item: DecorInstance) {
 }
 
 export function supportsDiningTableEdge(item: DecorInstance) {
-  return /^built-in:decor:dining-(2|4|6|8|10|extendable|4-round|6-round)$/.test(item.catalogItemId) && !furnitureModelUrl(item);
+  return /^built-in:decor:(dining-(2|4|6|8|10|extendable|4-round|6-round)|table-console(-long)?)$/.test(item.catalogItemId) &&
+    !furnitureModelUrl(item);
 }
 
 export function supportsDuvetStyle(item: DecorInstance) {

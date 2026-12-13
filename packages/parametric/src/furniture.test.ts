@@ -189,15 +189,20 @@ it('retains wood grain on a stained tabletop without changing its shape or legs'
     ? { ...part, finish: 'stained-teak-veneer' } : part));
   const bare = catalogFurnitureParts({ ...table, tint: undefined, keepWoodGrain: true });
   expect(bare.at(-1)?.finish).toBe('wood');
-  const round = { ...table, catalogItemId: 'built-in:decor:dining-6-round' };
+});
+
+it('applies the saved rounded edge to a round top and preserves its footprint', () => {
+  const round = { id: 'table', catalogItemId: 'built-in:decor:dining-6-round',
+    position: { x: 1500, y: 1200 }, z: 0, orientation: 90, scale: 1, tint: '#857568', keepWoodGrain: true,
+    sizeFactors: { width: .8, height: 1, depth: 1.2 } };
   const roundParts = catalogFurnitureParts(round);
   expect(roundParts.at(-1)?.shape).toBe('cylinder');
   expect(catalogFurnitureParts({ ...round, keepWoodGrain: true })).toEqual(roundParts.map((part, index) =>
     index === roundParts.length - 1 ? { ...part, finish: 'stained-teak-veneer' } : part));
 });
 
-it('applies the saved table edge to the rectangular top and preserves its footprint', () => {
-  const table = { id: 'table', catalogItemId: 'built-in:decor:dining-6',
+it.each(['dining-6', 'table-console', 'table-console-long'])('applies the saved table edge to %s and preserves its footprint', slug => {
+  const table = { id: 'table', catalogItemId: 'built-in:decor:' + slug,
     position: { x: 1500, y: 1200 }, z: 0, orientation: 90, scale: 1, tint: '#857568', keepWoodGrain: true,
     sizeFactors: { width: .8, height: 1, depth: 1.2 } };
   const square = catalogFurnitureParts(table);
@@ -215,7 +220,7 @@ it('applies the saved table edge to the rectangular top and preserves its footpr
   expect(catalogFurnitureOutline({ ...round, tableEdgeRadiusMm: 11 })).toEqual(catalogFurnitureOutline(round));
 });
 
-it.each(['dining-6', 'dining-4-round'])('updates only the tabletop sheen for %s', slug => {
+it.each(['dining-6', 'dining-4-round', 'table-console', 'table-console-long'])('updates only the tabletop sheen for %s', slug => {
   const table = { id: 'table', catalogItemId: 'built-in:decor:' + slug,
     position: { x: 1500, y: 1200 }, z: 0, orientation: 90, scale: 1, tint: '#857568', keepWoodGrain: true };
   const original = catalogFurnitureParts(table);
@@ -225,7 +230,7 @@ it.each(['dining-6', 'dining-4-round'])('updates only the tabletop sheen for %s'
   expect(catalogFurnitureParts({ ...table, tabletopRoughness: 0 }).at(-1)?.roughness).toBe(0);
 });
 
-it.each(['dining-6', 'dining-4-round'])('keeps tabletop geometry and grain when varnishing %s', slug => {
+it.each(['dining-6', 'dining-4-round', 'table-console', 'table-console-long'])('keeps tabletop geometry and grain when varnishing %s', slug => {
   const table = { id: 'table', catalogItemId: 'built-in:decor:' + slug,
     position: { x: 1500, y: 1200 }, z: 0, orientation: 90, scale: 1,
     tint: '#857568', keepWoodGrain: true, tabletopRoughness: .3, tableEdgeRadiusMm: 5 };
