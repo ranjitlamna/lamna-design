@@ -1,5 +1,5 @@
 import { submitNativeRender } from './localRender';
-import { canRestOnBedding, closedRoomBoundary, pointInPolygon, productionRoom, surfaceAccessoryElevation, worktopCabinetClearance, type BlenderCamera } from '@lamna/parametric';
+import { cabinetShelfSupports, canRestOnBedding, closedRoomBoundary, pointInPolygon, productionRoom, surfaceAccessoryElevation, worktopCabinetClearance, type BlenderCamera } from '@lamna/parametric';
 import type { Space } from '@lamna/types';
 import type { useSavedDesignSnapshot } from '../hooks/useSavedDesignSnapshot';
 import type { RenderCameraBookmark, RenderJob, RenderJobPayload } from '../hooks/useRender';
@@ -59,9 +59,9 @@ export function renderSurfaceClearances(room?: Space) {
   return room?.decor?.flatMap(item => {
     if (canRestOnBedding(item)) return [];
     const elevation = surfaceAccessoryElevation(room, item);
-    return elevation !== undefined && Math.abs(item.z - elevation) > 0.5
-      ? [{ item, clearanceMm: item.z - elevation }]
-      : [];
+    if (elevation === undefined || Math.abs(item.z - elevation) <= 0.5) return [];
+    if (cabinetShelfSupports(room, item).some(shelf => Math.abs(item.z - shelf.z) <= 0.5)) return [];
+    return [{ item, clearanceMm: item.z - elevation }];
   }) ?? [];
 }
 

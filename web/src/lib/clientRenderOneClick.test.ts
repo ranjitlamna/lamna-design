@@ -29,6 +29,32 @@ it('reports floating and buried worktop props while leaving seated items and uns
   expect(room.decor?.map(item => item.z)).toEqual([930, 903, 915, 930]);
 });
 
+it('leaves a prop seated on a fitted cabinet shelf out of the worktop warnings', () => {
+  const room = SpaceSchema.parse({
+    id: 'display', name: 'Display', walls: [],
+    modules: [{
+      id: 'cabinet', type: 'wall', x: 1000, y: 500, orientation: 90, mountBottomMm: 1000,
+      width: 600, height: 900, depth: 400, thick: 18, shelves: 2, drawers: 0, material: 'Natural Oak',
+    }],
+    worktops: [{
+      id: 'counter', material: 'Quartz', thickness: 40, topZ: 900,
+      polygon: [{ x: 500, y: 450 }, { x: 1250, y: 450 }, { x: 1250, y: 1200 }, { x: 500, y: 1200 }],
+    }],
+    decor: [{
+      id: 'vase', catalogItemId: 'built-in:decor:studio-ceramic-vase-02',
+      position: { x: 800, y: 800 }, z: 1018, orientation: 0, scale: .5,
+    }],
+  });
+
+  expect(renderSurfaceClearances(room)).toEqual([]);
+  const vase = room.decor![0]!;
+  const pastShelfEdge = { ...vase, position: { x: 965, y: 800 } };
+  const tooTall = { ...vase, sizeFactors: { width: 1, depth: 1, height: 5 } };
+  expect(renderSurfaceClearances({ ...room, decor: [pastShelfEdge] })).toEqual([{ item: pastShelfEdge, clearanceMm: 118 }]);
+  expect(renderSurfaceClearances({ ...room, decor: [tooTall] })).toEqual([{ item: tooTall, clearanceMm: 118 }]);
+  expect(vase.z).toBe(1018);
+});
+
 it('queues the selected lighting and camera together on the saved HD revision', async () => {
   const settings = { lighting: { timeOfDay: 'dusk' as const, exposure: -1 }, engine: 'cycles-cpu' as const,
     useProjectMaterials: false };
