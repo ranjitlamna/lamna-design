@@ -14,7 +14,7 @@ import { ColorField, Field, NumberField } from '../inspector/Field';
 import {
   beddingAccessoryElevation, cabinetShelfSupports, ceilingDecorElevation, canRestOnBedding, canRestOnSurface,
   clearCurtainWindowSill, diningChairOrientation, insetBasinWorktopOpening, pendantCableExtensionToCeiling, refitBlindToWindow, refitCurtainToWindow,
-  refrigeratorWorktopConflicts, rugSupportElevation, surfaceAccessoryElevation, supportsDiningTableEdge,
+  refrigeratorWorktopConflicts, rugSupportElevation, surfaceAccessoryElevation, supportsDiningTableEdge, supportsSupplierTabletopVarnish,
   supportsFurnitureWoodGrain, supportsPendantCableExtension, inspectWardrobeGarmentPlacement, worktopPlumbingElevation,
   supportsBackSilveredMirror, supportsSmokedOvenGlazing, supportsCeramicGlaze, venetianBlindId,
   refitArtworkToWall, supportsArtworkWallFit,
@@ -556,6 +556,8 @@ export function OutlinerPanel() {
                             onClick={() => useDesignStore.getState().updateDecor(room.id, item.id, { tabletopRoughness: undefined })}>
                             Use material roughness
                           </button>}
+                        </>}
+                        {(supportsDiningTableEdge(item) || supportsSupplierTabletopVarnish(item)) &&
                           <Field label="Tabletop varnish">
                             <select aria-label="Tabletop varnish" className="ws-input" value={item.tabletopVarnish ?? ''} disabled={workflowLocked}
                               onChange={event => {
@@ -569,7 +571,7 @@ export function OutlinerPanel() {
                               <option value="gloss">Gloss varnish</option>
                             </select>
                           </Field>
-                        </>}
+                        }
                         {supportsCeramicGlaze(item) && <Field label="Ceramic finish">
                           <select aria-label="Ceramic finish" className="ws-input" value={item.ceramicGlaze ?? ''} disabled={workflowLocked}
                             onChange={e => useDesignStore.getState().updateDecor(room.id, item.id, { ceramicGlaze: e.target.value === 'gloss' ? 'gloss' : undefined })}>

@@ -16,7 +16,7 @@ import { readShotBlendReceipt, shotBlendPath, type ShotBlendReceipt } from './re
 import { ArchitecturalLightStyleSchema, BeamSchema, CatalogAccessoryRefSchema, ColumnSchema, DecorInstanceSchema, FillerSchema, FinishSampleSizeSchema, SpaceSchema, StairSchema, SweepSolidSchema, TileFinishSchema, type DecorInstance } from '@lamna/types';
 import { architecturalLightGeometry, computeStair, moduleFittingPlacements, moduleRunnerPlacements, ogeeWorktopMesh, panelsOf, stairMonoStringerDropMm, stairTreadFront, wallLength } from '@lamna/parametric';
 import { linkedMassingWorktop, projectMassingWorktopFinish, supportsBackSilveredMirror, supportsMassingFinishRepeat } from '@lamna/parametric';
-import { bedLinenMesh, drapedLinenMesh, builtInFurnitureModelUrl, furnitureModelUrl, furnitureModelFit, catalogFurnitureParts, furnitureLampSettings, supportsPendantPhotometry, supplierLampOptics, supplierUpholstery, supplierThrowUpholstery, supportsCeramicGlaze, CERAMIC_GLAZE, furnitureSubject, type FurniturePart } from '@lamna/parametric';
+import { bedLinenMesh, drapedLinenMesh, builtInFurnitureModelUrl, furnitureModelUrl, furnitureModelFit, catalogFurnitureParts, furnitureLampSettings, supportsPendantPhotometry, supplierLampOptics, supplierUpholstery, supplierThrowUpholstery, supportsCeramicGlaze, CERAMIC_GLAZE, supplierTabletopVarnish, furnitureSubject, type FurniturePart } from '@lamna/parametric';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -209,6 +209,7 @@ interface BlenderRoom {
     throwUpholstery?: ReturnType<typeof supplierThrowUpholstery>;
     mirrorConstruction?: DecorInstance['mirrorConstruction'];
     ceramicGlaze?: typeof CERAMIC_GLAZE;
+    tabletopVarnish?: ReturnType<typeof supplierTabletopVarnish>;
   } }[];
   subjects?: BlenderSubjectRoom['subjects'];
   trim?: BlenderModule[];
@@ -806,6 +807,7 @@ export function projectStateToScene(
         const url = furnitureModelUrl(d);
         const supplier = fit && url ? { catalogId: d.catalogItemId, url, variant: d.supplierVariant, upholstery: supplierUpholstery(d),
           throwUpholstery: supplierThrowUpholstery(d),
+          tabletopVarnish: supplierTabletopVarnish(d),
           ...(d.ceramicGlaze && supportsCeramicGlaze(d) && { ceramicGlaze: CERAMIC_GLAZE }),
           ...(supportsBackSilveredMirror(d) && d.mirrorConstruction && { mirrorConstruction: d.mirrorConstruction }),
           size: [fit.width, fit.depth, fit.height],

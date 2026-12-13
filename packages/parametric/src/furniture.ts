@@ -251,6 +251,22 @@ export function supportsSmokedOvenGlazing(item: DecorInstance): boolean {
   return !item.catalogModel?.modelUrl && (family === 'oven' || family === 'double');
 }
 
+const TABLETOP_VARNISH_WEIGHT = .9;
+const TABLETOP_VARNISH_ROUGHNESS = { satin: .32, gloss: .14 } as const;
+
+export function supportsSupplierTabletopVarnish(item: DecorInstance) {
+  return item.catalogItemId === 'built-in:decor:studio-ivory-oak-dining-table' && !item.catalogModel?.modelUrl;
+}
+
+export function supplierTabletopVarnish(item: DecorInstance) {
+  if (!supportsSupplierTabletopVarnish(item) || !item.tabletopVarnish) return undefined;
+  return {
+    materials: ['Oiled oak tabletop', 'Varnished oak tabletop', 'Smoked oak tabletop'],
+    weight: TABLETOP_VARNISH_WEIGHT,
+    roughness: TABLETOP_VARNISH_ROUGHNESS[item.tabletopVarnish],
+  };
+}
+
 export const CERAMIC_GLAZE = { weight: .9, roughness: .12 } as const;
 
 export function supportsCeramicGlaze(item: DecorInstance): boolean {
@@ -803,8 +819,8 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
       const top = parts.at(-1)!;
       if (stain && tabletopRoughness !== undefined) top.veneerRoughnessOverride = true;
       if (editableTable && item.tabletopVarnish) {
-        top.clearcoat = .9;
-        top.coatRoughness = item.tabletopVarnish === 'gloss' ? .14 : .32;
+        top.clearcoat = TABLETOP_VARNISH_WEIGHT;
+        top.coatRoughness = TABLETOP_VARNISH_ROUGHNESS[item.tabletopVarnish];
       }
       if (item.tableEdgeRadiusMm && editableTable) {
         top.cornerRadiusMm = item.tableEdgeRadiusMm * Math.min(sx, sy, sz);

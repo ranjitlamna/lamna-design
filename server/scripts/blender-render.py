@@ -1940,7 +1940,8 @@ def import_supplier(item, lamp_output=1):
                 return False
             upholstery = [value for key in ('upholstery', 'throwUpholstery') if (value := model.get(key))]
             glaze = model.get('ceramicGlaze')
-            if model.get('variant') or upholstery or glaze:
+            varnish = model.get('tabletopVarnish')
+            if model.get('variant') or upholstery or glaze or varnish:
                 import tempfile
                 import os
                 if model.get('variant'):
@@ -1965,6 +1966,14 @@ def import_supplier(item, lamp_output=1):
                             'clearcoatFactor': glaze['weight'],
                             'clearcoatRoughnessFactor': glaze['roughness'],
                         }
+                if varnish:
+                    for surface in doc.get('materials', []):
+                        if surface.get('name') not in varnish['materials']:
+                            continue
+                        coat = surface.get('extensions', {}).get('KHR_materials_clearcoat')
+                        if coat is not None:
+                            coat['clearcoatFactor'] = varnish['weight']
+                            coat['clearcoatRoughnessFactor'] = varnish['roughness']
                 body = json.dumps(doc, separators=(',', ':')).encode()
                 body += b' ' * (-len(body) % 4)
                 tail = asset.read()
