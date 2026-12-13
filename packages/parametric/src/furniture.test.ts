@@ -127,6 +127,32 @@ it.each([
   expect(mappedNodes).toEqual(nodes.map(node => ({ node, material: supplierVariant, variants: [0] })));
 });
 
+it('keeps olive foliage, soil, and the original planter options when weathering the bark', () => {
+  const tree = { id: 'olive', catalogItemId: 'built-in:decor:studio-potted-olive-tree',
+    position: { x: 0, y: 0 }, z: 0, orientation: 0, scale: 1 };
+  const bytes = readFileSync(new URL('../../../web/public'
+    + furnitureModelUrl({ ...tree, supplierVariant: 'Weathered bark' }), import.meta.url));
+  const asset = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)));
+  const extension = 'KHR_materials_variants';
+  const variants = furnitureFinishVariants(tree);
+  expect(variants).toEqual(['Terracotta planter', 'Weathered bark', 'Weathered bark and terracotta']);
+  expect(asset.extensions[extension].variants).toEqual(variants.map(name => ({ name })));
+  const original = asset.materials.find((material: { name: string }) => material.name === 'bark');
+  const weathered = asset.materials.find((material: { name: string }) => material.name === 'Weathered olive bark');
+  expect(weathered.pbrMetallicRoughness.baseColorTexture).toEqual(original.pbrMetallicRoughness.baseColorTexture);
+  for (const [index, supplierVariant] of variants.entries()) {
+    expect(furnitureModelFit({ ...tree, supplierVariant })).toEqual(furnitureModelFit(tree));
+    for (const mesh of asset.meshes) for (const primitive of mesh.primitives) {
+      const mapped = primitive.extensions?.[extension]?.mappings.find(
+        (entry: { variants: number[] }) => entry.variants.includes(index));
+      const existing = asset.materials[primitive.material].name;
+      const expected = existing === 'bark' && index > 0 ? 'Weathered olive bark'
+        : existing === 'Matte ivory plant pot' && index !== 1 ? 'Terracotta planter' : existing;
+      expect(asset.materials[mapped?.material ?? primitive.material].name).toBe(expected);
+    }
+  }
+});
+
 it('limits the polished coffee table finish to the stone slab', () => {
   const table = { id: 'coffee', catalogItemId: 'built-in:decor:studio-coffee-table-round-01',
     position: { x: 1500, y: 1200 }, z: 0, orientation: 0, scale: 1 };

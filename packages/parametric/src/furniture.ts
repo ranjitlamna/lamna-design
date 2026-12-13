@@ -66,6 +66,8 @@ const glassCoffeeTableId = 'built-in:decor:studio-clear-glass-coffee-table';
 const warmSmokeGlassFinish = 'Warm smoke glass';
 const leaningLinenPillowId = 'built-in:decor:studio-leaning-linen-pillow';
 const fullLoftFinish = 'Full loft';
+const pottedOliveId = 'built-in:decor:studio-potted-olive-tree';
+const weatheredOliveFinishes = ['Weathered bark', 'Weathered bark and terracotta'];
 const cushionPairFinishes = ['Natural Linen', 'Oat and Sage Linen', 'Oat and Slate Linen'];
 const fridgeFinishes = new Map([
   ['Black stainless steel', { door: '#595959', body: '#434444', enamel: false }],
@@ -86,6 +88,9 @@ export function hasEditableUpholstery(item: DecorInstance) {
 }
 
 export function builtInFurnitureModelUrl(catalogItemId: string, variant?: string) {
+  if (catalogItemId === pottedOliveId && weatheredOliveFinishes.includes(variant ?? '')) {
+    return '/furniture/studio-potted-olive-tree-weathered.glb';
+  }
   if (catalogItemId === cloudSofaId && variant === cloudLinenFinish) {
     return '/furniture/studio-sofa-cloud-scanned-linen.glb';
   }
@@ -277,7 +282,9 @@ export function furnitureFinishVariants(item: DecorInstance): string[] {
   if (item.catalogItemId === 'built-in:decor:studio-ivory-oak-dining-table') return ['Oiled oak tabletop', 'Varnished oak tabletop', 'Smoked oak tabletop'];
   if (item.catalogItemId === terraceBalustradeId) return ['Matte charcoal powder coat'];
   if (item.catalogItemId === 'built-in:decor:studio-potted-plant-02') return ['Graphite planter'];
-  if (item.catalogItemId === 'built-in:decor:studio-potted-olive-tree') return ['Terracotta planter'];
+  if (item.catalogItemId === pottedOliveId) {
+    return ['Terracotta planter', ...weatheredOliveFinishes];
+  }
   if (item.catalogItemId === 'built-in:decor:studio-coffee-table-round-01') return ['Polished stone tabletop'];
   if (item.catalogItemId === 'built-in:decor:studio-framed-magnolias') return ['Abstract curves'];
   return item.catalogItemId === 'built-in:decor:sofa-3seat'
