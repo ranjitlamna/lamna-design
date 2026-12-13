@@ -50,14 +50,29 @@ export function swatchExtension(type: string) {
   return type === 'image/webp' ? 'webp' : type === 'image/png' ? 'png' : 'jpg';
 }
 
+async function cachedTextureMatches(file: string, bytes: Buffer) {
+  try {
+    return (await fs.readFile(file)).equals(bytes);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
 export async function storeRenderTexture(bytes: Buffer, ext: 'png' | 'jpg' | 'webp') {
   const file = renderTextureId(bytes, ext);
   const dest = renderSwatchPath(file);
+  if (await cachedTextureMatches(dest, bytes)) return file;
   await fs.mkdir(path.dirname(dest), { recursive: true });
   const temp = dest + '.' + randomUUID();
   try {
     await fs.writeFile(temp, bytes);
-    await fs.rename(temp, dest);
+    try {
+      await fs.rename(temp, dest);
+    } catch (error) {
+      // Another request may have published the same swatch while this one was writing.
+      if (!await cachedTextureMatches(dest, bytes).catch(() => false)) throw error;
+    }
   } finally {
     await fs.rm(temp, { force: true });
   }
