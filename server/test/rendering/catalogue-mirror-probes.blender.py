@@ -1,4 +1,4 @@
-"""Probe only explicit procedural panes in the opted-in EEVEE path."""
+"""Check EEVEE plane placement and Cycles transport through catalogue mirrors."""
 import math
 import os
 from pathlib import Path
@@ -48,3 +48,58 @@ for use_cycles, indirect in ((False, True), (False, False), (True, True)):
         assert (probe.scale - Vector((.30, .75, 1))).length < 1e-5
 
 print('Passed: procedural plane follows the pane without overriding scene settings or affecting Cycles.')
+
+
+def refract(ray, normal, relative_ior):
+    if ray.dot(normal) > 0:
+        normal = -normal
+    cosine = -ray.dot(normal)
+    discriminant = 1 - relative_ior**2 * (1 - cosine**2)
+    assert discriminant > 0
+    return (relative_ior * ray + (relative_ior * cosine - math.sqrt(discriminant)) * normal).normalized()
+
+
+asset = Path(__file__).resolve().parents[3] / 'web' / 'public' / 'furniture' / 'oval-vanity-mirror.glb'
+for yaw, anchor in ((0, [1200, 600, 940]), (-math.pi / 2, [4675, 1725, 1360])):
+    worker['reset_scene']()
+    os.environ['BLENDER_USE_CYCLES'] = '1'
+    worker['configure_render']('still_hd', '//unused.png')
+    scene = bpy.context.scene
+    supplier = dict(catalogId='built-in:decor:art-vanity-mirror', file=str(asset),
+        center=anchor, size=[650, 40, 900], yaw=yaw)
+    assert worker['import_supplier']({'id': 'mirror', 'supplier': {**supplier, 'mirrorConstruction': 'back-silvered'}})
+    bpy.context.view_layer.update()
+    glass = scene.objects['Silvered glass face']
+    front_shader = glass.data.materials[0].node_tree.nodes['Principled BSDF']
+    silver_shader = glass.data.materials[1].node_tree.nodes['Principled BSDF']
+    ior = front_shader.inputs['IOR'].default_value
+    assert math.isclose(ior, 1.5, abs_tol=1e-6)
+    assert front_shader.inputs['Transmission Weight'].default_value == 1
+    assert silver_shader.inputs['Metallic'].default_value == 1
+
+    normal = Vector((math.sin(yaw), -math.cos(yaw), 0))
+    tangent = Vector((math.cos(yaw), math.sin(yaw), 0))
+    bounds = [glass.matrix_world @ Vector(vertex) for vertex in glass.bound_box]
+    center = sum(bounds, Vector()) / len(bounds)
+    front_center = center + normal * (max(vertex.dot(normal) for vertex in bounds) - center.dot(normal))
+    eye = front_center + normal * 1.5 - tangent * .55
+    incident = (front_center - eye).normalized()
+    target = front_center + 1.3 * incident.reflect(normal)
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=.06, location=target)
+    receiver = bpy.context.object
+    graph = bpy.context.evaluated_depsgraph_get()
+
+    found, entry, entry_normal, index, obj, _ = scene.ray_cast(graph, eye, incident)
+    assert found and obj == glass and glass.data.polygons[index].material_index == 0
+    into_slab = refract(incident, entry_normal, 1 / ior)
+    found, coating, coating_normal, index, obj, _ = scene.ray_cast(graph, entry + .00001 * into_slab, into_slab)
+    assert found and obj == glass and glass.data.polygons[index].material_index == 1
+    assert (entry - coating).dot(normal) > .001
+    return_ray = into_slab.reflect(coating_normal)
+    found, exit_point, exit_normal, index, obj, _ = scene.ray_cast(graph, coating + .00001 * return_ray, return_ray)
+    assert found and obj == glass and glass.data.polygons[index].material_index == 0
+    outgoing = refract(return_ray, exit_normal, ior)
+    found, _, _, _, obj, _ = scene.ray_cast(graph, exit_point + .00001 * outgoing, outgoing)
+    assert found and obj == receiver
+
+print('Passed: installed oval mirrors refract through the front to the rear silver and reflect to the target.')
