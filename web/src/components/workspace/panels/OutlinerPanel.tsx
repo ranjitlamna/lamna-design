@@ -340,7 +340,12 @@ export function OutlinerPanel() {
                           })}>Restore catalogue model and finish</button>}
                         {!!variants.length && <Field label={finishLabel}>
                           <select aria-label={finishLabel} className="ws-input" value={item.supplierVariant ?? ''}
-                            onChange={e => useDesignStore.getState().updateDecor(room.id, item.id, { supplierVariant: e.target.value || undefined, tint: undefined, upholstery: undefined, fabricSheenPercent: undefined })}>
+                            onChange={e => useDesignStore.getState().updateDecor(room.id, item.id, {
+                              supplierVariant: e.target.value || undefined,
+                              ...(item.catalogItemId !== 'built-in:decor:studio-quilt-stack' && {
+                                tint: undefined, upholstery: undefined, fabricSheenPercent: undefined,
+                              }),
+                            })}>
                             <option value="">{hasApplianceFinishOptions(item) ? 'Brushed stainless steel' : 'Original finish'}</option>
                             {variants.map(v => <option key={v} value={v}>{v}</option>)}
                           </select>

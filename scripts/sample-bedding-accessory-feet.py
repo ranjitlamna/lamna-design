@@ -12,7 +12,7 @@ worker = runpy.run_path(str(root / 'server/scripts/blender-render.py'))
 slugs = (
     'studio-channel-lumbar', 'studio-quilted-euro', 'studio-linen-bolster',
     'studio-round-tufted-cushion', 'studio-layered-bed-pillows', 'studio-quilt-stack', 'studio-leaning-linen-pillow',
-    'studio-leaning-linen-pillow-full-loft',
+    'studio-leaning-linen-pillow-full-loft', 'studio-quilt-stack-layered',
 )
 side = 29
 rows = []

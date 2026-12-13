@@ -3,6 +3,19 @@ import { expect, it } from 'vitest';
 import { builtInFurnitureModelUrl, catalogFurnitureOutline, catalogFurnitureParts, furnitureLampSettings, furnitureModelFit, furnitureModelUrl, furnitureFinishVariants, furnitureSubject, hasEditableUpholstery, supplierLampOptics, supplierUpholstery, supportsSupplierFabricColor } from './furniture.js';
 import { pointInPolygon } from './placementWarnings.js';
 import { DECOR_SEED } from './decorCatalog.js';
+import { canRestOnBedding } from './drapedLinen.js';
+
+it('offers a layered quilt stack with its own bedding contact samples', () => {
+  const stack = { id: 'stack', catalogItemId: 'built-in:decor:studio-quilt-stack',
+    position: { x: 1300, y: 1200 }, z: 545, orientation: 35, scale: .52 };
+  const layered = { ...stack, supplierVariant: 'Layered folds' };
+  expect(furnitureFinishVariants(stack)).toEqual([layered.supplierVariant]);
+  expect(furnitureModelUrl(stack)).toBe('/furniture/studio-quilt-stack.glb');
+  expect(furnitureModelUrl(layered)).toBe('/furniture/studio-quilt-stack-layered.glb');
+  expect(furnitureModelFit(layered)).toEqual(furnitureModelFit(stack));
+  expect(canRestOnBedding(stack)).toBe(true);
+  expect(canRestOnBedding(layered)).toBe(true);
+});
 
 it.each(['rug-150x210', 'rug-round-150'])('scales the mapped pile on %s without scaling the rug', slug => {
   const item = { id: 'rug', catalogItemId: 'built-in:decor:' + slug,
