@@ -935,3 +935,15 @@ it('softens shared mesh edges in a render without changing vertices, indices or 
   expect(compiled.geometry).toEqual({ ...geometry, cornerNormals: smooth });
   expect(moduleToBlenderBoxes({ ...unit, importMeshSmoothAngleDeg: undefined })[0]?.geometry).toEqual(geometry);
 });
+
+it('exports the saved smoothing angle on a traced massing profile independently of its finish', () => {
+  const unit = looseRecordToModule({
+    ...base, type: 'massing', width: 600, depth: 24, material: 'Travertine',
+    localMaterialId: 'project-stone', massingProfile: groovedMassingProfile(600, 24),
+  });
+  const flat = moduleToBlenderBoxes(unit)[0]!.geometry!;
+  const smooth = moduleToBlenderBoxes({ ...unit, importMeshSmoothAngleDeg: 60 })[0]!.geometry!;
+  expect(flat.cornerNormals).toBeUndefined();
+  expect(smooth).toEqual({ ...flat, cornerNormals: meshCornerNormals(flat, 60) });
+  expect(smooth.cornerNormals).not.toEqual(meshCornerNormals(flat, 0));
+});

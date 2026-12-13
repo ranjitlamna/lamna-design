@@ -9,6 +9,7 @@ import { ShutterInlaySketch } from './ShutterInlaySketch';
 import { CabinetGlassCoatingSchema, ModuleStyleSchema } from '@lamna/types';
 import type { DoorStyle, Module, ModuleStyle, WardrobeInternal, ModuleType } from '@lamna/types';
 import {
+  customBodySmoothAngle,
   wardrobeBoard,
   wallMounted,
   cabinetCeilingIssue,
@@ -572,25 +573,29 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
         ) : null}
       </p>
 
+      {mod.importMeshGeometry && <SectionHeader title="Imported mesh" />}
+      {(mod.importMeshGeometry || (mod.type === 'massing' && mod.massingProfile && !mod.massingEdgeRadiusMm)) && (
+        <label className="flex flex-col gap-1 text-xs mb-2">
+          Edge smoothing
+          <span className="text-[color:var(--muted-foreground)]">
+            {customBodySmoothAngle(mod) ?? (mod.importMeshGeometry ? 30 : 0)}°
+          </span>
+          <input
+            aria-label="Edge smoothing"
+            type="range"
+            min={0}
+            max={180}
+            step={1}
+            value={customBodySmoothAngle(mod) ?? (mod.importMeshGeometry ? 30 : 0)}
+            onChange={event => set({ importMeshSmoothAngleDeg: Number(event.target.value) })}
+            className="w-full accent-[color:var(--primary)]"
+          />
+        </label>
+      )}
       {mod.importMeshGeometry ? (
         <>
-          <SectionHeader title="Imported mesh" />
-          <label className="flex flex-col gap-1 text-[10px] mb-2">
-            <span className="text-[color:var(--muted-foreground)]">
-              Soften / smooth ({mod.importMeshSmoothAngleDeg ?? 30}°)
-            </span>
-            <input
-              type="range"
-              min={0}
-              max={180}
-              step={1}
-              value={mod.importMeshSmoothAngleDeg ?? 30}
-              onChange={(e) => set({ importMeshSmoothAngleDeg: Number(e.target.value) })}
-              className="w-full accent-[color:var(--primary)]"
-            />
-          </label>
           <p className="text-[10px] text-[color:var(--muted-foreground)] leading-snug mt-1 mb-2">
-            0° = faceted shading; 180° = fully smooth. Does not change geometry.
+            0° keeps each face flat. Higher angles smooth across more edges.
           </p>
           <SectionHeader title="Scale to dimensions" />
           <NumberField
