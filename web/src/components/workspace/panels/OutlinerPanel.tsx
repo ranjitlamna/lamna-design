@@ -13,7 +13,7 @@ import { CurtainFabricSchema, CurtainFoldSchema, DecorInstanceSchema, HatchPatte
 import { ColorField, Field, NumberField } from '../inspector/Field';
 import {
   beddingAccessoryElevation, cabinetShelfSupports, ceilingDecorElevation, canRestOnBedding, canRestOnSurface,
-  diningChairOrientation, insetBasinWorktopOpening, pendantCableExtensionToCeiling, refitBlindToWindow, refitCurtainToWindow,
+  clearCurtainWindowSill, diningChairOrientation, insetBasinWorktopOpening, pendantCableExtensionToCeiling, refitBlindToWindow, refitCurtainToWindow,
   refrigeratorWorktopConflicts, rugSupportElevation, surfaceAccessoryElevation, supportsDiningTableEdge,
   supportsFurnitureWoodGrain, supportsPendantCableExtension, inspectWardrobeGarmentPlacement, worktopPlumbingElevation,
   supportsBackSilveredMirror, supportsSmokedOvenGlazing, supportsCeramicGlaze, venetianBlindId,
@@ -203,6 +203,7 @@ export function OutlinerPanel() {
                       const railFit = inspectWardrobeGarmentPlacement(room, item);
                       const railPlacement = railFit?.placement;
                       const chairAngle = diningChairOrientation(room, item);
+                      const sillClearance = clearCurtainWindowSill(room, item);
                       const updateFinish = (patch: { finishReference?: string; tint?: string; keepWoodGrain?: boolean; fabricSheenPercent?: number }) =>
                         useDesignStore.getState().updateDecor(room.id, item.id, patch);
                       return <details key={item.id} className="ml-2">
@@ -398,6 +399,10 @@ export function OutlinerPanel() {
                             if (!fit) { toast.info('Move the curtains near a visible window to fit them.'); return; }
                             useDesignStore.getState().updateDecor(room.id, item.id, fit);
                           }}>Fit to nearby window</button>
+                          {sillClearance && <button type="button" className="ws-btn" disabled={workflowLocked}
+                            onClick={() => useDesignStore.getState().updateDecor(room.id, item.id, { position: sillClearance })}>
+                            Clear window sill
+                          </button>}
                         </>}
                         {item.catalogItemId === venetianBlindId && !modelUrl && <>
                           <Field label="Blind slat profile">

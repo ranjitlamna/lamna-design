@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { DecorInstanceSchema, type Module, type Space } from '@lamna/types';
 import { DECOR_SEED } from './decorCatalog.js';
-import { ceilingDecorElevation, pendantCableExtensionToCeiling, placeCatalogDecor, refitArtworkToWall, refitBlindToWindow, refitCurtainToWindow } from './decorPlacement.js';
+import { ceilingDecorElevation, clearCurtainWindowSill, pendantCableExtensionToCeiling, placeCatalogDecor, refitArtworkToWall, refitBlindToWindow, refitCurtainToWindow } from './decorPlacement.js';
 import { catalogFurnitureParts } from './furniture.js';
 import { bedLinenMesh } from './bedLinen.js';
 import { beddingAccessoryElevation, drapedLinenMesh, sofaSurfaceHeight } from './drapedLinen.js';
@@ -483,6 +483,21 @@ it('changes the curtain drop without moving the rail or the tops of the panels',
   const shortened = catalogFurnitureParts({ ...miniature, curtainDropOffsetMm: -250 });
   expect(shortened.filter(part => part.linen === 'curtain').every(part => part.size[1] > 0)).toBe(true);
 });
+it('clears a projecting sill in the room direction without resizing saved curtains', () => {
+  const corners = [{ x: 4000, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 3000 }, { x: 4000, y: 3000 }];
+  const walls = corners.map((start, index) => ({ id: 'w' + index, start, end: corners[(index + 1) % 4]!, thickness: 140, height: 2700 }));
+  const space = { ...room, walls, windows: [{ id: 'win', wallId: 'w0', width: 1600, height: 2200, position: 1000, sillHeight: 130 }] } as Space;
+  const fitted = placeCatalogDecor(entry('acc-curtains'), space, { x: 2200, y: 148 }, 'curtains');
+  const curtain = { ...fitted, position: { x: 2200, y: 148 }, curtainOpeningPercent: 68, curtainFold: 'wave' as const,
+    sizeFactors: { width: 1.38, depth: 1, height: 1.1 } };
+  const position = clearCurtainWindowSill(space, curtain);
+  expect(position?.x).toBeCloseTo(2200);
+  expect(position?.y).toBeCloseTo(190.5);
+  expect(clearCurtainWindowSill(space, { ...curtain, position: position! })).toBeUndefined();
+  expect(clearCurtainWindowSill(space, { ...curtain, z: 160 })).toBeUndefined();
+  expect(clearCurtainWindowSill(space, { ...curtain, position: { x: 2200, y: 900 } })).toBeUndefined();
+});
+
 it('fits curtains to the window and keeps both panels on the inside of a reversed wall', () => {
   const corners = [{x:4000,y:0},{x:0,y:0},{x:0,y:3000},{x:4000,y:3000}];
   const walls = corners.map((start,i) => ({ id:'w'+i, start, end:corners[(i+1)%4]!, thickness:150, height:2700 }));

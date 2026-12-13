@@ -5,7 +5,7 @@ import { modulePlanOutline } from './planDrawScale.js';
 import { automaticWorktopForDisplay, automaticWorktopWithCutout, modulePlanCenter, worktopReplacesAutomaticTop } from './worktop.js';
 import { catalogFurnitureOutline, catalogFurnitureParts, furnitureModelFit, furnitureModelUrl, placedFurnitureModel, roundedSofaModelUrl, supportsPendantCableExtension } from './furniture.js';
 import { beddingAccessoryElevation, sofaSurfaceHeight } from './drapedLinen.js';
-import { wallChord } from './wallSolids.js';
+import { openingTrim, wallChord } from './wallSolids.js';
 import { ceilingFixtureHeightAt } from './ceilingLighting.js';
 import { roomPolygon } from './roomPolygon.js';
 import { studioPropById } from './studioProps.js';
@@ -64,6 +64,53 @@ export function refitCurtainToWindow(room: Space, item: DecorInstance) {
   if (!dimensions) return;
   const placement = windowTreatmentPlacement(room, item.position, dimensions);
   return placement && { ...placement, scale: 1 };
+}
+
+/** Move drapery clear of its projecting sill without altering the fit. */
+export function clearCurtainWindowSill(room: Space, item: DecorInstance): Point2D | undefined {
+  if (item.catalogItemId !== curtainId || item.catalogModel?.modelUrl || !room.windows?.length) return;
+  const panels = catalogFurnitureParts(item).filter(part => part.linen === 'curtain');
+  const ring = roomPolygon(room);
+  const clearance = 12;
+  let move: { position: Point2D; distance: number } | undefined;
+
+  for (const wall of room.walls) {
+    for (const sill of openingTrim(wall, [], room.windows).filter(part => part.key.endsWith('-sill'))) {
+      const angle = sill.rotation * Math.PI / 180;
+      const across = { x: Math.cos(angle), y: Math.sin(angle) };
+      const normal = { x: -across.y, y: across.x };
+      const center = { x: sill.x + sill.width / 2, y: sill.z + sill.depth / 2 };
+      const edge = sill.depth / 2;
+      const inside = (side: number) => pointInPolygon({
+        x: center.x + normal.x * (edge + clearance) * side,
+        y: center.y + normal.y * (edge + clearance) * side,
+      }, ring);
+      const plus = inside(1), minus = inside(-1);
+      if (!plus && !minus) continue;
+      const centerOffset = (item.position.x - center.x) * normal.x + (item.position.y - center.y) * normal.y;
+      const side = plus && (!minus || centerOffset >= 0) ? 1 : -1;
+      let distance = 0;
+      for (const { center: [x, y, z], size: [width, height, depth], yaw } of panels) {
+        const along = (x - center.x) * across.x + (z - center.y) * across.y;
+        const offset = ((x - center.x) * normal.x + (z - center.y) * normal.y) * side;
+        const cosine = Math.abs(Math.cos(yaw + angle)), sine = Math.abs(Math.sin(yaw + angle));
+        const halfSpan = (cosine * width + sine * depth) / 2;
+        const halfDepth = (sine * width + cosine * depth) / 2;
+        if (Math.abs(y - sill.y) >= (height + sill.height) / 2 ||
+            Math.abs(along) >= sill.width / 2 + halfSpan ||
+            offset - halfDepth >= edge || offset + halfDepth <= -edge) continue;
+        distance = Math.max(distance, edge + clearance + halfDepth - offset);
+      }
+      if (distance <= (move?.distance ?? 0)) continue;
+      const position = {
+        x: item.position.x + normal.x * side * distance,
+        y: item.position.y + normal.y * side * distance,
+      };
+      if (pointInPolygon(position, ring)) move = { position, distance };
+    }
+  }
+
+  return move?.position;
 }
 
 /** Refit a stock blind to the nearest visible opening. */
