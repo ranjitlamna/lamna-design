@@ -787,7 +787,12 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
             </button>
           )}
           {supportsMassingFinishRepeat(mod) && <fieldset className="space-y-2">
-            <legend className="text-xs font-medium">Finish sample size</legend>
+            <legend className="text-xs font-medium">Finish sample</legend>
+            <label className="flex items-center gap-2 text-xs">
+              Finish tint
+              <input type="color" value={mod.massingFinishTint ?? '#ffffff'}
+                onChange={event => set({ massingFinishTint: event.target.value === '#ffffff' ? undefined : event.target.value })} />
+            </label>
             {finishWorktops.length > 0 && <label className="grid gap-1">
               <span className="text-xs">Align finish sample with worktop</span>
               <select className="ws-input w-full" value={linkedFinishWorktop?.id ?? ''}

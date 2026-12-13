@@ -2565,6 +2565,7 @@ def add_custom_body(name, module, location, laminate_mappings=None, material=Non
             module.get('laminateMasterId') and ((module.get('sample') or {}).get('outer') or {}).get('wrap') == 'mirror')),
         repeat_bounds=mapping[1] if not aligned_to_worktop and (metres or sampled or automatic) and
         mapping and mapping[1] != (0., 0., 1., 1.) else None,
+        surface_tint=module.get('surfaceTint'),
         plaster_variation_percent=module.get('plasterVariationPercent', 100)))
     return obj
 

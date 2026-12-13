@@ -5193,14 +5193,14 @@ function ModuleMesh({
       : linkedMassingMaterial ? mat(color, {
         roughness: massingRoughness ?? .45,
         metalness: bodyPbr?.metalnessScalar ?? 0,
-        pbr: bodyPbr && { ...bodyPbr, repeat: 1 },
+        pbr: bodyPbr && { ...bodyPbr, repeat: 1, tint: bodyPbr.albedo ? mod.massingFinishTint ?? bodyPbr.tint : bodyPbr.tint },
         cabinetRoughness: linkedMassingMaterial.cabinetRoughness,
         cabinetNormal: linkedMassingMaterial.cabinetNormal,
       }) : mat(color, { roughness: massingRoughness ?? 0.65, metalness: 0.05, pbr: bodyPbr });
     if (!(facePickId || faceHover)) return base;
     const match = Boolean(facePickId && faceHover && facePickId === faceHover);
     return withEmissive(base, match ? 0.22 : facePickId ? 0.16 : 0.1);
-  }, [color, bodyPbr, customFinish, stockVeneer, linkedMassingMaterial, massingRoughness, facePickId, faceHover]);
+  }, [color, bodyPbr, customFinish, stockVeneer, linkedMassingMaterial, massingRoughness, mod.massingFinishTint, facePickId, faceHover]);
 
   const carcassFaceMaterials = useMemo(
     () => buildCabinetFaceMaterials(mod, color, facePickId, faceHover, pbrFor),

@@ -498,6 +498,7 @@ export const ModuleSchema = z.object({
   massingOakGrainDirection: z.enum(['horizontal', 'vertical']).optional(),
   /** Physical size of one repeat of the linked finish on a modeled surface. */
   massingFinishRepeat: FinishSampleSizeSchema.optional(),
+  massingFinishTint: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   /** Worktop whose stone sample continues onto this modeled return. */
   massingFinishWorktopId: idString.optional(),
   /**

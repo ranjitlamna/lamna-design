@@ -15,7 +15,7 @@ import { randomUUID } from 'node:crypto';
 import { readShotBlendReceipt, shotBlendPath, type ShotBlendReceipt } from './render-shot-blend.js';
 import { ArchitecturalLightStyleSchema, BeamSchema, CatalogAccessoryRefSchema, ColumnSchema, DecorInstanceSchema, FillerSchema, FinishSampleSizeSchema, SpaceSchema, StairSchema, SweepSolidSchema, TileFinishSchema, type DecorInstance } from '@lamna/types';
 import { architecturalLightGeometry, computeStair, moduleFittingPlacements, moduleRunnerPlacements, ogeeWorktopMesh, panelsOf, stairMonoStringerDropMm, stairTreadFront, wallLength } from '@lamna/parametric';
-import { linkedMassingWorktop, projectMassingWorktopFinish, supportsBackSilveredMirror } from '@lamna/parametric';
+import { linkedMassingWorktop, projectMassingWorktopFinish, supportsBackSilveredMirror, supportsMassingFinishRepeat } from '@lamna/parametric';
 import { bedLinenMesh, drapedLinenMesh, builtInFurnitureModelUrl, furnitureModelUrl, furnitureModelFit, catalogFurnitureParts, furnitureLampSettings, supportsPendantPhotometry, supplierLampOptics, supplierUpholstery, supplierThrowUpholstery, supportsCeramicGlaze, CERAMIC_GLAZE, furnitureSubject, type FurniturePart } from '@lamna/parametric';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -102,6 +102,7 @@ interface BlenderModule {
   horizontalBrush?: true;
   /** Design `Module.material` name — used to stamp org albedo maps. */
   materialName?: string;
+  surfaceTint?: string;
   /** Absolute filesystem path to a JPEG/PNG albedo (K5). */
   albedo?: string;
   cabinetRoughness?: string;
@@ -532,6 +533,9 @@ export function projectStateToScene(
             out.color = b.color ?? (color && /^#[0-9a-f]{6}$/i.test(color) ? color : colorForMaterialName(out.materialName ?? 'White Laminate', b.laminateMasterId));
             const surface = stockSurface(out.materialName ?? '');
             out.metallic = b.metallic ?? surface?.metalness;
+            if (mod.massingFinishTint && supportsMassingFinishRepeat(mod)) {
+              out.surfaceTint = mod.massingFinishTint;
+            }
             const massingRoughness = mod.type === 'massing' ? mod.massingRoughness : undefined;
             out.roughness = massingRoughness ?? b.roughness ?? surface?.roughness;
             out.clearcoat = b.clearcoat ?? surface?.clearcoat;

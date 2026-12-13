@@ -32,6 +32,18 @@ it('exports massing roughness for plain and pitched bodies and preserves the def
   });
 });
 
+it('applies a finish tint only to a massing body with a linked material', () => {
+  const block = { id: 'panel', type: 'massing', material: 'Scanned plaster', localMaterialId: 'linked-scan',
+    x: 0, y: 0, width: 900, depth: 20, height: 1200, thick: 18, drawers: 0, shelves: 0 };
+  const finish = (module: Omit<typeof block, 'localMaterialId'> & { localMaterialId?: string; massingFinishTint?: string }) =>
+    projectStateToScene(JSON.stringify({ rooms: [{ id: 'room', walls: [], modules: [module] }] })).rooms[0]!.modules[0]!;
+  const standard = finish(block);
+  expect(standard).not.toHaveProperty('surfaceTint');
+  expect(finish({ ...block, massingFinishTint: '#a8a2af' })).toEqual({ ...standard, surfaceTint: '#a8a2af' });
+  expect(finish({ ...block, massingFinishTint: 'invalid' })).toEqual(standard);
+  expect(finish({ ...block, localMaterialId: undefined, massingFinishTint: '#a8a2af' })).not.toHaveProperty('surfaceTint');
+});
+
 it('exports the centre, dimensions and rolled frame of an independently aimed area light', () => {
   const id = 'calibration-area';
   const fixture = LightFixtureSchema.parse(makeFixture({ id, kind: 'rectangular-area', x: 8100, y: 1200,

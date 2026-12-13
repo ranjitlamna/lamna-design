@@ -451,6 +451,7 @@ export function looseRecordToModule(m: Record<string, unknown>): Module {
   const localMaterialId = ModuleSchema.shape.localMaterialId.safeParse(m.localMaterialId);
   const frontEdgeRadius = ModuleSchema.shape.frontEdgeRadiusMm.safeParse(m.frontEdgeRadiusMm);
   const massingFinishRepeat = ModuleSchema.shape.massingFinishRepeat.safeParse(m.massingFinishRepeat);
+  const massingFinishTint = ModuleSchema.shape.massingFinishTint.safeParse(m.massingFinishTint);
   const massingEdgeRadius = ModuleSchema.shape.massingEdgeRadiusMm.safeParse(m.massingEdgeRadiusMm);
   return {
     id: String(m.id ?? 'mod'),
@@ -495,6 +496,7 @@ export function looseRecordToModule(m: Record<string, unknown>): Module {
     massingRoughness: typeof m.massingRoughness === 'number' ? m.massingRoughness : undefined,
     ...(massingEdgeRadius.success && massingEdgeRadius.data !== undefined && { massingEdgeRadiusMm: massingEdgeRadius.data }),
     ...(massingFinishRepeat.success && massingFinishRepeat.data && { massingFinishRepeat: massingFinishRepeat.data }),
+    ...(massingFinishTint.success && massingFinishTint.data && { massingFinishTint: massingFinishTint.data }),
     massingFinishWorktopId: typeof m.massingFinishWorktopId === 'string' ? m.massingFinishWorktopId : undefined,
     massingOakGrainDirection: m.massingOakGrainDirection === 'horizontal' || m.massingOakGrainDirection === 'vertical'
       ? m.massingOakGrainDirection : undefined,
