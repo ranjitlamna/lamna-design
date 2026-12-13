@@ -44,6 +44,16 @@ it('applies a finish tint only to a massing body with a linked material', () => 
   expect(finish({ ...block, localMaterialId: undefined, massingFinishTint: '#a8a2af' })).not.toHaveProperty('surfaceTint');
 });
 
+it('marks mapped surfaces only when the massing roughness has been overridden', () => {
+  const block = { id: 'panel', type: 'massing', material: 'Scanned plaster', localMaterialId: 'linked-scan',
+    x: 0, y: 0, width: 900, depth: 20, height: 1200, thick: 18, drawers: 0, shelves: 0 };
+  const surface = (module: Omit<typeof block, 'localMaterialId'> & { localMaterialId?: string; massingRoughness?: number }) =>
+    projectStateToScene(JSON.stringify({ rooms: [{ id: 'room', walls: [], modules: [module] }] })).rooms[0]!.modules[0]!;
+  expect(surface(block)).not.toHaveProperty('overrideMappedRoughness');
+  expect(surface({ ...block, localMaterialId: undefined, massingRoughness: .32 })).not.toHaveProperty('overrideMappedRoughness');
+  expect(surface({ ...block, massingRoughness: 0 })).toMatchObject({ roughness: 0, overrideMappedRoughness: true });
+});
+
 it('exports the centre, dimensions and rolled frame of an independently aimed area light', () => {
   const id = 'calibration-area';
   const fixture = LightFixtureSchema.parse(makeFixture({ id, kind: 'rectangular-area', x: 8100, y: 1200,

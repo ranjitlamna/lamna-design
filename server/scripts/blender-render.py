@@ -2559,7 +2559,8 @@ def add_custom_body(name, module, location, laminate_mappings=None, material=Non
         name + '-mat', module.get('color') or '#a47551', module.get('roughness', 0.45),
         module.get('metallic', 0.0), albedo_path=module.get('albedo'), finish=finish,
         clearcoat=module.get('clearcoat', 0), coat_roughness=module.get('coatRoughness'), panel_uv=sampled, surface_relief=module.get('surfaceRelief'),
-        cabinet_roughness=module.get('cabinetRoughness'), cabinet_normal=module.get('cabinetNormal'),
+        cabinet_roughness=None if module.get('overrideMappedRoughness') else module.get('cabinetRoughness'),
+        cabinet_normal=module.get('cabinetNormal'),
         cabinet_roughness_range=module.get('cabinetRoughnessRange'),
         mirror_photo=not aligned_to_worktop and (metres or automatic or bool(
             module.get('laminateMasterId') and ((module.get('sample') or {}).get('outer') or {}).get('wrap') == 'mirror')),
@@ -4564,7 +4565,7 @@ def build_scene(scene, use_ies=True):
             laminate_mappings=laminate_mappings,
             laminate_master_id=m.get('laminateMasterId'),
             photo_anchor=m.get('photoAnchor'),
-            cabinet_roughness=m.get('cabinetRoughness'),
+            cabinet_roughness=None if m.get('overrideMappedRoughness') else m.get('cabinetRoughness'),
             cabinet_roughness_range=m.get('cabinetRoughnessRange'),
             cabinet_normal=m.get('cabinetNormal'),
             edge_band=m.get('edgeBand'),

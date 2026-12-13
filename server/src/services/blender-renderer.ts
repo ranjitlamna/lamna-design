@@ -103,6 +103,7 @@ interface BlenderModule {
   /** Design `Module.material` name — used to stamp org albedo maps. */
   materialName?: string;
   surfaceTint?: string;
+  overrideMappedRoughness?: true;
   /** Absolute filesystem path to a JPEG/PNG albedo (K5). */
   albedo?: string;
   cabinetRoughness?: string;
@@ -538,6 +539,9 @@ export function projectStateToScene(
             }
             const massingRoughness = mod.type === 'massing' ? mod.massingRoughness : undefined;
             out.roughness = massingRoughness ?? b.roughness ?? surface?.roughness;
+            if (massingRoughness !== undefined && (b.localMaterialId || b.laminateMasterId !== undefined)) {
+              out.overrideMappedRoughness = true;
+            }
             out.clearcoat = b.clearcoat ?? surface?.clearcoat;
             if (b.coatRoughness !== undefined) out.coatRoughness = b.coatRoughness;
             if (b.surfaceRelief) out.surfaceRelief = b.surfaceRelief;

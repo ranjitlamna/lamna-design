@@ -5185,6 +5185,7 @@ function ModuleMesh({
   const massingRoughness = isMassing ? mod.massingRoughness : undefined;
   const bodyMaterial = useMemo(() => {
     const appearance = customFinish && stockSurface(customFinish.name, undefined, customFinish.id);
+    const pbr = bodyPbr && massingRoughness !== undefined ? { ...bodyPbr, roughness: undefined } : bodyPbr;
     const base = customFinish ? mat(colorForMaterial(customFinish.name, customFinish.id), {
       laminateMasterId: customFinish.id, catalogueMetres: true, metalness: appearance?.metalness,
       roughness: massingRoughness ?? appearance?.roughness, clearcoat: appearance?.clearcoat, coatRoughness: appearance?.coatRoughness, surfaceRelief: appearance?.surfaceRelief,
@@ -5193,10 +5194,13 @@ function ModuleMesh({
       : linkedMassingMaterial ? mat(color, {
         roughness: massingRoughness ?? .45,
         metalness: bodyPbr?.metalnessScalar ?? 0,
-        pbr: bodyPbr && { ...bodyPbr, repeat: 1, tint: bodyPbr.albedo ? mod.massingFinishTint ?? bodyPbr.tint : bodyPbr.tint },
-        cabinetRoughness: linkedMassingMaterial.cabinetRoughness,
+        pbr: pbr && {
+          ...pbr, repeat: 1,
+          tint: pbr.albedo ? mod.massingFinishTint ?? pbr.tint : pbr.tint,
+        },
+        cabinetRoughness: massingRoughness === undefined ? linkedMassingMaterial.cabinetRoughness : undefined,
         cabinetNormal: linkedMassingMaterial.cabinetNormal,
-      }) : mat(color, { roughness: massingRoughness ?? 0.65, metalness: 0.05, pbr: bodyPbr });
+      }) : mat(color, { roughness: massingRoughness ?? 0.65, metalness: 0.05, pbr });
     if (!(facePickId || faceHover)) return base;
     const match = Boolean(facePickId && faceHover && facePickId === faceHover);
     return withEmissive(base, match ? 0.22 : facePickId ? 0.16 : 0.1);
