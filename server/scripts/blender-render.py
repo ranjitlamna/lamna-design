@@ -4174,6 +4174,29 @@ def bronze_window_response(cosine):
     return transmission, reflection
 
 
+FROSTED_WINDOW_DIFFUSE_T = .92
+FROSTED_WINDOW_DIRECT_T = .42
+
+
+def frosted_window_transmittance(cosine, normal_transmittance):
+    """Approximate etched-pane transmission using a dielectric incidence envelope."""
+    normal_weight = parallel_pane_shadow_weight(1, 1.5)
+    incidence_weight = parallel_pane_shadow_weight(cosine, 1.5)
+    return normal_transmittance * (incidence_weight / normal_weight) ** 2
+
+
+def glazing_incidence_cosine(nodes, links):
+    geometry = nodes.new('ShaderNodeNewGeometry')
+    dot = nodes.new('ShaderNodeVectorMath')
+    dot.operation = 'DOT_PRODUCT'
+    links.new(geometry.outputs['Normal'], dot.inputs[0])
+    links.new(geometry.outputs['Incoming'], dot.inputs[1])
+    magnitude = nodes.new('ShaderNodeMath')
+    magnitude.operation = 'ABSOLUTE'
+    links.new(dot.outputs['Value'], magnitude.inputs[0])
+    return magnitude.outputs[0]
+
+
 def window_glazing(finish):
     if finish == RATED_CLEAR_T70:
         return rated_clear_glazing()
@@ -4206,14 +4229,21 @@ def window_glazing(finish):
         # passes broadly, and the sharply projected direct shadow is reduced.
         # Cycles crosses both faces of the six-mm slab. These are nominal
         # pane-wide transmissions, not two independent coats of tint.
-        per_face = .5 if cycles else 1
-        diffuse = .94 ** per_face
-        pass_through.inputs['Color'].default_value = (diffuse, diffuse, diffuse, 1)
         links.new(ray.outputs['Is Diffuse Ray'], mix.inputs[0])
         direct = nodes.new('ShaderNodeBsdfTransparent')
         direct.name = 'Frosted shadow transmission'
-        shadow = .42 ** per_face
-        direct.inputs['Color'].default_value = (shadow, shadow, shadow, 1)
+        if cycles:
+            cosine = glazing_incidence_cosine(nodes, links)
+            for closure, normal_t, label in (
+                (pass_through, FROSTED_WINDOW_DIFFUSE_T, 'Frosted diffuse transmission'),
+                (direct, FROSTED_WINDOW_DIRECT_T, 'Frosted direct transmission'),
+            ):
+                weight = angular_glazing_response(nodes, links, cosine,
+                    lambda incidence: math.sqrt(frosted_window_transmittance(incidence, normal_t)), label)
+                links.new(weight, closure.inputs['Color'])
+        else:
+            pass_through.inputs['Color'].default_value = (.94, .94, .94, 1)
+            direct.inputs['Color'].default_value = (FROSTED_WINDOW_DIRECT_T,) * 3 + (1,)
         shadow_mix = nodes.new('ShaderNodeMixShader')
         links.new(ray.outputs['Is Shadow Ray'], shadow_mix.inputs[0])
         links.new(mix.outputs[0], shadow_mix.inputs[1])
@@ -5014,7 +5044,6 @@ def add_frosted_sun_transfer(room, camera, rh):
     toward_sun = sun.rotation_euler.to_quaternion() @ Vector((0, 0, 1))
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
     transmission = nodes['Frosted shadow transmission'].inputs['Color']
-    per_face = transmission.default_value[0]
     dot = nodes.new('ShaderNodeVectorMath')
     dot.operation = 'DOT_PRODUCT'
     links.new(nodes.new('ShaderNodeNewGeometry').outputs['Incoming'], dot.inputs[0])
@@ -5029,7 +5058,7 @@ def add_frosted_sun_transfer(room, camera, rh):
     scale = nodes.new('ShaderNodeMath')
     scale.operation = 'MULTIPLY'
     links.new(pass_other_rays.outputs[0], scale.inputs[0])
-    scale.inputs[1].default_value = per_face
+    links.new(transmission.links[0].from_socket, scale.inputs[1])
     links.new(scale.outputs[0], transmission)
 
     # Convert incident solar irradiance to diffuse radiant power on each pane.
@@ -5046,7 +5075,8 @@ def add_frosted_sun_transfer(room, camera, rh):
             continue
         offset = max(.012, pane.get('depth', 6) / 2000 + .003)
         rectangles = exposed_window_rectangles(scene, depsgraph, center, inward, width, height, offset, toward_sun)
-        irradiance = sun.data.energy * incidence * per_face**2
+        transmitted = frosted_window_transmittance(incidence, FROSTED_WINDOW_DIRECT_T)
+        irradiance = sun.data.energy * incidence * transmitted
         for position, patch_width, patch_height in rectangles:
             bpy.ops.object.light_add(type='AREA', location=position)
             light = bpy.context.active_object
@@ -5129,7 +5159,6 @@ def add_frosted_sky_transfer(rooms, camera, lighting):
     retain.operation = 'LESS_THAN'
     links.new(magnitude.outputs[0], retain.inputs[0])
     retain.inputs[1].default_value = math.cos(half_angle)
-    transmission = nodes['Frosted shadow transmission'].inputs['Color'].default_value[0]**2
     for glass in [node for node in nodes if node.type == 'BSDF_TRANSPARENT']:
         colour = glass.inputs['Color']
         scale = nodes.new('ShaderNodeMath')
@@ -5155,6 +5184,7 @@ def add_frosted_sky_transfer(rooms, camera, lighting):
                 continue
             offset = max(.012, pane.get('depth', 6) / 2000 + .003)
             rectangles = exposed_window_rectangles(scene, graph, center, inward, width, height, offset, direction)
+            transmission = frosted_window_transmittance(incidence, FROSTED_WINDOW_DIRECT_T)
             irradiance = power * (incidence * transmission)
             for position, patch_width, patch_height in rectangles:
                 flux = irradiance * (patch_width * patch_height)
