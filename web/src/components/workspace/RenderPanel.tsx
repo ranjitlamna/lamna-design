@@ -407,6 +407,7 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
   const useCitySky = environment === 'city-night.hdr';
   const renderSettings = {
     engine,
+    sunSource,
     lighting: { timeOfDay, exposure, whiteBalanceKelvin, tone, eeveeIndirect,
       whiteBalanceTint: whiteBalanceKelvin === undefined ? undefined : whiteBalanceTint,
       ...(timeOfDay === 'night' && whiteBalanceKelvin === undefined && !meterWhiteBalance &&

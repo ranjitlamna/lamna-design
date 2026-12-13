@@ -6,7 +6,7 @@ import { PNG } from 'pngjs';
 import { buildLocalRenderPackage } from '../../services/local-render-package.js';
 import { z } from 'zod';
 import { DaylightBalanceLevelsSchema, RenderLightingSchema, RenderNearClipSchema, RenderStillFocusSchema, CameraBookmarkSchema, ProjectLaminateSchema, ProjectSettingsSchema,
-  type DaylightBalanceLevels } from '@lamna/types';
+  type DaylightBalanceLevels, type RoomRenderSetup } from '@lamna/types';
 import { savedViewToBlenderCamera, stockSurface } from '@lamna/parametric';
 import { asyncHandler } from '../../middleware/error-handler.js';
 import { validateBody, validateParams } from '../../middleware/validate.js';
@@ -22,6 +22,7 @@ import { parsePlusProjectId, resolveEffectiveLpProjectId } from '../../lib/lp-pr
 import { CabinetMapSnapshotSchema, CabinetMaterialBindingError, LaminateMapSnapshotSchema, WorktopMapSnapshotSchema,
   LaminateMapCoverageSchema, LaminateMapRecoveredIdsSchema, snapshotCabinetMaps, snapshotLaminateMaps, snapshotWorktopMaps } from '../../services/render-cabinet-maps.js';
 import { lightingForProofFinal } from '../../services/render-lighting-proof.js';
+import { resolveRenderSun } from '../../services/render-sun-source.js';
 import { loadPinnedDesignState } from '../../services/pinned-design-version.js';
 import { projectStateToScene, selectRenderRoom } from '../../services/blender-renderer.js';
 import { getRenderWorkerHealth } from '../../services/render-worker-health.service.js';
@@ -68,6 +69,7 @@ const CreateSchema = z.object({
   recoverSwatchId: z.number().int().positive().optional(),
   kind: z.enum(['still_hd', 'still_fhd', 'still_4k', 'panorama_360']),
   engine: z.enum(['eevee', 'cycles-cpu', 'cycles-gpu']).optional(),
+  sunSource: z.enum(['project', 'custom', 'diffuse']).optional(),
   lighting: LightingSchema,
   /** 360° equirectangular width tier; larger panos cost more credits. */
   panoResolution: z.enum(['4k', '6k', '8k']).optional(),
@@ -436,9 +438,10 @@ router.post(
     let roomId = settings.roomId;
     let camera = settings.camera;
     let cameraBookmarkName = sourceSettings?.cameraBookmarkName;
-    const designState = state && (sourceSettings || body.cameraBookmark) && JSON.parse(state) as {
+    const needsSavedSun = !sourceSettings && body.sunSource === undefined && body.lighting?.sun === undefined;
+    const designState = state && (sourceSettings || body.cameraBookmark || needsSavedSun) && JSON.parse(state) as {
       cameraBookmarks?: Array<{ id: string }>;
-      rooms?: Array<{ id: string }>;
+      rooms?: Array<{ id: string; renderSetup?: Pick<RoomRenderSetup, 'sunSource'> }>;
     };
     if (sourceSettings && (!designState || !designState.rooms?.some(room => room.id === roomId))) {
       throw Conflict('The original room is unavailable in this design revision.');
@@ -457,6 +460,12 @@ router.post(
       camera = { ...savedViewToBlenderCamera(bookmark.data), keepVerticals: body.cameraBookmark.keepVerticals };
       cameraBookmarkName = bookmark.data.name;
     }
+
+    const savedRoom = designState
+      ? roomId ? designState.rooms?.find(room => room.id === roomId) : designState.rooms?.[0]
+      : undefined;
+    const lighting = sourceSettings ? sourceSettings.lighting
+      : resolveRenderSun(body.lighting, body.sunSource, savedRoom?.renderSetup?.sunSource);
 
     const nearClipM = sourceSettings ? camera?.nearClipM : body.nearClipM ?? camera?.nearClipM;
     if (nearClipM !== undefined) {
@@ -680,7 +689,7 @@ router.post(
       lighting: body.finalizeLightingProof && sourceSettings?.lighting
         ? lightingForProofFinal(sourceSettings.lighting, proofMeter?.exposure, proofMeter?.watts,
           proofMeter?.daylightBalance, proofMeter?.whiteBalance)
-        : settings.lighting,
+        : lighting,
       panoResolution,
       stillFormat,
       stillFocus: settings.stillFocus,
