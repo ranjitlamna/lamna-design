@@ -1111,7 +1111,8 @@ async function sceneFromState(
             relaxedBedModelUrl(model.catalogId, 'folded-with-floor-throw') === model.url ||
             relaxedBedModelUrl(model.catalogId, 'gathered-with-floor-throw') === model.url ||
             relaxedBedModelUrl(model.catalogId, 'gathered-with-fuller-pillows') === model.url ||
-            relaxedBedModelUrl(model.catalogId, 'long-drape-with-fuller-pillows') === model.url) {
+            relaxedBedModelUrl(model.catalogId, 'long-drape-with-fuller-pillows') === model.url ||
+            relaxedBedModelUrl(model.catalogId, 'long-drape-wide-throw') === model.url) {
           const file = path.basename(model.url);
           const packed = path.resolve(__dirname, '../../scripts/furniture', file);
           model.file = await fs.access(packed).then(() => packed, () => path.resolve(__dirname, '../../../web/public/furniture', file));

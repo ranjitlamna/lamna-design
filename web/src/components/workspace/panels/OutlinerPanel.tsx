@@ -456,6 +456,8 @@ export function OutlinerPanel() {
                                 <option value="gathered-with-fuller-pillows">Gathered duvet with fuller pillows</option>}
                               {relaxedBedModelUrl(item.catalogItemId, 'long-drape-with-fuller-pillows') &&
                                 <option value="long-drape-with-fuller-pillows">Long drape with fuller pillows</option>}
+                              {relaxedBedModelUrl(item.catalogItemId, 'long-drape-wide-throw') &&
+                                <option value="long-drape-wide-throw">Long duvet and wide throw</option>}
                             </select>
                           </Field>}
                         {!workflowLocked && supplierThrowUpholstery(item) && <>

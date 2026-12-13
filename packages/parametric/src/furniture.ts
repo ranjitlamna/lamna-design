@@ -206,7 +206,8 @@ export function supplierThrowUpholstery(item: DecorInstance) {
   if (item.catalogModel?.modelUrl ||
       (item.duvetStyle !== 'long-drape-throw' && item.duvetStyle !== 'folded-with-throw' &&
         item.duvetStyle !== 'folded-with-floor-throw' && item.duvetStyle !== 'gathered-with-floor-throw' &&
-        item.duvetStyle !== 'gathered-with-fuller-pillows' && item.duvetStyle !== 'long-drape-with-fuller-pillows') ||
+        item.duvetStyle !== 'gathered-with-fuller-pillows' && item.duvetStyle !== 'long-drape-with-fuller-pillows' &&
+        item.duvetStyle !== 'long-drape-wide-throw') ||
       !relaxedBedModelUrl(item.catalogItemId, item.duvetStyle)) return;
   const weavePercent = item.duvetThrowWeavePercent ?? 100;
   return {
