@@ -63,6 +63,15 @@ describe('wardrobe garment placement', () => {
     expect(wardrobeGarmentPlacement(space(cabinet, rail), garment)?.z).toBeGreaterThan(800);
   });
 
+  it('seats the longer pleated skirt lower on the same rail', () => {
+    const garment = {
+      ...coat, catalogItemId: 'built-in:decor:studio-hanging-pleated-skirt', orientation: 71, scale: .8,
+    };
+    const placement = wardrobeGarmentPlacement(space(cabinet, rail), garment);
+    expect(placement?.z).toBeCloseTo(755.82, 1);
+    expect(placement?.position.x).toBe(garment.position.x);
+  });
+
   it('keeps the linen shirt on the same rail when selecting its textured finish', () => {
     const room = space(cabinet, rail);
     const shirt = { ...coat, catalogItemId: 'built-in:decor:studio-hanging-linen-shirt', orientation: 71, scale: .8 };

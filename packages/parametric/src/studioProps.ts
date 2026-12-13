@@ -31,6 +31,7 @@ const collections: Collection[] = [
     ['studio-hanging-linen-shirt', 'Hanging linen shirt · stone', 665, 152, 729],
     ['studio-hanging-cardigan', 'Hanging merino cardigan', 632, 157, 759],
     ['studio-hanging-wool-coat', 'Hanging wool coat', 631, 148, 989],
+    ['studio-hanging-pleated-skirt', 'Hanging pleated wool skirt', 541, 109, 850],
     ["studio-brass-candleholders", "Brass candleholders", 1053, 365, 835],
     ["studio-wooden-candlestick", "Wooden candlestick", 97, 99, 220],
     ["studio-bronze-ray-statue", "Bronze ray statue", 707, 536, 590],

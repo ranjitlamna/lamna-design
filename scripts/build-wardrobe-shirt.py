@@ -286,6 +286,68 @@ def build_coat():
     seam_curve('Metal hanger hook', hook, .0032, metal)
 
 
+def build_pleated_skirt():
+    wool = material('Olive twill', (.105, .122, .076), .83)
+    thread = material('Matched waistband stitching', (.086, .102, .065), .88)
+    clip = material('Brushed nickel clips', (.46, .44, .4), .33, .82)
+    pad = material('Graphite clip pad', (.035, .032, .028), .62)
+    add_wool_weave(wool)
+
+    def pleat_ring(t, point_count=192):
+        ring = []
+        for i in range(point_count):
+            theta = i * 2 * pi / point_count
+            wave = 13 * theta + .19 * sin(3 * theta + pi * t) + .26 * t
+            pleat = (.002 + .014 * t ** .78) * (.70 * sin(wave) + .23 * sin(2 * wave + .64))
+            waist = .162 + .106 * t ** .82 - .004 * sin(pi * t)
+            depth = .019 + .024 * t
+            x = (waist + .40 * pleat) * cos(theta) + .008 * t ** 1.8
+            y = (depth + pleat) * sin(theta) + .008 * t ** 2 * cos(2 * theta + .7)
+            hem = t ** 7 * (.0042 * sin(wave) + .004 * cos(3 * theta))
+            z = .71 * (1 - t) + hem + .0038 * t * cos(theta - .5)
+            ring.append((x, y, z))
+        return ring
+
+    rows = [pleat_ring(i / 64) for i in range(64, -1, -1)]
+    skin_rings('Pressed wool pleats', rows, .0017, wool, surface_repeat=wool_repeat)
+    band = []
+    for height, ease in ((.673, .0032), (.678, .0039), (.704, .0044), (.713, .0035)):
+        starts_at = max(0, (.71 - height) / .71)
+        ring = []
+        for i, (x, y, _) in enumerate(pleat_ring(starts_at)):
+            angle = i * 2 * pi / 192
+            ring.append((x + ease * cos(angle), y + ease * sin(angle), height + .001 * x / .16))
+        band.append(ring)
+    skin_rings('Stitched waistband', band, .0034, wool, surface_repeat=wool_repeat)
+    for label, ring in [('Waistband topstitch', band[1]), ('Turned hem', rows[1])]:
+        seam_curve(label, ring + ring[:1], .00065, thread)
+
+    def rounded_block(name, center, size, finish, radius):
+        bpy.ops.mesh.primitive_cube_add(size=1, location=center)
+        obj = bpy.context.object
+        obj.name = name
+        obj.dimensions = size
+        obj.data.uv_layers.remove(obj.data.uv_layers.active)
+        bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+        bevel = obj.modifiers.new('Rounded edge', 'BEVEL')
+        bevel.width = radius
+        bevel.segments = 3
+        bevel.harden_normals = True
+        obj.data.materials.append(finish)
+
+    rounded_block('Walnut clip hanger beam', (0, 0, .756), (.375, .026, .021), wood, .004)
+    for x in (-.117, .117):
+        rounded_block('Hanger clip loop', (x, 0, .753), (.027, .033, .026), clip, .003)
+        for sign in (-1, 1):
+            rounded_block('Clip spring jaw', (x, .018 * sign, .726), (.026, .009, .054), clip, .002)
+            rounded_block('Clip pad', (x, .015 * sign, .705), (.023, .013, .015), pad, .002)
+    hook = [(0, 0, .756), (0, 0, .799)] + [
+        (.036 + .036 * cos(pi - 1.61 * pi * i / 32), 0, .799 + .036 * sin(pi - 1.61 * pi * i / 32))
+        for i in range(33)
+    ]
+    seam_curve('Metal hanger hook', hook, .0032, metal)
+
+
 def read_glb(path):
     data = path.read_bytes()
     json_size = struct.unpack_from('<I', data, 12)[0]
@@ -337,6 +399,10 @@ catalogue_root = Path(__file__).resolve().parents[1] / 'web/public/furniture'
 root = catalogue_root
 if '--output-directory' in sys.argv:
     root = Path(sys.argv[sys.argv.index('--output-directory') + 1]).resolve()
+if '--skirt' in sys.argv:
+    build_pleated_skirt()
+    bpy.ops.export_scene.gltf(filepath=str(root / 'studio-hanging-pleated-skirt.glb'), export_format='GLB', export_apply=True)
+    sys.exit(0)
 if '--cardigan' in sys.argv:
     build_cardigan()
     bpy.ops.export_scene.gltf(filepath=str(root / 'studio-hanging-cardigan.glb'), export_format='GLB', export_apply=True)

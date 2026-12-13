@@ -42,6 +42,7 @@ const studioPropFabric = new Map([
   ['studio-hanging-linen-shirt', 'Stone linen'],
   ['studio-hanging-cardigan', 'Merino knit'],
   ['studio-hanging-wool-coat', 'Camel wool'],
+  ['studio-hanging-pleated-skirt', 'Olive twill'],
 ]);
 const upholsteryProfiles = {
   woven: { roughness: .78, sheen: .24, sheenRoughness: .72, normalScale: .45 },

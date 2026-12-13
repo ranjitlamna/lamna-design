@@ -7,7 +7,7 @@ import bpy
 
 
 root = Path(__file__).resolve().parents[1]
-models = ('studio-hanging-linen-shirt', 'studio-hanging-cardigan', 'studio-hanging-wool-coat')
+models = ('studio-hanging-linen-shirt', 'studio-hanging-cardigan', 'studio-hanging-wool-coat', 'studio-hanging-pleated-skirt')
 rows = []
 for model in models:
     bpy.ops.wm.read_factory_settings(use_empty=True)
