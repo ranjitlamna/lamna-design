@@ -1879,6 +1879,11 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
             </optgroup>}
           </select>
         </label>
+        {savedView && (
+          <NumberField label="Saved camera vertical field of view" unit="°"
+            value={savedView.fov} min={10} max={120} step={0.5} precision={1} disabled={workflowLocked}
+            onChange={fov => useDesignStore.getState().updateCameraBookmark(savedView.id, { fov })} />
+        )}
         <label className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-2">
           Still format
           <select aria-label="Still format" className="ws-input w-full min-w-0" value={stillFormat} onChange={event => setStillFormat(event.target.value as StillFormat)}>
