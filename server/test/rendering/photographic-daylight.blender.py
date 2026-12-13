@@ -454,17 +454,27 @@ diffuser_room = {'trim': [
 ]}
 diffuser_camera = {'pos': (19.5, 18, 1.6)}
 direct = frosted.node_tree.nodes['Frosted shadow transmission'].inputs['Color']
+angular_transmission = direct.links[0].from_socket
+for incidence in (.5, 1.):
+    surface_transmission = angular_transmission.node.color_ramp.evaluate(incidence)[0]
+    assert math.isclose(surface_transmission ** 2,
+                        renderer.frosted_window_transmittance(incidence, renderer.FROSTED_WINDOW_DIRECT_T),
+                        abs_tol=1e-6)
 renderer.add_frosted_sun_transfer(diffuser_room, diffuser_camera, 3)
-assert not direct.is_linked
+assert direct.links[0].from_socket == angular_transmission
 renderer.add_sun({'azimuthDeg': 0, 'elevationDeg': 30, 'strength': 5, 'color': '#ffffff'})
 sun = bpy.context.object
 renderer.add_frosted_sun_transfer(diffuser_room, diffuser_camera, 3)
 light = bpy.data.objects['Frosted window transmitted sun']
-assert math.isclose(light.data.energy, 5 * 1.2 * math.cos(math.pi / 6) * .42, rel_tol=1e-5)
+sun_incidence = math.cos(math.pi / 6)
+sun_transmission = renderer.frosted_window_transmittance(sun_incidence, renderer.FROSTED_WINDOW_DIRECT_T)
+transmitted_sun_power = 5 * 1.2 * sun_incidence * sun_transmission
+assert math.isclose(light.data.energy, transmitted_sun_power, rel_tol=1e-5)
 assert light.location.y > -20 and direct.is_linked
+assert direct.links[0].from_node.inputs[1].links[0].from_socket == angular_transmission
 assert not any(o.name.startswith('Frosted window transmitted sun.') for o in scene.objects)
 bpy.data.objects.remove(light, do_unlink=True)
-frosted.node_tree.links.remove(direct.links[0])
+frosted.node_tree.links.new(angular_transmission, direct)
 # A vertical obstruction shades exactly half of the 1 m aperture. Three
 # samples across the pane can only report one or two thirds here.
 bpy.ops.mesh.primitive_cube_add(size=1, location=(19.25, -20.8, 1.9))
@@ -473,17 +483,17 @@ partial_obstruction.dimensions = (.5, .6, 3)
 bpy.context.view_layer.update()
 renderer.add_frosted_sun_transfer(diffuser_room, diffuser_camera, 3)
 light = bpy.data.objects['Frosted window transmitted sun']
-assert math.isclose(light.data.energy, 5 * 1.2 * math.cos(math.pi / 6) * .42 * .5, rel_tol=1e-5)
+assert math.isclose(light.data.energy, transmitted_sun_power * .5, rel_tol=1e-5)
 bpy.data.objects.remove(light, do_unlink=True)
 bpy.data.objects.remove(partial_obstruction, do_unlink=True)
-frosted.node_tree.links.remove(direct.links[0])
+frosted.node_tree.links.new(angular_transmission, direct)
 bpy.ops.mesh.primitive_cube_add(size=2, location=(19.5, -21.5, 2))
 obstruction = bpy.context.object
 renderer.add_frosted_sun_transfer(diffuser_room, diffuser_camera, 3)
 assert not any(o.name.startswith('Frosted window transmitted sun') for o in scene.objects)
 bpy.data.objects.remove(obstruction, do_unlink=True)
 bpy.data.objects.remove(sun, do_unlink=True)
-frosted.node_tree.links.remove(direct.links[0])
+frosted.node_tree.links.new(angular_transmission, direct)
 hdr_lighting = {'hdri': 'park.hdr', 'physicalWindowLight': True, 'timeOfDay': 'noon', 'hdriStrength': 1}
 hdr = renderer.load_environment_image(hdr_lighting['hdri'])
 beam = renderer.compact_sky_beam(hdr, 0)
@@ -494,7 +504,7 @@ assert (rotated - Vector((-direction.y, direction.x, direction.z))).length < 1e-
 assert list(flux) == list(rotated_flux)
 assert direction.y < 0
 renderer.add_frosted_sky_transfer([diffuser_room], diffuser_camera, {**hdr_lighting, 'timeOfDay': 'night'})
-assert not direct.is_linked
+assert direct.links[0].from_socket == angular_transmission
 renderer.add_sun({'azimuthDeg': 0, 'elevationDeg': 30, 'strength': 5, 'color': '#ffffff'})
 renderer.add_frosted_sun_transfer(diffuser_room, diffuser_camera, 3)
 sun_mask = direct.links[0].from_socket
@@ -504,7 +514,9 @@ assert len(hdr_emitters) == 1 and direct.is_linked
 assert direct.links[0].from_node.inputs[1].links[0].from_socket == sun_mask
 assert bpy.data.objects['Frosted window transmitted sun'].data.energy > 0
 emitter = hdr_emitters[0]
-assert math.isclose(emitter.data.energy, max(flux) * -direction.y * 1.2 * .42, rel_tol=1e-5)
+sky_incidence = -direction.y
+sky_transmission = renderer.frosted_window_transmittance(sky_incidence, renderer.FROSTED_WINDOW_DIRECT_T)
+assert math.isclose(emitter.data.energy, max(flux) * sky_incidence * 1.2 * sky_transmission, rel_tol=1e-5)
 assert not emitter.visible_camera and not emitter.visible_transmission
 uniform = bpy.data.images.new('Uniform sky control', width=512, height=256, alpha=True, float_buffer=True)
 uniform.pixels.foreach_set([1.] * (512 * 256 * 4))
