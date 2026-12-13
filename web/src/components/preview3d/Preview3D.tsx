@@ -1862,7 +1862,7 @@ export function RoomScene({ room, localCoordinates = false }: { room: Space; loc
             material={frame.glazing === 'frosted'
               ? mat('#e7edeb', { transparent: true, opacity: .96, roughness: .56 })
               : mat(frame.glazing === 'bronze-tinted' ? '#c8a57d' : '#bae6fd', {
-                transparent: true, opacity: frame.glazing === 'anti-reflective' ? .12 : .45,
+                transparent: true, opacity: frame.glazing === 'anti-reflective' ? .12 : frame.glazing === 'low-reflection' ? .24 : .45,
               })}
           >
             {frame.geometry ? <OpeningProfileGeometry profile={frame.geometry} /> : <boxGeometry args={frame.size} />}

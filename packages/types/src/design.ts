@@ -822,7 +822,7 @@ export const DoorSchema = z.object({
 });
 export type Door = z.infer<typeof DoorSchema>;
 
-export const WindowGlazingSchema = z.enum(['clear', 'frosted', 'anti-reflective', 'bronze-tinted', 'rated-clear-t70-v1']);
+export const WindowGlazingSchema = z.enum(['clear', 'frosted', 'anti-reflective', 'low-reflection', 'bronze-tinted', 'rated-clear-t70-v1']);
 export const WindowOpeningSchema = z.object({
   id: idString,
   wallId: idString,

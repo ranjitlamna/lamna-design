@@ -485,6 +485,7 @@ it('passes the selected window glazing to the renderer without changing pane geo
   expect(original).not.toHaveProperty('glazing');
   expect(pane({ ...opening, glazing: 'frosted' })).toEqual({ ...original, glazing: 'frosted' });
   expect(pane({ ...opening, glazing: 'anti-reflective' })).toEqual({ ...original, glazing: 'anti-reflective' });
+  expect(pane({ ...opening, glazing: 'low-reflection' })).toEqual({ ...original, glazing: 'low-reflection' });
   expect(pane({ ...opening, glazing: 'bronze-tinted' })).toEqual({ ...original, glazing: 'bronze-tinted' });
   expect(pane({ ...opening, glazing: 'rated-clear-t70-v1' })).toEqual({ ...original, glazing: 'rated-clear-t70-v1' });
 });

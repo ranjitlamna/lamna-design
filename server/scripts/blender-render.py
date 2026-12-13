@@ -4279,11 +4279,15 @@ def window_glazing(finish):
         return rated_clear_glazing()
     cycles = bpy.context.scene.render.engine == 'CYCLES'
     frosted = finish == 'frosted'
-    coated = finish == 'anti-reflective'
+    coating = {
+        'anti-reflective': CABINET_AR_INTERFACE_REFLECTANCE,
+        'low-reflection': CABINET_LOW_REFLECTION_INTERFACE_REFLECTANCE,
+    }.get(finish)
     bronze = finish == 'bronze-tinted'
     name = {
         'frosted': 'Frosted window glazing',
         'anti-reflective': 'Anti-reflective window glazing',
+        'low-reflection': 'Low-reflection window glazing',
         'bronze-tinted': 'Bronze tinted window glazing',
     }.get(finish, 'Clear window glazing')
     existing = bpy.data.materials.get(name)
@@ -4345,7 +4349,7 @@ def window_glazing(finish):
         magnitude = nodes.new('ShaderNodeMath')
         magnitude.operation = 'ABSOLUTE'
         links.new(cosine.outputs['Value'], magnitude.inputs[0])
-        if bronze or (cycles and coated):
+        if bronze or (cycles and coating is not None):
             if bronze:
                 transmission = angular_glazing_response(nodes, links, magnitude.outputs[0],
                     lambda incidence: bronze_window_response(incidence)[0], 'Bronze window sheet transmission')
@@ -4354,7 +4358,7 @@ def window_glazing(finish):
             else:
                 response = nodes.new('ShaderNodeValToRGB')
                 response.label = 'Coated window sheet transmission'
-                for index, interface in enumerate(CABINET_AR_INTERFACE_REFLECTANCE):
+                for index, interface in enumerate(coating):
                     elements = response.color_ramp.elements
                     entry = elements[-1 if index else 0] if index in (0, 20) else elements.new(index / 20)
                     entry.color = (*(pane_transmittance(channel, 1) for channel in interface), 1)
@@ -4399,7 +4403,7 @@ def window_glazing(finish):
             links.new(grazing.outputs[0], curve.inputs[0])
             fresnel = nodes.new('ShaderNodeMath')
             fresnel.operation = 'MULTIPLY_ADD'
-            normal_reflection = .009 if coated else .077
+            normal_reflection = {'anti-reflective': .009, 'low-reflection': .034}.get(finish, .077)
             fresnel.inputs[1].default_value = 1 - normal_reflection
             fresnel.inputs[2].default_value = normal_reflection
             links.new(curve.outputs[0], fresnel.inputs[0])

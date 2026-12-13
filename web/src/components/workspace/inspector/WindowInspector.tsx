@@ -57,6 +57,7 @@ export function WindowInspector({ windowId }: { windowId: string }) {
         <select className="ws-input" value={win.glazing ?? 'clear'} onChange={event =>
           updateWindow(roomId, windowId, { glazing: WindowGlazingSchema.parse(event.target.value) })}>
           <option value="clear">Clear</option>
+          <option value="low-reflection">Low-reflection clear</option>
           <option value="anti-reflective">Anti-reflective clear</option>
           <option value="bronze-tinted">Bronze tint</option>
           <option value="rated-clear-t70-v1">Rated clear · 66% visible transmission</option>
