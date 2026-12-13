@@ -17,6 +17,7 @@ import {
   refrigeratorWorktopConflicts, rugSupportElevation, surfaceAccessoryElevation, supportsDiningTableEdge,
   supportsFurnitureWoodGrain, supportsPendantCableExtension, wardrobeGarmentPlacement, worktopPlumbingElevation,
   supportsBackSilveredMirror, supportsSmokedOvenGlazing, supportsCeramicGlaze, venetianBlindId,
+  refitArtworkToWall, supportsArtworkWallFit,
 } from '@lamna/parametric';
 import { DEFAULT_DUVET_THROW_COLOR, relaxedBedModelUrl, roundedSofaModelUrl, supplierThrowUpholstery, supportsBedFrameFinish, supportsDuvetStyle } from '@lamna/parametric';
 
@@ -317,6 +318,12 @@ export function OutlinerPanel() {
                             }} />;
                         })}
                         {modelUrl && !supplierFabricColor && <p>3D model uses its catalogue finish.</p>}
+                        {supportsArtworkWallFit(item) && <button type="button" className="ws-btn"
+                          disabled={workflowLocked} onClick={() => {
+                            const fit = refitArtworkToWall(room, item);
+                            if (!fit) { toast.info('Move the artwork near a wall with room for the frame.'); return; }
+                            useDesignStore.getState().updateDecor(room.id, item.id, fit);
+                          }}>Fit to nearby wall</button>}
                         {!item.catalogModel?.modelUrl && roundedSofaModelUrl(item.catalogItemId) && <Field label="Sofa arm shape">
                           <select aria-label="Sofa arm shape" className="ws-input" value={item.sofaArmShape ?? ''}
                             onChange={e => useDesignStore.getState().updateDecor(room.id, item.id, { sofaArmShape: e.target.value === 'rounded' ? 'rounded' : undefined })}>

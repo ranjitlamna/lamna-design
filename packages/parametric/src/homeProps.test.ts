@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { DecorInstanceSchema, type Module, type Space } from '@lamna/types';
 import { DECOR_SEED } from './decorCatalog.js';
-import { ceilingDecorElevation, pendantCableExtensionToCeiling, placeCatalogDecor, refitBlindToWindow, refitCurtainToWindow } from './decorPlacement.js';
+import { ceilingDecorElevation, pendantCableExtensionToCeiling, placeCatalogDecor, refitArtworkToWall, refitBlindToWindow, refitCurtainToWindow } from './decorPlacement.js';
 import { catalogFurnitureParts } from './furniture.js';
 import { bedLinenMesh } from './bedLinen.js';
 import { beddingAccessoryElevation, drapedLinenMesh, sofaSurfaceHeight } from './drapedLinen.js';
@@ -217,6 +217,26 @@ it('hangs framed artwork on the interior wall face with a 1500 mm centre', () =>
   expect(artwork.position).toEqual({ x: 92, y: 1650 });
   expect(artwork.z + print.defaultHeight / 2).toBe(1500);
   expect(artwork.orientation).toBe(90);
+});
+
+it('refits a scaled frame at its saved height and avoids a window opening', () => {
+  const corners = [{ x: 0, y: 0 }, { x: 4700, y: 0 }, { x: 4700, y: 3600 }, { x: 0, y: 3600 }];
+  const walls = corners.map((start, index) => ({
+    id: 'w' + index, start, end: corners[(index + 1) % 4]!, height: 2700, thickness: 140,
+  }));
+  const space = { ...room, walls };
+  const item = DecorInstanceSchema.parse({
+    id: 'framed', catalogItemId: entry('studio-framed-marshes').id, position: { x: 4540, y: 2270 },
+    z: 1420, orientation: 0, scale: .77, sizeFactors: { width: 1, height: 1, depth: 1.1 },
+  });
+  const fit = refitArtworkToWall(space, item);
+  expect(fit?.position.x).toBeCloseTo(4615.448);
+  expect(fit?.position.y).toBe(2270);
+  expect(fit?.orientation).toBe(-90);
+  expect(fit).not.toHaveProperty('z');
+  expect(refitArtworkToWall({
+    ...space, windows: [{ id: 'window', wallId: 'w1', position: 1800, width: 1000, height: 1100, sillHeight: 1000 }],
+  }, item)).toBeUndefined();
 });
 
 it('keeps a folded blanket inside the mattress at the head of a rotated bed', () => {

@@ -376,6 +376,53 @@ export function surfaceAccessoryElevation(room: Space, item: DecorInstance): num
   return Math.max(0, Math.max(...heights) - drape);
 }
 
+function nearbyDecorWall(room: Space, point: Point2D, fit: { width: number; depth: number; height: number; bottom: number },
+  ceilingDrop: number, maximumDistance: number) {
+  const ring = roomPolygon(room);
+  let nearest = maximumDistance;
+  let placement: Pick<DecorInstance, 'position' | 'orientation'> | undefined;
+  const half = fit.width / 2;
+  const top = fit.bottom + fit.height;
+  const openings = [...(room.doors ?? []), ...(room.windows ?? [])];
+  for (const wall of room.walls) {
+    if (wall.hidden || wall.shape === 'arc' || !wall.start || !wall.end) continue;
+    const dx = wall.end.x - wall.start.x, dy = wall.end.y - wall.start.y;
+    const length = Math.hypot(dx, dy);
+    if (length < fit.width || wall.height - ceilingDrop < top) continue;
+    const ux = dx / length, uy = dy / length;
+    const along = Math.max(half, Math.min(length - half, (point.x - wall.start.x) * ux + (point.y - wall.start.y) * uy));
+    const cx = wall.start.x + ux * along, cy = wall.start.y + uy * along;
+    const distance = Math.hypot(point.x - cx, point.y - cy);
+    if (distance > nearest) continue;
+    if (openings.some(opening => {
+      const sill = 'sillHeight' in opening ? opening.sillHeight ?? 900 : 0;
+      return opening.wallId === wall.id && !opening.hidden &&
+        along + half > opening.position && along - half < opening.position + opening.width &&
+        fit.bottom < sill + opening.height && top > sill;
+    })) continue;
+    const offset = (wall.thickness + fit.depth) / 2 + 1;
+    const side = pointInPolygon({ x: cx - uy * offset, y: cy + ux * offset }, ring) ? 1 : -1;
+    placement = {
+      position: { x: cx - side * uy * offset, y: cy + side * ux * offset },
+      orientation: Math.atan2(-side * uy, side * ux) * 180 / Math.PI,
+    };
+    nearest = distance;
+  }
+  return placement;
+}
+
+export function supportsArtworkWallFit(item: DecorInstance): boolean {
+  return studioPropById.get(item.catalogItemId)?.mount === 'wall' &&
+    placedFurnitureModel(item)?.decorKind === 'art';
+}
+
+export function refitArtworkToWall(room: Space, item: DecorInstance) {
+  if (!supportsArtworkWallFit(item)) return;
+  const fit = furnitureModelFit(item);
+  if (fit) return nearbyDecorWall(room, item.position, fit, 0, 900);
+}
+
+
 /** Catalogue quick-add may use the selected cabinet. Canvas clicks and drops use their actual plan point. */
 export function placeCatalogDecor(item: CatalogItem, room: Space, point: Point2D, id: string, selectedModuleId?: string | null): DecorInstance {
   const catalogItemId = item.id ?? `built-in:decor:${item.name}`;
@@ -407,31 +454,10 @@ export function placeCatalogDecor(item: CatalogItem, room: Space, point: Point2D
     const base = isShowerColumn || isSlatPanel ? 0 : isVanityMirror ? 1100 : Math.max(0, 1500 - item.defaultHeight / 2);
     const ceilingDrop = isSlatPanel && room.falseCeiling?.enabled ? room.falseCeiling.dropMm : 0;
     if (isVanityMirror) instance.z = base;
-    const ring = roomPolygon(room);
-    let nearest = isShowerColumn ? Infinity : 900;
-    for (const wall of room.walls) {
-      if (wall.hidden || wall.shape === 'arc' || !wall.start || !wall.end) continue;
-      const dx = wall.end.x - wall.start.x, dy = wall.end.y - wall.start.y;
-      const length = Math.hypot(dx, dy), half = item.defaultWidth / 2;
-      if (length < item.defaultWidth || wall.height - ceilingDrop < base + item.defaultHeight) continue;
-      const ux = dx / length, uy = dy / length;
-      const along = Math.max(half, Math.min(length - half, (point.x - wall.start.x) * ux + (point.y - wall.start.y) * uy));
-      const cx = wall.start.x + ux * along, cy = wall.start.y + uy * along;
-      const distance = Math.hypot(point.x - cx, point.y - cy);
-      if (distance > nearest) continue;
-      const openings = [...(room.doors ?? []), ...(room.windows ?? [])];
-      if (openings.some(o => {
-        const sill = 'sillHeight' in o ? o.sillHeight ?? 900 : 0;
-        return o.wallId === wall.id && !o.hidden && along + half > o.position && along - half < o.position + o.width &&
-          base < sill + o.height && base + item.defaultHeight > sill;
-      })) continue;
-      const offset = (wall.thickness + item.defaultDepth) / 2 + 1;
-      const side = pointInPolygon({x:cx-uy*offset,y:cy+ux*offset},ring) ? 1 : -1;
-      instance.position = {x:cx-side*uy*offset,y:cy+side*ux*offset};
-      instance.orientation = Math.atan2(-side*uy,side*ux) * 180 / Math.PI;
-      instance.z = base;
-      nearest = distance;
-    }
+    const placement = nearbyDecorWall(room, point, {
+      width: item.defaultWidth, depth: item.defaultDepth, height: item.defaultHeight, bottom: base,
+    }, ceilingDrop, isShowerColumn ? Infinity : 900);
+    if (placement) Object.assign(instance, placement, { z: base });
     return instance;
   }
   // Keep the whole folded stack on the mattress when the drop lands beside the headboard.
