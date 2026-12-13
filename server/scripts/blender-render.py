@@ -1806,8 +1806,15 @@ def is_refractive_shadow_caster(obj):
         if not material or not material.node_tree:
             return False
         output=next((node for node in material.node_tree.nodes if node.type=='OUTPUT_MATERIAL' and node.is_active_output),None)
-        if not output or not output.inputs['Surface'].is_linked or output.inputs['Volume'].is_linked:
+        if not output or not output.inputs['Surface'].is_linked:
             return False
+        if output.inputs['Volume'].is_linked:
+            volume = output.inputs['Volume'].links[0].from_node
+            if (volume.type != 'VOLUME_ABSORPTION'
+                    or volume.inputs['Color'].is_linked or volume.inputs['Density'].is_linked
+                    or not all(0 <= channel <= 1 for channel in volume.inputs['Color'].default_value[:3])
+                    or not math.isfinite(volume.inputs['Density'].default_value)):
+                return False
         shader=output.inputs['Surface'].links[0].from_node
         if shader.type!='BSDF_PRINCIPLED':
             return False

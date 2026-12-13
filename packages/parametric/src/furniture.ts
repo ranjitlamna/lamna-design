@@ -62,6 +62,8 @@ const linenShirtId = 'built-in:decor:studio-hanging-linen-shirt';
 const wovenShirtFinish = 'Textured linen with pocket';
 const callaArrangementId = 'built-in:decor:studio-flowers-calla';
 const clearVaseFinish = 'Clear glass';
+const glassCoffeeTableId = 'built-in:decor:studio-clear-glass-coffee-table';
+const warmSmokeGlassFinish = 'Warm smoke glass';
 const leaningLinenPillowId = 'built-in:decor:studio-leaning-linen-pillow';
 const fullLoftFinish = 'Full loft';
 const cushionPairFinishes = ['Natural Linen', 'Oat and Sage Linen', 'Oat and Slate Linen'];
@@ -101,6 +103,9 @@ export function builtInFurnitureModelUrl(catalogItemId: string, variant?: string
   }
   if (catalogItemId === callaArrangementId && variant === clearVaseFinish) {
     return '/furniture/studio-flowers-calla-clear-glass.glb';
+  }
+  if (catalogItemId === glassCoffeeTableId && variant === warmSmokeGlassFinish) {
+    return '/furniture/studio-clear-glass-coffee-table-warm-smoke.glb';
   }
   if (catalogItemId === modernArmchairId && variant === armchairFlaxFinish) {
     return '/furniture/studio-modern-arm-chair-01-flax.glb';
@@ -266,6 +271,7 @@ export function furnitureFinishVariants(item: DecorInstance): string[] {
   if (item.catalogItemId === saddleStoolId) return [saddleLinenFinish, saddleEbonizedFinish];
   if (item.catalogItemId === linenShirtId) return [wovenShirtFinish];
   if (item.catalogItemId === callaArrangementId) return [clearVaseFinish];
+  if (item.catalogItemId === glassCoffeeTableId) return [warmSmokeGlassFinish];
   if (item.catalogItemId === leaningLinenPillowId) return [fullLoftFinish];
   if (item.catalogItemId === 'built-in:decor:studio-ivory-oak-dining-table') return ['Oiled oak tabletop', 'Varnished oak tabletop', 'Smoked oak tabletop'];
   if (item.catalogItemId === terraceBalustradeId) return ['Matte charcoal powder coat'];

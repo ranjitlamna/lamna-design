@@ -687,6 +687,27 @@ it('offers the Cloud sofa linen finish without replacing the original catalogue 
   expect(furnitureModelFit(linenSofa)).toEqual(furnitureModelFit(sofa));
 });
 
+it('keeps the stock glass coffee table fit when selecting the warm smoke finish', () => {
+  const table = { id: 'table', catalogItemId: 'built-in:decor:studio-clear-glass-coffee-table',
+    position: { x: 800, y: 1200 }, z: 0, orientation: 25, scale: .8 };
+  const supplierVariant = 'Warm smoke glass';
+  const tinted = { ...table, supplierVariant };
+  expect(furnitureFinishVariants(table)).toEqual([supplierVariant]);
+  expect(furnitureModelUrl(table)).toBe('/furniture/studio-clear-glass-coffee-table.glb');
+  expect(furnitureModelUrl(tinted)).toBe('/furniture/studio-clear-glass-coffee-table-warm-smoke.glb');
+  expect(furnitureModelFit(tinted)).toEqual(furnitureModelFit(table));
+  const asset = readFileSync(new URL('../../../web/public' + furnitureModelUrl(tinted), import.meta.url));
+  const model = JSON.parse(asset.toString('utf8', 20, 20 + asset.readUInt32LE(12)));
+  const key = 'KHR_materials_variants';
+  expect(model.extensions[key].variants).toEqual([{ name: supplierVariant }]);
+  const mappings = model.meshes.flatMap((mesh: {
+    primitives: Array<{ extensions?: Record<string, { mappings: Array<{ material: number }> }> }>;
+  }) => mesh.primitives.flatMap(primitive => primitive.extensions?.[key]?.mappings ?? []));
+  expect(mappings).toHaveLength(1);
+  const [{ material }] = mappings;
+  expect(model.materials[material].extensions.KHR_materials_volume.thicknessFactor).toBe(.012);
+});
+
 it('preserves the Modern arm chair geometry when selecting the flax finish', () => {
   const chair = { id: 'chair', catalogItemId: 'built-in:decor:studio-modern-arm-chair-01',
     position: { x: 800, y: 1200 }, z: 0, orientation: 25, scale: .8 };
