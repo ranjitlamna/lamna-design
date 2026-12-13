@@ -63,11 +63,43 @@ interface Props {
 
 type StudioPoint = NonNullable<NonNullable<RenderLightingInput['softbox']>['roomPosition']>;
 
-function RoomPointFields({ label, point, onChange }: { label: string; point: StudioPoint; onChange: (point: StudioPoint) => void }) {
+function RoomPointFields({ label, point, onChange, validate, constrainHeight = true, unitInLabel = false, disabled }: {
+  label: string;
+  point: StudioPoint;
+  onChange: (point: StudioPoint) => void;
+  validate?: (point: StudioPoint) => string | undefined;
+  constrainHeight?: boolean;
+  unitInLabel?: boolean;
+  disabled?: boolean;
+}) {
   return (['x', 'y', 'z'] as const).map(axis => <NumberField key={axis}
-    label={label + (axis === 'z' ? ' height' : ' plan ' + axis.toUpperCase())} unit="mm" value={point[axis]}
-    min={axis === 'z' ? 0 : undefined} max={axis === 'z' ? 100000 : undefined} precision={0}
+    label={label + (axis === 'z' ? ' height' : ' plan ' + axis.toUpperCase()) + (unitInLabel ? ' (mm)' : '')}
+    unit={unitInLabel ? '' : 'mm'} value={point[axis]} disabled={disabled}
+    min={constrainHeight && axis === 'z' ? 0 : undefined} max={constrainHeight && axis === 'z' ? 100000 : undefined} precision={0}
+    validate={validate && (value => validate({ ...point, [axis]: value }))}
     onChange={value => onChange({ ...point, [axis]: value })} />);
+}
+
+function SavedCameraPoseFields({ view, disabled }: { view: CameraBookmark; disabled: boolean }) {
+  return (
+    <details className="rounded border border-slate-200 p-2">
+      <summary className="cursor-pointer">Saved camera position and target</summary>
+      {(['position', 'target'] as const).map(key => {
+        const [x, height, y] = view[key];
+        return <RoomPointFields key={key} label={key === 'position' ? 'Camera' : 'Target'}
+          point={{ x: x * 1000, y: y * 1000, z: height * 1000 }} constrainHeight={false} unitInLabel disabled={disabled}
+          validate={point => {
+            const other = key === 'position' ? view.target : view.position;
+            if (Math.hypot(point.x / 1000 - other[0], point.z / 1000 - other[1], point.y / 1000 - other[2]) < .0001) {
+              return 'Camera and target need different positions.';
+            }
+          }}
+          onChange={point => {
+            useDesignStore.getState().updateCameraBookmark(view.id, { [key]: [point.x / 1000, point.z / 1000, point.y / 1000] });
+          }} />;
+      })}
+    </details>
+  );
 }
 
 type TimeOfDay = 'dawn' | 'noon' | 'dusk' | 'night';
@@ -1879,11 +1911,12 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
             </optgroup>}
           </select>
         </label>
-        {savedView && (
+        {savedView && <>
           <NumberField label="Saved camera vertical field of view" unit="°"
             value={savedView.fov} min={10} max={120} step={0.5} precision={1} disabled={workflowLocked}
             onChange={fov => useDesignStore.getState().updateCameraBookmark(savedView.id, { fov })} />
-        )}
+          <SavedCameraPoseFields view={savedView} disabled={workflowLocked} />
+        </>}
         <label className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-2">
           Still format
           <select aria-label="Still format" className="ws-input w-full min-w-0" value={stillFormat} onChange={event => setStillFormat(event.target.value as StillFormat)}>
