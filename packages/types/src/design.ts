@@ -706,6 +706,8 @@ export const WardrobeInternalSchema = z.object({
   boardThicknessMm: positiveDim.optional(),
   /** Partition / strip body material slug (T-W5b / T-W5c). */
   insertMaterial: z.string().min(1).max(120).optional(),
+  /** Preview and render presentation for an individual horizontal insert. */
+  clearGlassShelf: z.boolean().optional(),
   stockCore: StockCoreSchema.optional(),
   /** LED colour temperature (K). T-W5c. */
   ledKelvin: z.number().int().min(2000).max(8000).optional(),

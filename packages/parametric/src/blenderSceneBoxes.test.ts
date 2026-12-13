@@ -3,7 +3,7 @@ import { colorForMaterialName } from './materialAppearance.js';
 import { matchFrontGrain, panelEdgeBandSurface, panelFinishKey, panelInnerFace, panelsOf, panelSolidToCutlistRow } from './panelsOf.js';
 import { cabinetRoughnessMapRange, laminateSampleUv } from './materialAppearance.js';
 import { roomFrontGrain } from './roomFrontGrain.js';
-import { WorktopSchema, type Module, type WardrobeInternal } from '@lamna/types';
+import { WardrobeInternalSchema, WorktopSchema, type Module, type WardrobeInternal } from '@lamna/types';
 import { cabinetPullParts, looseRecordToModule, moduleToBlenderBoxes } from './blenderSceneBoxes.js';
 import { customBodyCornerUvMetres, groovedMassingProfile, linkedMassingWorktop, meshCornerNormals, projectMassingWorktopFinish } from './customBodyMesh.js';
 
@@ -118,6 +118,22 @@ describe('moduleToBlenderBoxes', () => {
       cabinetGlass: true, cabinetGlassThicknessMm: height, materialName: 'Clear cabinet glass' });
     expect(glazed.filter((_, i) => i !== shelfIndex)).toEqual(stock.filter((_, i) => i !== shelfIndex));
   });
+  it('exports clear glass for an individual adjustable shelf without changing its supports', () => {
+    const shelf: WardrobeInternal = { id: 'adjustable-shelf', moduleId: base.id,
+      kind: 'horizontal-partition', anchor: 'shutter', u: 20, v: 180, width: 480, height: 18,
+      boardThicknessMm: 18, boardDepthMm: 380, insertMaterial: 'Natural Oak' };
+    const divider: WardrobeInternal = { ...shelf, id: 'divider', kind: 'vertical-divider', height: 160 };
+    const solid = moduleToBlenderBoxes(base, undefined, true, [shelf, divider]);
+    const savedShelf = WardrobeInternalSchema.parse({ ...shelf, clearGlassShelf: true });
+    const glazed = moduleToBlenderBoxes(base, undefined, true, [savedShelf, { ...divider, clearGlassShelf: true }]);
+    const index = glazed.findIndex(box => box.cabinetGlass);
+    expect(index).toBeGreaterThan(-1);
+    const { x, y, z, width, height, depth } = solid[index]!;
+    expect(glazed[index]).toMatchObject({ x, y, z, width, height, depth,
+      materialName: 'Clear cabinet glass', cabinetGlass: true, cabinetGlassThicknessMm: 18 });
+    expect(glazed.filter((_, i) => i !== index)).toEqual(solid.filter((_, i) => i !== index));
+  });
+
   it('rounds only plain cabinet fronts at the requested radius', () => {
     const unit = looseRecordToModule({ ...base, frontEdgeRadiusMm: 6 });
     const slab = { doorStyle: 'slab' as const };

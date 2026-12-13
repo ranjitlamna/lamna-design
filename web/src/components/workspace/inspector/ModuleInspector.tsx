@@ -10,6 +10,7 @@ import { CabinetGlassCoatingSchema, ModuleStyleSchema } from '@lamna/types';
 import type { DoorStyle, Module, ModuleStyle, WardrobeInternal, ModuleType } from '@lamna/types';
 import {
   customBodySmoothAngle,
+  supportsClearWardrobeShelf,
   wardrobeBoard,
   wallMounted,
   cabinetCeilingIssue,
@@ -1581,6 +1582,11 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
                         updateWardrobeInternal(roomId, w.id, { insertMaterial: insertMaterial || undefined })
                       }
                     />
+                    {supportsClearWardrobeShelf(w.kind) && <label className="flex items-center gap-2 text-xs">
+                      <input type="checkbox" data-testid={`clear-wardrobe-shelf-${w.id}`} checked={w.clearGlassShelf === true}
+                        onChange={event => updateWardrobeInternal(roomId, w.id, { clearGlassShelf: event.target.checked || undefined })} />
+                      Show this shelf as clear glass
+                    </label>}
                   </div>
                 )}
               </div>

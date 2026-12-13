@@ -79,6 +79,10 @@ export function isFinishableWardrobeInsert(kind: WardrobeInternal['kind']): bool
   return ['vertical-divider', 'horizontal-partition', 'shelf', 'drawer', 'divisional-shutter'].includes(kind);
 }
 
+export function supportsClearWardrobeShelf(kind: WardrobeInternal['kind']): boolean {
+  return kind === 'horizontal-partition' || kind === 'shelf';
+}
+
 /** Fixed internal boards, in millimetres about the host carcass centre. */
 export function wardrobeBoard(mod: Module, insert: WardrobeInternal, style?: CabinetStackStyle) {
   const vertical = insert.kind === 'vertical-divider';

@@ -9,7 +9,7 @@ import {
 import { customBodySmoothAngle, customBodyStockVeneer, meshCornerNormals, orientedCustomBodyMesh, type RenderBodyMesh } from './customBodyMesh.js';
 import { modulePlanCenter } from './worktop.js';
 import { lCornerExtents } from './carcassConstruction.js';
-import { wardrobeBoard, wardrobeRail, wardrobeRailFinish } from './wardrobeBoard.js';
+import { supportsClearWardrobeShelf, wardrobeBoard, wardrobeRail, wardrobeRailFinish } from './wardrobeBoard.js';
 import { rightHandHinge } from './hardwareMachining.js';
 import { cabinetPresentationPanels, panelsOf, panelEdgeBandSurface, panelFinishKey, panelInnerFace, type PanelSolid } from './panelsOf.js';
 import { shutterFaceSurfaces, shutterRouteCutters, type ShutterRouterBit } from './shutterFace.js';
@@ -410,7 +410,14 @@ export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Pu
   }
   for (const insert of inserts) {
     const board = wardrobeBoard(mod, insert, style);
-    if (board) boxes.push(solidToBox(mod, board, center));
+    if (board) {
+      if (insert.clearGlassShelf && supportsClearWardrobeShelf(insert.kind)) {
+        const shelf = solidToBox(mod, { ...board, material: 'Clear cabinet glass' }, center);
+        boxes.push({ ...shelf, cabinetGlass: true, cabinetGlassThicknessMm: board.boxSize[1] });
+      } else {
+        boxes.push(solidToBox(mod, board, center));
+      }
+    }
     const rail = wardrobeRail(mod, insert, style);
     if (rail) {
       const box = solidToBox(mod, { origin: rail.origin, boxSize: [rail.length, rail.diameter, rail.diameter],

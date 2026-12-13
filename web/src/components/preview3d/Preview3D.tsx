@@ -176,6 +176,7 @@ import {
   scribedFillerDisplayMesh,
   openingInfill,
   doorPresentationParts,
+  supportsClearWardrobeShelf,
   wardrobeBoard,
   wardrobeRail,
   wardrobeRailFinish,
@@ -4710,11 +4711,15 @@ function WardrobeInsertsInModule({
         }
 
         const board = wardrobeBoard(mod, wi, moduleStyle);
+        const clearGlass = wi.clearGlassShelf && supportsClearWardrobeShelf(wi.kind);
         if (board) {
           return <mesh key={wi.id} position={[board.origin[0]*M, board.origin[1]*M, board.origin[2]*M]}
-            material={mat(colorForMaterial(board.material), { roughness: 0.65 })} castShadow receiveShadow
+            material={clearGlass ? undefined : mat(colorForMaterial(board.material), { roughness: 0.65 })}
+            castShadow={!clearGlass} receiveShadow={!clearGlass}
             onClick={pick} onPointerDown={pickDrag}>
             <boxGeometry args={[board.boxSize[0]*M, board.boxSize[1]*M, board.boxSize[2]*M]} />
+            {clearGlass && <meshPhysicalMaterial transmission={1} ior={1.5}
+              roughness={DEFAULT_CABINET_GLASS_ROUGHNESS} thickness={board.boxSize[1] * M} />}
           </mesh>;
         }
 
