@@ -1795,7 +1795,7 @@ export const DecorInstanceSchema = z.object({
   tableEdgeRadiusMm: z.number().min(0).max(18).optional(),
   tabletopRoughness: z.number().min(0).max(1).optional(),
   tabletopVarnish: z.enum(['satin', 'gloss']).optional(),
-  duvetStyle: z.enum(['relaxed', 'long-drape', 'long-drape-throw', 'folded', 'folded-with-throw', 'folded-with-floor-throw', 'gathered-with-floor-throw', 'gathered-with-fuller-pillows']).optional(),
+  duvetStyle: z.enum(['relaxed', 'long-drape', 'long-drape-throw', 'folded', 'folded-with-throw', 'folded-with-floor-throw', 'gathered-with-floor-throw', 'gathered-with-fuller-pillows', 'long-drape-with-fuller-pillows']).optional(),
   duvetThrowColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   duvetThrowWeavePercent: z.number().int().min(50).max(200).optional(),
   beddingDrape: z.literal('hanging').optional(),
