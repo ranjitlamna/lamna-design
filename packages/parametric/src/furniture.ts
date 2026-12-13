@@ -137,10 +137,13 @@ export function roundedSofaModelUrl(catalogItemId: string): string | undefined {
   if (slug) return `/furniture/${slug}.glb`;
 }
 
-export function relaxedBedModelUrl(catalogItemId: string, style?: DecorInstance['duvetStyle']): string | undefined {
+export function relaxedBedModelUrl(catalogItemId: string, style?: DecorInstance['duvetStyle'],
+  throwFinish?: DecorInstance['duvetThrowFinish']): string | undefined {
   const prop = studioPropById.get(catalogItemId);
   const slug = prop && relaxedBedAssetSlug(prop.slug, style);
-  if (slug) return `/furniture/${slug}.glb`;
+  if (!slug) return;
+  const suffix = style === 'long-drape-wide-throw' && throwFinish === 'wool-boucle' ? '-boucle' : '';
+  return `/furniture/${slug}${suffix}.glb`;
 }
 
 export function litChandelierModelUrl(catalogItemId: string): string | undefined {
@@ -222,7 +225,7 @@ export function supplierThrowUpholstery(item: DecorInstance) {
 export function furnitureModelUrl(item: DecorInstance) {
   if (item.catalogModel?.modelUrl) return item.catalogModel.modelUrl;
   if (item.duvetStyle) {
-    const relaxed = relaxedBedModelUrl(item.catalogItemId, item.duvetStyle);
+    const relaxed = relaxedBedModelUrl(item.catalogItemId, item.duvetStyle, item.duvetThrowFinish);
     if (relaxed) return relaxed;
   }
   if (item.lamp?.on) {

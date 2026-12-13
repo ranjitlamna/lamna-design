@@ -466,6 +466,15 @@ export function OutlinerPanel() {
                             </select>
                           </Field>}
                         {!workflowLocked && supplierThrowUpholstery(item) && <>
+                          {item.duvetStyle === 'long-drape-wide-throw' && <Field label="Throw fabric">
+                            <select aria-label="Throw fabric" className="ws-input" value={item.duvetThrowFinish ?? ''}
+                              onChange={event => useDesignStore.getState().updateDecor(room.id, item.id, {
+                                duvetThrowFinish: event.target.value === 'wool-boucle' ? 'wool-boucle' : undefined,
+                              })}>
+                              <option value="">Woven</option>
+                              <option value="wool-boucle">Wool bouclé</option>
+                            </select>
+                          </Field>}
                           <ColorField label="Throw color" value={item.duvetThrowColor ?? DEFAULT_DUVET_THROW_COLOR}
                             onChange={duvetThrowColor => useDesignStore.getState().updateDecor(room.id, item.id, { duvetThrowColor })} />
                           <NumberField label="Throw weave scale" unit="%" min={50} max={200} precision={0}

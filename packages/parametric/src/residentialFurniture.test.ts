@@ -100,6 +100,19 @@ it.each(['folded-with-throw', 'folded-with-floor-throw', 'gathered-with-floor-th
     expect(residentialSupportHeight(draped, point.x, point.y)).toBeGreaterThan(450);
   });
 
+it('keeps the wide throw fit, tint and weave scale for its wool bouclé finish', () => {
+  const bed = placeCatalogDecor(model('studio-bed-channel-floor-length'), room, point, 'bed');
+  const woven = DecorInstanceSchema.parse({ ...bed, duvetStyle: 'long-drape-wide-throw',
+    duvetThrowColor: '#5b554b', duvetThrowWeavePercent: 120 });
+  const boucle = DecorInstanceSchema.parse({ ...woven, duvetThrowFinish: 'wool-boucle' });
+  expect(furnitureModelUrl(boucle)).toBe('/furniture/studio-bed-channel-floor-length-long-drape-wide-throw-boucle.glb');
+  expect(furnitureModelFit(boucle)).toEqual(furnitureModelFit(woven));
+  expect(supplierThrowUpholstery(boucle)).toEqual(supplierThrowUpholstery(woven));
+  expect(residentialSupportHeight(boucle, point.x, point.y)).toBe(residentialSupportHeight(woven, point.x, point.y));
+  expect(furnitureModelUrl({ ...boucle, duvetStyle: 'folded-with-throw' }))
+    .toBe('/furniture/studio-bed-channel-floor-length-folded-with-throw.glb');
+});
+
 it('places every residential style on the floor at its advertised dimensions, with a usable seat or mattress', () => {
   for (const collection of residentialCollections) for (const [slug,,width,depth,height] of collection.models) {
     const instance = placeCatalogDecor(model(slug),room,point,slug);
