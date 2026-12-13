@@ -7,10 +7,10 @@ import { venetianBlindId, venetianBlindParts } from './venetianBlind.js';
 /** Local millimetres, measured from the supporting surface to the top of the prop. */
 export function homePropParts(catalogId: string, w: number, d: number, h: number,
   tint?: string, lamp?: DecorInstance['lamp'],
-  { curtainOpeningPercent = 100, blindSlatTiltDeg = 0, blindDropPercent = 100, sizeFactors, pendantCableExtension = 0 }:
-    Pick<DecorInstance, 'curtainOpeningPercent' | 'blindSlatTiltDeg' | 'blindDropPercent' | 'sizeFactors'> & { pendantCableExtension?: number } = {}): FurniturePart[] {
+  { curtainOpeningPercent = 100, blindSlatTiltDeg = 0, blindDropPercent = 100, blindSlatProfile, sizeFactors, pendantCableExtension = 0 }:
+    Pick<DecorInstance, 'curtainOpeningPercent' | 'blindSlatTiltDeg' | 'blindDropPercent' | 'blindSlatProfile' | 'sizeFactors'> & { pendantCableExtension?: number } = {}): FurniturePart[] {
   if (catalogId === venetianBlindId) {
-    return venetianBlindParts(w, d, h, tint ?? '#e2ded4', blindSlatTiltDeg, blindDropPercent, sizeFactors);
+    return venetianBlindParts(w, d, h, tint ?? '#e2ded4', blindSlatTiltDeg, blindDropPercent, sizeFactors, blindSlatProfile === 'crowned');
   }
   const id = catalogId.replace('built-in:decor:', '');
   const parts: FurniturePart[] = [];

@@ -63,6 +63,29 @@ it('lifts the bottom rail and gathers the slats below a fixed headrail', () => {
   expect(DecorInstanceSchema.safeParse({ ...tilted, blindDropPercent: 101 }).success).toBe(false);
 });
 
+it('builds an optional crowned slat with smooth face normals and clearance at the rails', () => {
+  const blind = placeCatalogDecor(entry('acc-venetian-blind'), room, point, 'blind');
+  expect(catalogFurnitureParts({ ...blind, blindSlatProfile: 'flat' })).toEqual(catalogFurnitureParts(blind));
+  const featured = DecorInstanceSchema.parse({ ...blind, blindSlatProfile: 'crowned' });
+  const [head, foot, slats] = catalogFurnitureParts(featured);
+  expect(head).toEqual(catalogFurnitureParts(blind)[0]);
+  expect(foot).toEqual(catalogFurnitureParts(blind)[1]);
+  const mesh = slats!.mesh!;
+  const topHeights = mesh.positions.slice(0, 8 * 12).filter((_, index) => index % 3 === 1);
+  expect((Math.max(...topHeights) - Math.min(...topHeights)) * slats!.size[1]).toBeCloseTo(2.5);
+  expect(mesh.normals).toHaveLength(mesh.positions.length);
+  expect(mesh.normals![2]).toBeLessThan(0);
+  expect(mesh.normals![7 * 12 + 5]).toBeGreaterThan(0);
+
+  for (const [blindSlatTiltDeg, blindDropPercent] of [[-80, 100], [80, 100], [-50, 35], [50, 35], [60, 0]]) {
+    const [, , part] = catalogFurnitureParts({ ...featured, blindSlatTiltDeg, blindDropPercent,
+      sizeFactors: { width: 1.2, height: .72, depth: .8 } });
+    const geometry = part!.mesh!;
+    expect(geometry.positions.every(value => Number.isFinite(value) && Math.abs(value) <= .5)).toBe(true);
+    expect(geometry.normals!.every(Number.isFinite)).toBe(true);
+  }
+});
+
 it('aligns a resized pendant to the local finished ceiling', () => {
   const testRoom = { ...room, falseCeiling: {
     enabled: true, dropMm: 120,

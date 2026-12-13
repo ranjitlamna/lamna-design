@@ -398,6 +398,15 @@ export function OutlinerPanel() {
                           }}>Fit to nearby window</button>
                         </>}
                         {item.catalogItemId === venetianBlindId && !modelUrl && <>
+                          <Field label="Blind slat profile">
+                            <select className="ws-input" value={item.blindSlatProfile ?? 'flat'} disabled={workflowLocked}
+                              onChange={e => useDesignStore.getState().updateDecor(room.id, item.id, {
+                                blindSlatProfile: e.target.value === 'crowned' ? 'crowned' : undefined,
+                              })}>
+                              <option value="flat">Flat</option>
+                              <option value="crowned">Crowned</option>
+                            </select>
+                          </Field>
                           <NumberField label="Blind slat tilt" unit="°" min={-80} max={80} precision={0}
                             value={item.blindSlatTiltDeg ?? 0} disabled={workflowLocked}
                             onChange={blindSlatTiltDeg => useDesignStore.getState().updateDecor(room.id, item.id, { blindSlatTiltDeg })} />

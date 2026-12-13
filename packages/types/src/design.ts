@@ -1815,6 +1815,7 @@ export const DecorInstanceSchema = z.object({
   curtainDropOffsetMm: z.number().min(-250).max(250).optional(),
   /** Positive angles tip the room-facing edge of the blind slats downward. */
   blindSlatTiltDeg: z.number().min(-80).max(80).optional(),
+  blindSlatProfile: z.enum(['flat', 'crowned']).optional(),
   /** Percentage of the blind drop below its fixed headrail. */
   blindDropPercent: z.number().min(0).max(100).optional(),
   pendantCableExtensionMm: z.number().min(0).max(10000).optional(),

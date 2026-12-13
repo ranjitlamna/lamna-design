@@ -807,6 +807,7 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
           curtainOpeningPercent: item.curtainOpeningPercent,
           blindSlatTiltDeg: item.blindSlatTiltDeg,
           blindDropPercent: item.blindDropPercent,
+          blindSlatProfile: item.blindSlatProfile,
           sizeFactors: item.sizeFactors,
           pendantCableExtension: supportsPendantCableExtension(item) ? (item.pendantCableExtensionMm ?? 0) / sy : 0,
         });
