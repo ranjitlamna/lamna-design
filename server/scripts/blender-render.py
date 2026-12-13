@@ -1617,6 +1617,21 @@ def allow_light_through_bulb_shadow(material):
     links.new(mix.outputs[0], surface)
 
 
+def emitting_mesh_area(mesh, transform, material_indices=None):
+    mesh.calc_loop_triangles()
+    area = 0
+    for triangle in mesh.loop_triangles:
+        if material_indices is None or triangle.material_index in material_indices:
+            a, b, c = (mesh.vertices[index].co for index in triangle.vertices)
+            area += (transform @ (b - a)).cross(transform @ (c - a)).length / 2
+    return area
+
+
+def normalized_aperture_radiance(power, area, rgb):
+    luminance = max(.05, Vector(rgb).dot(Vector((.2126, .7152, .0722))))
+    return power / (math.pi * area * luminance)
+
+
 def light_supplier_bulbs(meshes, optics, output):
     bulb_materials = {}
     emitting_meshes = []
@@ -1651,19 +1666,13 @@ def light_supplier_bulbs(meshes, optics, output):
             slot.material = bulb_materials[original][0]
         if emitting_indices:
             emitting_meshes.append(mesh)
-            mesh.data.calc_loop_triangles()
-            linear = mesh.matrix_world.to_3x3()
-            for triangle in mesh.data.loop_triangles:
-                if triangle.material_index in emitting_indices:
-                    a, b, c = (mesh.data.vertices[index].co for index in triangle.vertices)
-                    emitting_area += (linear @ (b - a)).cross(linear @ (c - a)).length / 2
+            emitting_area += emitting_mesh_area(mesh.data, mesh.matrix_world.to_3x3(), emitting_indices)
     if not bulb_materials:
         return
     if mesh_emitter and emitting_area > 1e-6:
         rgb = fixture_rgb(color)
-        luminance = max(.05, Vector(rgb).dot(Vector((.2126, .7152, .0722))))
         total_power = power * len(optics['centers']) * output
-        radiance = total_power / (math.pi * emitting_area * luminance)
+        radiance = normalized_aperture_radiance(total_power, emitting_area, rgb)
         for _, bulb in bulb_materials.values():
             bulb.inputs['Emission Strength'].default_value = radiance
         # Weight the fixture once regardless of how many meshes it uses.
@@ -4759,7 +4768,21 @@ def build_scene(scene, use_ies=True):
                     clearcoat=part.get('clearcoat', 0), coat_roughness=part.get('coatRoughness'),
                     rug_texture_scale_percent=part.get('rugTextureScalePercent', 100),
                     veneer_roughness_override=part.get('veneerRoughnessOverride', False))
-            if not glass_globe and (part.get('lightBulb') or inner_lamp) and lamp_output > 0 and use_ies:
+            bulb = part.get('lightBulb')
+            if bulb and bulb.get('opalDiffuser') and lamp_output > 0 and bpy.context.scene.render.engine == 'CYCLES':
+                area = emitting_mesh_area(obj.data, Matrix.Diagonal(obj.scale))
+                if area > 1e-6:
+                    power = bulb['lumens'] / 300 * lamp_output
+                    rgb = fixture_rgb(surface_color)
+                    diffuser = shade.copy()
+                    diffuser.cycles.emission_sampling = 'FRONT'
+                    diffuser.node_tree.nodes.get('Principled BSDF').inputs['Emission Strength'].default_value = (
+                        normalized_aperture_radiance(power, area, rgb))
+                    obj['lamna_white_balance_weight'] = power
+                    obj['lamna_fixture_rgb'] = rgb
+                    obj.data.materials.append(diffuser)
+                    continue
+            if not glass_globe and (bulb or inner_lamp) and lamp_output > 0 and use_ies:
                 # The separate photometric source supplies the light. Keep
                 # the visible shade and its reflection, but do not sample it
                 # as a second direct light. Keep shared PBR materials intact.
@@ -4774,8 +4797,7 @@ def build_scene(scene, use_ies=True):
                 shade.use_transparent_shadow = True
                 allow_light_through_bulb_shadow(shade)
             obj.data.materials.append(shade)
-            if part.get('lightBulb') and lamp_output > 0:
-                bulb = part['lightBulb']
+            if bulb and lamp_output > 0:
                 obj.visible_shadow = False
                 obj.visible_diffuse = False
                 if use_ies and not glass_globe and not inner_lamp:

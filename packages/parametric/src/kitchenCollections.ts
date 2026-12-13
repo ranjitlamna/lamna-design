@@ -247,7 +247,8 @@ export function kitchenObjectParts(
   function glow(x: number, y: number, z: number, a: number, b: number, c: number, count = 1) {
     const lightColor = lamp?.on ? '#' + kelvinToRgbHex(lamp.kelvin).toString(16).padStart(6, '0') : porcelain;
     const p = part(x, y, z, a, b, c, lightColor, 'sphere');
-    if (lamp?.on) p.lightBulb = { lumens: lamp.lumens / count, radiusMm: Math.min(...p.size) / 2 };
+    if (lamp?.on) p.lightBulb = { lumens: lamp.lumens / count, radiusMm: Math.min(...p.size) / 2,
+      ...((key === 'sconce' || key === 'globe') && { opalDiffuser: true }) };
   }
   if (['oven', 'double', 'microwave', 'range'].includes(key)) {
     const transparentDoor = smokedOvenGlazing && (key === 'oven' || key === 'double');

@@ -511,7 +511,7 @@ export interface FurniturePart {
   curtainGather?: number;
   sheen?: number;
   emission?: number;
-  lightBulb?: { lumens: number; radiusMm: number; downwardArea?: true };
+  lightBulb?: { lumens: number; radiusMm: number; downwardArea?: true; opalDiffuser?: true };
   upholstery?: 'woven' | 'leather' | 'velvet';
 }
 

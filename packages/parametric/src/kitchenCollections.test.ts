@@ -42,6 +42,15 @@ describe('kitchen collection', () => {
       expect(flux()).toBe(0);
     }
   });
+  it('identifies closed opal diffusers without changing analytic task lamps', () => {
+    for (const [key, opal] of [['sconce', true], ['globe', true], ['bell', undefined]] as const) {
+      const instance = atOrigin('built-in:decor:collection-' + key + '-2-0-0');
+      instance.lamp = { on: true, lumens: 180, kelvin: 3100 };
+      const diffuser = catalogFurnitureParts(instance).find(part => part.lightBulb);
+      expect(diffuser?.lightBulb?.opalDiffuser).toBe(opal);
+      expect(diffuser?.lightBulb?.lumens).toBe(180);
+    }
+  });
   it('gives a microwave a keypad, an oven a pull and an espresso machine a drip tray', () => {
     const parts = (slug: string) => catalogFurnitureParts(atOrigin('built-in:decor:' + slug));
     expect(parts('app-mw-built').filter((p) => p.color === '#909398')).toHaveLength(12);
