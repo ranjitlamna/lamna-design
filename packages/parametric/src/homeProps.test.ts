@@ -239,6 +239,31 @@ it('refits a scaled frame at its saved height and avoids a window opening', () =
   }, item)).toBeUndefined();
 });
 
+it('fits the oval mirror to a bare wall or a full slat backing and avoids a partial panel edge', () => {
+  const corners = [{ x: 0, y: 0 }, { x: 4990, y: 0 }, { x: 4990, y: 4590 }, { x: 0, y: 4590 }];
+  const walls = corners.map((start, index) => ({
+    id: 'w' + index, start, end: corners[(index + 1) % 4]!, height: 2740, thickness: 140,
+  }));
+  const mirror = DecorInstanceSchema.parse({
+    id: 'mirror', catalogItemId: entry('art-vanity-mirror').id,
+    position: { x: 150, y: 1760 }, z: 1450, orientation: 90, scale: 1,
+  });
+  const backing = DecorInstanceSchema.parse({
+    id: 'backing', catalogItemId: entry('art-timber-slat-panel').id,
+    position: { x: 97, y: 1760 }, z: 45, orientation: 90, scale: 1,
+    sizeFactors: { width: 0.9791666666666666, depth: 1.588235294117647, height: 1.1048387096774193 },
+  });
+  const bare = refitArtworkToWall({ ...room, walls, decor: [mirror] }, mirror);
+  const fitted = refitArtworkToWall({ ...room, walls, decor: [mirror, backing] }, mirror);
+  expect(bare?.position.x).toBeCloseTo(91);
+  expect(fitted?.position.x).toBeCloseTo(145);
+  expect(fitted?.position.y).toBeCloseTo(1760);
+  expect(fitted?.orientation).toBe(90);
+  expect(fitted).not.toHaveProperty('z');
+  const panelEdge = { ...backing, position: { ...backing.position, y: 2220 } };
+  expect(refitArtworkToWall({ ...room, walls, decor: [mirror, panelEdge] }, mirror)).toBeUndefined();
+});
+
 it('keeps a folded blanket inside the mattress at the head of a rotated bed', () => {
   const bed = { ...placeCatalogDecor(entry('bed-queen'), room, point, 'bed'), orientation: 90 };
   const folded = entry('acc-blanket-folded');

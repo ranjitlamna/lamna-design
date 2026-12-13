@@ -321,7 +321,7 @@ export function OutlinerPanel() {
                         {supportsArtworkWallFit(item) && <button type="button" className="ws-btn"
                           disabled={workflowLocked} onClick={() => {
                             const fit = refitArtworkToWall(room, item);
-                            if (!fit) { toast.info('Move the artwork near a wall with room for the frame.'); return; }
+                            if (!fit) { toast.info('Move the frame near a wall with enough clearance.'); return; }
                             useDesignStore.getState().updateDecor(room.id, item.id, fit);
                           }}>Fit to nearby wall</button>}
                         {!item.catalogModel?.modelUrl && roundedSofaModelUrl(item.catalogItemId) && <Field label="Sofa arm shape">

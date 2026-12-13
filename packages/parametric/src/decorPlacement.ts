@@ -19,6 +19,8 @@ const countertopAppliance = /^built-in:decor:app-(?:hob-|induction-|cooktop-|mw-
 const insetSinkId = 'built-in:decor:acc-inset-sink';
 const countertopMixerId = 'built-in:decor:studio-arched-mixer';
 const curtainId = 'built-in:decor:acc-curtains';
+const vanityMirrorId = 'built-in:decor:art-vanity-mirror';
+const timberSlatPanelId = 'built-in:decor:art-timber-slat-panel';
 
 function windowTreatmentPlacement(room: Space, point: Point2D, dimensions: Pick<CatalogItem, 'defaultWidth' | 'defaultDepth' | 'defaultHeight'>,
   blind = false) {
@@ -412,16 +414,43 @@ function nearbyDecorWall(room: Space, point: Point2D, fit: { width: number; dept
 }
 
 export function supportsArtworkWallFit(item: DecorInstance): boolean {
-  return studioPropById.get(item.catalogItemId)?.mount === 'wall' &&
-    placedFurnitureModel(item)?.decorKind === 'art';
+  return item.catalogItemId === vanityMirrorId ||
+    (studioPropById.get(item.catalogItemId)?.mount === 'wall' && placedFurnitureModel(item)?.decorKind === 'art');
 }
 
 export function refitArtworkToWall(room: Space, item: DecorInstance) {
   if (!supportsArtworkWallFit(item)) return;
   const fit = furnitureModelFit(item);
-  if (fit) return nearbyDecorWall(room, item.position, fit, 0, 900);
-}
+  if (!fit) return;
+  const placement = nearbyDecorWall(room, item.position, fit, 0, 900);
+  if (!placement) return;
 
+  const angle = placement.orientation * Math.PI / 180;
+  const normal = { x: Math.sin(angle), y: Math.cos(angle) };
+  const wallDepth = placement.position.x * normal.x + placement.position.y * normal.y - fit.depth / 2 - 1;
+  let backingDepth = 0;
+  for (const backing of room.decor ?? []) {
+    if (backing.catalogItemId !== timberSlatPanelId) continue;
+    if (Math.cos((backing.orientation - placement.orientation) * Math.PI / 180) < .99999) continue;
+    const panel = furnitureModelFit(backing);
+    if (!panel) continue;
+
+    const front = backing.position.x * normal.x + backing.position.y * normal.y + panel.depth / 2;
+    if (Math.abs(front - panel.depth - wallDepth) > 3) continue;
+    const dx = backing.position.x - placement.position.x;
+    const dy = backing.position.y - placement.position.y;
+    const lateral = Math.abs(dx * normal.y - dy * normal.x);
+    if (lateral >= (panel.width + fit.width) / 2 ||
+        panel.bottom >= fit.bottom + fit.height || panel.bottom + panel.height <= fit.bottom) continue;
+    // Avoid fitting the frame across an exposed edge of the backing.
+    if (lateral + fit.width / 2 > panel.width / 2 ||
+        panel.bottom > fit.bottom || panel.bottom + panel.height < fit.bottom + fit.height) return;
+    backingDepth = Math.max(backingDepth, front - wallDepth);
+  }
+  placement.position.x += normal.x * backingDepth;
+  placement.position.y += normal.y * backingDepth;
+  return placement;
+}
 
 /** Catalogue quick-add may use the selected cabinet. Canvas clicks and drops use their actual plan point. */
 export function placeCatalogDecor(item: CatalogItem, room: Space, point: Point2D, id: string, selectedModuleId?: string | null): DecorInstance {
@@ -446,9 +475,9 @@ export function placeCatalogDecor(item: CatalogItem, room: Space, point: Point2D
     }
     return instance;
   }
-  const isVanityMirror = catalogItemId === 'built-in:decor:art-vanity-mirror';
+  const isVanityMirror = catalogItemId === vanityMirrorId;
   const isShowerColumn = catalogItemId === 'built-in:decor:bath-shower-column';
-  const isSlatPanel = catalogItemId === 'built-in:decor:art-timber-slat-panel';
+  const isSlatPanel = catalogItemId === timberSlatPanelId;
   if (isVanityMirror || isShowerColumn || isSlatPanel || mount === 'wall') {
     // The column's catalogue height already includes the clearance under its valve.
     const base = isShowerColumn || isSlatPanel ? 0 : isVanityMirror ? 1100 : Math.max(0, 1500 - item.defaultHeight / 2);
