@@ -2641,7 +2641,7 @@ def assign_worktop_edge_finish(slab, thickness, material):
     return slab
 
 
-def worktop_tangents(slab, top, repeat, smooth_return):
+def worktop_tangents(slab, top, repeat, smooth_return, photo_plan):
     # The normal map needs UV derivatives in the same frame as the stone photo.
     slab = evaluated_worktop_mesh(slab)
     mesh = slab.data
@@ -2649,6 +2649,7 @@ def worktop_tangents(slab, top, repeat, smooth_return):
     c, s = math.cos(angle), math.sin(angle)
     u = repeat.get('widthMm', 1000) / 1000
     v = repeat.get('heightMm', 1000) / 1000
+    v_sign = 1 if photo_plan else -1
     uv = mesh.uv_layers.new(name='Worktop photo tangents')
     mesh.uv_layers.active = uv
     uv.active_render = True
@@ -2658,7 +2659,7 @@ def worktop_tangents(slab, top, repeat, smooth_return):
             normal = mesh.corner_normals[i].vector if smooth_return else face.normal
             depth = top['thickness'] / 2000 - co.z
             x, y = co.x + depth * normal.x, -co.y - depth * normal.y
-            uv.data[i].uv = ((c*x+s*y)/u, (c*y-s*x)/v)
+            uv.data[i].uv = ((c*x+s*y)/u, v_sign*(c*y-s*x)/v)
     return slab
 
 
@@ -2691,6 +2692,8 @@ def add_worktop(top):
     mapped_normal = top.get('normalMap')
     edge_roughness = top.get('renderEdgeRoughness')
     marble = stone is not None
+    # Stock stone is sampled in Blender XY. Supplier photos use plan XY.
+    photo_plan = not marble or bool(top.get('albedo') and os.path.isfile(top['albedo']))
     bullnose = top.get('edgeProfile') == 'bullnose'
     profile = top.get('profileMesh') if top.get('edgeProfile') == 'ogee' else None
     plan_uv = profile.get('loopPlanUV') if profile else None
@@ -2724,7 +2727,7 @@ def add_worktop(top):
             angle = math.radians(top.get('finishRotationDeg', 0))
             c, s = math.cos(angle), math.sin(angle)
             u, v = repeat.get('widthMm', 1000), repeat.get('heightMm', 1000)
-            sign = -1 if marble and not (top.get('albedo') and os.path.isfile(top['albedo'])) else 1
+            sign = 1 if photo_plan else -1
             uv = mesh.uv_layers.new(name='Unrolled stone')
             for i, (x, y) in enumerate(plan_uv):
                 uv.data[i].uv = ((c*x+s*y)/u, sign*(c*y-s*x)/v)
@@ -2781,7 +2784,8 @@ def add_worktop(top):
             bevel.harden_normals = True
     else:
         slab = obj
-    slab = worktop_tangents(slab, top, repeat, bullnose) if mapped_normal else slab
+    if mapped_normal:
+        slab = worktop_tangents(slab, top, repeat, bullnose, photo_plan)
     return edge_finish(slab)
 
 

@@ -113,6 +113,14 @@ for profile in ('bullnose', 'eased', 'square'):
         expected = Vector(((math.cos(angle)*co.x-math.sin(angle)*co.y)/.52,
                            (-math.cos(angle)*co.y-math.sin(angle)*co.x)/.75))
         assert (uv.data[i].uv - expected).length < 1e-5, (profile, co, uv.data[i].uv, expected)
+    stock = w['add_worktop']({**definition, 'id': 'stock-normal-mapped', 'albedo': None,
+        'normalMap': str(assets / 'marble-grey-height.jpg')})
+    stock_uv = stock.data.uv_layers.active
+    stock_surface = stock.data.polygons[surface.index]
+    for photo_index, stock_index in zip(surface.loop_indices, stock_surface.loop_indices):
+        u, v = uv.data[photo_index].uv
+        assert (stock_uv.data[stock_index].uv - Vector((u, -v))).length < 1e-5
+
     top.data.calc_tangents(uvmap=uv.name)
     assert all(top.data.loops[i].tangent.length > .99 for i in surface.loop_indices)
 print('Passed: normal-map input is linear and square, eased and bullnose slabs use the stone photo tangent frame.')
