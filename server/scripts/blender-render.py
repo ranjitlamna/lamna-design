@@ -1729,7 +1729,8 @@ def apply_supplier_upholstery(doc, upholstery):
         repeat_scale = upholstery.get('textureRepeatScale')
         if repeat_scale is not None:
             transforms = 'KHR_texture_transform'
-            for texture in (pbr.get('baseColorTexture'), material.get('normalTexture')):
+            for texture in (pbr.get('baseColorTexture'), pbr.get('metallicRoughnessTexture'),
+                            material.get('normalTexture')):
                 if not texture:
                     continue
                 transform = texture.setdefault('extensions', {}).setdefault(transforms, {})

@@ -2662,12 +2662,18 @@ function SupplierFurnitureMesh({ inst, url, model }: { inst: DecorInstance; url:
           copy.sheenColor.multiplyScalar(upholstery.sheenScale);
         }
         if (upholstery && 'textureRepeatScale' in upholstery && upholstery.textureRepeatScale !== undefined) {
-          for (const slot of ['map', 'normalMap'] as const) {
-            const texture = copy[slot]?.clone();
-            if (!texture) continue;
-            texture.repeat.multiplyScalar(upholstery.textureRepeatScale);
-            texture.needsUpdate = true;
-            textureCopies.push(texture);
+          const resizedTextures = new Map<THREE.Texture, THREE.Texture>();
+          for (const slot of ['map', 'normalMap', 'roughnessMap', 'metalnessMap'] as const) {
+            const original = copy[slot];
+            if (!original) continue;
+            let texture = resizedTextures.get(original);
+            if (!texture) {
+              texture = original.clone();
+              texture.repeat.multiplyScalar(upholstery.textureRepeatScale);
+              texture.needsUpdate = true;
+              resizedTextures.set(original, texture);
+              textureCopies.push(texture);
+            }
             copy[slot] = texture;
           }
         }

@@ -25,3 +25,22 @@ for scale, tint in ((0, None), (.35, None), (.35, '#ffffff')):
     assert fabric['pbrMetallicRoughness']['roughnessFactor'] == .92
     assert fabric['pbrMetallicRoughness']['baseColorTexture'] == {'index': 0}
     assert doc['materials'][1] == other
+
+# The maps on the bouclé throw share a measured footprint. Resizing the weave
+# must keep the packed roughness map registered with color and normal detail.
+transform = 'KHR_texture_transform'
+def texture(index):
+    return {'index': index, 'extensions': {transform: {'scale': [8, 6], 'offset': [.1, .2]}}}
+
+throw = {
+    'name': 'Woven accent throw',
+    'pbrMetallicRoughness': {'baseColorTexture': texture(0), 'metallicRoughnessTexture': texture(1)},
+    'normalTexture': texture(2),
+}
+doc = {'materials': [throw, deepcopy(other)]}
+worker['apply_supplier_upholstery'](doc, {'materialPrefix': 'Woven accent throw', 'textureRepeatScale': .625})
+pbr = throw['pbrMetallicRoughness']
+for sampler in (pbr['baseColorTexture'], pbr['metallicRoughnessTexture'], throw['normalTexture']):
+    assert sampler['extensions'][transform] == {'scale': [5, 3.75], 'offset': [.1, .2]}
+assert doc['extensionsUsed'] == [transform]
+assert doc['materials'][1] == other
