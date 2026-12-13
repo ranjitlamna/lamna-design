@@ -3648,15 +3648,21 @@ def add_rectangular_area_light(fixture, output):
                        kelvin=fixture.get('kelvin'))
 
 
-def add_emitting_diffuser(location, rotation, width, breadth, rgb, power, normalize_lumens):
+def add_emitting_diffuser(location, rotation, width, breadth, rgb, power, normalize_lumens, ellipse=False):
     """Use one Lambertian surface for the visible aperture and its light transport."""
     luminance = max(.05, .2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2])
-    radiance = power / ((luminance if normalize_lumens else 1) * math.pi * width * breadth)
     mesh = bpy.data.meshes.new('LED diffuser')
     x, y = width / 2, breadth / 2
     # The fixture's local -Z is the outward normal, as with a Blender area light.
-    mesh.from_pydata([(-x, -y, 0), (-x, y, 0), (x, y, 0), (x, -y, 0)], [], [(0, 1, 2, 3)])
+    if ellipse:
+        vertices = [(x * math.cos(a), -y * math.sin(a), 0)
+                    for a in (i * math.tau / 64 for i in range(64))]
+    else:
+        vertices = [(-x, -y, 0), (-x, y, 0), (x, y, 0), (x, -y, 0)]
+    mesh.from_pydata(vertices, [], [tuple(range(len(vertices)))])
     mesh.update()
+    area = mesh.polygons[0].area if ellipse else width * breadth
+    radiance = power / ((luminance if normalize_lumens else 1) * math.pi * area)
     panel = bpy.data.objects.new('LED diffuser', mesh)
     bpy.context.collection.objects.link(panel)
     panel.location, panel.rotation_euler = location, rotation
@@ -3682,6 +3688,58 @@ def add_emitting_diffuser(location, rotation, width, breadth, rgb, power, normal
     links.new(back.outputs[0], side.inputs[2])
     links.new(side.outputs[0], nodes.new('ShaderNodeOutputMaterial').inputs['Surface'])
     mesh.materials.append(material)
+    return panel
+
+
+@lru_cache(maxsize=128)
+def recessed_lens_flux_scale(aperture_x, aperture_y, center_depth, lens_x, lens_y, face_depth):
+    """Match the legacy direct flux through the opening of the resized fixture."""
+    def inverse_radix(index, radix):
+        result, weight = 0, 1
+        while index:
+            index, digit = divmod(index, radix)
+            weight /= radix
+            result += digit * weight
+        return result
+
+    point_sum, disc_hits, samples = 0, 0, 2048
+    for index in range(1, samples + 1):
+        azimuth = math.tau * inverse_radix(index, 7)
+        ca, sa = math.cos(azimuth), math.sin(azimuth)
+        radius = 1 / math.hypot(ca / aperture_x, sa / aperture_y)
+        point_sum += (1 - center_depth / math.hypot(radius, center_depth)) / 2
+
+        lens_angle = math.tau * inverse_radix(index, 3)
+        lens_r = math.sqrt(inverse_radix(index, 2))
+        cosine_squared = 1 - inverse_radix(index, 5)
+        travel = face_depth * math.sqrt((1 - cosine_squared) / cosine_squared)
+        x = lens_x * lens_r * math.cos(lens_angle) + travel * ca
+        y = lens_y * lens_r * math.sin(lens_angle) + travel * sa
+        disc_hits += (x / aperture_x) ** 2 + (y / aperture_y) ** 2 < 1
+    return point_sum / disc_hits if disc_hits else None
+
+
+def add_recessed_catalog_lens(obj, shade, bulb, width, height, depth, color, output):
+    aperture = bulb['recessedAperture']
+    inset = aperture['centerInsetMm'] / 1000
+    face = inset - height / 2
+    if face <= .0001:
+        return False
+    flux_scale = recessed_lens_flux_scale(aperture['widthMm'] / 2000, aperture['depthMm'] / 2000,
+                                          inset, width / 2, depth / 2, face)
+    if flux_scale is None:
+        return False
+    power = bulb['lumens'] / 300 * output
+    rgb = fixture_rgb(color)
+    source = add_emitting_diffuser(obj.location - Vector((0, 0, height / 2 + .00005)),
+                                  obj.rotation_euler, width, depth, rgb, power * flux_scale, True, ellipse=True)
+    source.name = obj.name + '-emitting lens'
+    source['lamna_white_balance_weight'] = power
+    shade = shade.copy()
+    shade.node_tree.nodes.get('Principled BSDF').inputs['Emission Strength'].default_value = 0
+    shade['lamna_fixture_emission'] = False
+    obj.data.materials.append(shade)
+    return True
 
 
 def add_architectural_light(fixture, presets, sequence, fixture_output=1, use_ies=True):
@@ -4769,6 +4827,10 @@ def build_scene(scene, use_ies=True):
                     rug_texture_scale_percent=part.get('rugTextureScalePercent', 100),
                     veneer_roughness_override=part.get('veneerRoughnessOverride', False))
             bulb = part.get('lightBulb')
+            cycles_aperture = bulb and lamp_output > 0 and bpy.context.scene.render.engine == 'CYCLES'
+            if cycles_aperture and bulb.get('recessedAperture') and add_recessed_catalog_lens(
+                    obj, shade, bulb, w, h, d, surface_color, lamp_output):
+                continue
             if bulb and bulb.get('opalDiffuser') and lamp_output > 0 and bpy.context.scene.render.engine == 'CYCLES':
                 area = emitting_mesh_area(obj.data, Matrix.Diagonal(obj.scale))
                 if area > 1e-6:

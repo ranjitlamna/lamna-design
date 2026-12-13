@@ -511,7 +511,7 @@ export interface FurniturePart {
   curtainGather?: number;
   sheen?: number;
   emission?: number;
-  lightBulb?: { lumens: number; radiusMm: number; downwardArea?: true; opalDiffuser?: true };
+  lightBulb?: { lumens: number; radiusMm: number; downwardArea?: true; opalDiffuser?: true; recessedAperture?: { widthMm: number; depthMm: number; centerInsetMm: number } };
   upholstery?: 'woven' | 'leather' | 'velvet';
 }
 
@@ -849,7 +849,12 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
             const area = p.lightBulb.downwardArea ? placed.size[0] * placed.size[2] / 1e6 : diffuserAreaM2(placed.size);
             placed.emission = p.lightBulb.lumens / (300 * Math.PI * area);
           }
-          placed.lightBulb = { ...p.lightBulb, radiusMm: Math.min(...placed.size.map(mm => mm / 2000)) * 1000 };
+          const aperture = p.lightBulb.recessedAperture;
+          placed.lightBulb = { ...p.lightBulb, radiusMm: Math.min(...placed.size.map(mm => mm / 2000)) * 1000,
+            ...(aperture && { recessedAperture: {
+              widthMm: aperture.widthMm * sx, depthMm: aperture.depthMm * sz, centerInsetMm: aperture.centerInsetMm * sy,
+            } }),
+          };
         }
         if (p.cornerRadiusMm) placed.cornerRadiusMm = p.cornerRadiusMm * Math.min(sx,sy,sz);
       }

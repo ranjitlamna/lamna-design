@@ -146,7 +146,10 @@ export function homePropParts(catalogId: string, w: number, d: number, h: number
       [0,recessTop],[.45,recessTop],[.45,-.5]];
     const aperture = diameter * .80;
     const lensHeight = Math.min(diameter * .12, recessDepth / 2);
-    addBulb(0, recessDepth - lensHeight / 2, 0, aperture, lensHeight, aperture);
+    const lens = addBulb(0, recessDepth - lensHeight / 2, 0, aperture, lensHeight, aperture);
+    if (lens.lightBulb) lens.lightBulb.recessedAperture = {
+      widthMm: .9 * w, depthMm: .9 * d, centerInsetMm: recessDepth - lensHeight / 2,
+    };
   } else if (id === 'lt-pendant-bell') {
     const shadeHeight = Math.min(h * .36, w * 1.06);
     const canopyTop = h + pendantCableExtension;

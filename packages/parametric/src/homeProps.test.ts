@@ -361,6 +361,23 @@ it('seats the tube pendant lens above the metal lip in both lamp states', () => 
   }
 });
 
+it('keeps a resized tube aperture aligned with its recessed lens', () => {
+  const placed = placeCatalogDecor(entry('lt-pendant-tube'), room, point, 'light');
+  const parts = catalogFurnitureParts({
+    ...placed,
+    orientation: 28,
+    scale: 1.1,
+    sizeFactors: { width: 1.2, depth: .9, height: 1.1 },
+    lamp: { on: true, lumens: 320, kelvin: 3000 },
+  });
+  const tube = parts.find(part => part.shape === 'cylinder' && part.profile)!;
+  const lens = parts.find(part => part.lightBulb)!;
+  const aperture = lens.lightBulb!.recessedAperture!;
+  expect(aperture.widthMm).toBeCloseTo(tube.size[0] * .9);
+  expect(aperture.depthMm).toBeCloseTo(tube.size[2] * .9);
+  expect(aperture.centerInsetMm).toBeCloseTo(lens.center[1] - (tube.center[1] - tube.size[1] / 2));
+  expect(aperture.centerInsetMm).toBeGreaterThan(lens.size[1] / 2);
+});
 it('closes the neck of the metal bell pendant with an opaque socket fitting', () => {
   const lamp = placeCatalogDecor(entry('lt-pendant-bell'), room, point, 'bell');
   const parts = catalogFurnitureParts({ ...lamp, orientation: 28, sizeFactors: { width: 1.2, depth: .9, height: 1.1 } });
