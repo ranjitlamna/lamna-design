@@ -71,6 +71,28 @@ describe('wardrobe garment placement', () => {
     expect(wardrobeGarmentPlacement(room, { ...shirt, supplierVariant: 'Textured linen with pocket' })).toEqual(placement);
   });
 
+  it('rejects a fit through a built-in shelf and keeps the clear rail available when the shelf is removed', () => {
+    expect(wardrobeGarmentPlacement(space({ ...cabinet, shelves: 1 }, rail), coat)).toBeUndefined();
+    expect(wardrobeGarmentPlacement(space(cabinet, rail), coat)).toBeDefined();
+  });
+
+  it('accounts for adjustable shelves in a rotated wardrobe and accepts a shelf placed below the garment', () => {
+    const module = { ...cabinet, orientation: 90 };
+    const garment = { ...coat, position: modulePlanCenter(module), orientation: coat.orientation - 90 };
+    const shelf: WardrobeInternal = {
+      id: 'shelf', moduleId: cabinet.id, kind: 'horizontal-partition',
+      anchor: 'shutter', u: 0, v: 1000, width: 700, height: 18,
+    };
+    const room = space(module, rail);
+    expect(wardrobeGarmentPlacement({ ...room, wardrobeInternals: [rail, shelf] }, garment)).toBeUndefined();
+    expect(wardrobeGarmentPlacement({
+      ...room, wardrobeInternals: [rail, { ...shelf, v: 500 }],
+    }, garment)).toEqual(wardrobeGarmentPlacement(room, garment));
+    expect(wardrobeGarmentPlacement({
+      ...room, wardrobeInternals: [rail, { ...shelf, width: 65 }],
+    }, garment)).toEqual(wardrobeGarmentPlacement(room, garment));
+  });
+
   it('finds a rail for a newly placed garment at floor level', () => {
     const room = space(cabinet, rail);
     expect(wardrobeGarmentPlacement(room, { ...coat, z: 0 }))

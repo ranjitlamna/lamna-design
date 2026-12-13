@@ -2,7 +2,8 @@ import type { DecorInstance, Space } from '@lamna/types';
 import { moduleCarcassCenterYMm } from './cabinetStack.js';
 import { orientedCustomBodyMesh } from './customBodyMesh.js';
 import { builtInFurnitureModelUrl, furnitureModelFit, furnitureModelUrl } from './furniture.js';
-import { wardrobeRail } from './wardrobeBoard.js';
+import { panelsOf } from './panelsOf.js';
+import { wardrobeBoard, wardrobeRail } from './wardrobeBoard.js';
 import { wardrobeHookGeometry } from './wardrobeHookGeometry.js';
 import { modulePlanCenter } from './worktop.js';
 
@@ -10,13 +11,14 @@ const hookClearanceMm = .2;
 const upperArcDepthMm = 12;
 
 /** Seat the catalog hook on a nearby rail without rotating or sliding the garment along it. */
-export function wardrobeGarmentPlacement(room: Space, item: DecorInstance) {
+export function inspectWardrobeGarmentPlacement(room: Space, item: DecorInstance) {
   if (item.catalogModel?.modelUrl) return;
   const mesh = wardrobeHookGeometry[furnitureModelUrl(item) ?? '']
     ?? wardrobeHookGeometry[builtInFurnitureModelUrl(item.catalogItemId) ?? ''];
   const size = mesh && furnitureModelFit(item);
   if (!mesh || !size || !(size.width > 0 && size.depth > 0 && size.height > 0)) return;
 
+  let blockedByShelf = false;
   let nearestDistance = Infinity;
   let placement: Pick<DecorInstance, 'position' | 'z'> | undefined;
   for (const module of room.modules) {
@@ -30,8 +32,15 @@ export function wardrobeGarmentPlacement(room: Space, item: DecorInstance) {
     const depth = -dx * sin + dy * cos;
     if (Math.abs(along) > module.width / 2 || Math.abs(depth) > module.depth / 2 || orientedCustomBodyMesh(module)) continue;
 
+    const centerY = moduleCarcassCenterYMm(module, style);
+    const internals = (room.wardrobeInternals ?? []).filter(insert => insert.moduleId === module.id);
+    const boards = panelsOf(module, undefined, { style }).filter(panel => ['shelf', 'top', 'bottom'].includes(panel.role));
+    const insertedShelves = internals.filter(insert => insert.kind === 'horizontal-partition' || insert.kind === 'shelf')
+      .map(insert => wardrobeBoard(module, insert, style)).filter(sheet => sheet !== null);
+    const shelves = [...boards, ...insertedShelves];
     const yaw = angle + item.orientation * Math.PI / 180;
     const garmentCos = Math.cos(yaw), garmentSin = Math.sin(yaw);
+    const absCos = Math.abs(garmentCos), absSin = Math.abs(garmentSin);
     const points = mesh.map(([x, y, z]) => ({
       along: x * size.width * garmentCos + y * size.depth * garmentSin + along,
       depth: -x * size.width * garmentSin + y * size.depth * garmentCos,
@@ -39,13 +48,12 @@ export function wardrobeGarmentPlacement(room: Space, item: DecorInstance) {
     }));
     const hookTop = Math.max(...points.map(point => point.height));
     const upperArc = points.filter(point => point.height >= hookTop - upperArcDepthMm);
-    for (const insert of room.wardrobeInternals ?? []) {
-      if (insert.moduleId !== module.id) continue;
+    for (const insert of internals) {
       const rail = wardrobeRail(module, insert, style);
       if (!rail) continue;
       const [railAlong, railHeight, railDepth] = rail.origin;
       if (points.some(point => Math.abs(point.along - railAlong) >= rail.length / 2)) continue;
-      const railElevation = moduleCarcassCenterYMm(module, style) + railHeight;
+      const railElevation = centerY + railHeight;
       const radius = rail.diameter / 2;
       const minDepth = Math.min(...upperArc.map(point => point.depth));
       const maxDepth = Math.max(...upperArc.map(point => point.depth));
@@ -67,6 +75,20 @@ export function wardrobeGarmentPlacement(room: Space, item: DecorInstance) {
         lift += hookClearanceMm;
         const bottom = railElevation + lift;
         if (bottom < 0 || points.some(point => Math.hypot(point.depth + offset, point.height + lift) < radius)) continue;
+        const relativeBottom = bottom - centerY;
+        const blocked = shelves.some(({ origin: [x, y, z], boxSize: [width, height, depth] }) => {
+          if (relativeBottom >= y + height / 2 || relativeBottom + size.height <= y - height / 2) return false;
+          const dx = x - along, dz = z - restingDepth;
+
+          return Math.abs(dx) * 2 < width + absCos * size.width + absSin * size.depth &&
+            Math.abs(dz) * 2 < depth + absSin * size.width + absCos * size.depth &&
+            Math.abs(dx * garmentCos - dz * garmentSin) * 2 < size.width + absCos * width + absSin * depth &&
+            Math.abs(dx * garmentSin + dz * garmentCos) * 2 < size.depth + absSin * width + absCos * depth;
+        });
+        if (blocked) {
+          blockedByShelf = true;
+          continue;
+        }
         const distance = Math.hypot(restingDepth - depth, bottom - item.z);
         if (contactOffset === smallestContactOffset && best && distance >= best.distance) continue;
         smallestContactOffset = contactOffset;
@@ -81,5 +103,9 @@ export function wardrobeGarmentPlacement(room: Space, item: DecorInstance) {
       };
     }
   }
-  return placement;
+  return { placement, blockedByShelf: !placement && blockedByShelf };
+}
+
+export function wardrobeGarmentPlacement(room: Space, item: DecorInstance) {
+  return inspectWardrobeGarmentPlacement(room, item)?.placement;
 }

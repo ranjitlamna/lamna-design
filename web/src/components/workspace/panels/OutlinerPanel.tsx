@@ -15,7 +15,7 @@ import {
   beddingAccessoryElevation, cabinetShelfSupports, ceilingDecorElevation, canRestOnBedding, canRestOnSurface,
   diningChairOrientation, insetBasinWorktopOpening, pendantCableExtensionToCeiling, refitBlindToWindow, refitCurtainToWindow,
   refrigeratorWorktopConflicts, rugSupportElevation, surfaceAccessoryElevation, supportsDiningTableEdge,
-  supportsFurnitureWoodGrain, supportsPendantCableExtension, wardrobeGarmentPlacement, worktopPlumbingElevation,
+  supportsFurnitureWoodGrain, supportsPendantCableExtension, inspectWardrobeGarmentPlacement, worktopPlumbingElevation,
   supportsBackSilveredMirror, supportsSmokedOvenGlazing, supportsCeramicGlaze, venetianBlindId,
   refitArtworkToWall, supportsArtworkWallFit,
 } from '@lamna/parametric';
@@ -200,7 +200,8 @@ export function OutlinerPanel() {
                       const rugElevation = rugSupportElevation(room, item);
                       const ceilingElevation = ceilingDecorElevation(room, item);
                       const cableExtension = pendantCableExtensionToCeiling(room, item);
-                      const railPlacement = wardrobeGarmentPlacement(room, item);
+                      const railFit = inspectWardrobeGarmentPlacement(room, item);
+                      const railPlacement = railFit?.placement;
                       const chairAngle = diningChairOrientation(room, item);
                       const updateFinish = (patch: { finishReference?: string; tint?: string; keepWoodGrain?: boolean; fabricSheenPercent?: number }) =>
                         useDesignStore.getState().updateDecor(room.id, item.id, patch);
@@ -231,6 +232,7 @@ export function OutlinerPanel() {
                         {rugElevation !== undefined && Math.abs(item.z - rugElevation) > .001 &&
                           <button type="button" className="ws-btn" disabled={workflowLocked} onClick={() =>
                             useDesignStore.getState().updateDecor(room.id, item.id, { z: rugElevation })}>Rest on rug</button>}
+                        {railFit?.blockedByShelf && <p role="status" className="my-1 text-amber-700">A shelf or cabinet panel blocks this garment. Adjust the layout or choose a shorter garment.</p>}
                         {railPlacement && <button type="button" className="ws-btn" disabled={workflowLocked} onClick={() =>
                           useDesignStore.getState().updateDecor(room.id, item.id, railPlacement)}>Hang on rail</button>}
                         {canRestOnBedding(item) && <button type="button" className="ws-btn" onClick={() => {
