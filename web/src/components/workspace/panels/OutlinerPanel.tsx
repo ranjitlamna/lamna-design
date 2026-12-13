@@ -383,6 +383,11 @@ export function OutlinerPanel() {
                             onChange={percent => useDesignStore.getState().updateDecor(room.id, item.id, {
                               curtainYarnWidthPercent: percent === 100 ? undefined : percent,
                             })} />}
+                          <NumberField label="Curtain drop adjustment" unit="mm" min={-250} max={250} precision={0}
+                            value={item.curtainDropOffsetMm ?? 0} disabled={workflowLocked}
+                            onChange={mm => useDesignStore.getState().updateDecor(room.id, item.id, {
+                              curtainDropOffsetMm: mm === 0 ? undefined : mm,
+                            })} />
                           <NumberField label="Curtain opening" unit="%" min={0} max={100} precision={0}
                             value={item.curtainOpeningPercent ?? 100}
                             onChange={curtainOpeningPercent => useDesignStore.getState().updateDecor(room.id, item.id, { curtainOpeningPercent })} />

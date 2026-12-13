@@ -1809,6 +1809,8 @@ export const DecorInstanceSchema = z.object({
   /** Yarn width relative to the stock weave at fixed thread spacing. */
   curtainYarnWidthPercent: z.number().min(75).max(135).optional(),
   curtainOpeningPercent: z.number().min(0).max(100).optional(),
+  /** Lengthen or shorten the fabric below its fixed heading, in millimetres. */
+  curtainDropOffsetMm: z.number().min(-250).max(250).optional(),
   /** Positive angles tip the room-facing edge of the blind slats downward. */
   blindSlatTiltDeg: z.number().min(-80).max(80).optional(),
   /** Percentage of the blind drop below its fixed headrail. */

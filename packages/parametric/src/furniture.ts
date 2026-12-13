@@ -814,6 +814,11 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
         placed.linen = p.linen;
         if ((p.linen === 'quilt' || p.linen === 'throw') && item.beddingDrape) placed.beddingDrape = item.beddingDrape;
         if (p.linen === 'curtain') {
+          const dropOffset = item.curtainDropOffsetMm ?? 0;
+          const originalHeight = placed.size[1];
+          const height = Math.max(Math.min(originalHeight, 20), originalHeight + dropOffset);
+          placed.size[1] = height;
+          placed.center[1] -= (height - originalHeight) / 2;
           placed.curtainFabric = item.curtainFabric ?? 'linen';
           if (item.curtainFold) placed.curtainFold = item.curtainFold;
           if (placed.curtainFabric !== 'dim-out' && item.curtainYarnWidthPercent !== undefined) {

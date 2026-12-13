@@ -422,6 +422,27 @@ it('resizes the curtain fabric and rail span while preserving hardware cross sec
   expect(miniature.every(part => part.size.every(value => value > 0))).toBe(true);
 });
 
+it('changes the curtain drop without moving the rail or the tops of the panels', () => {
+  const item = { id: 'curtain', catalogItemId: 'built-in:decor:acc-curtains',
+    position: { x: 900, y: 450 }, z: 45, orientation: 90, scale: 1.2,
+    sizeFactors: { width: .8, height: .6, depth: .65 } };
+  const current = catalogFurnitureParts(item);
+  expect(catalogFurnitureParts({ ...item, curtainDropOffsetMm: 0 })).toEqual(current);
+  for (const offset of [42, -35]) {
+    const adjusted = catalogFurnitureParts({ ...item, curtainDropOffsetMm: offset });
+    expect(adjusted.filter(part => part.linen !== 'curtain')).toEqual(current.filter(part => part.linen !== 'curtain'));
+    const originalPanels = current.filter(part => part.linen === 'curtain');
+    for (const [i, panel] of adjusted.filter(part => part.linen === 'curtain').entries()) {
+      const original = originalPanels[i]!;
+      expect(panel.size[1] - original.size[1]).toBeCloseTo(offset);
+      expect(panel.center[1] + panel.size[1] / 2).toBeCloseTo(original.center[1] + original.size[1] / 2);
+      expect(panel.center[1] - panel.size[1] / 2).toBeCloseTo(item.z - offset);
+    }
+  }
+  const miniature = { ...item, sizeFactors: { width: .1, height: .04, depth: .1 } };
+  const shortened = catalogFurnitureParts({ ...miniature, curtainDropOffsetMm: -250 });
+  expect(shortened.filter(part => part.linen === 'curtain').every(part => part.size[1] > 0)).toBe(true);
+});
 it('fits curtains to the window and keeps both panels on the inside of a reversed wall', () => {
   const corners = [{x:4000,y:0},{x:0,y:0},{x:0,y:3000},{x:4000,y:3000}];
   const walls = corners.map((start,i) => ({ id:'w'+i, start, end:corners[(i+1)%4]!, thickness:150, height:2700 }));
