@@ -4662,19 +4662,8 @@ function WardrobeInsertsInModule({
             case 'hanger-rod':
             case 'clothing-rail':
               return mat(wardrobeRailFinish.color, wardrobeRailFinish);
-            case 'led-strip': {
-              const k = wi.ledKelvin ?? 4000;
-              const hexInt = kelvinToRgbHex(k);
-              const r = (hexInt >> 16) & 255;
-              const g = (hexInt >> 8) & 255;
-              const b = hexInt & 255;
-              const hexStr = `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)}`;
-              const m = mat(hexStr, { roughness: 0.35, metalness: 0.05 }).clone();
-              m.emissive = new THREE.Color(hexStr);
-              m.emissiveIntensity = 1.2;
-              m.toneMapped = false;
-              return m;
-            }
+            case 'led-strip':
+              return mat('#e8e8e5', { roughness: .42 });
             default:
               return mat('#94a3b8', { roughness: 0.7 });
           }
@@ -4723,33 +4712,18 @@ function WardrobeInsertsInModule({
           const strip = wardrobeLedStrip(mod, wi, moduleStyle);
           if (!strip) return null;
           const { width, height, depth, angle, tiltedCasing } = strip.housing;
-          if (tiltedCasing) {
-            const fixture: LightFixture = { id: wi.id, kind: 'strip', x: strip.x, y: strip.z, z: strip.y,
-              lumens: strip.lumens, kelvin: strip.kelvin };
-            const color = new THREE.Color().setHex(kelvinToRgbHex(strip.kelvin));
-            return (
-              <group key={wi.id} position={[strip.x * M, strip.y * M, strip.z * M]}>
-                <mesh position={[0, tiltedCasing.centerZ * M, 0]} rotation={[tiltedCasing.tilt, -angle, 0, 'YXZ']}
-                  material={selected ? material : mat('#e8e8e5', { roughness: .42 })} onClick={pick} onPointerDown={pickDrag}>
-                  <boxGeometry args={[width * M, height * M, depth * M]} />
-                </mesh>
-                <ArchitecturalAreaEmitter fixture={fixture} housing={strip.housing} color={color} />
-              </group>
-            );
-          }
+          const fixture: LightFixture = { id: wi.id, kind: 'strip', x: strip.x, y: strip.z, z: strip.y,
+            lumens: strip.lumens, kelvin: strip.kelvin };
+          const color = new THREE.Color().setHex(kelvinToRgbHex(strip.kelvin));
           return (
-            <mesh
-              key={wi.id}
-              position={[strip.x * M, (strip.y - height / 2) * M, strip.z * M]}
-              rotation={[0, -angle, 0]}
-              material={material}
-              castShadow={false}
-              receiveShadow
-              onClick={pick}
-              onPointerDown={pickDrag}
-            >
-              <boxGeometry args={[width * M, height * M, depth * M]} />
-            </mesh>
+            <group key={wi.id} position={[strip.x * M, strip.y * M, strip.z * M]}>
+              <mesh position={[0, (tiltedCasing?.centerZ ?? -height / 2) * M, 0]}
+                rotation={[tiltedCasing?.tilt ?? 0, -angle, 0, 'YXZ']}
+                material={material} receiveShadow onClick={pick} onPointerDown={pickDrag}>
+                <boxGeometry args={[width * M, height * M, depth * M]} />
+              </mesh>
+              <ArchitecturalAreaEmitter fixture={fixture} housing={strip.housing} color={color} />
+            </group>
           );
         }
 
