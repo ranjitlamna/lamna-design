@@ -2025,7 +2025,55 @@ function WallFinishSurface({ chord, face, thickness }: {
     geometry={geometry} material={material} receiveShadow />;
 }
 
+function limewashPaintMaterial(color: string, variationPercent: number) {
+  const roughness = wallPaintRoughness('limewash');
+  if (variationPercent === 0) return mat(color, { roughness });
+  const key = ['limewash', color, variationPercent].join('|');
+  const cached = getCachedMaterial(key);
+  if (cached) return cached;
+
+  const material = new THREE.MeshStandardMaterial({ color, roughness });
+  material.customProgramCacheKey = () => 'limewash';
+  material.onBeforeCompile = shader => {
+    shader.uniforms.limewashVariation = { value: variationPercent / 100 };
+    shader.vertexShader = 'varying vec3 limewashPoint;\n' + shader.vertexShader;
+    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      vec3 wallPoint = (modelMatrix * vec4(position, 1.0)).xyz;
+      limewashPoint = vec3(wallPoint.x, -wallPoint.z, wallPoint.y) * vec3(3.5, 3.5, 2.4);
+    `);
+    shader.fragmentShader = `
+      uniform float limewashVariation;
+      varying vec3 limewashPoint;
+
+      float limewashHash(vec3 cell) {
+        return fract(sin(dot(cell, vec3(127.1, 311.7, 74.7))) * 43758.5453);
+      }
+
+      float limewashNoise(vec3 point) {
+        vec3 cell = floor(point);
+        vec3 blend = smoothstep(vec3(0.0), vec3(1.0), fract(point));
+        vec4 low = vec4(limewashHash(cell), limewashHash(cell + vec3(1, 0, 0)),
+                        limewashHash(cell + vec3(0, 1, 0)), limewashHash(cell + vec3(1, 1, 0)));
+        cell.z += 1.0;
+        vec4 high = vec4(limewashHash(cell), limewashHash(cell + vec3(1, 0, 0)),
+                         limewashHash(cell + vec3(0, 1, 0)), limewashHash(cell + vec3(1, 1, 0)));
+        vec4 samples = mix(low, high, blend.z);
+        return mix(mix(samples.x, samples.y, blend.x), mix(samples.z, samples.w, blend.x), blend.y);
+      }
+    ` + shader.fragmentShader;
+    shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
+      #include <color_fragment>
+      float pigment = (limewashNoise(limewashPoint) * 4.0
+        + limewashNoise(limewashPoint * 2.0) * 2.0 + limewashNoise(limewashPoint * 4.0)) / 7.0;
+      diffuseColor.rgb *= 1.0 + limewashVariation * (0.4 * pigment - 0.22);
+    `);
+  };
+  setCachedMaterial(key, material);
+  return material;
+}
 function wallPaintMaterial(color: string, sheen: Parameters<typeof wallPaintRoughness>[0], plasterVariationPercent = 100) {
+  if (sheen === 'limewash') return limewashPaintMaterial(color, plasterVariationPercent);
   const clay = sheen === 'trowelled-clay';
   if (!clay && sheen !== 'fine-plaster') return mat(color, { roughness: wallPaintRoughness(sheen) });
   const key = [sheen, color, plasterVariationPercent].join('|');

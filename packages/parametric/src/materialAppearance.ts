@@ -27,10 +27,11 @@ export function wallPaintRoughness(sheen?: WallPaintSheen): number {
 }
 
 export function wallPlasterVariationPercent(
-  treatment?: Pick<WallTreatment, 'paintSheen' | 'plasterVariationPercent' | 'clayTextureStrengthPercent'>,
+  treatment?: Pick<WallTreatment, 'paintSheen' | 'plasterVariationPercent' | 'clayTextureStrengthPercent' | 'limewashVariationPercent'>,
 ): number | undefined {
   if (treatment?.paintSheen === 'trowelled-clay') return treatment.clayTextureStrengthPercent;
   if (treatment?.paintSheen === 'fine-plaster') return treatment.plasterVariationPercent;
+  if (treatment?.paintSheen === 'limewash') return treatment.limewashVariationPercent;
 }
 
 export function worktopRenderRoughness(material: string, override?: number): number {

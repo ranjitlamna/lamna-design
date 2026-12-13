@@ -1260,7 +1260,7 @@ function rebaseWallFinishes(source: BlenderWall, target: BlenderWall, faces: Ble
   });
 }
 
-function plasterVariation(treatment?: Pick<WallTreatment, 'paintSheen' | 'plasterVariationPercent' | 'clayTextureStrengthPercent'>) {
+function plasterVariation(treatment?: Pick<WallTreatment, 'paintSheen' | 'plasterVariationPercent' | 'clayTextureStrengthPercent' | 'limewashVariationPercent'>) {
   const variation = wallPlasterVariationPercent(treatment);
   return variation === undefined ? {} : { plasterVariationPercent: variation };
 }

@@ -276,8 +276,8 @@ export function WallInspector({ wallId }: { wallId: string }) {
           <option value="trowelled-clay">Trowelled clay</option>
         </select>
       </Field>
-      {(treatment?.paintSheen === 'fine-plaster' || treatment?.paintSheen === 'trowelled-clay') && <NumberField
-        label={treatment.paintSheen === 'trowelled-clay' ? 'Clay texture strength' : 'Plaster colour variation'} unit="%"
+      {(treatment?.paintSheen === 'fine-plaster' || treatment?.paintSheen === 'trowelled-clay' || treatment?.paintSheen === 'limewash') && <NumberField
+        label={({ 'trowelled-clay': 'Clay texture strength', 'fine-plaster': 'Plaster colour variation', limewash: 'Limewash colour variation' })[treatment.paintSheen]} unit="%"
         min={0} max={100} step={1} value={wallPlasterVariationPercent(treatment) ?? 100}
         onChange={percent => setWallPlasterVariation(roomId, wallId, percent)} />}
       {treatment?.paintColor && (

@@ -969,6 +969,7 @@ export const WallTreatmentSchema = z.object({
   paintSheen: WallPaintSheenSchema.optional(),
   /** Visible shade variation in a fine-plaster finish. */
   plasterVariationPercent: z.number().min(0).max(100).optional(),
+  limewashVariationPercent: z.number().min(0).max(100).optional(),
   /** Pigment and relief strength of a trowelled clay finish. */
   clayTextureStrengthPercent: z.number().min(0).max(100).optional(),
   insideLaminate: WallLaminateSchema.optional(),

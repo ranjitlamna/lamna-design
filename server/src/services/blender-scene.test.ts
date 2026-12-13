@@ -499,11 +499,11 @@ it('keeps wall paint colour and applies its sheen to both the base wall and a si
     finishes: [expect.objectContaining({ paintColor: '#dddddd', paintRoughness: .38 })] });
 });
 
-it.each([['limewash', .96, undefined], ['fine-plaster', .85, 24], ['trowelled-clay', .85, 42]] as const)(
+it.each([['limewash', .96, 36], ['fine-plaster', .85, 24], ['trowelled-clay', .85, 42]] as const)(
   'preserves a saved %s finish on wall chords and painted side overrides', (paintSheen, paintRoughness, expectedVariation) => {
   const source = JSON.parse(state);
   const room = source.rooms[0];
-  room.wallTreatments = [{ wallId: 'w1', paintColor: '#f1eee7', paintSheen, plasterVariationPercent: 24, clayTextureStrengthPercent: 42,
+  room.wallTreatments = [{ wallId: 'w1', paintColor: '#f1eee7', paintSheen, plasterVariationPercent: 24, clayTextureStrengthPercent: 42, limewashVariationPercent: 36,
     inside: { paintColor: '#dddddd' } }];
   room.windows = [{ id: 'window', wallId: 'w1', position: 1500, width: 1000, height: 900, sillHeight: 900 }];
   const walls = projectStateToScene(JSON.stringify(source)).rooms[0]!.walls;

@@ -747,8 +747,9 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                 pigment.inputs['Detail'].default_value = 2
                 links.new(spread.outputs[0], pigment.inputs['Vector'])
                 tone = nodes.new('ShaderNodeMapRange')
-                tone.inputs['To Min'].default_value = .78
-                tone.inputs['To Max'].default_value = 1.18
+                variation = plaster_variation_percent / 100
+                tone.inputs['To Min'].default_value = 1 - .22 * variation
+                tone.inputs['To Max'].default_value = 1 + .18 * variation
                 links.new(pigment.outputs['Fac'], tone.inputs['Value'])
                 tinted = nodes.new('ShaderNodeVectorMath')
                 tinted.operation = 'SCALE'
