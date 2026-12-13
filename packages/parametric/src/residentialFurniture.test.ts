@@ -88,7 +88,7 @@ it('fits the folded duvet and provides sampled support without changing the bed 
   expect(residentialSupportHeight(folded, point.x, point.y)).toBeLessThan(700);
 });
 
-it.each(['folded-with-throw', 'folded-with-floor-throw', 'gathered-with-floor-throw'] as const)(
+it.each(['folded-with-throw', 'folded-with-floor-throw', 'gathered-with-floor-throw', 'gathered-with-fuller-pillows'] as const)(
   'preserves the bed footprint and tints the woven throw in %s', duvetStyle => {
     const bed = placeCatalogDecor(model('studio-bed-channel-floor-length'), room, point, 'bed');
     const folded = DecorInstanceSchema.parse({ ...bed, duvetStyle: 'folded' });

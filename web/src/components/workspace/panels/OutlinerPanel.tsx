@@ -441,6 +441,8 @@ export function OutlinerPanel() {
                                 <option value="folded-with-floor-throw">Folded duvet with floor-length throw</option>}
                               {relaxedBedModelUrl(item.catalogItemId, 'gathered-with-floor-throw') &&
                                 <option value="gathered-with-floor-throw">Gathered duvet with floor-length throw</option>}
+                              {relaxedBedModelUrl(item.catalogItemId, 'gathered-with-fuller-pillows') &&
+                                <option value="gathered-with-fuller-pillows">Gathered duvet with fuller pillows</option>}
                             </select>
                           </Field>}
                         {!workflowLocked && supplierThrowUpholstery(item) && <>

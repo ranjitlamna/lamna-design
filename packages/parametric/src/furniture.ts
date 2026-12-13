@@ -200,7 +200,8 @@ export const DEFAULT_DUVET_THROW_COLOR = '#946b51';
 export function supplierThrowUpholstery(item: DecorInstance) {
   if (item.catalogModel?.modelUrl ||
       (item.duvetStyle !== 'long-drape-throw' && item.duvetStyle !== 'folded-with-throw' &&
-        item.duvetStyle !== 'folded-with-floor-throw' && item.duvetStyle !== 'gathered-with-floor-throw') ||
+        item.duvetStyle !== 'folded-with-floor-throw' && item.duvetStyle !== 'gathered-with-floor-throw' &&
+        item.duvetStyle !== 'gathered-with-fuller-pillows') ||
       !relaxedBedModelUrl(item.catalogItemId, item.duvetStyle)) return;
   const weavePercent = item.duvetThrowWeavePercent ?? 100;
   return {
