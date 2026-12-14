@@ -571,6 +571,20 @@ RUG_MAPPED_SURFACES = {
 }
 
 
+def apply_satin_brass_optics(material, roughness):
+    if not hasattr(bpy.types, 'ShaderNodeBsdfMetallic'):
+        return
+    # Cu70Zn30 measured by Querry (1985), fit in linear RGB under
+    # CIE D65 and the 1931 observer. Keep the catalog finish roughness.
+    nodes, links = material.node_tree.nodes, material.node_tree.links
+    conductor = nodes.new('ShaderNodeBsdfMetallic')
+    conductor.fresnel_type = 'PHYSICAL_CONDUCTOR'
+    conductor.inputs['IOR'].default_value = (.438, .522, 1.124)
+    conductor.inputs['Extinction'].default_value = (4.122, 2.664, 1.810)
+    conductor.inputs['Roughness'].default_value = roughness
+    links.new(conductor.outputs['BSDF'], nodes.get('Material Output').inputs['Surface'])
+
+
 def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metallic: float = 0.0, albedo_path=None, finish='', plan_mapping=False, plan_rotation=0, plan_repeat=(1000, 1000), sheen=0, emission=0, curtain_fabric='linen', clearcoat=0, repeat_bounds=None, panel_uv=False, slab_top=None, surface_relief=None, mirror_photo=False, smooth_slab_return=False, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, photo_uv_map=None, brush_yaw=None, surface_tint=None, stone_relief_percent=100, veneer_roughness_override=False, plaster_variation_percent=100, curtain_yarn_width_percent=100, subsurface_mm=0, coat_roughness=None, rug_texture_scale_percent=100):
     cabinet_roughness_range = tuple(cabinet_roughness_range) if cabinet_roughness and cabinet_roughness_range else None
     key = (color_hex, roughness, metallic, albedo_path, finish, plan_mapping, plan_rotation, plan_repeat, sheen, emission, curtain_fabric, clearcoat, repeat_bounds, panel_uv, slab_top, surface_relief, mirror_photo, smooth_slab_return, cabinet_roughness, cabinet_normal, cabinet_roughness_range, photo_uv_map, brush_yaw, surface_tint, stone_relief_percent, veneer_roughness_override, plaster_variation_percent, curtain_yarn_width_percent, subsurface_mm, coat_roughness, rug_texture_scale_percent)
@@ -661,6 +675,8 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                 tangent.axis = 'Z'
                 links.new(tangent.outputs[0], bsdf.inputs['Tangent'])
                 anisotropy.default_value = .32
+        if finish == 'satin-brass':
+            apply_satin_brass_optics(mat, roughness)
         if finish == 'trowelled-clay':
             nodes, links = mat.node_tree.nodes, mat.node_tree.links
             position = nodes.new('ShaderNodeNewGeometry').outputs['Position']
@@ -2005,6 +2021,14 @@ def import_supplier(item, lamp_output=1):
             materials = {slot.material for obj in meshes for slot in obj.material_slots if slot.material}
             for material in materials:
                 add_diffuse_transmission(material)
+            if (model.get('catalogId') == 'built-in:decor:studio-arched-mixer'
+                    and model.get('url') == '/furniture/studio-arched-mixer.glb'
+                    and model.get('variant') == 'Satin brass'):
+                for material in materials:
+                    if material.name.partition('.')[0] == 'Satin brass':
+                        bsdf = material.node_tree.nodes.get('Principled BSDF')
+                        if bsdf is not None:
+                            apply_satin_brass_optics(material, bsdf.inputs['Roughness'].default_value)
         if bpy.context.scene.get('lamna_refracted_shadows') and 'KHR_materials_transmission' in doc.get('extensionsUsed', ()):
             for obj in meshes:
                 if is_refractive_shadow_caster(obj):
