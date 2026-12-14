@@ -115,10 +115,11 @@ export function CabinetLighting({ room }: { room: Space }) {
           <NumberField
             label={(w.anchor === 'shutter' ? 'Drop from top' : w.anchor === 'back' ? 'Height from bottom' : 'Offset from back')}
             value={w.v ?? 0}
-            onChange={(v) => updateWardrobeInternal(roomId, w.id, { v: snapWardrobeOffsetMm(v) })}
+            onChange={(v) => updateWardrobeInternal(roomId, w.id, { v: w.anchor === 'shutter' ? v : snapWardrobeOffsetMm(v) })}
             min={0}
             max={4000}
-            step={32}
+            step={w.anchor === 'shutter' ? 1 : 32}
+            unit={w.anchor === 'shutter' ? 'mm' : undefined}
           />
           {w.anchor === 'shutter' && <NumberField
             label="Inset from shelf front"
