@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { builtInFurnitureModelUrl, catalogFurnitureOutline, catalogFurnitureParts, furnitureLampSettings, furnitureModelFit, furnitureModelUrl, furnitureFinishVariants, furnitureSubject, hasEditableUpholstery, supplierLampOptics, supplierUpholstery, supportsSupplierFabricColor } from './furniture.js';
+import { builtInFurnitureModelUrl, catalogFurnitureOutline, catalogFurnitureParts, furnitureLampSettings, furnitureModelFit, furnitureModelUrl, furnitureFinishVariants, furnitureSubject, hasEditableUpholstery, supplierLampOptics, supplierUpholstery, supportsSupplierFabricColor, supportsPorcelainBody } from './furniture.js';
 import { pointInPolygon } from './placementWarnings.js';
 import { DECOR_SEED } from './decorCatalog.js';
 import { canRestOnBedding } from './drapedLinen.js';
@@ -89,6 +89,15 @@ it('binds the optional saddle linen to the seat and retains the original stool d
   expect(furnitureModelUrl(ebonized)).toBe('/furniture/studio-saddle-counter-stool-ebonized.glb');
   expect(furnitureModelFit(ebonized)).toEqual(furnitureModelFit(item));
   expect(supplierUpholstery(ebonized)).toEqual(supplierUpholstery(linen));
+});
+
+it('offers porcelain scattering only for the audited closed stock ceramic vessels', () => {
+  const vase = { id: 'vase', catalogItemId: 'built-in:decor:studio-ceramic-vase-02',
+    position: { x: 1250, y: 480 }, z: 900, orientation: 0, scale: 1 };
+  expect(supportsPorcelainBody(vase)).toBe(true);
+  expect(supportsPorcelainBody({ ...vase, catalogItemId: 'built-in:decor:studio-ceramic-vase-03' })).toBe(true);
+  expect(supportsPorcelainBody({ ...vase, catalogItemId: 'built-in:decor:studio-ceramic-vase-04' })).toBe(false);
+  expect(supportsPorcelainBody({ ...vase, catalogModel: { modelUrl: '/uploads/other.glb' } })).toBe(false);
 });
 
 it('applies the circular brush only to the conducting stainless basin bowl', () => {

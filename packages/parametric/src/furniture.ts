@@ -273,6 +273,10 @@ export function supportsCeramicGlaze(item: DecorInstance): boolean {
   return !item.catalogModel?.modelUrl && /^built-in:decor:studio-ceramic-vase-0[234]$/.test(item.catalogItemId);
 }
 
+export function supportsPorcelainBody(item: DecorInstance): boolean {
+  return !item.catalogModel?.modelUrl && /^built-in:decor:studio-ceramic-vase-0[23]$/.test(item.catalogItemId);
+}
+
 export function supportsBackSilveredMirror(item: DecorInstance): boolean {
   return !item.catalogModel?.modelUrl
     && (item.catalogItemId === 'built-in:decor:art-vanity-mirror' || catalogueMirrorKind(item.catalogItemId) !== undefined);

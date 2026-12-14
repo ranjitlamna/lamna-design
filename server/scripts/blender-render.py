@@ -2046,6 +2046,15 @@ def import_supplier(item, lamp_output=1):
             materials = {slot.material for obj in meshes for slot in obj.material_slots if slot.material}
             for material in materials:
                 add_diffuse_transmission(material)
+                if model.get('porcelainBody') and material.use_nodes:
+                    surface = material.node_tree.nodes.get('Principled BSDF')
+                    if surface is not None:
+                        # Approximate white porcelain using the thin-coupon
+                        # transmission range in Sugiyama et al. (1996).
+                        surface.subsurface_method = 'RANDOM_WALK'
+                        surface.inputs['Subsurface Weight'].default_value = 1
+                        surface.inputs['Subsurface Scale'].default_value = .0027
+                        surface.inputs['Subsurface Radius'].default_value = (1, .84, .67)
             if (model.get('catalogId') == 'built-in:decor:studio-arched-mixer'
                     and model.get('url') == '/furniture/studio-arched-mixer.glb'):
                 finishes = {'Satin brass': 'brass', 'Satin chrome': 'chromium', 'Polished chrome': 'chromium'}

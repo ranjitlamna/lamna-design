@@ -1808,6 +1808,7 @@ export const DecorInstanceSchema = z.object({
   /** Use separate dielectric and reflective faces on supported stock mirrors. */
   mirrorConstruction: z.literal('back-silvered').optional(),
   ceramicGlaze: z.literal('gloss').optional(),
+  porcelainBody: z.literal(true).optional(),
   ovenDoorGlazing: z.literal('smoked').optional(),
   curtainFabric: CurtainFabricSchema.optional(),
   curtainFold: CurtainFoldSchema.optional(),

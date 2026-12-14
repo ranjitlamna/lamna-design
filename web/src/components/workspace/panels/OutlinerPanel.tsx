@@ -16,7 +16,7 @@ import {
   clearCurtainWindowSill, diningChairOrientation, insetBasinWorktopOpening, pendantCableExtensionToCeiling, refitBlindToWindow, refitCurtainToWindow,
   refrigeratorWorktopConflicts, rugSupportElevation, surfaceAccessoryElevation, supportsDiningTableEdge, supportsSupplierTabletopVarnish,
   supportsFurnitureWoodGrain, supportsPendantCableExtension, inspectWardrobeGarmentPlacement, worktopPlumbingElevation,
-  supportsBackSilveredMirror, supportsSmokedOvenGlazing, supportsCeramicGlaze, venetianBlindId,
+  supportsBackSilveredMirror, supportsSmokedOvenGlazing, supportsCeramicGlaze, supportsPorcelainBody, venetianBlindId,
   refitArtworkToWall, supportsArtworkWallFit,
 } from '@lamna/parametric';
 import { DEFAULT_DUVET_THROW_COLOR, relaxedBedModelUrl, roundedSofaModelUrl, supplierThrowUpholstery, supportsBedFrameFinish, supportsDuvetStyle } from '@lamna/parametric';
@@ -572,6 +572,12 @@ export function OutlinerPanel() {
                             </select>
                           </Field>
                         }
+                        {supportsPorcelainBody(item) && <label className="block">
+                          <input type="checkbox" checked={item.porcelainBody === true} disabled={workflowLocked}
+                            onChange={e => useDesignStore.getState().updateDecor(room.id, item.id,
+                              { porcelainBody: e.target.checked ? true : undefined })} />{' '}
+                          Translucent porcelain body
+                        </label>}
                         {supportsCeramicGlaze(item) && <Field label="Ceramic finish">
                           <select aria-label="Ceramic finish" className="ws-input" value={item.ceramicGlaze ?? ''} disabled={workflowLocked}
                             onChange={e => useDesignStore.getState().updateDecor(room.id, item.id, { ceramicGlaze: e.target.value === 'gloss' ? 'gloss' : undefined })}>
