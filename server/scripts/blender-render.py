@@ -4892,6 +4892,11 @@ def build_scene(scene, use_ies=True):
             obj.name = name
             obj.scale = (w, d, h)
             obj.rotation_euler.z = part['yaw']
+            if part.get('finish') == 'lamp-shade':
+                # Profile objects are not selected. Bake their scale directly
+                # so the Object-space weave coordinates are in metres.
+                obj.data.transform(Matrix.Diagonal((w, d, h, 1)))
+                obj.scale = (1, 1, 1)
             if part.get('finish') in RUG_MAPPED_SURFACES:
                 bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
             if (part['shape'] == 'cylinder' and part.get('finish') == 'wood'
