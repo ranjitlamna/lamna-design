@@ -1617,6 +1617,23 @@ def allow_light_through_bulb_shadow(material):
     links.new(mix.outputs[0], surface)
 
 
+def restrict_visual_emission(material, emission, strength):
+    # An analytic emitter supplies the fixture flux. Keep the luminous surface
+    # for the camera and specular paths without adding spill after a diffuse bounce.
+    emission.default_value = strength
+    nodes, links = material.node_tree.nodes, material.node_tree.links
+    path = nodes.new('ShaderNodeLightPath')
+    visible = nodes.new('ShaderNodeMath')
+    visible.operation = 'LESS_THAN'
+    visible.inputs[1].default_value = .5
+    links.new(path.outputs['Diffuse Depth'], visible.inputs[0])
+    radiance = nodes.new('ShaderNodeMath')
+    radiance.operation = 'MULTIPLY'
+    radiance.inputs[1].default_value = strength
+    links.new(visible.outputs[0], radiance.inputs[0])
+    links.new(radiance.outputs[0], emission)
+
+
 def emitting_mesh_area(mesh, transform, material_indices=None):
     mesh.calc_loop_triangles()
     area = 0
@@ -1686,19 +1703,7 @@ def light_supplier_bulbs(meshes, optics, output):
     area_per_source = emitting_area / max(1, len(optics['centers']))
     strength = architectural_aperture_strength(power, area_per_source or 4 * math.pi * radius**2, output, color)
     for material, bulb in bulb_materials.values():
-        emission = bulb.inputs['Emission Strength']
-        emission.default_value = strength
-        nodes, links = material.node_tree.nodes, material.node_tree.links
-        path = nodes.new('ShaderNodeLightPath')
-        visible = nodes.new('ShaderNodeMath')
-        visible.operation = 'LESS_THAN'
-        visible.inputs[1].default_value = .5
-        links.new(path.outputs['Diffuse Depth'], visible.inputs[0])
-        radiance = nodes.new('ShaderNodeMath')
-        radiance.operation = 'MULTIPLY'
-        radiance.inputs[1].default_value = strength
-        links.new(visible.outputs[0], radiance.inputs[0])
-        links.new(radiance.outputs[0], emission)
+        restrict_visual_emission(material, bulb.inputs['Emission Strength'], strength)
     for center in optics['centers']:
         emitter = bpy.data.lights.new('Catalogue lamp bulb', 'POINT')
         set_fixture_output(emitter, color, power * output, True)
@@ -4871,6 +4876,8 @@ def build_scene(scene, use_ies=True):
                 if inner_lamp:
                     obj.visible_shadow = False
                     obj.visible_diffuse = False
+                    emission = shade.node_tree.nodes.get('Principled BSDF').inputs['Emission Strength']
+                    restrict_visual_emission(shade, emission, emission.default_value)
             if inner_lamp and eevee_globe_light:
                 # The globe owns the analytic source, but its inner capsule encloses it.
                 shade = shade.copy()

@@ -99,3 +99,52 @@ assert full_glossy > full_diffuse, (full_glossy, full_diffuse)
 assert abs(half_diffuse / full_diffuse - .5) < .005, (half_diffuse, full_diffuse)
 assert abs(half_glossy / full_glossy - .5) < .005, (half_glossy, full_glossy)
 print(f'Catalog pendant: diffuse {full_diffuse:.6f}, glossy {full_glossy:.6f}, linear dimming.')
+
+# Procedural clear glass uses an analytic emitter and a separate visual capsule.
+# A turning mirror lets the diffuse receiver see the capsule through the globe.
+for obj in list(scene.objects):
+    if obj not in (camera, plane):
+        bpy.data.objects.remove(obj, do_unlink=True)
+mat.node_tree.links.new(diffuse.outputs[0], out.inputs['Surface'])
+scene.cycles.samples = 1024
+worker['build_scene']({'rooms': [{'furniture': [{
+    'id': 'procedural-globe',
+    'parts': [
+        {'center': [0, 2033.75, 0], 'size': [267.5, 267.5, 267.5],
+         'shape': 'sphere', 'yaw': 0, 'color': '#ffc18d', 'roughness': .28,
+         'finish': 'pendant-clear-globe', 'lightBulb': {'lumens': 110, 'radiusMm': 133.75}},
+        {'center': [0, 2033.75, 0], 'size': [58.85, 58.85, 58.85],
+         'shape': 'sphere', 'yaw': 0, 'color': '#ffc18d', 'roughness': .23,
+         'finish': 'pendant-inner-lamp', 'emission': 10.73},
+    ],
+}]}]})
+source = next(obj for obj in scene.objects if obj.type == 'LIGHT')
+plane.location = source.location + Vector((1, 0, -1))
+plane.rotation_euler = Vector((-1, 0, 0)).to_track_quat('Z', 'Y').to_euler()
+camera.location = plane.location + Vector((-.6, -.8, 0))
+camera.rotation_euler = (plane.location - camera.location).to_track_quat('-Z', 'Y').to_euler()
+camera.data.ortho_scale = .28
+bpy.ops.mesh.primitive_plane_add(size=.8, location=source.location + Vector((0, 0, -1)))
+turn = bpy.context.object
+turn.rotation_euler = Vector((1, 0, 1)).to_track_quat('Z', 'Y').to_euler()
+turn_material = bpy.data.materials.new('Turn mirror')
+turn_material.use_nodes = True
+turn_tree = turn_material.node_tree
+turn_shader = turn_tree.nodes.new('ShaderNodeBsdfGlossy')
+turn_shader.inputs['Roughness'].default_value = 0
+turn_tree.links.new(turn_shader.outputs[0], turn_tree.nodes.get('Material Output').inputs[0])
+turn.data.materials.append(turn_material)
+with TemporaryDirectory() as folder:
+    path = Path(folder)
+    source.hide_render = True
+    capsule_spill = render_mean(path / 'capsule-spill.exr')
+    source.hide_render = False
+    rated_lighting = render_mean(path / 'rated-lighting.exr')
+    source.hide_render = True
+    camera.location = source.location + Vector((0, -.8, 0))
+    camera.rotation_euler = (source.location - camera.location).to_track_quat('-Z', 'Y').to_euler()
+    capsule_visible = render_mean(path / 'capsule-visible.exr')
+
+assert rated_lighting > .0001 and capsule_visible > .001, (rated_lighting, capsule_visible)
+assert capsule_spill < rated_lighting * 1e-6, (capsule_spill, rated_lighting)
+print(f'Procedural globe: rated diffuse {rated_lighting:.6f}, capsule spill {capsule_spill:.6f}.')
