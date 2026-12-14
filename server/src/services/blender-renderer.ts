@@ -78,7 +78,7 @@ interface BlenderModule {
   kind?: 'door' | 'window';
   glazing?: WindowOpening['glazing'];
   laminateMasterId?: number;
-  innerFace?: { index: number; id?: number; localMaterialId?: string; name: string; color: string; albedo?: string; roughness?: number; metalness?: number; clearcoat?: number; coatRoughness?: number; surfaceRelief?: 'hpl-suede'; cabinetRoughness?: string; cabinetNormal?: string; cabinetRoughnessRange?: [number, number] };
+  innerFace?: { index: number; id?: number; localMaterialId?: string; name: string; color: string; albedo?: string; roughness?: number; metalness?: number; clearcoat?: number; coatRoughness?: number; coatFollowsBaseNormal?: true; surfaceRelief?: 'hpl-suede'; cabinetRoughness?: string; cabinetNormal?: string; cabinetRoughnessRange?: [number, number] };
   localMaterialId?: string;
   edgeBand?: { code: string; faces: number[]; roughness?: number; clearcoat?: number; surfaceRelief?: 'hpl-suede'; finish?: { color: string; albedo?: string } };
   geometry?: import('@lamna/parametric').RenderBodyMesh;
@@ -96,6 +96,7 @@ interface BlenderModule {
   roughness?: number;
   clearcoat?: number;
   coatRoughness?: number;
+  coatFollowsBaseNormal?: true;
   surfaceRelief?: 'hpl-suede';
   pressFrameYaw?: number;
   cornerRadiusMm?: number;
@@ -547,6 +548,7 @@ export function projectStateToScene(
             }
             out.clearcoat = b.clearcoat ?? surface?.clearcoat;
             if (b.coatRoughness !== undefined) out.coatRoughness = b.coatRoughness;
+            if (b.coatFollowsBaseNormal) out.coatFollowsBaseNormal = true;
             if (b.surfaceRelief) out.surfaceRelief = b.surfaceRelief;
             if (b.geometry && b.surfaceRelief === 'hpl-suede' && mod.orientation) out.pressFrameYaw = mod.orientation;
             if (b.cornerRadiusMm !== undefined) out.cornerRadiusMm = b.cornerRadiusMm;

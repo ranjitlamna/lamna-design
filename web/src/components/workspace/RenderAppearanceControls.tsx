@@ -110,6 +110,7 @@ function CabinetFinish({ room, designId }: { room: Space; designId: string }) {
         <option value="matte">Matte</option>{side !== 'edge' && <option value="low-sheen">Low sheen</option>}<option value="satin">Satin</option>
         {side !== 'edge' && <option value="suede-hpl">Suede HPL (approximate)</option>}<option value="gloss">Gloss</option>
         {side !== 'edge' && <option value="filled-pore-gloss">Filled-pore gloss</option>}
+        {side !== 'edge' && <option value="open-pore-gloss">Open-pore gloss</option>}
       </select>
     </label>)}
     {edge && !band && (design.isError || (projectId && settings.isError)

@@ -492,6 +492,19 @@ describe('moduleToBlenderBoxes', () => {
     expect(after.find(p => p.edgeBand)?.roughness).toBe(.76);
     expect(before.find(p => p.edgeBand)?.edgeBand).toEqual({ code: 'IN', faces: [4] });
   });
+  it('changes only the coat normal response when opening the pores of a gloss finish', () => {
+    const cabinet = { ...base, material: 'Walnut Veneer' };
+    const key = panelFinishKey(panelsOf(cabinet).find(panel => panel.role === 'shutter')!);
+    const outer = (sheen: 'filled-pore-gloss' | 'open-pore-gloss') =>
+      moduleToBlenderBoxes(looseRecordToModule({
+        ...cabinet,
+        panelSheen: { [key]: { outer: sheen, inner: 'filled-pore-gloss' } },
+      })).find(box => box.cabinetFront)!;
+    const filled = outer('filled-pore-gloss');
+    expect(filled).toMatchObject({ clearcoat: 1, coatRoughness: .16, roughness: .36 });
+    expect(filled.coatFollowsBaseNormal).toBeUndefined();
+    expect(outer('open-pore-gloss')).toEqual({ ...filled, coatFollowsBaseNormal: true });
+  });
   it('exports low sheen on an oak front while retaining a separate inner finish', () => {
     const key = panelFinishKey(panelsOf(base).find(panel => panel.role === 'shutter')!);
     const cabinet = looseRecordToModule({

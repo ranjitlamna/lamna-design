@@ -403,6 +403,7 @@ function panelSurfaceMaterials(s: PanelSolid, pbrFor: (name: string, localId?: s
 }
 
 interface MatOpts extends CabinetSurfaceMaps {
+  coatFollowsBaseNormal?: true;
   cabinetNormalStrength?: number;
   cabinetRoughnessRange?: [number, number];
   catalogueMetres?: boolean;
@@ -564,6 +565,7 @@ function mat(color: string, opts?: MatOpts): THREE.MeshStandardMaterial {
     opts?.cabinetRoughnessRange?.join(',') ?? '',
     opts?.cabinetNormal ?? '',
     opts?.cabinetNormalStrength ?? 1,
+    opts?.coatFollowsBaseNormal ?? false,
     oak ?? '',
     walnut ?? '',
     opts?.surfaceRelief ?? '',
@@ -741,18 +743,19 @@ function mat(color: string, opts?: MatOpts): THREE.MeshStandardMaterial {
       };
       m.customProgramCacheKey = () => 'concrete-panel-joints';
     }
-    if (stockScan && opts?.coatRoughness === undefined && m instanceof THREE.MeshPhysicalMaterial && m.clearcoat > 0) {
+    const stockCoat = stockScan && opts?.coatRoughness === undefined;
+    if ((stockCoat || opts?.coatFollowsBaseNormal) && m instanceof THREE.MeshPhysicalMaterial && m.clearcoat > 0) {
       const compile = m.onBeforeCompile;
       const program = m.customProgramCacheKey();
       m.onBeforeCompile = function(shader, renderer) {
         compile.call(this, shader, renderer);
         shader.fragmentShader = shader.fragmentShader.replace('#include <clearcoat_normal_fragment_begin>',
           '#include <clearcoat_normal_fragment_begin>\n#ifdef USE_CLEARCOAT\n clearcoatNormal = normal;\n#endif');
-        shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>',
+        if (stockCoat) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>',
           THREE.ShaderChunk.lights_physical_fragment.replace('material.clearcoatRoughness = clearcoatRoughness;',
             'material.clearcoatRoughness = roughnessFactor * 0.7;'));
       };
-      m.customProgramCacheKey = () => `${program}|veneer-clearcoat`;
+      m.customProgramCacheKey = () => `${program}|veneer-clearcoat:${Boolean(stockCoat)}`;
     }
     m.needsUpdate = true;
     setCachedMaterial(key, m);
