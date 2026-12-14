@@ -3511,7 +3511,15 @@ function marbleWorktopMaterial(stone: keyof typeof marbleScanMeanRoughness, roug
       shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `
         #include <uv_vertex>
         vec3 slabWorld = (modelMatrix * vec4(position, 1.0)).xyz;
-        vec2 slabUv = vec2(slabWorld.x, -slabWorld.z) / ${tabletopRepeat.toFixed(3)};
+        // Model axes include the fitted table dimensions. Divide out their
+        // squared lengths before transforming the normal to world space.
+        mat3 slabAxes = mat3(modelMatrix);
+        vec3 slabScaleSquared = vec3(dot(slabAxes[0], slabAxes[0]),
+          dot(slabAxes[1], slabAxes[1]), dot(slabAxes[2], slabAxes[2]));
+        vec3 slabNormal = normalize(slabAxes * (normal / slabScaleSquared));
+        float returnDepth = (0.5 - position.y) * sqrt(slabScaleSquared.y);
+        vec3 slabSample = slabWorld + slabNormal * returnDepth;
+        vec2 slabUv = vec2(1.0, 0.0) + vec2(slabSample.z, slabSample.x) / ${tabletopRepeat.toFixed(3)};
         vMapUv = slabUv;
         vRoughnessMapUv = slabUv;
         vBumpMapUv = slabUv;

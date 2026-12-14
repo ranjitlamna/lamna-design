@@ -620,9 +620,9 @@ def apply_conductor_optics(material, surface, kind):
     links.new(conductor.outputs['BSDF'], nodes.get('Material Output').inputs['Surface'])
 
 
-def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metallic: float = 0.0, albedo_path=None, finish='', plan_mapping=False, plan_rotation=0, plan_repeat=(1000, 1000), sheen=0, emission=0, curtain_fabric='linen', clearcoat=0, repeat_bounds=None, panel_uv=False, slab_top=None, surface_relief=None, mirror_photo=False, smooth_slab_return=False, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, photo_uv_map=None, brush_yaw=None, surface_tint=None, stone_relief_percent=100, veneer_roughness_override=False, plaster_variation_percent=100, curtain_yarn_width_percent=100, subsurface_mm=0, coat_roughness=None, rug_texture_scale_percent=100, coat_follows_base_normal=False):
+def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metallic: float = 0.0, albedo_path=None, finish='', plan_mapping=False, plan_rotation=0, plan_repeat=(1000, 1000), sheen=0, emission=0, curtain_fabric='linen', clearcoat=0, repeat_bounds=None, panel_uv=False, slab_top=None, surface_relief=None, mirror_photo=False, smooth_slab_return=False, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, photo_uv_map=None, brush_yaw=None, surface_tint=None, stone_relief_percent=100, veneer_roughness_override=False, plaster_variation_percent=100, curtain_yarn_width_percent=100, subsurface_mm=0, coat_roughness=None, rug_texture_scale_percent=100, coat_follows_base_normal=False, preserve_box_cap=False):
     cabinet_roughness_range = tuple(cabinet_roughness_range) if cabinet_roughness and cabinet_roughness_range else None
-    key = (color_hex, roughness, metallic, albedo_path, finish, plan_mapping, plan_rotation, plan_repeat, sheen, emission, curtain_fabric, clearcoat, repeat_bounds, panel_uv, slab_top, surface_relief, mirror_photo, smooth_slab_return, cabinet_roughness, cabinet_normal, cabinet_roughness_range, photo_uv_map, brush_yaw, surface_tint, stone_relief_percent, veneer_roughness_override, plaster_variation_percent, curtain_yarn_width_percent, subsurface_mm, coat_roughness, rug_texture_scale_percent, coat_follows_base_normal)
+    key = (color_hex, roughness, metallic, albedo_path, finish, plan_mapping, plan_rotation, plan_repeat, sheen, emission, curtain_fabric, clearcoat, repeat_bounds, panel_uv, slab_top, surface_relief, mirror_photo, smooth_slab_return, cabinet_roughness, cabinet_normal, cabinet_roughness_range, photo_uv_map, brush_yaw, surface_tint, stone_relief_percent, veneer_roughness_override, plaster_variation_percent, curtain_yarn_width_percent, subsurface_mm, coat_roughness, rug_texture_scale_percent, coat_follows_base_normal, preserve_box_cap)
     if key in material_cache:
         return material_cache[key]
     mat = bpy.data.materials.new(name=name)
@@ -883,6 +883,21 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                 scale.inputs['Scale'].default_value = 1 / 1.2
                 mat.node_tree.links.new(position, scale.inputs[0])
                 position = scale.outputs[0]
+            if preserve_box_cap:
+                # Keep Cycles' top-facing BOX texture orientation on the cap
+                # after unfolding the rounded edge into the plan.
+                nodes, links = mat.node_tree.nodes, mat.node_tree.links
+                axes = nodes.new('ShaderNodeSeparateXYZ')
+                links.new(position, axes.inputs[0])
+                flipped = nodes.new('ShaderNodeMath')
+                flipped.operation = 'SUBTRACT'
+                flipped.inputs[0].default_value = 1
+                links.new(axes.outputs['Y'], flipped.inputs[1])
+                cap = nodes.new('ShaderNodeCombineXYZ')
+                links.new(flipped.outputs[0], cap.inputs['X'])
+                links.new(axes.outputs['X'], cap.inputs['Y'])
+                links.new(axes.outputs['Z'], cap.inputs['Z'])
+                position = cap.outputs[0]
             apply_marble_maps(mat, bsdf, marble, roughness, position, box_projection, surface_tint, stone_relief_percent)
         if finish == 'engineered-quartz':
             nodes, links = mat.node_tree.nodes, mat.node_tree.links
@@ -4804,6 +4819,12 @@ def build_scene(scene, use_ies=True):
             x, height, depth = [v / 1000 for v in part['center']]
             w, h, d = [v / 1000 for v in part['size']]
             location = (x, depth, height)
+            finish = part.get('finish', '')
+            stone_args = {}
+            if part['shape'] == 'cylinder' and finish in ('White Marble', 'Beige Travertine'):
+                repeat = 1000 if finish == 'White Marble' else 1200
+                stone_args = dict(slab_top=height + h / 2, plan_repeat=(repeat, repeat),
+                                  smooth_slab_return=True, preserve_box_cap=True)
             etched_globe = part.get('finish') == 'pendant-etched-globe'
             glass_globe = etched_globe or part.get('finish') == 'pendant-clear-globe'
             if part.get('finish') == 'rug-binding':
@@ -4847,7 +4868,7 @@ def build_scene(scene, use_ies=True):
                     mesh.materials.append(make_pbr_material(name, part['color'], part['roughness'],
                         metallic=part.get('metalness', 0), finish=part.get('finish', ''),
                         clearcoat=part.get('clearcoat', 0), coat_roughness=part.get('coatRoughness'),
-                        veneer_roughness_override=part.get('veneerRoughnessOverride', False)))
+                        veneer_roughness_override=part.get('veneerRoughnessOverride', False), **stone_args))
                     if part.get('backSilveredMirror') and bpy.context.scene.render.engine == 'CYCLES':
                         assign_back_silvered_faces(obj, obj)
                     if part.get('planarMirror') and eevee_screen_reflection_scene() is not None:
@@ -4962,7 +4983,7 @@ def build_scene(scene, use_ies=True):
                     emission=part.get('emission', 0) * lamp_output,
                     clearcoat=part.get('clearcoat', 0), coat_roughness=part.get('coatRoughness'),
                     rug_texture_scale_percent=part.get('rugTextureScalePercent', 100),
-                    veneer_roughness_override=part.get('veneerRoughnessOverride', False))
+                    veneer_roughness_override=part.get('veneerRoughnessOverride', False), **stone_args)
             bulb = part.get('lightBulb')
             emissive = (bulb or inner_lamp) and lamp_output > 0
             rgb = fixture_rgb(surface_color, kelvin) if emissive else None
