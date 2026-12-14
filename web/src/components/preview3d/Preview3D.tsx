@@ -2907,7 +2907,13 @@ function mappedRugMaterial(part: FurniturePart, finish: MappedRugFinish, scaled:
   return material;
 }
 
+function furnitureTabletopStone(part: FurniturePart) {
+  return part.finish === 'White Marble' ? 'marble-white' : part.finish === 'Beige Travertine' ? 'travertine-beige' : undefined;
+}
+
 function FurniturePartMaterial({ part, sheen = 0 }: { part: FurniturePart; sheen?: number }) {
+  const stone = furnitureTabletopStone(part);
+  if (stone) return <primitive object={marbleWorktopMaterial(stone, part.roughness, {}, '#ffffff', 100, stone === 'marble-white' ? 1 : 1.2)} attach="material" />;
   if (part.finish === 'oven-door-glass') {
     return <meshPhysicalMaterial transmission={1} ior={1.5} roughness={part.roughness}
       thickness={part.size[2] * M} attenuationColor={part.color} attenuationDistance={0.005} />;
@@ -2941,16 +2947,17 @@ function FurnitureRoundedPart({ part }: { part: FurniturePart }) {
 function FurniturePrimitivePart({ part }: { part: FurniturePart }) {
   const brushed = part.finish === 'brushed-steel';
   const ovenGlass = part.finish === 'oven-door-glass';
+  const stone = furnitureTabletopStone(part);
   const brushTangents = brushed ? addFurnitureBrushTangents : undefined;
   return <mesh position={[part.center[0]*M, part.center[1]*M, part.center[2]*M]}
     rotation={[0, part.yaw, 0]} scale={[part.size[0]*M, part.size[1]*M, part.size[2]*M]}
     material={isMappedRug(part.finish) ? mappedRugMaterial(part, part.finish, true)
-      : part.emission || brushed || ovenGlass ? undefined : mat(part.color, {
+      : part.emission || brushed || ovenGlass || stone ? undefined : mat(part.color, {
         roughness: part.roughness, metalness: part.metalness, clearcoat: part.clearcoat, coatRoughness: part.coatRoughness,
       })}
     castShadow={part.finish !== 'pendant-inner-lamp' && !ovenGlass} receiveShadow>
     {part.emission ? <meshStandardMaterial color={part.color} roughness={part.roughness} emissive={part.color} emissiveIntensity={part.emission} /> :
-      brushed || ovenGlass ? <FurniturePartMaterial part={part} /> : null}
+      brushed || ovenGlass || stone ? <FurniturePartMaterial part={part} /> : null}
     {part.profile ? <latheGeometry ref={brushTangents} args={[part.profile.map(([r, y]) => new THREE.Vector2(r, y)), 48]} /> :
       part.shape === 'sphere' ? <sphereGeometry ref={brushTangents} args={[0.5, 24, 16]} /> :
       part.shape === 'cylinder' ? <cylinderGeometry ref={brushTangents} args={[0.5, 0.5, 1, 32]} /> : <boxGeometry ref={brushTangents} />}
@@ -3480,9 +3487,9 @@ const marbleScanMeanRoughness = {
   'travertine-beige': .026,
 };
 
-function marbleWorktopMaterial(stone: keyof typeof marbleScanMeanRoughness, roughness: number, mapped: Pick<MatOpts, 'cabinetRoughness' | 'cabinetNormal' | 'cabinetRoughnessRange'>, tint = '#ffffff', reliefPercent = 100) {
+function marbleWorktopMaterial(stone: keyof typeof marbleScanMeanRoughness, roughness: number, mapped: Pick<MatOpts, 'cabinetRoughness' | 'cabinetNormal' | 'cabinetRoughnessRange'>, tint = '#ffffff', reliefPercent = 100, tabletopRepeat?: number) {
   const { cabinetRoughness, cabinetNormal, cabinetRoughnessRange } = mapped;
-  const key = ['worktop', stone, roughness, cabinetRoughness, cabinetNormal, cabinetRoughnessRange?.join(','), tint, reliefPercent].join('|');
+  const key = ['worktop', stone, roughness, cabinetRoughness, cabinetNormal, cabinetRoughnessRange?.join(','), tint, reliefPercent, tabletopRepeat].join('|');
   const cached = getCachedMaterial(key);
   if (cached) return cached;
   const texture = (channel: string) => loadTex(`/tile-surfaces/${stone}-${channel}.jpg`, channel === 'color', 1);
@@ -3498,7 +3505,18 @@ function marbleWorktopMaterial(stone: keyof typeof marbleScanMeanRoughness, roug
       bumpScale: (travertine ? .000133 : .000072) * reliefPercent / 100,
     }),
   });
+  if (tabletopRepeat) material.name = 'Stone tabletop: ' + stone;
   material.onBeforeCompile = shader => {
+    if (tabletopRepeat) {
+      shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `
+        #include <uv_vertex>
+        vec3 slabWorld = (modelMatrix * vec4(position, 1.0)).xyz;
+        vec2 slabUv = vec2(slabWorld.x, -slabWorld.z) / ${tabletopRepeat.toFixed(3)};
+        vMapUv = slabUv;
+        vRoughnessMapUv = slabUv;
+        vBumpMapUv = slabUv;
+      `);
+    }
     if (!cabinetRoughness) {
       // Match apply_marble_maps in the native renderer. Centre the scan
       // around the selected slab sheen so the viewport reflects that choice.
@@ -3517,7 +3535,7 @@ function marbleWorktopMaterial(stone: keyof typeof marbleScanMeanRoughness, roug
     shader.fragmentShader = 'uniform vec3 stoneTint;\n' + (blackBase ? 'uniform vec3 blackStoneBase;\n' : '') +
       shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>\n${blackBase}\n diffuseColor.rgb *= stoneTint;`);
   };
-  material.customProgramCacheKey = () => [stone, Boolean(cabinetRoughness), cabinetRoughnessRange?.join(',')].join('|');
+  material.customProgramCacheKey = () => [stone, Boolean(cabinetRoughness), cabinetRoughnessRange?.join(','), tabletopRepeat].join('|');
   setCachedMaterial(key, material);
   return material;
 }

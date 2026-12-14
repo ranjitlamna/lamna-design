@@ -14,7 +14,7 @@ import { ColorField, Field, NumberField } from '../inspector/Field';
 import {
   beddingAccessoryElevation, cabinetShelfSupports, ceilingDecorElevation, canRestOnBedding, canRestOnSurface,
   clearCurtainWindowSill, diningChairOrientation, insetBasinWorktopOpening, pendantCableExtensionToCeiling, refitBlindToWindow, refitCurtainToWindow,
-  refrigeratorWorktopConflicts, rugSupportElevation, surfaceAccessoryElevation, supportsDiningTableEdge, supportsSupplierTabletopVarnish,
+  refrigeratorWorktopConflicts, rugSupportElevation, surfaceAccessoryElevation, supportsDiningTableEdge, supportsStoneTabletop, supportsSupplierTabletopVarnish,
   supportsFurnitureWoodGrain, supportsPendantCableExtension, inspectWardrobeGarmentPlacement, worktopPlumbingElevation,
   supportsBackSilveredMirror, supportsSmokedOvenGlazing, supportsCeramicGlaze, supportsPorcelainBody, venetianBlindId,
   refitArtworkToWall, supportsArtworkWallFit,
@@ -549,7 +549,7 @@ export function OutlinerPanel() {
                           disabled={workflowLocked}
                           onChange={value => useDesignStore.getState().updateDecor(room.id, item.id, { tableEdgeRadiusMm: value || undefined })} />
                           <NumberField label="Tabletop roughness"
-                            value={item.tabletopRoughness ?? (item.tint && item.keepWoodGrain && supportsFurnitureWoodGrain(item) ? .48 : .6)}
+                            value={item.tabletopRoughness ?? (item.tabletopStone === 'White Marble' ? .19 : item.tabletopStone === 'Beige Travertine' ? .26 : item.tint && item.keepWoodGrain && supportsFurnitureWoodGrain(item) ? .48 : .6)}
                             unit="" min={0} max={1} step={.01} precision={2} disabled={workflowLocked}
                             onChange={tabletopRoughness => useDesignStore.getState().updateDecor(room.id, item.id, { tabletopRoughness })} />
                           {item.tabletopRoughness !== undefined && <button type="button" className="ws-btn" disabled={workflowLocked}
@@ -557,7 +557,22 @@ export function OutlinerPanel() {
                             Use material roughness
                           </button>}
                         </>}
-                        {(supportsDiningTableEdge(item) || supportsSupplierTabletopVarnish(item)) &&
+                        {supportsStoneTabletop(item) &&
+                          <Field label="Tabletop material">
+                            <select aria-label="Tabletop material" className="ws-input" value={item.tabletopStone ?? ''} disabled={workflowLocked}
+                              onChange={event => {
+                                const choice = event.target.value;
+                                useDesignStore.getState().updateDecor(room.id, item.id, {
+                                  tabletopStone: choice === 'White Marble' || choice === 'Beige Travertine' ? choice : undefined,
+                                });
+                              }}>
+                              <option value="">Wood</option>
+                              <option value="White Marble">Polished white marble</option>
+                              <option value="Beige Travertine">Honed beige travertine</option>
+                            </select>
+                          </Field>
+                        }
+                        {((supportsDiningTableEdge(item) && !item.tabletopStone) || supportsSupplierTabletopVarnish(item)) &&
                           <Field label="Tabletop varnish">
                             <select aria-label="Tabletop varnish" className="ws-input" value={item.tabletopVarnish ?? ''} disabled={workflowLocked}
                               onChange={event => {

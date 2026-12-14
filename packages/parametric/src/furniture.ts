@@ -539,7 +539,7 @@ export interface FurniturePart {
   clearcoat?: number;
   coatRoughness?: number;
   highHazeGlobe?: true;
-  finish?: 'wood' | 'stained-teak-veneer' | 'rug-binding' | 'rug-pile' | 'rug-heathered-pile' | 'rug-chevron-weave' | 'rug-scanned-wool' | 'brushed-steel' | 'stainless-steel' | 'circular-brushed-stainless' | 'appliance-enamel' | 'lamp-shade' | 'mattress-ticking' | 'pendant-clear-globe' | 'pendant-etched-globe' | 'pendant-inner-lamp' | 'oven-door-glass';
+  finish?: 'White Marble' | 'Beige Travertine' | 'wood' | 'stained-teak-veneer' | 'rug-binding' | 'rug-pile' | 'rug-heathered-pile' | 'rug-chevron-weave' | 'rug-scanned-wool' | 'brushed-steel' | 'stainless-steel' | 'circular-brushed-stainless' | 'appliance-enamel' | 'lamp-shade' | 'mattress-ticking' | 'pendant-clear-globe' | 'pendant-etched-globe' | 'pendant-inner-lamp' | 'oven-door-glass';
   veneerRoughnessOverride?: true;
   rugTextureScalePercent?: number;
   cornerRadiusMm?: number;
@@ -593,6 +593,10 @@ export function supportsFurnitureWoodGrain(item: DecorInstance) {
 export function supportsDiningTableEdge(item: DecorInstance) {
   return /^built-in:decor:(dining-(2|4|6|8|10|extendable|4-round|6-round)|table-console(-long)?)$/.test(item.catalogItemId) &&
     !furnitureModelUrl(item);
+}
+
+export function supportsStoneTabletop(item: DecorInstance) {
+  return /^built-in:decor:dining-(4|6)-round$/.test(item.catalogItemId) && supportsDiningTableEdge(item);
 }
 
 export function supportsDuvetStyle(item: DecorInstance) {
@@ -837,6 +841,14 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
         if (round) top.mesh = easedRoundTabletop(...top.size, top.cornerRadiusMm);
       }
       setTopFinish();
+      if (item.tabletopStone && supportsStoneTabletop(item)) {
+        top.finish = item.tabletopStone;
+        top.color = '#f4efdc';
+        top.roughness = tabletopRoughness ?? (item.tabletopStone === 'White Marble' ? .19 : .26);
+        delete top.clearcoat;
+        delete top.coatRoughness;
+        delete top.veneerRoughnessOverride;
+      }
       break;
     }
     case 'art': {

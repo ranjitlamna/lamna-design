@@ -306,6 +306,23 @@ it.each(['dining-6', 'dining-4-round', 'table-console', 'table-console-long'])('
   }
 });
 
+it.each([
+  ['dining-4-round', 'White Marble', .19],
+  ['dining-6-round', 'Beige Travertine', .26],
+] as const)('applies stone only to the %s tabletop', (slug, tabletopStone, roughness) => {
+  const table = { id: 'table', catalogItemId: 'built-in:decor:' + slug,
+    position: { x: 1500, y: 1200 }, z: 0, orientation: 90, scale: 1,
+    tint: '#857568', keepWoodGrain: true, tabletopVarnish: 'gloss' as const, tableEdgeRadiusMm: 5 };
+  const wood = catalogFurnitureParts(table);
+  const stone = catalogFurnitureParts({ ...table, tabletopStone });
+  expect(stone.slice(0, -1)).toEqual(wood.slice(0, -1));
+  const { clearcoat, coatRoughness, ...woodTop } = wood.at(-1)!;
+  expect(clearcoat).toBe(.9);
+  expect(coatRoughness).toBe(.14);
+  expect(stone.at(-1)).toEqual({ ...woodTop, finish: tabletopStone, color: '#f4efdc', roughness });
+  expect(catalogFurnitureParts({ ...table, tabletopStone, tabletopRoughness: .38 }).at(-1)?.roughness).toBe(.38);
+});
+
 it('resolves the optional scanned oak variants against the stock chair fit', () => {
   const chair = { id: 'chair', catalogItemId: 'built-in:decor:studio-oak-linen-dining-chair',
     position: { x: 1500, y: 1200 }, z: 0, orientation: 90, scale: 1 };
