@@ -4,11 +4,13 @@ import { kelvinToRgbHex } from './lighting.js';
 import { curtainPanelWidth } from './bedLinen.js';
 import { venetianBlindId, venetianBlindParts } from './venetianBlind.js';
 
+export const circularBrushedStainlessFinish = 'Circular brushed stainless steel';
+
 /** Local millimetres, measured from the supporting surface to the top of the prop. */
 export function homePropParts(catalogId: string, w: number, d: number, h: number,
   tint?: string, lamp?: DecorInstance['lamp'],
-  { curtainOpeningPercent = 100, blindSlatTiltDeg = 0, blindDropPercent = 100, blindSlatProfile, sizeFactors, pendantCableExtension = 0 }:
-    Pick<DecorInstance, 'curtainOpeningPercent' | 'blindSlatTiltDeg' | 'blindDropPercent' | 'blindSlatProfile' | 'sizeFactors'> & { pendantCableExtension?: number } = {}): FurniturePart[] {
+  { curtainOpeningPercent = 100, blindSlatTiltDeg = 0, blindDropPercent = 100, blindSlatProfile, sizeFactors, supplierVariant, pendantCableExtension = 0 }:
+    Pick<DecorInstance, 'curtainOpeningPercent' | 'blindSlatTiltDeg' | 'blindDropPercent' | 'blindSlatProfile' | 'sizeFactors' | 'supplierVariant'> & { pendantCableExtension?: number } = {}): FurniturePart[] {
   if (catalogId === venetianBlindId) {
     return venetianBlindParts(w, d, h, tint ?? '#e2ded4', blindSlatTiltDeg, blindDropPercent, sizeFactors, blindSlatProfile === 'crowned');
   }
@@ -80,7 +82,8 @@ export function homePropParts(catalogId: string, w: number, d: number, h: number
     }
   } else if (id === 'acc-inset-sink') {
     // The placement datum is the finished countertop. The bowl drops through its cutout.
-    const bowl = part('cylinder',0,3-h/2,0,w,h,d,'#bcc1c1',.22,.93);
+    const bowl = part('cylinder',0,3-h/2,0,w,h,d,'#bcc1c1',.22,1);
+    if (supplierVariant === circularBrushedStainlessFinish) bowl.finish = 'circular-brushed-stainless';
     bowl.profile = [[0,-.49],[.29,-.49],[.37,-.44],[.421,-.31],[.463,.45],[.48,.475],
       [.498,.475],[.50,.495],[.498,.50],[.476,.50],[.453,.47],[.41,-.28],[.36,-.41],[.29,-.46],[0,-.46]];
     part('cylinder',0,3-.95*h,0,80,3,80,'#565b5c',.25,.9);

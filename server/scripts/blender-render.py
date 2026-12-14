@@ -652,6 +652,15 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                 strength.inputs[1].default_value = .62
                 links.new(projection.outputs['Value'], strength.inputs[0])
                 links.new(strength.outputs['Value'], anisotropy)
+        if finish == 'circular-brushed-stainless':
+            anisotropy = bsdf.inputs.get('Anisotropic') or bsdf.inputs.get('Anisotropic IOR Level')
+            if anisotropy:
+                nodes, links = mat.node_tree.nodes, mat.node_tree.links
+                tangent = nodes.new('ShaderNodeTangent')
+                tangent.direction_type = 'RADIAL'
+                tangent.axis = 'Z'
+                links.new(tangent.outputs[0], bsdf.inputs['Tangent'])
+                anisotropy.default_value = .32
         if finish == 'trowelled-clay':
             nodes, links = mat.node_tree.nodes, mat.node_tree.links
             position = nodes.new('ShaderNodeNewGeometry').outputs['Position']

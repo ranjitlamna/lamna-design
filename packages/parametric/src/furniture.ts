@@ -1,6 +1,6 @@
 import { curtainGatherForWidth, curtainPanelWidth, type BedLinen, type CurtainPanel } from './bedLinen.js';
 import { rugFringeMesh } from './rugFringe.js';
-import { homePropParts } from './homeProps.js';
+import { circularBrushedStainlessFinish, homePropParts } from './homeProps.js';
 import { catalogueMirrorKind, catalogueMirrorParts } from './mirrorParts.js';
 import { easedRoundTabletop } from './roundTabletop.js';
 import { appliancePullMesh, formedDoorMesh } from './applianceDoor.js';
@@ -301,6 +301,7 @@ export function furnitureModelFit(item: DecorInstance) {
 export function furnitureFinishVariants(item: DecorInstance): string[] {
   if (item.catalogModel?.modelUrl) return item.catalogModel.variants ?? [];
   if (hasApplianceFinishOptions(item)) return [...fridgeFinishes.keys()];
+  if (item.catalogItemId === 'built-in:decor:acc-inset-sink') return [circularBrushedStainlessFinish];
   if (item.catalogItemId === cushionPairId) return [...cushionPairFinishes];
   if (item.catalogItemId === modernArmchairId) return [armchairFlaxFinish];
   if (item.catalogItemId === oakLinenChairId) return [...scannedOakFinishes];
@@ -529,7 +530,7 @@ export interface FurniturePart {
   metalness?: number;
   clearcoat?: number;
   coatRoughness?: number;
-  finish?: 'wood' | 'stained-teak-veneer' | 'rug-binding' | 'rug-pile' | 'rug-heathered-pile' | 'rug-chevron-weave' | 'rug-scanned-wool' | 'brushed-steel' | 'appliance-enamel' | 'lamp-shade' | 'mattress-ticking' | 'pendant-clear-globe' | 'pendant-etched-globe' | 'pendant-inner-lamp' | 'oven-door-glass';
+  finish?: 'wood' | 'stained-teak-veneer' | 'rug-binding' | 'rug-pile' | 'rug-heathered-pile' | 'rug-chevron-weave' | 'rug-scanned-wool' | 'brushed-steel' | 'circular-brushed-stainless' | 'appliance-enamel' | 'lamp-shade' | 'mattress-ticking' | 'pendant-clear-globe' | 'pendant-etched-globe' | 'pendant-inner-lamp' | 'oven-door-glass';
   veneerRoughnessOverride?: true;
   rugTextureScalePercent?: number;
   cornerRadiusMm?: number;
@@ -842,6 +843,7 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
           blindDropPercent: item.blindDropPercent,
           blindSlatProfile: item.blindSlatProfile,
           sizeFactors: item.sizeFactors,
+          supplierVariant: item.supplierVariant,
           pendantCableExtension: supportsPendantCableExtension(item) ? (item.pendantCableExtensionMm ?? 0) / sy : 0,
         });
       if (!props.length) box(0, item.catalogModel?.modelUrl || studioPropById.has(item.catalogItemId) || item.catalogItemId.endsWith(':art-vanity-mirror') ? h / 2 : 1500, 0, w, h, d, tint);

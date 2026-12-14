@@ -91,6 +91,20 @@ it('binds the optional saddle linen to the seat and retains the original stool d
   expect(supplierUpholstery(ebonized)).toEqual(supplierUpholstery(linen));
 });
 
+it('applies the circular brush only to the conducting stainless basin bowl', () => {
+  const basin = { id: 'sink', catalogItemId: 'built-in:decor:acc-inset-sink',
+    position: { x: 1250, y: 480 }, z: 900, orientation: 35, scale: 1 };
+  const finish = 'Circular brushed stainless steel';
+  expect(furnitureFinishVariants(basin)).toEqual([finish]);
+  const [bowl, ...hardware] = catalogFurnitureParts(basin);
+  expect(bowl).toMatchObject({ metalness: 1, roughness: .22 });
+  expect(bowl?.profile).toBeDefined();
+  expect(catalogFurnitureParts({ ...basin, supplierVariant: finish })).toEqual([
+    { ...bowl, finish: 'circular-brushed-stainless' },
+    ...hardware,
+  ]);
+});
+
 it('keeps the mixer seal and geometry when selecting a metal finish', () => {
   const mixer = { id: 'tap', catalogItemId: 'built-in:decor:studio-arched-mixer',
     position: { x: 1000, y: 700 }, z: 900, orientation: 0, scale: 1 };
