@@ -19,6 +19,12 @@ assert np.isclose(weight(1, 1.5, .5)**2, (.96**2 * .5) / (1 - (.04 * .5)**2))
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 scene.render.engine = 'CYCLES'
+clear_pane = native['cabinet_glazing']()
+shadow_curve = next(node.color_ramp for node in clear_pane.node_tree.nodes
+                    if node.label == 'Clear glass direct transmission per face')
+for cosine in (.0025, .025, .05, .5, 1):
+    measured = shadow_curve.evaluate(cosine)[0] ** 2
+    assert abs(measured - weight(cosine, 1.5) ** 2) < .004, (cosine, measured)
 scene.cycles.samples = 96
 scene.cycles.max_bounces = 12
 scene.render.resolution_x = 192

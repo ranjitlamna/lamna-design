@@ -4127,16 +4127,16 @@ def parallel_pane_shadow_weight(cosine, ior, single_pass=1):
     return math.sqrt(transmission)
 
 
-def angular_glazing_response(nodes, links, cosine, evaluate, label):
+def angular_glazing_response(nodes, links, cosine, evaluate, label, incidence_samples=None):
     curve = nodes.new('ShaderNodeValToRGB')
     curve.label = label
     ramp = curve.color_ramp
-    for index in range(21):
-        incidence = index / 20
+    samples = incidence_samples or tuple(index / 20 for index in range(21))
+    for incidence in samples:
         value = evaluate(incidence)
-        if index == 0:
+        if incidence == 0:
             element = ramp.elements[0]
-        elif index == 20:
+        elif incidence == 1:
             element = ramp.elements[-1]
         else:
             element = ramp.elements.new(incidence)
@@ -4158,8 +4158,14 @@ def cabinet_shadow_color(nodes, links, ior, tint=None, thickness_mm=5, parallel=
     links.new(angle.outputs['Value'], cosine.inputs[0])
     if tint is None and coating_reflectance is None:
         evaluate = parallel_pane_shadow_weight if parallel else cabinet_shadow_transmittance
+        samples = None
+        if parallel:
+            # Two crossings square the per-face weight. Resolve its steep
+            # grazing-angle response without moving any existing ramp stops.
+            grazing_samples = [.005, .01, .015, .02, .025, .035, .075, .125, .175, .225, .275]
+            samples = sorted([index / 20 for index in range(21)] + grazing_samples)
         return angular_glazing_response(nodes, links, cosine.outputs[0],
-            lambda incidence: evaluate(incidence, ior), 'Clear glass direct transmission per face')
+            lambda incidence: evaluate(incidence, ior), 'Clear glass direct transmission per face', samples)
     # The visibility ray is straight, but the absorbed energy depends on how
     # far the refracted beam travels inside a parallel glass pane.
     curve = nodes.new('ShaderNodeValToRGB')
