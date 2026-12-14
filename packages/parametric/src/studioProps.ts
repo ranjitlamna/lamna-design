@@ -169,6 +169,7 @@ const collections: Collection[] = [
     ["studio-industrial-coffee-table", "Industrial coffee table", 778, 758, 638],
     ["studio-coffee-table-round-01", "Coffee table round", 1301, 1301, 491],
     ["studio-clear-glass-coffee-table", "Clear glass coffee table", 1180, 640, 445],
+    ['studio-oak-plinth-coffee-table', 'Oak plinth coffee table', 1180, 650, 330],
     ["studio-round-wooden-table-01", "Round pedestal table", 1399, 1399, 1005],
     ["studio-round-wooden-table-02", "Round cabinet-base table", 796, 796, 746],
     ["studio-side-table-01", "Side table", 550, 450, 551],
