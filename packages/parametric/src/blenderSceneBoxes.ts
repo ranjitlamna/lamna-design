@@ -187,6 +187,17 @@ const PULL_APPEARANCES = new Map([
   ['self', { color: '#555451', roughness: .58, metalness: .05 }],
 ]);
 
+/** Keep the handle within the mounting face, along the axis it actually spans. */
+export function cabinetPullLength(
+  widthMm: number, heightMm: number, drawer: boolean, kind: NonNullable<PullStyle['pull']>['kind'],
+  requestedMm: number,
+) {
+  const shortSide = Math.min(widthMm, heightMm);
+  if (shortSide <= 40) return 0;
+  const span = kind === 'knob' ? shortSide : drawer ? widthMm : heightMm;
+  return Math.min(requestedMm, span - 40);
+}
+
 /** Generic visual hardware referenced to the actual compiled front. Dimensions are in mm. */
 export function cabinetPullParts(solids: PanelSolid[], style?: PullStyle): Map<string, CabinetPullPart[]> {
   const result = new Map<string, CabinetPullPart[]>();
@@ -200,9 +211,9 @@ export function cabinetPullParts(solids: PanelSolid[], style?: PullStyle): Map<s
     const pull = { ...style?.pull, ...leaf?.pull };
     if (pull.kind === 'none') continue;
     const [width, height, thick] = front.boxSize;
-    const length = Math.min(pull.size ?? 128, Math.min(width, height) - 40);
+    const drawer = front.role === 'drawer-front' || leaf?.isDrawer === true;
+    const length = cabinetPullLength(width, height, drawer, pull.kind, pull.size ?? 128);
     if (length <= 0) continue;
-    const drawer = front.role === 'drawer-front' || leaf?.isDrawer;
     const right = rightHandHinge(leaf?.hingeSide, index);
     const stile = !drawer && cabinetGlassParts(front, style)?.frame[0];
     const x = drawer ? 0 : (right ? -1 : 1) * Math.max(0, width / 2 - (stile ? stile.size[0] / 2 : 25));

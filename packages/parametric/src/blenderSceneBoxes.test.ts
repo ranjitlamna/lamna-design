@@ -418,6 +418,26 @@ describe('moduleToBlenderBoxes', () => {
     expect(cabinetPullParts(solids, { pull: { kind: 'knob', size: 32, position: 'center', finish: 'aged-brass' } }).get(shutter.id)?.at(-1))
       .toMatchObject({ size: [32, 32, 12], color: '#b89a61' });
   });
+  it('fits a long drawer and door pull along their mounting axes', () => {
+    const drawerUnit = { ...base, drawers: 4 };
+    const doorUnit = { ...base, width: 250 };
+    const cases = [
+      { unit: drawerUnit, drawer: true, requested: 320, expectedBar: [320, 12, 12] },
+      { unit: doorUnit, drawer: false, requested: 368, expectedBar: [12, 368, 12] },
+    ];
+    for (const { unit, drawer, requested, expectedBar } of cases) {
+      const solids = panelsOf(unit);
+      const front = solids.find(part => part.role === (drawer ? 'drawer-front' : 'shutter'))!;
+      const shortSide = Math.min(front.boxSize[0], front.boxSize[1]);
+      expect(shortSide - 40).toBeLessThan(requested);
+      const parts = cabinetPullParts(solids, { pull: { kind: 'bar', size: requested, position: 'top' } }).get(front.id)!;
+      const bar = parts.at(-1)!;
+      expect(bar.size).toEqual(expectedBar);
+      expect(Math.abs(bar.offset[1]) + bar.size[1] / 2).toBeLessThanOrEqual(front.boxSize[1] / 2);
+      const knob = cabinetPullParts(solids, { pull: { kind: 'knob', size: requested } }).get(front.id)!.at(-1)!;
+      expect(knob.size).toEqual([shortSide - 40, shortSide - 40, 12]);
+    }
+  });
   it('tags only the long brushed segments on horizontal drawer hardware for the native frame', () => {
     const unit = { ...base, drawers: 2, orientation: 90 };
     const brushed = moduleToBlenderBoxes(unit).filter(part => part.materialName === 'brushed-steel');

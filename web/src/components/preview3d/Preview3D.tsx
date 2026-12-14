@@ -14,7 +14,7 @@ import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUnifo
 import { useOptionalDesignId } from '../workspace/dock/DesignContext';
 import { useAuthStore } from '../../stores/auth.store';
 import type React from 'react';
-import { architecturalHeadOutput, architecturalLightGeometry, architecturalLightTarget, cabinetFrontEdgeRadius, cabinetPresetRecess, cabinetPullParts, fixtureBeamDegrees, moduleFittingPlacements, moduleRunnerPlacements, rectangularLightFrame, sensysPlatePreviews, spotBeamOptics, symmetricFixtureBeam, type CabinetPullPart, type ShutterRouterBit } from '@lamna/parametric';
+import { architecturalHeadOutput, architecturalLightGeometry, architecturalLightTarget, cabinetFrontEdgeRadius, cabinetPresetRecess, cabinetPullLength, cabinetPullParts, fixtureBeamDegrees, moduleFittingPlacements, moduleRunnerPlacements, rectangularLightFrame, sensysPlatePreviews, spotBeamOptics, symmetricFixtureBeam, type CabinetPullPart, type ShutterRouterBit } from '@lamna/parametric';
 import { CABINET_GLASS_FILM_IOR, cabinetGlassParts, DEFAULT_CABINET_GLASS_ROUGHNESS, isCabinetGlassShelf, reededGlassMesh } from '@lamna/parametric';
 import { RoomTapeMeasure } from './RoomTapeMeasure';
 import { PreviewEnvironment, type PreviewLightReadiness } from './PreviewEnvironment';
@@ -5915,18 +5915,19 @@ function PullMesh({
       : finish === 'polished'
       ? '#e2e8f0'
       : color;
-  const lengthM = Math.min(((pull?.size ?? 128) / 1000), Math.min(leafW, leafH) - 0.04);
+  const lengthM = cabinetPullLength(leafW * 1000, leafH * 1000, isDrawer, kind, pull?.size ?? 128) / 1000;
+  if (lengthM <= 0) return null;
   const width = 0.012;
   const proud = 0.012;
   const position = pull?.position ?? (isDrawer ? 'top' : 'side');
-  const margin = 0.06;
+  const margin = !isDrawer && kind === 'bar' ? Math.max(0.06, lengthM / 2 + 0.005) : 0.06;
   const yForPosition =
     position === 'top'
       ? leafH / 2 - margin
       : position === 'bottom'
         ? -leafH / 2 + margin
         : position === 'side'
-          ? fallbackZ
+          ? Math.max(margin - leafH / 2, Math.min(fallbackZ, leafH / 2 - margin))
           : 0;
   // Drawer: centred horizontal bar near the top.
   if (isDrawer) {
