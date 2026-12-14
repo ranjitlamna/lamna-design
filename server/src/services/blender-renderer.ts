@@ -53,7 +53,7 @@ import { nativeRenderProgressFromLine, nativeRenderProgressReporter, type Native
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-const blenderAllocationFailure = /\b(?:EXR_ERR_OUT_OF_MEMORY|out of memory|not enough memory|std::bad_alloc)\b|Malloc returns null/i;
+const blenderAllocationFailure = /\b(?:EXR_ERR_OUT_OF_MEMORY|out of memory|not enough memory|std::bad_alloc)\b|\b[CM]alloc returns null\b/i;
 
 export type RenderEngine = 'eevee' | 'cycles-cpu' | 'cycles-gpu';
 export type CyclesDevice = 'cpu' | 'gpu' | 'unknown';

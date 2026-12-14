@@ -32,6 +32,7 @@ it.each([
   { firstError: 'EXR_ERR_OUT_OF_MEMORY', secondError: 'The Cycles GPU device failed', thirdError: undefined, count: 3, exitsSuccessfully: false },
   { firstError: 'out of memory during denoising', secondError: undefined, thirdError: undefined, count: 2, exitsSuccessfully: true },
   { firstError: 'out of memory during denoising', secondError: 'Malloc returns null', thirdError: 'Out of memory', count: 3, exitsSuccessfully: true },
+  { firstError: 'Calloc returns null: len=33177600 in Combined', secondError: undefined, thirdError: undefined, count: 2, exitsSuccessfully: false },
   { firstError: 'Asset file could not be read', secondError: undefined, thirdError: undefined, count: 1, exitsSuccessfully: false },
 ])('uses the same pinned render when recovering from $firstError ($count attempts)', async ({
   firstError, secondError, thirdError, count, exitsSuccessfully,
