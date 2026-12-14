@@ -571,17 +571,39 @@ RUG_MAPPED_SURFACES = {
 }
 
 
-def apply_satin_brass_optics(material, roughness):
+# Room-temperature optical constants fitted to D65/1931 linear RGB.
+# Querry Cu70Zn30, Karlsson-Ribbing austenitic stainless, Johnson-Christy Cr.
+CONDUCTOR_IOR = {
+    'brass': ((.438, .522, 1.124), (4.122, 2.664, 1.810)),
+    'stainless': ((2.406, 2.020, 1.652), (4.184, 3.640, 3.068)),
+    'chromium': ((3.246, 3.114, 2.286), (3.288, 3.336, 3.116)),
+}
+
+
+def apply_conductor_optics(material, surface, kind):
     if not hasattr(bpy.types, 'ShaderNodeBsdfMetallic'):
         return
-    # Cu70Zn30 measured by Querry (1985), fit in linear RGB under
-    # CIE D65 and the 1931 observer. Keep the catalog finish roughness.
     nodes, links = material.node_tree.nodes, material.node_tree.links
     conductor = nodes.new('ShaderNodeBsdfMetallic')
     conductor.fresnel_type = 'PHYSICAL_CONDUCTOR'
-    conductor.inputs['IOR'].default_value = (.438, .522, 1.124)
-    conductor.inputs['Extinction'].default_value = (4.122, 2.664, 1.810)
-    conductor.inputs['Roughness'].default_value = roughness
+    conductor.distribution = surface.distribution
+    ior, extinction = CONDUCTOR_IOR[kind]
+    conductor.inputs['IOR'].default_value = ior
+    conductor.inputs['Extinction'].default_value = extinction
+    anisotropy = surface.inputs.get('Anisotropic') or surface.inputs.get('Anisotropic IOR Level')
+    for old, new in ((surface.inputs['Roughness'], conductor.inputs['Roughness']),
+                     (anisotropy, conductor.inputs['Anisotropy']),
+                     (surface.inputs['Anisotropic Rotation'], conductor.inputs['Rotation'])):
+        if old is None:
+            continue
+        if old.is_linked:
+            links.new(old.links[0].from_socket, new)
+        else:
+            new.default_value = old.default_value
+    for name in ('Normal', 'Tangent'):
+        socket = surface.inputs[name]
+        if socket.is_linked:
+            links.new(socket.links[0].from_socket, conductor.inputs[name])
     links.new(conductor.outputs['BSDF'], nodes.get('Material Output').inputs['Surface'])
 
 
@@ -675,8 +697,6 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                 tangent.axis = 'Z'
                 links.new(tangent.outputs[0], bsdf.inputs['Tangent'])
                 anisotropy.default_value = .32
-        if finish == 'satin-brass':
-            apply_satin_brass_optics(mat, roughness)
         if finish == 'trowelled-clay':
             nodes, links = mat.node_tree.nodes, mat.node_tree.links
             position = nodes.new('ShaderNodeNewGeometry').outputs['Position']
@@ -1471,6 +1491,11 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
             coat.inputs[1].default_value = .7
             links.new(bsdf.inputs['Roughness'].links[0].from_socket, coat.inputs[0])
             links.new(coat.outputs[0], bsdf.inputs['Coat Roughness'])
+        if not clearcoat and finish == 'satin-brass':
+            apply_conductor_optics(mat, bsdf, 'brass')
+        if not clearcoat and metallic == 1 and finish in (
+                'brushed-steel', 'stainless-steel', 'circular-brushed-stainless'):
+            apply_conductor_optics(mat, bsdf, 'stainless')
     material_cache[key] = mat
     return mat
 
@@ -2022,13 +2047,14 @@ def import_supplier(item, lamp_output=1):
             for material in materials:
                 add_diffuse_transmission(material)
             if (model.get('catalogId') == 'built-in:decor:studio-arched-mixer'
-                    and model.get('url') == '/furniture/studio-arched-mixer.glb'
-                    and model.get('variant') == 'Satin brass'):
+                    and model.get('url') == '/furniture/studio-arched-mixer.glb'):
+                finishes = {'Satin brass': 'brass', 'Satin chrome': 'chromium', 'Polished chrome': 'chromium'}
                 for material in materials:
-                    if material.name.partition('.')[0] == 'Satin brass':
+                    kind = finishes.get(material.name.partition('.')[0])
+                    if kind is not None:
                         bsdf = material.node_tree.nodes.get('Principled BSDF')
                         if bsdf is not None:
-                            apply_satin_brass_optics(material, bsdf.inputs['Roughness'].default_value)
+                            apply_conductor_optics(material, bsdf, kind)
         if bpy.context.scene.get('lamna_refracted_shadows') and 'KHR_materials_transmission' in doc.get('extensionsUsed', ()):
             for obj in meshes:
                 if is_refractive_shadow_caster(obj):

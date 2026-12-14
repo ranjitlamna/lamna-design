@@ -83,7 +83,7 @@ export function homePropParts(catalogId: string, w: number, d: number, h: number
   } else if (id === 'acc-inset-sink') {
     // The placement datum is the finished countertop. The bowl drops through its cutout.
     const bowl = part('cylinder',0,3-h/2,0,w,h,d,'#bcc1c1',.22,1);
-    if (supplierVariant === circularBrushedStainlessFinish) bowl.finish = 'circular-brushed-stainless';
+    bowl.finish = supplierVariant === circularBrushedStainlessFinish ? 'circular-brushed-stainless' : 'stainless-steel';
     bowl.profile = [[0,-.49],[.29,-.49],[.37,-.44],[.421,-.31],[.463,.45],[.48,.475],
       [.498,.475],[.50,.495],[.498,.50],[.476,.50],[.453,.47],[.41,-.28],[.36,-.41],[.29,-.46],[0,-.46]];
     part('cylinder',0,3-.95*h,0,80,3,80,'#565b5c',.25,.9);
