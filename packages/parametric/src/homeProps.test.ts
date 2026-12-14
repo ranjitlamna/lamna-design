@@ -738,6 +738,29 @@ it('drapes across the bundled sofa arm without changing the standalone throw mes
   expect(drapedLinenMesh(part, [])).toBeUndefined();
 });
 
+it('supports a hanging throw on a scaled round ottoman', () => {
+  const seat = { ...placeCatalogDecor(entry('studio-pleated-linen-ottoman'), room, point, 'ottoman'), scale: .92 };
+  const item = {
+    ...placeCatalogDecor(entry('acc-throw'), room, point, 'throw'),
+    position: { x: seat.position.x + 65, y: seat.position.y + 118 },
+    z: seat.z + 346.76,
+    orientation: 49,
+    sizeFactors: { width: 1.12, depth: .57, height: .54 },
+  };
+  const fitted = catalogFurnitureParts(item)[0]!;
+  const hanging = { ...fitted, beddingDrape: 'hanging' as const };
+  expect(drapedLinenMesh(fitted, [seat])).toBeUndefined();
+  expect(drapedLinenMesh(hanging, [])).toBeUndefined();
+
+  const mesh = drapedLinenMesh(hanging, [seat])!;
+  expect(mesh.indices).toEqual(bedLinenMesh('throw').indices);
+  const heights = mesh.positions.filter((_, index) => index % 3 === 1)
+    .map(height => hanging.center[1] + height * hanging.size[1]);
+  expect(Math.max(...heights)).toBeGreaterThan(seat.z + 453 * seat.scale);
+  expect(Math.min(...heights)).toBeGreaterThanOrEqual(1.99);
+  expect(Math.min(...heights)).toBeLessThan(seat.z + 100);
+});
+
 it('hangs a throw over a sofa arm without stretching the free hem across adjacent rows', () => {
   const sofa = { ...placeCatalogDecor(entry('studio-sofa-cloud'), room, point, 'sofa'), scale: 1.04 };
   const position = { x: point.x + 1055, y: point.y + 330 };

@@ -44,6 +44,27 @@ export function sofaSurfaceHeight(sofa: DecorInstance, x: number, z: number): nu
   return sofa.z + height/weight/(imported ? 65535 : 255)*model.defaultHeight*sofa.scale*(sofa.sizeFactors?.height ?? 1);
 }
 
+const ottomanDrapeProfile = [[0, 453], [.65, 452.5], [.8, 450], [.9, 447], [.96, 444], [1, 438], [1.032, 433]] as const;
+
+/** Cushion profile measured on the bundled ottoman, with a bridge over the rolled edge. */
+function ottomanDrapeSurfaceHeight(item: DecorInstance, x: number, z: number): number | undefined {
+  if (item.catalogItemId !== 'built-in:decor:studio-pleated-linen-ottoman' || item.catalogModel?.modelUrl) return;
+  const fit = furnitureModelFit(item);
+  if (!fit) return;
+  const angle = item.orientation * Math.PI / 180;
+  const c = Math.cos(angle), s = Math.sin(angle);
+  const dx = x - item.position.x, dz = z - item.position.y;
+  const radius = Math.hypot(2 * (c * dx - s * dz) / fit.width, 2 * (s * dx + c * dz) / fit.depth);
+  if (radius > 1.032) return;
+  // The outer allowance lets a woven edge bridge the rolled cushion seam.
+  const rings = ottomanDrapeProfile;
+  const upperIndex = Math.max(1, rings.findIndex(([position]) => radius <= position));
+  const [innerRadius, innerHeight] = rings[upperIndex - 1]!;
+  const [outerRadius, outerHeight] = rings[upperIndex]!;
+  const fraction = (radius - innerRadius) / (outerRadius - innerRadius);
+  return fit.bottom + (innerHeight + fraction * (outerHeight - innerHeight)) * fit.height / 453;
+}
+
 type SurfaceHeight = (x: number, z: number) => number | undefined;
 
 function freeHemFlute(along: number, phase: number): number {
@@ -193,12 +214,17 @@ export function drapedLinenMesh(part: FurniturePart, decor: readonly DecorInstan
   const intendedHeight = cushion ? cy - h / 2 : cy + h * .32;
   let surface: SurfaceHeight | undefined;
   let layeredThrow = false;
+  let roundSeat = false;
   let bedSurface: SurfaceHeight | undefined;
   let hangingFootprint: { halfWidth: number; halfDepth: number; x: number; y: number; yaw: number } | undefined;
   for (const item of decor) {
-    const seat = sofaSurfaceHeight(item, cx, cz);
+    const ottoman = part.linen === 'throw' && part.beddingDrape === 'hanging'
+      ? ottomanDrapeSurfaceHeight(item, cx, cz) : undefined;
+    const seat = ottoman ?? sofaSurfaceHeight(item, cx, cz);
     if (seat !== undefined && Math.abs(seat - intendedHeight) < 160) {
-      surface = (x, z) => sofaSurfaceHeight(item, x, z);
+      roundSeat = ottoman !== undefined;
+      surface = roundSeat ? (x, z) => ottomanDrapeSurfaceHeight(item, x, z)
+        : (x, z) => sofaSurfaceHeight(item, x, z);
       if (part.linen === 'throw' && part.beddingDrape === 'hanging') {
         const fit = furnitureModelFit(item);
         if (fit) hangingFootprint = {
@@ -292,8 +318,8 @@ export function drapedLinenMesh(part: FurniturePart, decor: readonly DecorInstan
           const exitZ = stepZ === 0 ? Infinity : (Math.sign(stepZ) * hangingFootprint.halfDepth - fromZ) / stepZ;
           // The duvet's sampled top can end before the frame. Keep the
           // vertical skirt outside the frame, even over a rounded corner.
-          const furnitureExit = Math.max(inside, Math.min(exitX, exitZ));
-          const bendRadius = bedSurface ? 34 : 52;
+          const furnitureExit = roundSeat ? inside : Math.max(inside, Math.min(exitX, exitZ));
+          const bendRadius = roundSeat ? 27 : bedSurface ? 34 : 52;
           const freeLength = Math.max(0, (1 - furnitureExit) * distance - radius);
           const angle = Math.min(Math.PI / 2, freeLength / bendRadius);
           fall = bendRadius * (1 - Math.cos(angle)) + Math.max(0, freeLength - bendRadius * angle);
