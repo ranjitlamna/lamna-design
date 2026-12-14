@@ -54,7 +54,7 @@ describe('kitchen collection', () => {
   it('gives a microwave a keypad, an oven a pull and an espresso machine a drip tray', () => {
     const parts = (slug: string) => catalogFurnitureParts(atOrigin('built-in:decor:' + slug));
     expect(parts('app-mw-built').filter((p) => p.color === '#909398')).toHaveLength(12);
-    expect(parts('app-oven-built').some((p) => p.metalness === 0.8 && p.size[0] > 450)).toBe(true);
+    expect(parts('app-oven-built').some((p) => p.finish === 'brushed-steel' && p.metalness === 1 && p.size[0] > 450)).toBe(true);
     expect(parts('collection-espresso-2-0-0').filter((p) => p.color === '#19232b').length).toBeGreaterThan(7);
     expect(parts('collection-bottom-2-0-0').filter((p) => p.finish === 'brushed-steel')).toHaveLength(2);
   });
@@ -64,7 +64,7 @@ describe('kitchen collection', () => {
       const model = atOrigin('built-in:decor:' + slug);
       const parts = catalogFurnitureParts({ ...model, orientation: 90, z: 760, scale: .92 });
       const glass = parts.filter((p) => p.color === '#161f27');
-      const pulls = parts.filter((p) => p.finish === 'brushed-steel' && p.metalness === .8);
+      const pulls = parts.filter((p) => p.finish === 'brushed-steel' && p.color === '#aeb3b5' && p.metalness === 1);
       const rim = parts.filter((p) => p.color === '#19232b' && p.size[2] === 0.028 * 560 * .92);
       const front = (p: (typeof parts)[number]) => p.center[0] + p.size[2] / 2;
       expect(glass).toHaveLength(compartments);
@@ -92,8 +92,8 @@ describe('kitchen collection', () => {
       const panes = parts.filter(part => part.finish === 'oven-door-glass');
       expect(panes).toHaveLength(compartments);
       expect(opaque.some(part => part.finish === 'oven-door-glass')).toBe(false);
-      expect(parts.filter(part => part.finish === 'brushed-steel' && part.metalness === 0.8)).toEqual(
-        opaque.filter(part => part.finish === 'brushed-steel' && part.metalness === 0.8),
+      expect(parts.filter(part => part.finish === 'brushed-steel' && part.color === '#aeb3b5' && part.metalness === 1)).toEqual(
+        opaque.filter(part => part.finish === 'brushed-steel' && part.color === '#aeb3b5' && part.metalness === 1),
       );
       for (const pane of panes) {
         expect(pane.size[2]).toBeCloseTo(5);

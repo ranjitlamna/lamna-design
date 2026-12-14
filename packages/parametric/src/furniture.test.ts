@@ -449,6 +449,9 @@ it.each(['strip', 'linear'])('uses one downward diffuser for a resized catalogue
 it.each(['app-fridge-2d', 'app-fridge-2d-l'])('applies enamel to %s doors and keeps the pulls in steel', name => {
   const item = { id: 'fridge', catalogItemId: 'built-in:decor:' + name, position: { x: 500, y: 250 }, z: 0, orientation: 90, scale: 1 };
   const original = catalogFurnitureParts(item);
+  const brushed = original.filter(part => part.finish === 'brushed-steel');
+  expect(brushed).toHaveLength(4);
+  expect(brushed.every(part => part.metalness === 1)).toBe(true);
   expect(furnitureFinishVariants(item)).toContain('Warm white enamel');
   const enamel = catalogFurnitureParts({ ...item, supplierVariant: 'Warm white enamel' });
   expect(enamel.map(part => [part.size, part.center, part.yaw])).toEqual(original.map(part => [part.size, part.center, part.yaw]));

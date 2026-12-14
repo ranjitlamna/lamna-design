@@ -1160,5 +1160,12 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
       break;
     }
   }
+  // The stock bare brushed finish uses only the metal lobe. Saved tints and
+  // named appliance finishes keep their selected material response.
+  if (!item.tint && !item.supplierVariant && !item.catalogModel?.modelUrl) {
+    for (const part of parts) {
+      if (part.finish === 'brushed-steel') part.metalness = 1;
+    }
+  }
   return parts;
 }
