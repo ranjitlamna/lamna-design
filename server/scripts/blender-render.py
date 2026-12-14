@@ -5760,6 +5760,18 @@ def diffuse_sky_image(image):
     return filtered
 
 
+def environment_chroma(nodes, links, color, saturation):
+    if saturation >= 1:
+        return color
+    luminance = nodes.new('ShaderNodeRGBToBW')
+    links.new(color, luminance.inputs[0])
+    blend = nodes.new('ShaderNodeMixRGB')
+    blend.inputs[0].default_value = saturation
+    links.new(luminance.outputs[0], blend.inputs[1])
+    links.new(color, blend.inputs[2])
+    return blend.outputs[0]
+
+
 def configure_world(scene, interior_eevee_daylight=False):
     lighting = scene.get("lighting") or {}
     preset_name = (lighting.get("timeOfDay") or "noon").lower()
@@ -5838,16 +5850,8 @@ def configure_world(scene, interior_eevee_daylight=False):
                 backdrop_ev -= float(merged.get('exposure', 0))
             backdrop_strength = camera_sky.inputs['Strength']
             backdrop_strength.default_value = 2 ** backdrop_ev
-            backdrop_color = backdrop_tex.outputs['Color']
             backdrop_chroma = merged.get('backdropColorPercent', 100) / 100
-            if backdrop_chroma < 1:
-                luminance = nodes.new('ShaderNodeRGBToBW')
-                links.new(backdrop_color, luminance.inputs[0])
-                blend = nodes.new('ShaderNodeMixRGB')
-                blend.inputs[0].default_value = backdrop_chroma
-                links.new(luminance.outputs[0], blend.inputs[1])
-                links.new(backdrop_color, blend.inputs[2])
-                backdrop_color = blend.outputs[0]
+            backdrop_color = environment_chroma(nodes, links, backdrop_tex.outputs['Color'], backdrop_chroma)
             reflection_color = backdrop_color
             if (merged.get('protectBackdropHighlights') and merged.get('backdropHighlightMode') == 'rolloff'
                     and preset_name != 'night'
@@ -5884,6 +5888,15 @@ def configure_world(scene, interior_eevee_daylight=False):
                 links.new(glass_path.outputs[0], visible_path.inputs[1])
                 camera_path = visible_path.outputs[0]
                 if merged.get('backdropReflections'):
+                    if backdrop_image == original_sky and sky_image != original_sky:
+                        # Keep the photographic sun visible through the window.
+                        # Its removed radiance must not return in reflected paths.
+                        filtered_backdrop = nodes.new('ShaderNodeTexEnvironment')
+                        filtered_backdrop.image = sky_image
+                        vector = backdrop_tex.inputs['Vector']
+                        if vector.is_linked:
+                            links.new(vector.links[0].from_socket, filtered_backdrop.inputs['Vector'])
+                        reflection_color = environment_chroma(nodes, links, filtered_backdrop.outputs['Color'], backdrop_chroma)
                     # A visible specular chain can include glazing between the
                     # reflector and the sky. Keep diffuse bounces on the light sky.
                     glossy = nodes.new('ShaderNodeMath')
