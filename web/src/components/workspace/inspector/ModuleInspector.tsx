@@ -987,6 +987,7 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
                 <option value="powder-coated-black">Powder-coated black</option>
                 <option value="satin-brass">Satin brass</option>
                 <option value="satin-bronze">Satin bronze</option>
+                <option value="commercial-bronze">Natural bronze (C22000)</option>
               </select>
             </label>
             <NumberField label="Glass frame width" value={style.glassFrameWidthMm}

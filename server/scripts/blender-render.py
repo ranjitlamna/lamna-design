@@ -579,6 +579,8 @@ RUG_MAPPED_SURFACES = {
 # Querry Cu70Zn30, Karlsson-Ribbing austenitic stainless, Johnson-Christy Cr.
 CONDUCTOR_IOR = {
     'brass': ((.438, .522, 1.124), (4.122, 2.664, 1.810)),
+    # Cu90Zn10, Querry (1985), integrated with D65 and the 1931 2-degree observer.
+    'commercial-bronze': ((.236, .578, 1.032), (4.614, 2.360, 1.888)),
     'stainless': ((2.406, 2.020, 1.652), (4.184, 3.640, 3.068)),
     'chromium': ((3.246, 3.114, 2.286), (3.288, 3.336, 3.116)),
 }
@@ -1499,6 +1501,8 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                 links.new(coat.outputs[0], bsdf.inputs['Coat Roughness'])
         if not clearcoat and finish == 'satin-brass':
             apply_conductor_optics(mat, bsdf, 'brass')
+        if not clearcoat and finish == 'commercial-bronze':
+            apply_conductor_optics(mat, bsdf, 'commercial-bronze')
         if not clearcoat and metallic == 1 and finish in (
                 'brushed-steel', 'stainless-steel', 'circular-brushed-stainless'):
             apply_conductor_optics(mat, bsdf, 'stainless')
