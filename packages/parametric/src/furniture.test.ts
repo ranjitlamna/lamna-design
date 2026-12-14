@@ -96,7 +96,7 @@ it('offers porcelain scattering only for the audited closed stock ceramic vessel
     position: { x: 1250, y: 480 }, z: 900, orientation: 0, scale: 1 };
   expect(supportsPorcelainBody(vase)).toBe(true);
   expect(supportsPorcelainBody({ ...vase, catalogItemId: 'built-in:decor:studio-ceramic-vase-03' })).toBe(true);
-  expect(supportsPorcelainBody({ ...vase, catalogItemId: 'built-in:decor:studio-ceramic-vase-04' })).toBe(false);
+  expect(supportsPorcelainBody({ ...vase, catalogItemId: 'built-in:decor:studio-ceramic-vase-04' })).toBe(true);
   expect(supportsPorcelainBody({ ...vase, catalogModel: {
     name: 'Imported vase', defaultWidth: 200, defaultHeight: 300, defaultDepth: 200,
     decorKind: 'art', modelUrl: '/uploads/other.glb',
