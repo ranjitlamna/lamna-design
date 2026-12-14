@@ -284,6 +284,75 @@ function bed(style,w,d,h,m,relaxedDuvet) {
       for(const s of [-1,1])box(s*(frame/2+(w-frame)/4),surface,headZ+.15,(w-frame)*.39,.09,.35,m.wood);break;
   }
 }
+function weltedCloudSeat(x, y, z, width, height, depth, mat, index) {
+  const cornerSegments = 14;
+  const halfWidth = width / 2;
+  const halfDepth = depth / 2;
+  const halfHeight = height / 2;
+  const edgeRadius = .078;
+  // Match each horizontal cross-section of the original round cushion shell.
+  // The narrow welt follows the upper boxing instead of widening the seat beside its neighbours.
+  const levels = [-.50, -.48, -.44, -.38, -.31, -.22, -.12, 0, .12, .19, .216, .236, .254,
+    .273, .293, .317, .35, .385, .421, .453, .476, .492, .4998];
+  const outline = [];
+  for (let quarter = 0; quarter < 4; quarter++) {
+    const horizontalSign = quarter < 2 ? 1 : -1;
+    const depthSign = quarter === 0 || quarter === 3 ? -1 : 1;
+    for (let step = 0; step <= cornerSegments; step++) {
+      const angle = (quarter - 1 + step / cornerSegments) * Math.PI / 2;
+      outline.push([horizontalSign, depthSign, angle]);
+    }
+  }
+  const positions = [];
+  for (const level of levels) {
+    const elevation = level * height;
+    const distance = Math.max(0, Math.abs(elevation) - (halfHeight - edgeRadius));
+    const sectionRadius = Math.sqrt(Math.max(.00000004, edgeRadius ** 2 - distance ** 2));
+    const welt = .0018 * Math.exp(-(((level - .250) / .016) ** 2))
+      - .0011 * Math.exp(-(((level - .282) / .015) ** 2));
+    const radius = Math.min(edgeRadius, sectionRadius + welt);
+    for (const [signX, signZ, angle] of outline) {
+      const u = signX * (halfWidth - edgeRadius) + radius * Math.cos(angle);
+      const v = signZ * (halfDepth - edgeRadius) + radius * Math.sin(angle);
+      positions.push(u, elevation, v);
+    }
+  }
+  for (const fraction of [.87, .60, .29]) {
+    for (const [signX, signZ, angle] of outline) {
+      const u = fraction * (signX * (halfWidth - edgeRadius) + .001 * Math.cos(angle));
+      const v = fraction * (signZ * (halfDepth - edgeRadius) + .001 * Math.sin(angle));
+      const settling = .004 * (1 - fraction ** 2);
+      const fold = .00055 * (1 - fraction)
+        * Math.cos(2 * Math.PI * u / width + index * .7)
+        * Math.cos(Math.PI * v / depth);
+      positions.push(u, halfHeight - settling + fold, v);
+    }
+  }
+  const indices = [];
+  const ringSize = outline.length;
+  const ringCount = positions.length / (3 * ringSize);
+  for (let ring = 0; ring < ringCount - 1; ring++) {
+    for (let i = 0; i < ringSize; i++) {
+      const a = ring * ringSize + i;
+      const b = ring * ringSize + (i + 1) % ringSize;
+      indices.push(a, a + ringSize, b, b, a + ringSize, b + ringSize);
+    }
+  }
+  const bottom = positions.length / 3;
+  positions.push(0, -halfHeight, 0);
+  const top = positions.length / 3;
+  positions.push(0, halfHeight - .004, 0);
+  const upperStart = (ringCount - 1) * ringSize;
+  for (let i = 0; i < ringSize; i++) {
+    const next = (i + 1) % ringSize;
+    indices.push(bottom, i, next, top, upperStart + next, upperStart + i);
+  }
+  const seat = new T.BufferGeometry();
+  seat.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
+  seat.setIndex(indices);
+  seat.computeVertexNormals();
+  put(seat, mat, x, y, z);
+}
 function sofa(style,w,d,h,m,roundedArms) {
   const extended=['chaise','corner','pit'].includes(style);
   const arm=['slipper','bolster','rail','openframe'].includes(style)?.055:(style==='cloud'?.21:.14);
@@ -324,7 +393,9 @@ function sofa(style,w,d,h,m,roundedArms) {
     for(const dx of [-span*.4,span*.4])for(const dz of [-depth*.36,depth*.36])
       beam([x+dx*.98,0,z+dz],[x+dx,leg+.035,z+dz],.021,m.wood,.038);
     box(x,(leg+seatTop-.14)/2,z,span+.013,seatTop-.14-leg,depth-.09,m.fabric,.045);
-    if(style!=='track' && style!=='bolster')
+    if (style === 'cloud') {
+      weltedCloudSeat(x, seatTop - .082, z + .037, span - .006, .164, depth - .12, m.fabric, i);
+    } else if (style !== 'track' && style !== 'bolster')
       box(x,seatTop-.082,z+.037,span-.006,.164,depth-.12,m.fabric,style==='cloud'?.078:.055);
     if(!highBack){
       box(x,(h+seatTop)/2-.055,rear+.045,span+.012,h-seatTop+.095,.17,m.fabric,.082,-.12);
