@@ -3,7 +3,15 @@ import { backSpec, shelfCenterZMm, shelfDepthMm, shelfFrontRevealMm, shelfSpanMm
 import { resolveCabinetStack, type CabinetStackStyle } from './cabinetStack.js';
 import { architecturalLightGeometry } from './lighting.js';
 
-export const wardrobeRailFinish = { color: '#9ca3af', metalness: .72, roughness: .35 };
+const wardrobeRailFinishes = {
+  standard: { materialName: 'Satin wardrobe hardware', color: '#9ca3af', metalness: .72, roughness: .35 },
+  'satin-brass': { materialName: 'satin-brass', color: '#d9b77a', metalness: 1, roughness: .32 },
+  'matte-black': { materialName: 'matte-black', color: '#242326', metalness: 0, roughness: .45 },
+} as const;
+
+export function wardrobeRailFinish(finish?: WardrobeInternal['railFinish']) {
+  return wardrobeRailFinishes[finish ?? 'standard'];
+}
 
 /** The hanging rail sits inside the opening, in cabinet-local millimetres. */
 export function wardrobeRail(mod: Module, insert: WardrobeInternal, style?: CabinetStackStyle) {

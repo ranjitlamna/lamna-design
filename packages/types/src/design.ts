@@ -702,6 +702,7 @@ export const WardrobeInternalSchema = z.object({
   rodHeightFromBottomMm: nonNegativeDim.optional(),
   /** Rod diameter (mm), default 25. */
   rodDiameterMm: positiveDim.optional(),
+  railFinish: z.enum(['satin-brass', 'matte-black']).optional(),
   boardDepthMm: positiveDim.optional(),
   boardThicknessMm: positiveDim.optional(),
   /** Partition / strip body material slug (T-W5b / T-W5c). */

@@ -4677,7 +4677,9 @@ def build_scene(scene, use_ies=True):
                 rotation=(0, math.pi / 2, -rot))
             rail = bpy.context.object
             rail.name = 'Wardrobe hanging rail'
-            rail.data.materials.append(make_pbr_material(rail.name, m['color'], m['roughness'], m['metallic']))
+            finish = m.get('materialName', '')
+            rail.data.materials.append(make_pbr_material(rail.name, m['color'], m['roughness'],
+                                                        m['metallic'], finish=finish if finish == 'satin-brass' else ''))
             for face in rail.data.polygons:
                 face.use_smooth = len(face.vertices) == 4
             continue

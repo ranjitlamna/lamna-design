@@ -4674,8 +4674,10 @@ function WardrobeInsertsInModule({
             case 'divisional-shutter':
               return mat(wi.insertMaterial ? colorForMaterial(wi.insertMaterial) : '#a8a29e', { roughness: 0.55 });
             case 'hanger-rod':
-            case 'clothing-rail':
-              return mat(wardrobeRailFinish.color, wardrobeRailFinish);
+            case 'clothing-rail': {
+              const { color, metalness, roughness } = wardrobeRailFinish(wi.railFinish);
+              return mat(color, { metalness, roughness });
+            }
             case 'led-strip':
               return mat('#e8e8e5', { roughness: .42 });
             default:

@@ -42,6 +42,12 @@ describe('moduleToBlenderBoxes', () => {
     expect(box!.y).toBeGreaterThan(1400);
     expect(box!.y).toBeLessThan(1600);
     expect(rails([{ ...rod, kind: 'clothing-rail' }])).toEqual([box]);
+    const brass = WardrobeInternalSchema.parse({ ...rod, railFinish: 'satin-brass' });
+    expect(rails([brass])).toEqual([{ ...box!, materialName: 'satin-brass',
+      color: '#d9b77a', roughness: .32, metallic: 1 }]);
+    const coated = WardrobeInternalSchema.parse({ ...rod, kind: 'clothing-rail', railFinish: 'matte-black' });
+    expect(rails([coated])).toEqual([{ ...box!, materialName: 'matte-black',
+      color: '#242326', roughness: .45, metallic: 0 }]);
   });
   it('honours dedicated skirting stock with an inherited cabinet liner', () => {
     const inner = { id: 7, name: 'Alimo 8080 SF' };

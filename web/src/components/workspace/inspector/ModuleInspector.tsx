@@ -1571,6 +1571,21 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
                       max={60}
                       step={1}
                     />
+                    <label className="flex flex-col gap-1 text-xs">
+                      Rail finish
+                      <select
+                        className="ws-input"
+                        data-testid={`rail-finish-${w.id}`}
+                        value={w.railFinish ?? ''}
+                        onChange={event => updateWardrobeInternal(roomId, w.id, {
+                          railFinish: (event.target.value || undefined) as WardrobeInternal['railFinish'],
+                        })}
+                      >
+                        <option value="">Standard satin</option>
+                        <option value="satin-brass">Satin brass</option>
+                        <option value="matte-black">Matte black</option>
+                      </select>
+                    </label>
                   </>
                 )}
                 {(w.kind === 'vertical-divider' || w.kind === 'horizontal-partition' || w.kind === 'shelf') && (

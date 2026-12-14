@@ -432,10 +432,11 @@ export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Pu
     }
     const rail = wardrobeRail(mod, insert, style);
     if (rail) {
+      const finish = wardrobeRailFinish(insert.railFinish);
       const box = solidToBox(mod, { origin: rail.origin, boxSize: [rail.length, rail.diameter, rail.diameter],
-        material: 'Satin wardrobe hardware' }, center);
-      boxes.push({ ...box, wardrobeRail: true, color: wardrobeRailFinish.color,
-        roughness: wardrobeRailFinish.roughness, metallic: wardrobeRailFinish.metalness });
+        material: finish.materialName }, center);
+      boxes.push({ ...box, wardrobeRail: true, color: finish.color,
+        roughness: finish.roughness, metallic: finish.metalness });
     }
   }
   const yaw = mod.orientation ?? 0;
