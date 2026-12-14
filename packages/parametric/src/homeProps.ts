@@ -198,7 +198,8 @@ export function homePropParts(catalogId: string, w: number, d: number, h: number
         [.41,-.12],[.31,.10],[.18,.22],[.15,.26],[.15,.46],[.14,.5],[0,.5]];
       const shade = addBulb(x,bulbY,z,globe,globe,globe,count);
       if (lamp?.globeFinish) {
-        shade.finish = lamp.globeFinish === 'etched' ? 'pendant-etched-globe' : 'pendant-clear-globe';
+        shade.finish = lamp.globeFinish === 'clear' ? 'pendant-clear-globe' : 'pendant-etched-globe';
+        if (lamp.globeFinish === 'high-haze') shade.highHazeGlobe = true;
         const capsule = Math.min(55, globe * .30);
         const stemBottom = bulbY + capsule / 2;
         const stemTop = fitterTop - fitterHeight;

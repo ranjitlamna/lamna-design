@@ -1766,7 +1766,7 @@ const FurnitureLampSchema = z.object({
   on: z.boolean(),
   lumens: z.number().min(1).max(5000),
   kelvin: z.number().min(1800).max(6500),
-  globeFinish: z.enum(['clear', 'etched']).optional(),
+  globeFinish: z.enum(['clear', 'etched', 'high-haze']).optional(),
   globeDistribution: z.literal('downward').optional(),
   iesUrl: z.string().max(300_000).optional(),
   iesFileName: z.string().max(255).optional(),

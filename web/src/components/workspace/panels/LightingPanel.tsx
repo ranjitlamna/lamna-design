@@ -220,11 +220,12 @@ export function LightingPanel({ pick, setPick }: { pick: string; setPick: (id: s
                 onChange={event => {
                   const finish = event.target.value;
                   updateDecor(room.id, item.id, { lamp: { ...lamp,
-                    globeFinish: finish === 'clear' || finish === 'etched' ? finish : undefined } });
+                    globeFinish: finish === 'clear' || finish === 'etched' || finish === 'high-haze' ? finish : undefined } });
                 }}>
                 <option value="opal">Opal</option>
                 <option value="clear">Clear glass with visible bulb</option>
                 <option value="etched">Etched glass</option>
+                <option value="high-haze">High-haze etched glass</option>
               </select>
             </Field>}
             {supportsPendantGlobeFinish(item) && <fieldset className="min-w-0">

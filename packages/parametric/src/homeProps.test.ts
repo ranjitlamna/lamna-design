@@ -428,6 +428,9 @@ it.each(['lt-pendant-large', 'lt-chandelier-linear'])('keeps the optical sources
   const etched = DecorInstanceSchema.parse({ ...clear, lamp: { ...clear.lamp, globeFinish: 'etched' } });
   expect(catalogFurnitureParts(etched)).toEqual(candidate.map(part => part.finish === 'pendant-clear-globe'
     ? { ...part, finish: 'pendant-etched-globe' } : part));
+  const highHaze = DecorInstanceSchema.parse({ ...etched, lamp: { ...etched.lamp, globeFinish: 'high-haze' } });
+  expect(catalogFurnitureParts(highHaze)).toEqual(catalogFurnitureParts(etched).map(part =>
+    part.finish === 'pendant-etched-globe' ? { ...part, highHazeGlobe: true } : part));
 });
 
 it('resizes the curtain fabric and rail span while preserving hardware cross sections', () => {

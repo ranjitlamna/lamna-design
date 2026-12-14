@@ -3016,8 +3016,8 @@ function ProceduralFurniture({ inst, decor }: { inst: DecorInstance; decor?: Dec
     <mesh key={index} position={[part.center[0]*M, part.center[1]*M, part.center[2]*M]}
       scale={[part.size[0]*M, part.size[1]*M, part.size[2]*M]} receiveShadow>
       <meshPhysicalMaterial color="#e5edf1"
-        roughness={part.finish === 'pendant-etched-globe' ? .24 : .08}
-        opacity={part.finish === 'pendant-etched-globe' ? .48 : .22} transparent depthWrite={false} />
+        roughness={part.highHazeGlobe ? .388 : part.finish === 'pendant-etched-globe' ? .24 : .08}
+        opacity={part.highHazeGlobe ? .7 : part.finish === 'pendant-etched-globe' ? .48 : .22} transparent depthWrite={false} />
       <sphereGeometry args={[0.5, 24, 16]} />
     </mesh>
   ) : (

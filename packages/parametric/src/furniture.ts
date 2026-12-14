@@ -538,6 +538,7 @@ export interface FurniturePart {
   metalness?: number;
   clearcoat?: number;
   coatRoughness?: number;
+  highHazeGlobe?: true;
   finish?: 'wood' | 'stained-teak-veneer' | 'rug-binding' | 'rug-pile' | 'rug-heathered-pile' | 'rug-chevron-weave' | 'rug-scanned-wool' | 'brushed-steel' | 'stainless-steel' | 'circular-brushed-stainless' | 'appliance-enamel' | 'lamp-shade' | 'mattress-ticking' | 'pendant-clear-globe' | 'pendant-etched-globe' | 'pendant-inner-lamp' | 'oven-door-glass';
   veneerRoughnessOverride?: true;
   rugTextureScalePercent?: number;
@@ -883,6 +884,7 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
         }
         placed.emission = p.emission;
         placed.finish = p.finish ?? placed.finish;
+        if (p.highHazeGlobe) placed.highHazeGlobe = true;
         if (p.finish === 'pendant-inner-lamp' && p.emission) {
           placed.emission = p.emission * diffuserAreaM2(p.size) / diffuserAreaM2(placed.size);
         }

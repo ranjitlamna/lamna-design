@@ -4170,8 +4170,10 @@ def cabinet_shadow_color(nodes, links, ior, tint=None, thickness_mm=5, parallel=
     return curve.outputs['Color']
 
 
-def cabinet_glazing(etched=False, tint=None, thickness_mm=5, parallel=True, roughness=None, coating=None):
+def cabinet_glazing(etched=False, tint=None, thickness_mm=5, parallel=True, roughness=None, coating=None, high_haze=False):
     name = 'Etched pendant glass' if etched else 'Clear cabinet glass'
+    if high_haze:
+        name = 'High-haze etched pendant glass'
     if tint:
         name = f'Tinted cabinet glass {tint} {thickness_mm:g} {parallel}'
     elif not parallel:
@@ -4195,8 +4197,12 @@ def cabinet_glazing(etched=False, tint=None, thickness_mm=5, parallel=True, roug
         surface.inputs['Thin Film Thickness'].default_value = 550 / (4 * film_ior)
     surface.inputs['Transmission Weight'].default_value = 1
     surface.inputs['IOR'].default_value = 1.5
-    surface.inputs['Roughness'].default_value = roughness if roughness is not None else .24 if etched else .055
-    if not etched and not tint:
+    default_roughness = .388 if high_haze else .24 if etched else .055
+    surface.inputs['Roughness'].default_value = default_roughness if roughness is None else roughness
+    if high_haze and not tint:
+        # Match the broad and narrow transmission of a measured high-haze coupon.
+        surface.inputs['Base Color'].default_value = (.975, .975, .975, 1)
+    elif not etched and not tint:
         surface.inputs['Base Color'].default_value = (1, 1, 1, 1)
     cycles = bpy.context.scene.render.engine == 'CYCLES'
     if tint and cycles:
@@ -4918,7 +4924,8 @@ def build_scene(scene, use_ies=True):
                 shell.offset = -1
                 # Clear globes in EEVEE use the thin-glass reflection and
                 # transparency split instead of a nested refraction trace.
-                shade = window_glazing('clear') if not use_ies and not etched_globe else cabinet_glazing(etched=etched_globe)
+                shade = (window_glazing('clear') if not use_ies and not etched_globe
+                         else cabinet_glazing(etched=etched_globe, high_haze=bool(part.get('highHazeGlobe'))))
                 # The analytic distribution already represents light leaving the fixture.
                 obj.visible_shadow = False
                 obj.visible_diffuse = False
