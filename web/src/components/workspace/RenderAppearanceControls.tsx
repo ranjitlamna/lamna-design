@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { LIGHT_DEFAULTS, drawingUnitNumbers, furnitureLampSettings, panelEdgeBandSurface, panelFinishKey, panelInnerFace, panelsOf, placedFurnitureModel, WALNUT_VENEER_FINISHES, walnutVeneerFinish } from '@lamna/parametric';
+import { LIGHT_DEFAULTS, drawingUnitNumbers, furnitureLampSettings, panelEdgeBandSurface, panelFinishKey, panelInnerFace, panelsOf, placedFurnitureModel, OAK_FRONT_FINISHES, oakFrontFinish, WALNUT_VENEER_FINISHES, walnutVeneerFinish } from '@lamna/parametric';
 import { EdgeBandSheenSchema, PanelSheenSchema, type Space } from '@lamna/types';
 import { useDesignStore } from '../../stores/design.store';
 import { moduleDisplayName } from '../../lib/moduleDisplayName';
@@ -67,6 +67,9 @@ function CabinetFinish({ room, designId }: { room: Space; designId: string }) {
   const part = parts.find(p => p.id === partId) ?? parts.find(p => p.frontKey) ?? parts[0];
   if (!unit) return null;
   const key = part && panelFinishKey(part);
+  const oak = part?.frontKey && !part.shutterFace && !part.localMaterialId &&
+    !part.panelMaterials?.outer && !part.panelMaterials?.inner && (!style?.doorStyle || style.doorStyle === 'slab')
+    ? oakFrontFinish(part.material) : undefined;
   const walnut = part && !part.frontKey && !part.localMaterialId && !part.panelMaterials?.outer && !part.panelMaterials?.inner
     ? walnutVeneerFinish(part.material) : undefined;
   const sides: Array<'outer' | 'inner' | 'edge'> = ['outer'];
@@ -81,6 +84,19 @@ function CabinetFinish({ room, designId }: { room: Space; designId: string }) {
     {part && key && <><label>Cabinet panel<select className="ws-input block w-full" value={part.id} onChange={e => setPartId(e.target.value)}>
       {parts.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
     </select></label>
+    {oak && <label>Oak veneer finish
+      <select aria-label="Oak veneer finish" className="ws-input block w-full" value={oak} onChange={event => {
+        const store = useDesignStore.getState();
+        if (store.workflowLocked) return;
+        const material = event.target.value === 'longGrain' ? OAK_FRONT_FINISHES.longGrain : OAK_FRONT_FINISHES.standard;
+        store.updateModule(room.id, unit.id, {
+          panelFinishes: { ...unit.panelFinishes, [key]: { ...unit.panelFinishes?.[key], material } },
+        });
+      }}>
+        <option value="standard">Natural oak</option>
+        <option value="longGrain">Long grain oak veneer</option>
+      </select>
+    </label>}
     {walnut && <label>Walnut finish
       <select className="ws-input block w-full" value={walnut} onChange={event => {
         const store = useDesignStore.getState();

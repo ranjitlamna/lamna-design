@@ -574,7 +574,7 @@ WALNUT_VENEER_STOCK = {
     'smoked walnut veneer': 'smoked-walnut-veneer-scan',
 }
 WALNUT_VENEER_FINISHES = tuple(WALNUT_VENEER_STOCK.values())
-CABINET_VENEER_SCANS = ('horizontal-oak-front', *WALNUT_VENEER_FINISHES)
+CABINET_VENEER_SCANS = ('horizontal-oak-front', 'long-grain-oak-front', *WALNUT_VENEER_FINISHES)
 
 RUG_MAPPED_SURFACES = {
     'rug-chevron-weave': ('chevron-weave.png', .112),
@@ -1318,7 +1318,8 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                 projection.uv_map = photo_uv_map
                 uv = projection.outputs['UV']
             walnut = finish in WALNUT_VENEER_FINISHES
-            scan = 'walnut-veneer' if walnut else 'oak-front'
+            long_oak = finish == 'long-grain-oak-front'
+            scan = 'walnut-veneer' if walnut else 'oak' if long_oak else 'oak-front'
             color = surface_map(mat, scan + '-color.jpg', uv, color_space='sRGB')
             if finish == 'smoked-walnut-veneer-scan':
                 stain = nodes.new('ShaderNodeVectorMath')
@@ -1332,6 +1333,10 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
             satin.operation = 'ADD'
             satin.use_clamp = True
             satin.inputs[1].default_value = roughness - (147 if walnut else 123)/255
+            if long_oak:
+                satin.operation = 'MULTIPLY_ADD'
+                satin.inputs[1].default_value = min(1, roughness * 1.25) - roughness * .75
+                satin.inputs[2].default_value = roughness * .75
             links.new(surface_map(mat, scan + '-roughness.jpg', uv), satin.inputs[0])
             links.new(satin.outputs[0], bsdf.inputs['Roughness'])
             pores = nodes.new('ShaderNodeNormalMap')
@@ -2368,7 +2373,7 @@ def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness
         if master:
             return ''
         if not photo:
-            return {'natural oak': 'oak-veneer', **WALNUT_VENEER_STOCK}.get(label.strip().lower(), label)
+            return {'natural oak': 'oak-veneer', 'long grain oak veneer': 'long-grain-oak-front', **WALNUT_VENEER_STOCK}.get(label.strip().lower(), label)
         return label
 
     finish = panel_finish(finish, albedo, laminate_master_id)
@@ -2388,12 +2393,14 @@ def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness
         sheet_v = v * face_size[1] + location_m[2]
         if face_finish == 'horizontal-oak-front':
             return (sheet_v, -sheet_u) if vertical_oak_grain else (sheet_u, sheet_v)
+        if face_finish == 'long-grain-oak-front':
+            return (sheet_u / 1.8, sheet_v / 1.8) if vertical_oak_grain else (sheet_v / 1.8, -sheet_u / 1.8)
         # The walnut scan is 1.8 m square with its grain along V.
         if face_size[0] >= face_size[1]:
             return (-sheet_v / 1.8, sheet_u / 1.8)
         return (sheet_u / 1.8, sheet_v / 1.8)
 
-    if panel_samples or albedo or cabinet_roughness or cabinet_normal or band_finish or finish == 'horizontal-oak-front' or finish in veneer or inner_finish in veneer or (inner_face and inner_face.get('albedo')):
+    if panel_samples or albedo or cabinet_roughness or cabinet_normal or band_finish or finish in CABINET_VENEER_SCANS or inner_finish in CABINET_VENEER_SCANS or finish in veneer or inner_finish in veneer or (inner_face and inner_face.get('albedo')):
         uv = obj.data.uv_layers.active
         width, depth, height = size_m
         mappings = laminate_mappings or {}

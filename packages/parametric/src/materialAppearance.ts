@@ -85,6 +85,17 @@ export function cataloguePanelSheen(name: string, laminateMasterId?: number): 'g
   if (/\b(?:\d+[\s-]*sf|sf[\s-]*\d+)\b/i.test(name)) return 'suede-hpl';
 }
 
+export const OAK_FRONT_FINISHES = {
+  standard: 'Natural Oak',
+  longGrain: 'Long Grain Oak Veneer',
+} as const;
+
+export function oakFrontFinish(name: string): keyof typeof OAK_FRONT_FINISHES | undefined {
+  const finish = name.trim().toLowerCase();
+  if (finish === 'natural oak') return 'standard';
+  if (finish === 'long grain oak veneer') return 'longGrain';
+}
+
 export const WALNUT_VENEER_FINISHES = {
   natural: 'Walnut Veneer',
   smoked: 'Smoked Walnut Veneer',

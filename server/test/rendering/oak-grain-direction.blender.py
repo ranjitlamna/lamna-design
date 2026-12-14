@@ -18,3 +18,18 @@ for turn in (0, .72):
         assert abs(x - v) < 1e-6 and abs(y + u) < 1e-6
 
 print('Passed: the bundled oak grain rotates by a quarter turn at its original scale.')
+
+for turn in (0, .72):
+    options = dict(rotation_z=turn, cabinet_front=True)
+    size = (.7, .018, 2.2)
+    location = (1.4, 2.8, 1.2)
+    standard = worker['add_box']('standard oak', size, location, finish='Natural Oak', **options)
+    long_grain = worker['add_box']('long grain oak', size, location, finish='Long Grain Oak Veneer', **options)
+    images = {node.image.name for node in long_grain.data.materials[0].node_tree.nodes if node.type == 'TEX_IMAGE'}
+    assert images == {'oak-color.jpg', 'oak-normal.jpg', 'oak-roughness.jpg'}, images
+    for original, remapped in zip(standard.data.uv_layers.active.data, long_grain.data.uv_layers.active.data):
+        u, v = original.uv
+        x, y = remapped.uv
+        assert abs(x - v / 1.8) < 1e-6 and abs(y + u / 1.8) < 1e-6
+
+print('Passed: long grain oak binds all three bundled maps at the 1.8 m scan span.')

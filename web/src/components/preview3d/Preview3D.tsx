@@ -3,7 +3,7 @@ import { getCataloguePhotoRevision, insetFramedSwatch, parseSwatchSpanMm, readSw
   subscribeToCataloguePhotoChanges } from '../../lib/swatchPhoto';
 import { groupWorktopEdgeMaterial, worktopGeometry } from '../../lib/worktopGeometry';
 import { roomStructureBoxes, ROOM_STRUCTURE_COLOR, walnutVeneerFinish } from '@lamna/parametric';
-import { oakFrontMapping, oakFrontMetreUvs, oakFrontRoughness, oakFrontScan, type OakFrontMapping } from '../../lib/oakFrontAppearance';
+import { longGrainOakFrontRoughness, longGrainOakFrontScan, oakFrontMapping, oakFrontMetreUvs, oakFrontRoughness, oakFrontScan, type OakFrontMapping } from '../../lib/oakFrontAppearance';
 import { smokedWalnutVeneerScan, walnutVeneerMapping, walnutVeneerMetreUvs, walnutVeneerScan } from '../../lib/walnutVeneerAppearance';
 import { readIesPhotometry, typeCIntensitySampler, type IesPhotometry } from '../../lib/iesPhotometry';
 import { useQuery } from '@tanstack/react-query';
@@ -553,7 +553,8 @@ function mat(color: string, opts?: MatOpts): THREE.MeshStandardMaterial {
   const trimCatalogueFloorRim = Boolean(catalogueKey && opts?.mirrorFloorPhoto);
   // A catalogue ID owns the finish even when its swatch cannot be loaded.
   const walnutScan = opts?.smokedWalnut ? smokedWalnutVeneerScan : walnutVeneerScan;
-  const pbr = catalogueKey ? undefined : oak ? oakFrontScan : walnut !== undefined ? walnutScan : opts?.pbr;
+  const longOak = oak?.startsWith('long-');
+  const pbr = catalogueKey ? undefined : oak ? (longOak ? longGrainOakFrontScan : oakFrontScan) : walnut !== undefined ? walnutScan : opts?.pbr;
   const mirror = Boolean(opts?.mirrorFloorPhoto && pbr?.albedo);
   const key = [
     catalogueKey,
@@ -676,8 +677,8 @@ function mat(color: string, opts?: MatOpts): THREE.MeshStandardMaterial {
     } else if (oak) {
       m.customProgramCacheKey = () => `oak-front-${oak}-${!!opts?.cabinetRoughness}`;
       m.onBeforeCompile = shader => {
-        if (oak !== 'sample') shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', oakFrontMetreUvs(oak === 'vertical-metres'));
-        if (!opts?.cabinetRoughness) shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', oakFrontRoughness);
+        if (oak !== 'sample' && oak !== 'long-sample') shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', oakFrontMetreUvs(oak));
+        if (!opts?.cabinetRoughness) shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', longOak ? longGrainOakFrontRoughness : oakFrontRoughness);
       };
     } else if (walnut !== undefined) {
       m.customProgramCacheKey = () => `walnut-veneer-${walnut}-${!!opts?.cabinetRoughness}`;

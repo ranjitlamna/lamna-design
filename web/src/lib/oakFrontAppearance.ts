@@ -2,15 +2,21 @@ import color from '../../../server/scripts/surfaces/oak-front-color.jpg?url';
 import normal from '../../../server/scripts/surfaces/oak-front-normal.jpg?url';
 import roughness from '../../../server/scripts/surfaces/oak-front-roughness.jpg?url';
 import type { PbrMaps } from '@lamna/types';
-import type { PanelSolid } from '@lamna/parametric';
+import { oakFrontFinish, type PanelSolid } from '@lamna/parametric';
+import longColor from '../../../server/scripts/surfaces/oak-color.jpg?url';
+import longNormal from '../../../server/scripts/surfaces/oak-normal.jpg?url';
+import longRoughness from '../../../server/scripts/surfaces/oak-roughness.jpg?url';
 
-export type OakFrontMapping = 'metres' | 'vertical-metres' | 'sample';
+export type OakFrontMapping = 'metres' | 'vertical-metres' | 'sample' | 'long-metres' | 'long-vertical-metres' | 'long-sample';
 export const oakFrontScan: PbrMaps = { albedo: color, normal, roughness };
+
+export const longGrainOakFrontScan: PbrMaps = { albedo: longColor, normal: longNormal, roughness: longRoughness };
 
 export function oakFrontMapping(role: PanelSolid['role'], name: string, materialId: number | undefined,
   pbr: PbrMaps | undefined, custom: boolean, vertical = false): OakFrontMapping | undefined {
-  if ((role === 'shutter' || role === 'drawer-front') &&
-      name.trim().toLowerCase() === 'natural oak' && !materialId && !pbr?.albedo) {
+  const finish = oakFrontFinish(name);
+  if ((role === 'shutter' || role === 'drawer-front') && finish && !materialId && !pbr?.albedo) {
+    if (finish === 'longGrain') return custom ? 'long-sample' : vertical ? 'long-vertical-metres' : 'long-metres';
     return custom ? 'sample' : vertical ? 'vertical-metres' : 'metres';
   }
 }
@@ -30,8 +36,14 @@ export const woodFaceMetreUvs = (mapping: string) => `
   vRoughnessMapUv = oakUv;
 `;
 
-export const oakFrontMetreUvs = (vertical: boolean) =>
-  woodFaceMetreUvs(vertical ? 'oakUv = vec2(oakUv.y, -oakUv.x);' : '');
+export const oakFrontMetreUvs = (mapping: OakFrontMapping) =>
+  woodFaceMetreUvs(mapping === 'long-metres' ? 'oakUv = vec2(oakUv.y, -oakUv.x) / 1.8;'
+    : mapping === 'long-vertical-metres' ? 'oakUv /= 1.8;'
+    : mapping === 'vertical-metres' ? 'oakUv = vec2(oakUv.y, -oakUv.x);' : '');
+
+export const longGrainOakFrontRoughness = `
+  float roughnessFactor = mix(roughness * .75, min(1.0, roughness * 1.25), texture2D(roughnessMap, vRoughnessMapUv).g);
+`;
 
 // Match the Cycles shader: shift the scan by its roughness median, not a multiplier.
 export const oakFrontRoughness = `
