@@ -19,7 +19,7 @@ import {
   supportsBackSilveredMirror, supportsSmokedOvenGlazing, supportsCeramicGlaze, supportsPorcelainBody, venetianBlindId,
   refitArtworkToWall, supportsArtworkWallFit,
 } from '@lamna/parametric';
-import { DEFAULT_DUVET_THROW_COLOR, relaxedBedModelUrl, roundedSofaModelUrl, supplierThrowUpholstery, supportsBedFrameFinish, supportsDuvetStyle } from '@lamna/parametric';
+import { DEFAULT_DUVET_THROW_COLOR, relaxedBedModelUrl, roundedSofaModelUrl, supplierThrowUpholstery, supportsBedFrameFinish, supportsDuvetStyle, supportsWoolBoucleThrow } from '@lamna/parametric';
 
 const hatchNames = { solid: 'Solid', hatch_45: 'Diagonal', cross_hatch: 'Crosshatch', dot: 'Dots', concrete: 'Concrete', sand: 'Sand', tile: 'Tile' };
 
@@ -471,7 +471,7 @@ export function OutlinerPanel() {
                             </select>
                           </Field>}
                         {!workflowLocked && supplierThrowUpholstery(item) && <>
-                          {item.duvetStyle === 'long-drape-wide-throw' && <Field label="Throw fabric">
+                          {supportsWoolBoucleThrow(item.duvetStyle) && <Field label="Throw fabric">
                             <select aria-label="Throw fabric" className="ws-input" value={item.duvetThrowFinish ?? ''}
                               onChange={event => useDesignStore.getState().updateDecor(room.id, item.id, {
                                 duvetThrowFinish: event.target.value === 'wool-boucle' ? 'wool-boucle' : undefined,

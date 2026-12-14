@@ -143,12 +143,16 @@ export function roundedSofaModelUrl(catalogItemId: string): string | undefined {
   if (slug) return `/furniture/${slug}.glb`;
 }
 
+export function supportsWoolBoucleThrow(style: DecorInstance['duvetStyle']): boolean {
+  return style === 'long-drape-wide-throw' || style === 'gathered-with-floor-throw';
+}
+
 export function relaxedBedModelUrl(catalogItemId: string, style?: DecorInstance['duvetStyle'],
   throwFinish?: DecorInstance['duvetThrowFinish']): string | undefined {
   const prop = studioPropById.get(catalogItemId);
   const slug = prop && relaxedBedAssetSlug(prop.slug, style);
   if (!slug) return;
-  const suffix = style === 'long-drape-wide-throw' && throwFinish === 'wool-boucle' ? '-boucle' : '';
+  const suffix = supportsWoolBoucleThrow(style) && throwFinish === 'wool-boucle' ? '-boucle' : '';
   return `/furniture/${slug}${suffix}.glb`;
 }
 

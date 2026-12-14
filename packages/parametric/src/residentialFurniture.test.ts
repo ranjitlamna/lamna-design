@@ -100,12 +100,13 @@ it.each(['folded-with-throw', 'folded-with-floor-throw', 'gathered-with-floor-th
     expect(residentialSupportHeight(draped, point.x, point.y)).toBeGreaterThan(450);
   });
 
-it('keeps the wide throw fit, tint and weave scale for its wool bouclé finish', () => {
+it.each(['long-drape-wide-throw', 'gathered-with-floor-throw'] as const)(
+  'keeps the %s fit, tint and weave scale for its wool bouclé finish', (duvetStyle) => {
   const bed = placeCatalogDecor(model('studio-bed-channel-floor-length'), room, point, 'bed');
-  const woven = DecorInstanceSchema.parse({ ...bed, duvetStyle: 'long-drape-wide-throw',
+  const woven = DecorInstanceSchema.parse({ ...bed, duvetStyle,
     duvetThrowColor: '#5b554b', duvetThrowWeavePercent: 120 });
   const boucle = DecorInstanceSchema.parse({ ...woven, duvetThrowFinish: 'wool-boucle' });
-  expect(furnitureModelUrl(boucle)).toBe('/furniture/studio-bed-channel-floor-length-long-drape-wide-throw-boucle.glb');
+  expect(furnitureModelUrl(boucle)).toBe(`/furniture/studio-bed-channel-floor-length-${duvetStyle}-boucle.glb`);
   expect(furnitureModelFit(boucle)).toEqual(furnitureModelFit(woven));
   expect(supplierThrowUpholstery(boucle)).toEqual(supplierThrowUpholstery(woven));
   expect(residentialSupportHeight(boucle, point.x, point.y)).toBe(residentialSupportHeight(woven, point.x, point.y));

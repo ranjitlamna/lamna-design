@@ -171,3 +171,4 @@ Meshopt buffers decoded and embedded Basis textures transcoded to PNG for native
 
 Folded duvet geometry in studio-bed-channel-floor-length-folded.glb adapted from tevy, Single Bed with Rumpled Bedding (CC0 1.0), https://tevy.dev/models/rumpled-single-bed. The bed and washed-linen material are Lamna assets.
 studio-bed-channel-floor-length-folded-with-throw.glb uses the same folded duvet and adds a simulated Lamna woven throw.
+Wool bouclé maps for the floor-length throws by colormass (photography) and Rico Cilliers (processing), Poly Haven CC0. https://polyhaven.com/a/wool_boucle
