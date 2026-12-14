@@ -97,7 +97,10 @@ it('offers porcelain scattering only for the audited closed stock ceramic vessel
   expect(supportsPorcelainBody(vase)).toBe(true);
   expect(supportsPorcelainBody({ ...vase, catalogItemId: 'built-in:decor:studio-ceramic-vase-03' })).toBe(true);
   expect(supportsPorcelainBody({ ...vase, catalogItemId: 'built-in:decor:studio-ceramic-vase-04' })).toBe(false);
-  expect(supportsPorcelainBody({ ...vase, catalogModel: { modelUrl: '/uploads/other.glb' } })).toBe(false);
+  expect(supportsPorcelainBody({ ...vase, catalogModel: {
+    name: 'Imported vase', defaultWidth: 200, defaultHeight: 300, defaultDepth: 200,
+    decorKind: 'art', modelUrl: '/uploads/other.glb',
+  } })).toBe(false);
 });
 
 it('applies the circular brush only to the conducting stainless basin bowl', () => {
