@@ -63,9 +63,11 @@ it('retains fixture intent even if a decorative lamp is off', () => {
   const off = room({decor:[shade]});
   expect(off.hasAuthoredFixtures).toBe(true);
   expect(off.furniture?.flatMap(f=>f.parts).some(p=>p.lightBulb)).toBe(false);
+  expect(off.furniture?.[0]?.lampKelvin).toBeUndefined();
   const on = room({decor:[{...shade,lamp:{...shade.lamp,on:true}}]});
   expect(on.hasAuthoredFixtures).toBe(true);
   expect(on.furniture?.flatMap(f=>f.parts).some(p=>p.lightBulb?.lumens===800)).toBe(true);
+  expect(on.furniture?.[0]?.lampKelvin).toBe(shade.lamp.kelvin);
 });
 
 it('honours a switched-off chandelier that uses the supplier model', () => {
@@ -74,10 +76,12 @@ it('honours a switched-off chandelier that uses the supplier model', () => {
   expect(off.hasAuthoredFixtures).toBe(true);
   expect(off.furniture?.[0]?.supplier?.url).toBe('/furniture/traditional-chandelier.glb');
   expect(off.furniture?.[0]?.lampOptics).toBeUndefined();
+  expect(off.furniture?.[0]?.lampKelvin).toBeUndefined();
 
   const on = room({ decor: [{ ...chandelier, lamp: { ...chandelier.lamp, on: true } }] });
   expect(on.hasAuthoredFixtures).toBe(true);
   expect(on.furniture?.[0]?.lampOptics?.lumens).toBeCloseTo(800 / 6);
+  expect(on.furniture?.[0]?.lampKelvin).toBe(chandelier.lamp.kelvin);
 });
 
 it('keeps disabled legacy fixtures distinct from empty or hidden fixture layouts', () => {

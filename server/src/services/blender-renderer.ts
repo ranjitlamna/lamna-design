@@ -203,7 +203,7 @@ interface BlenderRoom {
   structures?: ReturnType<typeof roomStructureBoxes>;
   sweeps?: Array<SweepMeshData & { id: string } & ReturnType<typeof sweepFinishAppearance>>;
   fittings?: Array<{sku: string; right: boolean; runnerAsset?: string; mirror?: boolean; x: number; y: number; z: number; yaw: number}>;
-  furniture?: { id: string; parts: FurniturePart[]; iesText?: string; lampOptics?: ReturnType<typeof supplierLampOptics>; supplier?: {
+  furniture?: { id: string; parts: FurniturePart[]; iesText?: string; lampKelvin?: number; lampOptics?: ReturnType<typeof supplierLampOptics>; supplier?: {
     catalogId: string; url: string; variant?: string; file?: string; size: number[]; center: number[]; yaw: number;
     upholstery?: ReturnType<typeof supplierUpholstery>;
     throwUpholstery?: ReturnType<typeof supplierThrowUpholstery>;
@@ -817,7 +817,10 @@ export function projectStateToScene(
         const iesText = d.lamp?.globeDistribution === 'downward' && supportsPendantGlobeFinish(d)
           ? DOWNWARD_GLOBE_IES : supportsPendantPhotometry(d) ? embeddedIesText(d.lamp?.iesUrl) : undefined;
         const lampOptics = supplier && supplierLampOptics(d);
-        return parts.length ? [{ id: d.id, supplier, ...(iesText && { iesText }), ...(lampOptics?.lumens && { lampOptics }), parts: parts.map(part =>
+        const lampKelvin = (supplier ? !!lampOptics?.lumens : parts.some(part => part.lightBulb))
+          ? furnitureLampSettings(d)?.kelvin : undefined;
+        return parts.length ? [{ id: d.id, supplier, ...(iesText && { iesText }), ...(lampOptics?.lumens && { lampOptics }),
+          ...(lampKelvin !== undefined && { lampKelvin }), parts: parts.map(part =>
           part.linen ? { ...part, linen: part.linen === 'relaxed-duvet' ? 'duvet' : part.linen,
             mesh: drapedLinenMesh(part, decor) ?? bedLinenMesh(part.linen, part.curtainPanel, part.curtainGather, part.curtainFold) } : part) }] : [];
       }) }),

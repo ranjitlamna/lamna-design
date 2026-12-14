@@ -135,6 +135,10 @@ def fixture_rgb(color, kelvin=None):
     return (fixture_temperature_rgb(kelvin) if kelvin is not None else None) or hex_to_rgba(color)[:3]
 
 
+def fixture_luminance(rgb):
+    return .2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2]
+
+
 def set_fixture_output(light, color, power, normalize_lumens=False, kelvin=None, *, tint=None):
     rgb = fixture_rgb(color, kelvin)
     if tint is not None:
@@ -142,7 +146,7 @@ def set_fixture_output(light, color, power, normalize_lumens=False, kelvin=None,
     light.color = rgb
     # Blender power is radiometric. Compensate the luminance of the linear
     # RGB tint when a designer specified photometric output in lumens.
-    luminance = .2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2]
+    luminance = fixture_luminance(rgb)
     light.energy = power / max(.05, luminance) if normalize_lumens else power
     if normalize_lumens and power > 0:
         # Preserve the dimmed photometric weight before any spotlight or IES gain.
@@ -1699,7 +1703,7 @@ def normalized_aperture_radiance(power, area, rgb):
     return power / (math.pi * area * luminance)
 
 
-def light_supplier_bulbs(meshes, optics, output):
+def light_supplier_bulbs(meshes, optics, output, kelvin=None):
     bulb_materials = {}
     emitting_meshes = []
     # Fitted closed diffusers emit from their visible surface in Cycles.
@@ -1707,6 +1711,7 @@ def light_supplier_bulbs(meshes, optics, output):
                     and bpy.context.scene.render.engine == 'CYCLES')
     radius = max(.001, optics['radiusMm'] / 1000)
     color = optics['color']
+    rgb = fixture_rgb(color, kelvin)
     power = optics['lumens'] / 300
     # The point light radius controls shadow softness. The fitted emitting
     # surface determines visible radiance, including when a model is resized.
@@ -1724,7 +1729,7 @@ def light_supplier_bulbs(meshes, optics, output):
                 material['lamna_fixture_emission'] = True
                 material.cycles.emission_sampling = 'FRONT' if mesh_emitter else 'NONE'
                 bulb = next(node for node in material.node_tree.nodes if node.type == 'BSDF_PRINCIPLED')
-                bulb.inputs['Emission Color'].default_value = hex_to_rgba(color)
+                bulb.inputs['Emission Color'].default_value = (*rgb, 1)
                 if not mesh_emitter:
                     allow_light_through_bulb_shadow(material)
                 bulb_materials[original] = material, bulb
@@ -1737,7 +1742,6 @@ def light_supplier_bulbs(meshes, optics, output):
     if not bulb_materials:
         return
     if mesh_emitter and emitting_area > 1e-6:
-        rgb = fixture_rgb(color)
         total_power = power * len(optics['centers']) * output
         radiance = normalized_aperture_radiance(total_power, emitting_area, rgb)
         for _, bulb in bulb_materials.values():
@@ -1751,12 +1755,12 @@ def light_supplier_bulbs(meshes, optics, output):
             material.cycles.emission_sampling = 'NONE'
             allow_light_through_bulb_shadow(material)
     area_per_source = emitting_area / max(1, len(optics['centers']))
-    strength = architectural_aperture_strength(power, area_per_source or 4 * math.pi * radius**2, output, color)
+    strength = architectural_aperture_strength(power, area_per_source or 4 * math.pi * radius**2, output, color, rgb)
     for material, bulb in bulb_materials.values():
         restrict_visual_emission(material, bulb.inputs['Emission Strength'], strength)
     for center in optics['centers']:
         emitter = bpy.data.lights.new('Catalogue lamp bulb', 'POINT')
-        set_fixture_output(emitter, color, power * output, True)
+        set_fixture_output(emitter, color, power * output, True, kelvin)
         emitter.shadow_soft_size = radius
         light = bpy.data.objects.new(emitter.name, emitter)
         bpy.context.collection.objects.link(light)
@@ -2103,7 +2107,7 @@ def import_supplier(item, lamp_output=1):
                 apply_back_silvered_mirror(meshes, outer)
             add_vanity_mirror_probe(meshes, outer)
         if item.get('lampOptics') and lamp_output > 0:
-            light_supplier_bulbs(meshes, item['lampOptics'], lamp_output)
+            light_supplier_bulbs(meshes, item['lampOptics'], lamp_output, item.get('lampKelvin'))
         return True
     except (OSError, RuntimeError, ValueError, ZeroDivisionError, KeyError, TypeError, struct.error) as error:
         print('Supplier asset fallback:', item['id'], error)
@@ -3806,7 +3810,7 @@ def recessed_lens_flux_scale(aperture_x, aperture_y, center_depth, lens_x, lens_
     return point_sum / disc_hits if disc_hits else None
 
 
-def add_recessed_catalog_lens(obj, shade, bulb, width, height, depth, color, output):
+def add_recessed_catalog_lens(obj, shade, bulb, width, height, depth, rgb, output):
     aperture = bulb['recessedAperture']
     inset = aperture['centerInsetMm'] / 1000
     face = inset - height / 2
@@ -3817,7 +3821,6 @@ def add_recessed_catalog_lens(obj, shade, bulb, width, height, depth, color, out
     if flux_scale is None:
         return False
     power = bulb['lumens'] / 300 * output
-    rgb = fixture_rgb(color)
     source = add_emitting_diffuser(obj.location - Vector((0, 0, height / 2 + .00005)),
                                   obj.rotation_euler, width, depth, rgb, power * flux_scale, True, ellipse=True)
     source.name = obj.name + '-emitting lens'
@@ -4759,6 +4762,7 @@ def build_scene(scene, use_ies=True):
             if not import_supplier(item, lamp_output):
                 raise RuntimeError('Could not render the supplier model for ' + item['id'])
             continue
+        kelvin = item.get('lampKelvin')
         eevee_globe_light = not use_ies and lamp_output > 0 and any(
             part.get('lightBulb') and part.get('finish') in ('pendant-clear-globe', 'pendant-etched-globe')
             for part in item['parts'])
@@ -4921,34 +4925,41 @@ def build_scene(scene, use_ies=True):
                     rug_texture_scale_percent=part.get('rugTextureScalePercent', 100),
                     veneer_roughness_override=part.get('veneerRoughnessOverride', False))
             bulb = part.get('lightBulb')
+            emissive = (bulb or inner_lamp) and lamp_output > 0
+            rgb = fixture_rgb(surface_color, kelvin) if emissive else None
             cycles_aperture = bulb and lamp_output > 0 and bpy.context.scene.render.engine == 'CYCLES'
             if cycles_aperture and bulb.get('recessedAperture') and add_recessed_catalog_lens(
-                    obj, shade, bulb, w, h, d, surface_color, lamp_output):
+                    obj, shade, bulb, w, h, d, rgb, lamp_output):
                 continue
             if bulb and bulb.get('opalDiffuser') and lamp_output > 0 and bpy.context.scene.render.engine == 'CYCLES':
                 area = emitting_mesh_area(obj.data, Matrix.Diagonal(obj.scale))
                 if area > 1e-6:
                     power = bulb['lumens'] / 300 * lamp_output
-                    rgb = fixture_rgb(surface_color)
                     diffuser = shade.copy()
                     diffuser.cycles.emission_sampling = 'FRONT'
-                    diffuser.node_tree.nodes.get('Principled BSDF').inputs['Emission Strength'].default_value = (
-                        normalized_aperture_radiance(power, area, rgb))
+                    shader = diffuser.node_tree.nodes.get('Principled BSDF')
+                    if kelvin is not None:
+                        shader.inputs['Emission Color'].default_value = (*rgb, 1)
+                    shader.inputs['Emission Strength'].default_value = normalized_aperture_radiance(power, area, rgb)
                     obj['lamna_white_balance_weight'] = power
                     obj['lamna_fixture_rgb'] = rgb
                     obj.data.materials.append(diffuser)
                     continue
-            if not glass_globe and (bulb or inner_lamp) and lamp_output > 0 and use_ies:
-                # The separate photometric source supplies the light. Keep
-                # the visible shade and its reflection, but do not sample it
-                # as a second direct light. Keep shared PBR materials intact.
+            if not glass_globe and emissive and (use_ies or kelvin is not None):
                 shade = shade.copy()
-                shade.cycles.emission_sampling = 'NONE'
-                if inner_lamp:
-                    obj.visible_shadow = False
-                    obj.visible_diffuse = False
-                    emission = shade.node_tree.nodes.get('Principled BSDF').inputs['Emission Strength']
-                    restrict_visual_emission(shade, emission, emission.default_value)
+                shader = shade.node_tree.nodes.get('Principled BSDF')
+                emission = shader.inputs['Emission Strength']
+                if kelvin is not None and emission.default_value > 0:
+                    emission.default_value *= fixture_luminance(fixture_rgb(surface_color)) / max(.05, fixture_luminance(rgb))
+                    shader.inputs['Emission Color'].default_value = (*rgb, 1)
+                if use_ies:
+                    # The analytic source supplies direct light. The capsule
+                    # is visible along camera and reflection paths.
+                    shade.cycles.emission_sampling = 'NONE'
+                    if inner_lamp:
+                        obj.visible_shadow = False
+                        obj.visible_diffuse = False
+                        restrict_visual_emission(shade, emission, emission.default_value)
             if inner_lamp and eevee_globe_light:
                 # The globe owns the analytic source, but its inner capsule encloses it.
                 shade = shade.copy()
@@ -4967,7 +4978,7 @@ def build_scene(scene, use_ies=True):
                 bpy.ops.object.light_add(type='AREA' if downward_area else 'POINT', location=location)
                 light = bpy.context.active_object
                 light.name = name + '-bulb'
-                set_fixture_output(light.data, part['color'], bulb['lumens'] / 300 * lamp_output, True)
+                set_fixture_output(light.data, part['color'], bulb['lumens'] / 300 * lamp_output, True, kelvin)
                 if downward_area:
                     light.data.shape = 'RECTANGLE'
                     light.data.size = w
