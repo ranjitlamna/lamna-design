@@ -118,6 +118,8 @@ worker['build_scene']({'rooms': [{'furniture': [{
          'finish': 'pendant-inner-lamp', 'emission': 10.73},
     ],
 }]}]})
+globe = next(obj for obj in scene.objects if obj.modifiers.get('Glass globe shell'))
+assert len(globe.data.vertices) == 96 * 47 + 2
 source = next(obj for obj in scene.objects if obj.type == 'LIGHT')
 plane.location = source.location + Vector((1, 0, -1))
 plane.rotation_euler = Vector((-1, 0, 0)).to_track_quat('Z', 'Y').to_euler()

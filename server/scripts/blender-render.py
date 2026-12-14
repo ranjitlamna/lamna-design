@@ -4699,6 +4699,8 @@ def build_scene(scene, use_ies=True):
             x, height, depth = [v / 1000 for v in part['center']]
             w, h, d = [v / 1000 for v in part['size']]
             location = (x, depth, height)
+            etched_globe = part.get('finish') == 'pendant-etched-globe'
+            glass_globe = etched_globe or part.get('finish') == 'pendant-clear-globe'
             if part.get('finish') == 'rug-binding':
                 add_rug_stitches(name, part, w, d, h, location)
             if part.get('mesh'):
@@ -4799,7 +4801,10 @@ def build_scene(scene, use_ies=True):
             elif downward_area:
                 bpy.ops.mesh.primitive_cube_add(size=1, location=blender_point(location))
             elif part['shape'] == 'sphere':
-                bpy.ops.mesh.primitive_uv_sphere_add(radius=0.5, location=blender_point(location))
+                # A coarse shell facets the refracted edge of transparent pendants.
+                segments = 96 if glass_globe and use_ies else 32
+                bpy.ops.mesh.primitive_uv_sphere_add(
+                    segments=segments, ring_count=segments // 2, radius=0.5, location=blender_point(location))
             else:
                 # Bound silhouette error to about 0.2 mm; preserve the denser rug binding.
                 radius = max(w, d) * .5
@@ -4825,8 +4830,6 @@ def build_scene(scene, use_ies=True):
             if part['shape'] == 'sphere':
                 for face in obj.data.polygons:
                     face.use_smooth = True
-            etched_globe = part.get('finish') == 'pendant-etched-globe'
-            glass_globe = etched_globe or part.get('finish') == 'pendant-clear-globe'
             inner_lamp = part.get('finish') == 'pendant-inner-lamp'
             surface_color = '#f6f2e9' if part.get('lightBulb') and lamp_output == 0 else part['color']
             if inner_lamp and lamp_output == 0:
