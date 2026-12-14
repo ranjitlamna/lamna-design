@@ -50,10 +50,13 @@ sun.data.energy = 3
 sun.data.angle = 0
 
 with TemporaryDirectory() as folder:
-    for ratio, samples in ((.28, ((0, 1), (60, .40765), (80, 0))),
-                           (.28 * (.28 / .055)**.5, ((0, 1), (45, .252), (60, 0)))):
-        pore = native['fabric_pore_visibility'](nodes, links, ratio)
-        links.new(pore, blend.inputs[0])
+    open_area = nodes.new('ShaderNodeValue')
+    pore = native['fabric_pore_visibility'](nodes, links, open_area.outputs[0])
+    links.new(pore, blend.inputs[0])
+    for area, samples in ((.28, ((0, 1), (60, .40765), (80, 0))),
+                          (.09, ((0, 1), (60, .06455))),
+                          (.055, ((0, 1), (45, .252), (60, 0)))):
+        open_area.outputs[0].default_value = area
         for degrees, expected in samples:
             angle = radians(degrees)
             direction = Vector((sin(angle), 0, cos(angle)))
