@@ -1,6 +1,6 @@
 import { useDesignStore } from '../../../stores/design.store';
 import { useWorkspace } from '../../../stores/workspace.store';
-import { Field, NumberField, SectionHeader, TextField } from './Field';
+import { Field, NumberField, SectionHeader } from './Field';
 import { TrashIcon } from '@heroicons/react/24/outline';
 import type { Stair } from '@lamna/types';
 
@@ -10,6 +10,9 @@ import type { Stair } from '@lamna/types';
 export function StairInspector({ stairId }: { stairId: string }) {
   const displayUnit = useWorkspace((s) => s.displayLengthUnit);
   const roomId = useDesignStore((s) => s.selectedRoomId);
+  const floors = useDesignStore(s => s.state.buildings?.find(building => building.id === s.state.activeBuildingId)?.floors
+    ?? s.state.floors);
+  const activeFloorId = useDesignStore(s => s.state.activeFloorId);
   const stair = useDesignStore((s) =>
     s.state.rooms.find((r) => r.id === s.selectedRoomId)?.stairs?.find((t) => t.id === stairId)
   );
@@ -21,6 +24,10 @@ export function StairInspector({ stairId }: { stairId: string }) {
   }
 
   const set = (patch: Partial<Stair>) => updateStair(roomId, stairId, patch);
+  const lower = floors?.find(floor => floor.id === (stair.fromFloorId ?? activeFloorId ?? floors[0]?.id));
+  const upper = floors?.find(floor => floor.id === stair.toFloorId);
+  const rise = stair.steps * stair.riserHeight;
+  const floorRise = lower && upper ? upper.elevation - lower.elevation : undefined;
 
   return (
     <div className="p-3">
@@ -204,16 +211,18 @@ export function StairInspector({ stairId }: { stairId: string }) {
       )}
 
       <SectionHeader title="Floors (optional)" />
-      <TextField
-        label="From floor id"
-        value={stair.fromFloorId ?? ''}
-        onChange={(fromFloorId) => set({ fromFloorId: fromFloorId.trim() || undefined })}
-      />
-      <TextField
-        label="To floor id"
-        value={stair.toFloorId ?? ''}
-        onChange={(toFloorId) => set({ toFloorId: toFloorId.trim() || undefined })}
-      />
+      {(['fromFloorId', 'toFloorId'] as const).map(field => <Field key={field} label={field === 'fromFloorId' ? 'Start floor' : 'Landing floor'}>
+        <select className="ws-input" value={stair[field] ?? ''} onChange={event => set({ [field]: event.target.value || undefined })}>
+          <option value="">{field === 'fromFloorId' ? 'Current floor' : 'Unlinked'}</option>
+          {stair[field] && !floors?.some(floor => floor.id === stair[field]) && <option value={stair[field]}>Missing floor</option>}
+          {floors?.map(floor => <option key={floor.id} value={floor.id}>{floor.name}</option>)}
+        </select>
+      </Field>)}
+      {stair.toFloorId && (floorRise === undefined || floorRise <= 0 || Math.abs(floorRise - rise) > 1) &&
+        <p role="alert" className="mt-2 text-xs text-amber-700">
+          {floorRise === undefined || floorRise <= 0 ? 'Choose a landing floor above the start floor.'
+            : `The stair rises ${Math.round(rise)} mm. The floor levels differ by ${Math.round(floorRise)} mm.`}
+        </p>}
       <p className="text-[10px] text-[color:var(--muted-foreground)] mt-2">
         Vertical run ≈ {Math.round(stair.steps * stair.riserHeight)} mm · Plan units ({displayUnit}) follow
         workspace display prefs.

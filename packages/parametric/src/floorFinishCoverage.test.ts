@@ -1,11 +1,24 @@
 import { expect, it } from 'vitest';
 import type { FloorTiling } from '@lamna/types';
-import { floorTileCoverageMesh, isLegacyFullRoomBoardLayout, visibleFloorTileRegions } from './floorFinishCoverage.js';
+import { floorRegionsAroundStairs, floorTileCoverageMesh, isLegacyFullRoomBoardLayout, visibleFloorTileRegions } from './floorFinishCoverage.js';
 import { tileJointOrigin } from './floorTileSetout.js';
 import { patternedFloorTiles } from './patternedFloorTiles.js';
 
 const rect = [{x:0,y:0},{x:5000,y:0},{x:5000,y:3200},{x:0,y:3200}];
 const legacy = {polygon:rect, pattern:'running-bond' as const, tileWidth:165, tileHeight:1250};
+
+it('cuts the linked stair run out of an upper surface without losing existing voids', () => {
+  const existing = [{ x: 3400, y: 500 }, { x: 3900, y: 500 }, { x: 3900, y: 900 }, { x: 3400, y: 900 }];
+  const regions = floorRegionsAroundStairs(rect, [{
+    id: 'stair', kind: 'straight', position: { x: 500, y: 700 }, orientation: 0,
+    steps: 10, treadDepth: 260, riserHeight: 180, width: 900, toFloorId: 'upper',
+  }], [existing]);
+  expect(regions).toHaveLength(1);
+  const holes = regions[0]!.cutouts;
+  expect(holes).toHaveLength(2);
+  expect(holes[0]).toEqual(expect.arrayContaining([{ x: 500, y: 700 }, { x: 3100, y: 1600 }]));
+  expect(holes[1]).toEqual(expect.arrayContaining(existing));
+});
 
 it('matches coverage despite wall splits, starting vertex changes and reversed winding', () => {
   expect(isLegacyFullRoomBoardLayout(legacy, [

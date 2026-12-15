@@ -30,7 +30,7 @@ import { loadPinnedDesignState, requireDesignVersionId } from './pinned-design-v
 import { ConnectedFloorFinishesSchema, FloorLaminateAppearanceSchema, renderSwatchPath, verifyPinnedCataloguePhotos,
   type FloorLaminateAppearance } from './render-catalogue-swatches.js';
 import { CataloguePhotoSpanSnapshotSchema, cataloguePhotoSpanMm } from './catalogue-photo-span.js';
-import { floorTileCoverageMesh, isLegacyFullRoomBoardLayout, renderSweepMesh, roomStructureBoxes, sweepFinishAppearance, visibleFloorTileRegions, wallJointChords, type SweepMeshData } from '@lamna/parametric';
+import { floorRegionsAroundStairs, floorTileCoverageMesh, isLegacyFullRoomBoardLayout, renderSweepMesh, roomStructureBoxes, stairsOpeningOntoRoom, sweepFinishAppearance, visibleFloorTileRegions, wallJointChords, type SweepMeshData } from '@lamna/parametric';
 import { buildReleaseManifest } from './release-manifest.js';
 import { logger } from '../logger.js';
 import { renderTimeoutMs, type BlenderStillKind } from './render-kinds.js';
@@ -209,6 +209,7 @@ interface BlenderRoom {
     concealedCove?: typeof CONCEALED_COVE_GEOMETRY;
   };
   floorOutline?: Array<{x: number; y: number}>;
+  floorCoverage?: ReturnType<typeof floorTileCoverageMesh>[];
   floorFinish?: { polygon: Array<{x: number; y: number}>; materialId: string; materialName: string; color: string;
     repeat?: Space['floorFinishRepeat']; mirrored?: boolean; albedo?: string; roughnessMap?: string; normalMap?: string;
     roughness?: number; roughnessRange?: [number, number]; clearcoat?: number };
@@ -680,6 +681,11 @@ export function projectStateToScene(
       servicePoints: r.servicePoints as Space['servicePoints'],
     }));
     const floorOutline = ring?.map(([x, y]) => ({ x, y }));
+    const landingStairs = floorOutline && typeof r.id === 'string'
+      ? stairsOpeningOntoRoom(parsed as DesignState, r.id).flatMap(raw => {
+        const stair = StairSchema.safeParse(raw);
+        return stair.success ? [stair.data] : [];
+      }) : [];
     if (ring) {
       for (const joint of wallJointChords(wallSource, Array.isArray(r.doors) ? r.doors : [],
         Array.isArray(r.windows) ? r.windows : [])) {
@@ -781,6 +787,9 @@ export function projectStateToScene(
           canUseConcealedCove(ceilingRoom) && { concealedCove: CONCEALED_COVE_GEOMETRY }),
       } : undefined,
       ...(floorOutline && { floorOutline }),
+      ...(floorOutline && landingStairs.length && {
+        floorCoverage: floorRegionsAroundStairs(floorOutline, landingStairs).map(floorTileCoverageMesh),
+      }),
       ...(floorOutline && floorId && floorName && { floorFinish: { materialId: floorId, materialName: floorName,
         color: floorFinishFallbackColor(floorName, floorId.startsWith('lp-')), polygon: floorOutline,
         ...(floorRoughness !== undefined && { roughness: floorRoughness, roughnessRange: cabinetRoughnessMapRange(floorRoughness) }),
@@ -790,6 +799,8 @@ export function projectStateToScene(
         .filter(tile => !tile.hidden && tile.polygon?.length >= 3 && tile.tileWidth > 0 && tile.tileHeight > 0)
         .map(tile => ({ ...tile, origin: tileJointOrigin(tile), ...(floorId && floorOutline &&
           isLegacyFullRoomBoardLayout(tile, floorOutline) && { legacyFullRoomBoardLayout: true as const }) })))
+        .flatMap(tile => landingStairs.length ? floorRegionsAroundStairs(tile.polygon, landingStairs, tile.cutouts)
+          .map(region => ({ ...tile, ...region })) : [tile])
         .map(({ cutouts, ...tile }) => {
           const resolved = { ...tile, ...(cutouts && { coverageMesh: floorTileCoverageMesh({ ...tile, cutouts }) }) };
           if (!tile.pattern || tile.pattern === 'grid' || tile.pattern === 'running-bond') return resolved;

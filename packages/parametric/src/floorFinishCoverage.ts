@@ -1,7 +1,36 @@
-import type { FloorTiling, Point2D } from '@lamna/types';
+import type { DesignState, FloorTiling, Point2D, Stair } from '@lamna/types';
 import polygonClipping, { type Pair } from 'polygon-clipping';
 import earcut, { flatten } from 'earcut';
 import { tileJointOrigin } from './floorTileSetout.js';
+import { computeStair } from './stairs.js';
+
+export function stairsOpeningOntoRoom(design: DesignState, roomId: string): Stair[] {
+  const floorSets = [design.floors ?? [], ...(design.buildings ?? []).map(building => building.floors)];
+  const activeRooms = design.rooms ?? [];
+  const active = activeRooms.some(room => room.id === roomId);
+  const activeFloors = design.buildings?.find(building => building.id === design.activeBuildingId)?.floors ?? design.floors;
+  const floors = active ? activeFloors : floorSets.find(group => group.some(floor => floor.rooms.some(room => room.id === roomId)));
+  const floorId = active ? design.activeFloorId ?? floors?.[0]?.id : floors?.find(floor => floor.rooms.some(room => room.id === roomId))?.id;
+  if (!floors || !floorId) return [];
+  const rooms = floors.filter(floor => floor.id !== design.activeFloorId).flatMap(floor => floor.rooms);
+  const sources = active || floors === activeFloors ? [...rooms, ...activeRooms] : rooms;
+  return [...new Map(sources.flatMap(room => room.stairs ?? []).filter(stair => !stair.hidden && stair.toFloorId === floorId)
+    .map(stair => [stair.id, stair])).values()];
+}
+
+/** The full tread run is reserved on the destination floor for headroom. */
+export function floorRegionsAroundStairs(
+  boundary: Point2D[], stairs: Stair[], cutouts: Point2D[][] = [],
+): { polygon: Point2D[]; cutouts: Point2D[][] }[] {
+  if (boundary.length < 3) return [];
+  const ring = (points: Point2D[]): Pair[] => points.map(({ x, y }) => [x, y]);
+  const points = (pairs: Pair[]): Point2D[] => pairs.slice(0, -1).map(([x, y]) => ({ x, y }));
+  const treads = stairs.flatMap(stair => computeStair(stair).treads.map(tread => [ring(tread.polygon)]));
+  if (!treads.length) return [{ polygon: boundary, cutouts }];
+  return polygonClipping.difference([ring(boundary), ...cutouts.map(ring)], ...treads).map(([outer, ...holes]) => ({
+    polygon: points(outer!), cutouts: holes.map(points),
+  }));
+}
 
 export type FloorTileRegion = FloorTiling & { cutouts?: Point2D[][] };
 
@@ -22,7 +51,7 @@ export function visibleFloorTileRegions<T extends FloorTiling>(tiles: T[]): (T &
 }
 
 /** Triangulate a visible region with holes. Coordinates and winding use floor-plan axes. */
-export function floorTileCoverageMesh(region: FloorTileRegion) {
+export function floorTileCoverageMesh(region: Pick<FloorTileRegion, 'polygon' | 'cutouts'>) {
   const rings = [region.polygon, ...(region.cutouts ?? [])].map(ring => ring.map(({ x, y }) => [x, y]));
   const { vertices, holes } = flatten(rings);
   const triangles = earcut(vertices, holes);

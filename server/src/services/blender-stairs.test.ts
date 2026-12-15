@@ -27,3 +27,28 @@ it('puts straight rails across the tread width and omits stair data entirely fro
   expect(paths.right[0]!.p.y).toBeCloseTo(base.position.y);
   expect(b).not.toHaveProperty('stairs');
 });
+
+it('exports triangulated coverage around a linked stair only for its landing floor', () => {
+  const corners = [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 3500 }, { x: 0, y: 3500 }];
+  const walls = corners.map((start, i) => ({ id: 'wall-' + i, start, end: corners[(i + 1) % 4], height: 2700, thickness: 120 }));
+  const upper = { id: 'landing', walls };
+  const lower = { id: 'entrance', walls, stairs: [{ ...base, toFloorId: 'upper' }] };
+  const scene = projectStateToScene(JSON.stringify({
+    activeFloorId: 'upper', rooms: [upper], floors: [
+      { id: 'lower', rooms: [lower] }, { id: 'upper', rooms: [upper] },
+    ],
+  }));
+  const [landing, entrance] = scene.rooms;
+  expect(landing?.floorOutline).toEqual(corners);
+  const coverage = landing?.floorCoverage?.[0];
+  expect(coverage).toBeDefined();
+  const { positions, indices } = coverage!;
+  let area = 0;
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i]! * 2, b = indices[i + 1]! * 2, c = indices[i + 2]! * 2;
+    area += Math.abs((positions[b]! - positions[a]!) * (positions[c + 1]! - positions[a + 1]!)
+      - (positions[b + 1]! - positions[a + 1]!) * (positions[c]! - positions[a]!)) / 2;
+  }
+  expect(area).toBeCloseTo(4000 * 3500 - base.width * base.treadDepth * base.steps);
+  expect(entrance?.floorCoverage).toBeUndefined();
+});

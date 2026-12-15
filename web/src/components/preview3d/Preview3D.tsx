@@ -164,6 +164,8 @@ import {
   wallJointChords,
   isLegacyFullRoomBoardLayout,
   visibleFloorTileRegions,
+  floorRegionsAroundStairs,
+  stairsOpeningOntoRoom,
   type FloorTileRegion,
   openingTrim,
   roomSkirting,
@@ -1662,6 +1664,8 @@ function LightingAimSurface({ space, room }: { space: Space; room: { current: TH
 }
 
 export function RoomScene({ room, localCoordinates = false }: { room: Space; localCoordinates?: boolean }) {
+  const design = useDesignStore(s => s.state);
+  const stairOpenings = useMemo(() => closedRoomBoundary(room) ? stairsOpeningOntoRoom(design, room.id) : [], [design, room]);
   const layerViz = useLayerVisibility();
   // Primitives only â€” a fresh `{x,y,rot}` object each snapshot loops React 18 + zustand.
   const buildingX = useDesignStore((s) => {
@@ -1917,20 +1921,20 @@ export function RoomScene({ room, localCoordinates = false }: { room: Space; loc
         />
       ))}
       <DecorLayer room={room} />
-      <mesh
+      {!stairOpenings.length && <mesh
         rotation={[-Math.PI / 2, 0, 0]}
         position={[0, 0, 0]}
         material={mat('#1f2937')}
         receiveShadow
       >
         <planeGeometry args={[20, 20]} />
-      </mesh>
+      </mesh>}
 
-      <RoomFloorSurfaces room={room} />
+      <RoomFloorSurfaces room={room} stairs={stairOpenings} />
 
       <LuxHeatmap room={room} />
       <RoofMesh room={room} />
-      <SlabMesh room={room} />
+      <SlabMesh room={room} stairs={stairOpenings} />
 
       {room.falseCeiling?.enabled && (
         <FalseCeilingMesh
@@ -2036,7 +2040,13 @@ function wallPaintMaterial(color: string, sheen: Parameters<typeof wallPaintRoug
   return material;
 }
 
-function RoomFloorSurfaces({ room }: { room: Space }) {
+function floorRegionShape(region: ReturnType<typeof floorRegionsAroundStairs>[number]) {
+  const shape = new THREE.Shape(region.polygon.map(({ x, y }) => new THREE.Vector2(x * M, -y * M)));
+  shape.holes = region.cutouts.map(hole => new THREE.Path(hole.map(({ x, y }) => new THREE.Vector2(x * M, -y * M))));
+  return shape;
+}
+
+function RoomFloorSurfaces({ room, stairs }: { room: Space; stairs: Stair[] }) {
   const library = useMaterials();
   const projectMaterials = useDesignMaterials(useOptionalDesignId());
   const sample = library.data?.find(m => m.id === room.floorFinishId);
@@ -2067,12 +2077,13 @@ function RoomFloorSurfaces({ room }: { room: Space }) {
       ? room.floorFinishMirror ? mirroredCatalogueSwatch(masterId!, swatch, true) : swatch
       : undefined,
   } : undefined;
-  const boundary = useMemo(() => room.floorFinishId && closedRoomBoundary({ walls: room.walls }),
-    [room.floorFinishId, room.walls]);
+  const boundary = useMemo(() => (room.floorFinishId || stairs.length) && closedRoomBoundary({ walls: room.walls }),
+    [room.floorFinishId, room.walls, stairs.length]);
   const geometry = useMemo(() => {
     if (!boundary) return null;
-    const shape = new THREE.Shape(boundary.map(([x, y]) => new THREE.Vector2(x * M, -y * M)));
-    const floor = new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2);
+    const shapes = floorRegionsAroundStairs(boundary.map(([x, y]) => ({ x, y })), stairs).map(floorRegionShape);
+    if (!shapes.length) return null;
+    const floor = new THREE.ShapeGeometry(shapes).rotateX(-Math.PI / 2);
     if (hasFloorMaps || masterId || floorWidthMm !== 1000 || floorHeightMm !== 1000) {
       const uv = floor.getAttribute('uv');
       const positions = floor.getAttribute('position');
@@ -2081,18 +2092,20 @@ function RoomFloorSurfaces({ room }: { room: Space }) {
       }
     }
     return floor;
-  }, [boundary, floorWidthMm, floorHeightMm, hasFloorMaps, masterId]);
+  }, [boundary, floorWidthMm, floorHeightMm, hasFloorMaps, masterId, stairs]);
   const floorTilings = useMemo(() => {
     const outline = boundary && !sample?.pbr?.albedo && !masterId && /^natural[- ]oak$/i.test(name.trim()) ?
       boundary.map(([x,y]) => ({ x,y })) : undefined;
-    return visibleFloorTileRegions((room.floorTilings ?? []).filter(tiling => !tiling.hidden && tiling.polygon.length >= 3)
+    const tilings = visibleFloorTileRegions((room.floorTilings ?? []).filter(tiling => !tiling.hidden && tiling.polygon.length >= 3)
       .map(tiling => outline && isLegacyFullRoomBoardLayout(tiling, outline)
         ? { ...tiling, surfaceMaterial: 'natural-oak' as const } : tiling));
-  }, [boundary, masterId, name, room.floorTilings, sample?.pbr?.albedo]);
+    return stairs.length ? tilings.flatMap(tile => floorRegionsAroundStairs(tile.polygon, stairs, tile.cutouts)
+      .map(region => ({ ...tile, ...region, origin: tileJointOrigin(tile) }))) : tilings;
+  }, [boundary, masterId, name, room.floorTilings, sample?.pbr?.albedo, stairs]);
   useEffect(() => () => geometry?.dispose(), [geometry]);
   return <>
     {geometry && <mesh name="room-floor-finish" geometry={geometry} position={[0, .0005, 0]} receiveShadow
-      material={mat(fallbackColor, { roughness: .7, ...stockSurface(name, undefined, masterId),
+      material={mat(room.floorFinishId ? fallbackColor : '#1f2937', { roughness: .7, ...stockSurface(name, undefined, masterId),
         ...(roughness && { roughness: 1 }),
         ...(sheenRoughness !== undefined && { roughness: sheenRoughness, cabinetRoughnessRange: cabinetRoughnessMapRange(sheenRoughness) }),
         pbr: floorPbr, mirrorFloorPhoto: room.floorFinishMirror,
@@ -3074,8 +3087,12 @@ function useFloorOf(roomId: string): { slab?: Slab; roof?: Roof } | null {
  * one. We extrude the room polygon downward by `slab.thickness` so it
  * reads as a real concrete deck in section views.
  */
-function SlabMesh({ room }: { room: Space }) {
+function SlabMesh({ room, stairs }: { room: Space; stairs: Stair[] }) {
   const floor = useFloorOf(room.id);
+  const shape = useMemo(() => {
+    const boundary = stairs.length && closedRoomBoundary(room);
+    return boundary ? floorRegionsAroundStairs(boundary.map(([x, y]) => ({ x, y })), stairs).map(floorRegionShape) : null;
+  }, [room, stairs]);
   if (!floor?.slab) return null;
   const slab = floor.slab;
   const aabb = roomAabb(room);
@@ -3085,6 +3102,12 @@ function SlabMesh({ room }: { room: Space }) {
   const cz = ((aabb.minZ + aabb.maxZ) / 2) * M;
   const t = slab.thickness * M;
   const color = slab.material === 'wood' ? '#7c5a3a' : slab.material === 'tile' ? '#cbd5e1' : '#94a3b8';
+  if (shape) return shape.length === 0 ? null : (
+    <mesh name="room-structural-slab" position={[0, -t, 0]} rotation={[-Math.PI / 2, 0, 0]}
+      material={mat(color, { roughness: 0.85 })} receiveShadow>
+      <extrudeGeometry args={[shape, { depth: t, bevelEnabled: false }]} />
+    </mesh>
+  );
   return (
     <mesh position={[cx, -t / 2, cz]} material={mat(color, { roughness: 0.85 })} receiveShadow>
       <boxGeometry args={[w, t, d]} />

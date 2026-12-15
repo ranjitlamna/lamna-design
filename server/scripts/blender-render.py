@@ -2410,6 +2410,22 @@ def horizontal_surface(name, ring, z, facing_up, thickness=0):
     return mesh
 
 
+def floor_surfaces(name, ring, z, coverage):
+    if coverage is None:
+        return [horizontal_surface(name, ring, z, facing_up=True)]
+    meshes = []
+    for region in coverage:
+        xy = region['positions']
+        indices = region['indices']
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata([(x / 1000, -y / 1000, z) for x, y in zip(xy[::2], xy[1::2])],
+                         [], list(zip(indices[::3], indices[1::3], indices[2::3])))
+        mesh.update()
+        bpy.context.collection.objects.link(bpy.data.objects.new(name, mesh))
+        meshes.append(mesh)
+    return meshes
+
+
 def add_staircase(stair):
     prefix = 'Stair-' + stair['id']
     treads = sorted(stair['treads'], key=lambda tread: tread['topZ'])
@@ -3823,8 +3839,8 @@ def build_scene(scene, use_ies=True):
 
     outline = room.get('floorOutline')
     if outline:
-        deck = horizontal_surface('Floor', outline, 0, facing_up=True)
-        deck.materials.append(make_pbr_material('Default floor', '#cbb18a', roughness=0.7))
+        for deck in floor_surfaces('Floor', outline, 0, room.get('floorCoverage')):
+            deck.materials.append(make_pbr_material('Default floor', '#cbb18a', roughness=0.7))
         eye = (scene.get('camera') or {}).get('pos')
         if eye and eye[2] < rh:
             # Eye-level cameras can look in through doors and windows. Keep
@@ -3837,8 +3853,7 @@ def build_scene(scene, use_ies=True):
         add_box('Floor', (rw, rd, 0.02), (room.get('minX', 0)/1000 + rw/2, room.get('minZ', 0)/1000 + rd/2, -0.01),
                 color='#cbb18a', roughness=0.7)
     floor = room.get('floorFinish')
-    if floor:
-        surface = horizontal_surface('Room floor finish', floor['polygon'], 0.0005, facing_up=True)
+    for surface in floor_surfaces('Room floor finish', floor['polygon'], 0.0005, room.get('floorCoverage')) if floor else []:
         floor_roughness = floor.get('roughnessMap')
         floor_normal = floor.get('normalMap')
         repeat = floor.get('repeat') or {}
