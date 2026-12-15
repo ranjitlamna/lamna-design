@@ -14,7 +14,7 @@ import fs from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { readShotBlendReceipt, shotBlendPath, type ShotBlendReceipt } from './render-shot-blend.js';
 import { ArchitecturalLightStyleSchema, BeamSchema, CatalogAccessoryRefSchema, ColumnSchema, DecorInstanceSchema, FillerSchema, FinishSampleSizeSchema, SpaceSchema, StairSchema, SweepSolidSchema, TileFinishSchema, type DecorInstance } from '@lamna/types';
-import { architecturalLightGeometry, computeStair, moduleFittingPlacements, moduleRunnerPlacements, ogeeWorktopMesh, panelsOf, stairMonoStringerDropMm, stairTreadFront, wallLength } from '@lamna/parametric';
+import { architecturalLightGeometry, isDirectionalLinearProfile, computeStair, moduleFittingPlacements, moduleRunnerPlacements, ogeeWorktopMesh, panelsOf, stairMonoStringerDropMm, stairTreadFront, wallLength } from '@lamna/parametric';
 import { linkedMassingWorktop, projectMassingWorktopFinish, supportsBackSilveredMirror, supportsMassingFinishRepeat } from '@lamna/parametric';
 import { bedLinenMesh, drapedLinenMesh, builtInFurnitureModelUrl, furnitureModelUrl, furnitureModelFit, catalogFurnitureParts, furnitureLampSettings, supportsPendantPhotometry, supplierLampOptics, supplierUpholstery, supplierThrowUpholstery, supportsCeramicGlaze, supportsPorcelainBody, CERAMIC_GLAZE, supplierTabletopVarnish, furnitureSubject, type FurniturePart } from '@lamna/parametric';
 import path from 'node:path';
@@ -167,6 +167,7 @@ interface BlenderLight {
   headTargets?: LightFixture['headTargets'];
   headOutputPercent?: LightFixture['headOutputPercent'];
   beamEdgeSoftness?: LightFixture['beamEdgeSoftness'];
+  profileOptic?: LightFixture['profileOptic'];
   normalizeBeamFlux?: boolean;
   normalizeLuminousOutput?: boolean;
   rectangularEmitter?: ReturnType<typeof rectangularLightFrame> & { widthMm: number; heightMm: number; spreadDeg?: number };
@@ -647,6 +648,9 @@ export function projectStateToScene(
             });
             if (geometry) {
               out.housing = { ...geometry, style: style.data };
+              if (isDirectionalLinearProfile(style.data) && l.profileOptic === 'focused-60') {
+                out.profileOptic = l.profileOptic;
+              }
               out.normalizeBeamFlux = !geometry.area && l.power == null;
               if (!geometry.area && typeof l.beamEdgeSoftness === 'number') out.beamEdgeSoftness = l.beamEdgeSoftness;
             }

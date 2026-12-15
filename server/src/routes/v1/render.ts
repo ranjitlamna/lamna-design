@@ -557,8 +557,8 @@ router.post(
     const ceilingGridVersion = body.useSourceRevision ? sourceSettings?.ceilingGridVersion : 2;
     let connectedPassageVersion = body.useSourceRevision ? sourceSettings?.connectedPassageVersion : undefined;
     let connectedFloorFinishes = body.useSourceRevision ? sourceSettings?.connectedFloorFinishes : undefined;
-    const checkRatedGlazing = !native || (engine === 'eevee' && body.kind !== 'panorama_360');
-    const materialScene = state && (captureCatalogue || captureCabinet || checkRatedGlazing) ? projectStateToScene(state, undefined,
+    const checkCyclesRequirements = !native || (engine === 'eevee' && body.kind !== 'panorama_360');
+    const materialScene = state && (captureCatalogue || captureCabinet || checkCyclesRequirements) ? projectStateToScene(state, undefined,
       settings.lighting?.interiorProfile === 'photographic-v1', doorPresentationVersion === 1,
       skirtingFinishVersion !== 1, ceilingGridVersion ?? 0, useModuleMaterialIds) : { rooms: [] };
     if (materialScene.rooms.some(r => !roomId || r.id === roomId)) {
@@ -567,9 +567,13 @@ router.post(
       } else selectRenderRoom(materialScene, roomId);
       if (!body.useSourceRevision && materialScene.rooms.length > 1) connectedPassageVersion = 2;
     } else materialScene.rooms = [];
-    if (checkRatedGlazing && materialScene.rooms.some(candidate =>
+    if (checkCyclesRequirements && materialScene.rooms.some(candidate =>
       candidate.trim?.some(part => part.glazing === 'rated-clear-t70-v1'))) {
       throw Conflict('Rated clear glazing requires the native Cycles renderer.');
+    }
+    if (checkCyclesRequirements && materialScene.rooms.some(candidate =>
+      candidate.lights.some(light => light.on !== false && light.profileOptic === 'focused-60'))) {
+      throw Conflict('Focused linear profile optics require the native Cycles renderer.');
     }
     const [room, ...connectedRooms] = materialScene.rooms;
     const modules = materialScene.rooms.flatMap(candidate => candidate.modules);

@@ -353,6 +353,14 @@ export function LightingPanel({ pick, setPick }: { pick: string; setPick: (id: s
                     <option value="diagonal-down">Diagonal wash (45° down)</option>
                   </select>
                 </Field>}
+                {directionalProfile && <Field label="Profile optic">
+                  <select className="ws-input" value={l.profileOptic ?? 'wide'} onChange={event =>
+                    updateLight(room.id, l.id, { profileOptic: event.target.value === 'focused-60' ? 'focused-60' : undefined })}>
+                    <option value="wide">Wide diffuser</option>
+                    <option value="focused-60">Focused lens (60° across strip)</option>
+                  </select>
+                  {l.profileOptic && <p className="text-[11px] text-muted-foreground">Visible in native Cycles renders.</p>}
+                </Field>}
                 {upClearance !== undefined && upClearance < 50 && (
                   <p className="text-[11px] text-amber-700">Set the mount height below the ceiling so the upward light can spread.</p>
                 )}

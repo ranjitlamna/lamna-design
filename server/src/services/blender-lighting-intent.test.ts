@@ -23,6 +23,20 @@ it('exports a rectangular fixture spread without changing its power, frame or le
     .toBe(false);
 });
 
+it('round-trips a focused optic only on linear profiles without changing the aperture or output', () => {
+  const saved = LightFixtureSchema.parse({
+    id: 'plinth', kind: 'strip', style: 'under-cabinet-strip', x: 1200, y: 550, z: 90,
+    length: 1200, rotationDeg: 180, profileDirection: 'diagonal-down', lumens: 140,
+  });
+  const focused = LightFixtureSchema.parse({ ...saved, profileOptic: 'focused-60' });
+  const legacyExport = room({ lights: [saved] }).lights[0]!;
+  const focusedExport = room({ lights: [focused] }).lights[0]!;
+  expect(legacyExport).not.toHaveProperty('profileOptic');
+  expect(focusedExport).toEqual({ ...legacyExport, profileOptic: 'focused-60' });
+  expect(room({ lights: [{ ...focused, kind: 'recessed', style: 'cob-downlight' }] }).lights[0])
+    .not.toHaveProperty('profileOptic');
+});
+
 it('exports an integrated shelf light using its cabinet transform, length and saved output', () => {
   const cabinet = { id: 'wardrobe', type: 'base', x: 1000, y: 500, width: 700, depth: 600,
     height: 2200, thick: 18, orientation: 90 };

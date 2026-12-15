@@ -1266,6 +1266,8 @@ export const LightFixtureSchema = z.object({
   beamEdgeSoftness: z.number().min(0).max(100).optional(),
   /** Emitting face of a linear LED profile. Omitted means down. */
   profileDirection: z.enum(['down', 'up', 'side', 'diagonal-down', 'shallow-down']).optional(),
+  /** Optional crosswise focusing optic for architectural linear LED profiles. */
+  profileOptic: z.literal('focused-60').optional(),
   /** Task strip centre on the underside of a cabinet panel, in normalized panel coordinates. */
   panelMount: z.object({
     moduleId: idString,

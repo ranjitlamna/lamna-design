@@ -3879,8 +3879,42 @@ def add_rectangular_area_light(fixture, output):
                        kelvin=fixture.get('kelvin'))
 
 
-def add_emitting_diffuser(location, rotation, width, breadth, rgb, power, normalize_lumens, ellipse=False):
-    """Use one Lambertian surface for the visible aperture and its light transport."""
+def focus_linear_diffuser(nodes, links, face, emit, rotation, radiance):
+    """Shape the emitting surface across its width at fixed hemispherical flux."""
+    half_angle = math.radians(30)
+    exponent = math.log(.5) / math.log(math.cos(half_angle)) - 1
+    flux_scale = 2 * math.gamma((exponent + 3) / 2) / (math.sqrt(math.pi) * math.gamma((exponent + 2) / 2))
+    frame = rotation.to_matrix()
+
+    def component(axis):
+        dot = nodes.new('ShaderNodeVectorMath')
+        dot.operation = 'DOT_PRODUCT'
+        links.new(face.outputs['Incoming'], dot.inputs[0])
+        dot.inputs[1].default_value = frame @ Vector(axis)
+        return dot.outputs['Value']
+
+    def math_node(operation, left, right=None):
+        node = nodes.new('ShaderNodeMath')
+        node.operation = operation
+        for index, value in enumerate((left, right)):
+            if isinstance(value, (int, float)):
+                node.inputs[index].default_value = value
+            elif value is not None:
+                links.new(value, node.inputs[index])
+        return node.outputs[0]
+
+    normal = component((0, 0, -1))
+    across = component((0, 1, 0))
+    magnitude_squared = math_node('ADD', math_node('MULTIPLY', normal, normal), math_node('MULTIPLY', across, across))
+    magnitude = math_node('SQRT', math_node('MAXIMUM', magnitude_squared, 1e-12))
+    cosine = math_node('DIVIDE', math_node('ABSOLUTE', normal), magnitude)
+    lobe = math_node('POWER', math_node('MINIMUM', cosine, 1), exponent)
+    links.new(math_node('MULTIPLY', lobe, radiance * flux_scale), emit.inputs['Strength'])
+
+
+def add_emitting_diffuser(location, rotation, width, breadth, rgb, power, normalize_lumens, ellipse=False,
+                          profile_optic=None):
+    """Use one luminous surface for the visible aperture and its light transport."""
     luminance = max(.05, .2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2])
     mesh = bpy.data.meshes.new('LED diffuser')
     x, y = width / 2, breadth / 2
@@ -3911,6 +3945,8 @@ def add_emitting_diffuser(location, rotation, width, breadth, rgb, power, normal
     emit.inputs['Color'].default_value = (*rgb, 1)
     emit.inputs['Strength'].default_value = radiance
     face = nodes.new('ShaderNodeNewGeometry')
+    if profile_optic == 'focused-60':
+        focus_linear_diffuser(nodes, links, face, emit, panel.rotation_euler, radiance)
     back = nodes.new('ShaderNodeBsdfDiffuse')
     back.inputs['Color'].default_value = (0, 0, 0, 1)
     side = nodes.new('ShaderNodeMixShader')
@@ -4084,7 +4120,8 @@ def add_architectural_light(fixture, presets, sequence, fixture_output=1, use_ie
         if housing['area'] and output > 0 and bpy.context.scene.render.engine == 'CYCLES':
             add_emitting_diffuser(aperture + axis * .0021, (tilt, 0, -angle), width * .96,
                                   breadth * .82, rgb, head_power * output,
-                                  fixture.get('normalizeLuminousOutput'))
+                                  fixture.get('normalizeLuminousOutput'),
+                                  profile_optic=fixture.get('profileOptic'))
             continue
         if output not in diffusers:
             diffusers[output] = (ceiling_emission(style + ' diffuser', color,
@@ -7111,6 +7148,10 @@ def prepare_native_scene(scene_data, args):
         if args.kind != 'panorama_360':
             configure_highlight_glow(bpy.context.scene, lighting.get('highlightGlow'))
     scene = bpy.context.scene
+    if args.save_blend and any(
+            light.get('profileOptic') == 'focused-60' and light.get('on', True)
+            for candidate in scene_data.get('rooms', ()) for light in candidate.get('lights', ())):
+        scene.render.engine = 'CYCLES'
     refracted_shadows = (lighting.get('refractedShadows') and args.kind != 'panorama_360'
                          and scene.render.engine == 'CYCLES')
     if refracted_shadows:
