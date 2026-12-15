@@ -248,16 +248,31 @@ def build_coat():
     for side, column in ((1, 0), (-1, -1)):
         seam_curve('Topstitched front edge', [ring[column] for ring in panels], .0028, edge)
         lapel = []
-        for row in range(25):
-            t = row / 24
-            x, y, z = panels[34 + round(22 * t)][column]
-            spread = .064 * sin(pi * t) ** .8
-            lapel.extend([(x, y, z), (x + side * spread, y - .012 * sin(pi * t), z - .017 * sin(pi * t))])
-        faces = [(2*i, 2*i+1, 2*i+3, 2*i+2) for i in range(24)]
+        columns = 7
+        for row in range(22):
+            t = row / 21
+            x, y, z = panels[35 + row][column]
+            # Width stays positive at the two sewn ends, with a notch at the collar.
+            notch = .020 * exp(-((t - .76) / .06) ** 2)
+            width = .006 + .073 * sin(pi * t) ** .72 - notch
+            for col in range(columns):
+                u = col / (columns - 1)
+                start = min(1, max(0, (u - .24) / .51))
+                seam_roll = start * start * (3 - 2 * start)
+                roll = sin(pi * u * .77) * sin(pi * t) ** .6 * seam_roll
+                # Keep the stock coat depth so supplier fitting preserves placement.
+                lapel.append((x + side * width * u,
+                              y - .006 * u - .00819 * roll,
+                              z - .018 * u * sin(pi * t) + .006 * u * exp(-((t - .76) / .06) ** 2)))
+        faces = [(row * columns + col, row * columns + col + 1,
+                  (row + 1) * columns + col + 1, (row + 1) * columns + col)
+                 for row in range(21) for col in range(columns - 1)]
+        if side < 0:
+            faces = [tuple(reversed(face)) for face in faces]
         lapel_mesh = solid('Turned lapel', lapel, faces, wool, .0034)
         if surface_repeat:
             weave_uv(lapel_mesh.data, lambda _face, i: (lapel[i][0], lapel[i][2]), surface_repeat, name='Wool yarns')
-        seam_curve('Lapel edge', lapel[1::2], .0021, edge)
+        seam_curve('Lapel edge', lapel[columns-1::columns], .0021, edge)
         sleeve = []
         for row in range(43):
             t = row / 42
@@ -373,16 +388,17 @@ def set_material_variant(model, name, original_index, selected_index):
                 }
 
 
-def finish_wool_variant(path, stock_path):
+def finish_coat_export(path, textured):
     model, binary_chunk = read_glb(path)
-    stock, _ = read_glb(stock_path)
     sheen = 'KHR_materials_sheen'
-    stock_materials = {reference['name']: reference for reference in stock['materials']}
+    stock_sheen = {'sheenColorFactor': [.22, .16, .11], 'sheenRoughnessFactor': .72}
     for surface in model['materials']:
-        finish = stock_materials[surface['name']].get('extensions', {}).get(sheen)
-        if finish is not None:
-            surface.setdefault('extensions', {})[sheen] = finish
+        if surface['name'] in ('Camel wool', 'Topstitched wool'):
+            surface.setdefault('extensions', {})[sheen] = stock_sheen
     model.setdefault('extensionsUsed', []).append(sheen)
+    if not textured:
+        write_glb_variant(path, model, binary_chunk)
+        return
     raw_index = next(index for index, surface in enumerate(model['materials']) if surface['name'] == 'Camel wool')
     smooth_wool = model['materials'][raw_index]
     twill_wool = deepcopy(smooth_wool)
@@ -411,8 +427,7 @@ if '--coat' in sys.argv or textured_wool:
     build_coat()
     coat = root / ('studio-hanging-wool-coat-twill.glb' if textured_wool else 'studio-hanging-wool-coat.glb')
     bpy.ops.export_scene.gltf(filepath=str(coat), export_format='GLB', export_apply=True)
-    if textured_wool:
-        finish_wool_variant(coat, catalogue_root / 'studio-hanging-wool-coat.glb')
+    finish_coat_export(coat, textured_wool)
     sys.exit(0)
 
 
