@@ -1705,6 +1705,7 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
             <option value="soft">Soft</option>
             <option value="balanced">Balanced</option>
             <option value="crisp">Crisp</option>
+            <option value="high-contrast">High contrast (AgX)</option>
             <option value="pbr-neutral">Khronos PBR Neutral</option>
           </select>
         </label>

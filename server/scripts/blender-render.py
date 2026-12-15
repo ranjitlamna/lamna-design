@@ -4898,7 +4898,7 @@ def build_scene(scene, use_ies=True):
             location = (x, depth, height)
             finish = part.get('finish', '')
             stone_args = {}
-            if part['shape'] == 'cylinder' and finish in ('White Marble', 'Beige Travertine'):
+            if part.get('shape') == 'cylinder' and finish in ('White Marble', 'Beige Travertine'):
                 repeat = 1000 if finish == 'White Marble' else 1200
                 stone_args = dict(slab_top=height + h / 2, plan_repeat=(repeat, repeat),
                                   smooth_slab_return=True, preserve_box_cap=True)
@@ -6067,8 +6067,11 @@ def configure_world(scene, interior_eevee_daylight=False):
                 'soft': 'AgX - Medium Low Contrast',
                 'balanced': 'None',
                 'crisp': 'AgX - Medium High Contrast',
+                'high-contrast': 'AgX - High Contrast',
             }.get(tone, 'AgX - Medium High Contrast')
-        except TypeError:
+        except TypeError as error:
+            if tone == 'high-contrast':
+                raise ValueError('AgX High Contrast is unavailable in this Blender build.') from error
             view.view_transform = 'Filmic'
     apply_render_white_balance(view, merged, preset_name == 'night')
 

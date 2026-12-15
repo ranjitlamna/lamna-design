@@ -68,7 +68,7 @@ export const RenderLightingSchema = z
     whiteBalanceKelvin: z.number().int().min(2500).max(10000).optional(),
     whiteBalanceTint: z.number().int().min(-50).max(50).optional(),
     fixtureWarmthPercent: z.number().int().min(0).max(100).optional(),
-    tone: z.enum(['soft', 'balanced', 'crisp', 'pbr-neutral']).optional(),
+    tone: z.enum(['soft', 'balanced', 'crisp', 'high-contrast', 'pbr-neutral']).optional(),
     eeveeIndirect: z.boolean().optional(),
     fixtureOutputPercent: z.number().int().min(0).max(100).optional(),
     sunDiameterDeg: z.number().min(.53).max(10).optional(),

@@ -736,6 +736,7 @@ for tone, transform, look in [
     ('soft', 'AgX', 'AgX - Medium Low Contrast'),
     ('balanced', 'AgX', 'None'),
     ('crisp', 'AgX', 'AgX - Medium High Contrast'),
+    ('high-contrast', 'AgX', 'AgX - High Contrast'),
     ('pbr-neutral', 'Khronos PBR Neutral', 'None'),
 ]:
     renderer.configure_world({'lighting': {
