@@ -2334,6 +2334,7 @@ function useRectangularCeramicMaterial(
   const roughness = floorFinishRoughness(tile?.finish ?? 'satin');
   const roughnessCenter = tile?.surfaceRoughness;
   const stone = worktopMarbleTexture(tile?.surfaceMaterial ?? '');
+  const travertine = stone === 'travertine-beige' && !roomColor;
   const concrete = tile?.surfaceMaterial === 'concrete-paver';
   const oak = tile?.surfaceMaterial === 'natural-oak';
   const coatRoughness = oak && !roomColor && tile?.finish !== 'matte' ? tile?.woodCoatRoughness : undefined;
@@ -2362,8 +2363,10 @@ function useRectangularCeramicMaterial(
         roughnessMap: roomRoughness ? loadTex(roomRoughness, false, 1, true, mirror)
           : stone ? texture('roughness') : loadTex(ceramicRoughness, false, 1, true),
         ...(roomNormal ? { normalMap: loadTex(roomNormal, false, 1, true, mirror), normalScale: new THREE.Vector2(relief, relief) } : {
-          bumpMap: stone ? texture('height') : concrete ? concreteTexture() : loadTex(ceramicTone, false, 1, true),
-          bumpScale: relief * (concrete ? .00035 : roughness < .2 ? .000028 : .00007),
+          bumpMap: travertine ? loadTex(travertineHeight, false, 1, true)
+            : stone ? texture('height') : concrete ? concreteTexture() : loadTex(ceramicTone, false, 1, true),
+          bumpScale: relief * (travertine ? .000133 * (roughness < .2 ? .4 : 1)
+            : concrete ? .00035 : roughness < .2 ? .000028 : .00007),
         }),
       };
       m = roomCoat > 0 ? new THREE.MeshPhysicalMaterial({
@@ -2375,7 +2378,7 @@ function useRectangularCeramicMaterial(
       const tileRoughnessMap = m.roughnessMap;
       const sheenKey = centeredTileRoughness === undefined ? '' : `-${centeredTileRoughness}-${roughnessBand[1]}`;
       m.customProgramCacheKey = () => roomColor ? `tile-room-finish-${mirror && !!roomNormal}-${roomCoat > 0}${sheenKey}`
-        : concrete ? 'tile-concrete-finish' : `tile-stone-finish${sheenKey}`;
+        : concrete ? 'tile-concrete-finish' : `tile-stone-finish${sheenKey}${travertine ? '-travertine' : ''}`;
       m.onBeforeCompile = shader => {
         shader.uniforms.stoneScale = { value: roomColor ? new THREE.Vector2(1000 / repeatX, 1000 / repeatY)
           : concrete ? new THREE.Vector2(1000 / repeat, 1000 / repeat)
@@ -2423,6 +2426,10 @@ function useRectangularCeramicMaterial(
           shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>',
             '#include <lights_physical_fragment>\nmaterial.clearcoat *= stoneFace;');
         }
+        if (travertine) {
+          shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>',
+            THREE.ShaderChunk.normal_fragment_maps.replace('dHdxy_fwd()', 'dHdxy_fwd() * stoneFace'));
+        }
         if (mirror && roomNormal)
           shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', mirroredPhotoNormals);
       };
@@ -2435,7 +2442,7 @@ function useRectangularCeramicMaterial(
     }
     return m;
   }, [cacheKey, color, gap, pitchX, pitchY, courses, groutColor, roughness, roughnessCenter, stone, concrete, oak, plainOak, repeat,
-    cataloguePhoto, photo, roomColor, roomRoughness, roomNormal, repeatX, repeatY, mirror, roomCoat, roomTint, relief]);
+    cataloguePhoto, photo, roomColor, roomRoughness, roomNormal, repeatX, repeatY, mirror, roomCoat, roomTint, relief, travertine]);
   useEffect(() => {
     if (!cacheKey) return;
     pinCachedMaterial(cacheKey);
@@ -3574,7 +3581,7 @@ function marbleWorktopMaterial(stone: keyof typeof marbleScanMeanRoughness, roug
       normalMap: loadTex(cabinetNormal, false, 1),
       normalScale: new THREE.Vector2().setScalar(reliefPercent / 100),
     } : {
-      bumpMap: travertine ? loadTex(travertineHeight, false, 1) : texture('height'),
+      bumpMap: travertine ? loadTex(travertineHeight, false, 1, true) : texture('height'),
       bumpScale: (travertine ? .000133 : .000072) * reliefPercent / 100,
     }),
   });

@@ -14,7 +14,9 @@ for surface in ('ceramic', 'white-marble', 'grey-marble', 'beige-travertine', 'c
         finish_bump = bumps[-1] if surface == 'concrete-paver' else bumps[0]
         if surface == 'beige-travertine':
             scan = finish_bump.inputs['Height'].links[0].from_node
-            assert scan.image.name.startswith('travertine-beige-height.jpg')
+            assert scan.image.name.startswith('travertine-recovered-height.png')
+            assert scan.image.colorspace_settings.name == 'Non-Color'
+            assert abs(finish_bump.inputs['Distance'].default_value - .000133) < 1e-9
             physical_uv = scan.inputs['Vector'].links[0].from_node
             horizontal_scale = physical_uv.inputs['X'].links[0].from_node.inputs[1].default_value
             assert abs(horizontal_scale - (base['tileWidth'] + gap) / 1200) < 1e-6
@@ -30,18 +32,29 @@ for surface in ('ceramic', 'white-marble', 'grey-marble', 'beige-travertine', 'c
         if gap:
             mask = strength.links[0].from_node
             assert mask.operation == 'MULTIPLY'
-            assert abs(mask.inputs[1].default_value - .35) < 1e-6
+            expected_strength = 1 if surface == 'beige-travertine' else .35
+            assert abs(mask.inputs[1].default_value - expected_strength) < 1e-6
             shoulder = mask.inputs[0].links[0].from_node
             assert shoulder.bl_idname == 'ShaderNodeMapRange'
             joint_bump = next(node for node in bumps if node != finish_bump)
             assert joint_bump.inputs['Height'].links[0].from_node == shoulder
             assert joint_bump.inputs['Normal'].links[0].from_node == finish_bump
 
+polished = worker['tile_surface_material']({
+    **base, 'surfaceMaterial': 'beige-travertine', 'finish': 'polished', 'grout': 0,
+})
+polished_relief = next(node for node in polished.node_tree.nodes if node.type == 'BUMP')
+assert abs(polished_relief.inputs['Strength'].default_value - .4) < 1e-6
+
+
 wood = worker['tile_surface_material']({**base, 'surfaceMaterial': 'natural-oak', 'pattern': 'running-bond'})
 assert sum(n.bl_idname == 'ShaderNodeBump' for n in wood.node_tree.nodes) == 1
 assert sum(n.bl_idname == 'ShaderNodeNormalMap' for n in wood.node_tree.nodes) == 1
 finish = wood.node_tree.nodes.get('Principled BSDF')
-grout = finish.inputs['Base Color'].links[0].from_node
+bounded = finish.inputs['Base Color'].links[0].from_node
+assert bounded.operation == 'SCALE'
+grout = bounded.inputs[0].links[0].from_node
+assert grout.type == 'MIX_RGB'
 stain = grout.inputs[2].links[0].from_node
 board = stain.inputs[2].links[0].from_node
 normalized = board.inputs[0].links[0].from_node

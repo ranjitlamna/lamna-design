@@ -200,6 +200,8 @@ SHEER_FABRIC_PASS = 'Sheer fabric'
 CURTAIN_WEAVE_UV = 'Curtain weave metres'
 CURTAIN_HEM_UV = 'Curtain hem distances'
 LINEN_WEAVE_UV = 'Linen weave'
+TRAVERTINE_HEIGHT_MAP = 'travertine-recovered-height.png'
+TRAVERTINE_RELIEF_METRES = .000133
 MARBLE_MAPS = {
     'beige travertine': 'travertine-beige',
     'white marble': 'marble-white',
@@ -339,7 +341,7 @@ def apply_marble_maps(mat, shader, prefix, roughness, position, box_projection, 
     if prefix == 'travertine-beige':
         # The source displacement JPEG is nearly flat. Reconstruct its height
         # from the companion normal field at the stock 1.2 m sample scale.
-        height_map, distance, strength = 'travertine-recovered-height.png', .000133, 1
+        height_map, distance, strength = TRAVERTINE_HEIGHT_MAP, TRAVERTINE_RELIEF_METRES, 1
     else:
         height_map, distance, strength = prefix + '-height.jpg', .00024, .3
     relief.inputs['Distance'].default_value = distance * relief_percent / 100
@@ -3423,6 +3425,7 @@ def tile_surface_material(tile):
     concrete = surface == 'concrete-paver'
     directional_sheen = tile.get('woodSheenPercent', 0) / 100 if oak else 0
     stone = MARBLE_MAPS.get(surface.replace('-', ' '))
+    travertine = stone == 'travertine-beige'
     room_finish = tile.get('roomFinish') or {}
     finish_coat = room_finish.get('clearcoat', 0)
     room_tint = tile.get('roomFinishTint') if room_finish else None
@@ -3514,7 +3517,7 @@ def tile_surface_material(tile):
         links.new(math_node('MULTIPLY', coords.outputs['Y'], pitch_y / repeat), physical_uv.inputs['Y'])
         stone_uv = physical_uv.outputs[0]
         surface_color = surface_map(mat, stone + '-color.jpg', stone_uv, color_space='sRGB')
-        relief_map = surface_map(mat, stone + '-height.jpg', stone_uv)
+        relief_map = surface_map(mat, TRAVERTINE_HEIGHT_MAP if travertine else stone + '-height.jpg', stone_uv)
         rough_map = surface_map(mat, stone + '-roughness.jpg', stone_uv)
     elif oak:
         # The scan's grain runs along V. Crop a physical board from its
@@ -3603,8 +3606,12 @@ def tile_surface_material(tile):
         normal = pores.outputs['Normal']
     else:
         finish_bump = nodes.new('ShaderNodeBump')
-        finish_bump.inputs['Distance'].default_value = .001 if concrete else .00020
-        finish_bump.inputs['Strength'].default_value = (.14 if finish == 'polished' else .35) * relief_percent / 100
+        if travertine:
+            finish_bump.inputs['Distance'].default_value = TRAVERTINE_RELIEF_METRES
+            finish_bump.inputs['Strength'].default_value = (.4 if finish == 'polished' else 1) * relief_percent / 100
+        else:
+            finish_bump.inputs['Distance'].default_value = .001 if concrete else .00020
+            finish_bump.inputs['Strength'].default_value = (.14 if finish == 'polished' else .35) * relief_percent / 100
         links.new(relief_map, finish_bump.inputs['Height'])
         normal = finish_bump.outputs['Normal']
 
