@@ -1774,7 +1774,7 @@ const FurnitureLampSchema = z.object({
 });
 type FurnitureLamp = z.infer<typeof FurnitureLampSchema>;
 
-export const RugPileSchema = z.enum(['uniform', 'heathered', 'chevron', 'scanned-wool']);
+export const RugPileSchema = z.enum(['uniform', 'heathered', 'chevron', 'scanned-wool', 'diamond-wool']);
 
 export const DecorInstanceSchema = z.object({
   id: idString,

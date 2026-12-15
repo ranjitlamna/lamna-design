@@ -539,7 +539,7 @@ export interface FurniturePart {
   clearcoat?: number;
   coatRoughness?: number;
   highHazeGlobe?: true;
-  finish?: 'White Marble' | 'Beige Travertine' | 'wood' | 'stained-teak-veneer' | 'rug-binding' | 'rug-pile' | 'rug-heathered-pile' | 'rug-chevron-weave' | 'rug-scanned-wool' | 'brushed-steel' | 'stainless-steel' | 'circular-brushed-stainless' | 'appliance-enamel' | 'lamp-shade' | 'mattress-ticking' | 'pendant-clear-globe' | 'pendant-etched-globe' | 'pendant-inner-lamp' | 'oven-door-glass';
+  finish?: 'White Marble' | 'Beige Travertine' | 'wood' | 'stained-teak-veneer' | 'rug-binding' | 'rug-pile' | 'rug-heathered-pile' | 'rug-chevron-weave' | 'rug-scanned-wool' | 'rug-diamond-wool' | 'brushed-steel' | 'stainless-steel' | 'circular-brushed-stainless' | 'appliance-enamel' | 'lamp-shade' | 'mattress-ticking' | 'pendant-clear-globe' | 'pendant-etched-globe' | 'pendant-inner-lamp' | 'oven-door-glass';
   veneerRoughnessOverride?: true;
   rugTextureScalePercent?: number;
   cornerRadiusMm?: number;
@@ -927,11 +927,13 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
       box(0, (base+h)/2, 0, w-2*border, h-base, d-2*border, tint, .97, shape);
       const pile = parts[parts.length - 1]!;
       const rugFinishes = {
-        uniform: 'rug-pile', heathered: 'rug-heathered-pile', chevron: 'rug-chevron-weave', 'scanned-wool': 'rug-scanned-wool',
+        uniform: 'rug-pile', heathered: 'rug-heathered-pile', chevron: 'rug-chevron-weave',
+        'scanned-wool': 'rug-scanned-wool', 'diamond-wool': 'rug-diamond-wool',
       } as const;
       pile.finish = rugFinishes[item.rugPile ?? 'uniform'];
-      pile.sheen = item.rugPile === 'scanned-wool' ? .3 : .65;
-      if ((item.rugPile === 'chevron' || item.rugPile === 'scanned-wool') &&
+      const scannedWool = item.rugPile === 'scanned-wool' || item.rugPile === 'diamond-wool';
+      pile.sheen = scannedWool ? .3 : .65;
+      if ((item.rugPile === 'chevron' || scannedWool) &&
           item.rugTextureScalePercent !== undefined && item.rugTextureScalePercent !== 100) {
         pile.rugTextureScalePercent = item.rugTextureScalePercent;
       }

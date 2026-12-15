@@ -207,6 +207,40 @@ MARBLE_MAPS = {
     'gray marble': 'marble-grey',
 }
 
+def diamond_wool_color(nodes, links, coordinates, pile_color):
+    # Dye the pile in rug-local metres, independently of the fibre image repeat.
+    def math_node(operation, first, second):
+        node = nodes.new('ShaderNodeMath')
+        node.operation = operation
+        links.new(first, node.inputs[0])
+        if isinstance(second, (float, int)):
+            node.inputs[1].default_value = second
+        else:
+            links.new(second, node.inputs[1])
+        return node.outputs[0]
+
+    axes = nodes.new('ShaderNodeSeparateXYZ')
+    links.new(coordinates, axes.inputs[0])
+    x, y = axes.outputs['X'], axes.outputs['Y']
+    diagonal_a = math_node('DIVIDE', math_node('ADD', x, y), .72)
+    diagonal_b = math_node('DIVIDE', math_node('SUBTRACT', x, y), .72)
+    distance = math_node('MINIMUM', math_node('PINGPONG', diagonal_a, .5),
+                         math_node('PINGPONG', diagonal_b, .5))
+    dye = nodes.new('ShaderNodeMapRange')
+    dye.label = 'Two-dye woven diamond'
+    dye.interpolation_type = 'SMOOTHSTEP'
+    dye.inputs['From Min'].default_value = .012
+    dye.inputs['From Max'].default_value = .028
+    dye.inputs['To Min'].default_value = .68
+    dye.inputs['To Max'].default_value = 1.025
+    links.new(distance, dye.inputs['Value'])
+    color = nodes.new('ShaderNodeVectorMath')
+    color.operation = 'SCALE'
+    links.new(pile_color, color.inputs[0])
+    links.new(dye.outputs['Result'], color.inputs['Scale'])
+    return color.outputs['Vector']
+
+
 def surface_map(mat, filename, coordinates, box_projection=False, color_space='Non-Color'):
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'surfaces', filename)
     image = bpy.data.images.load(path, check_existing=True)
@@ -579,6 +613,7 @@ CABINET_VENEER_SCANS = ('horizontal-oak-front', 'long-grain-oak-front', *WALNUT_
 RUG_MAPPED_SURFACES = {
     'rug-chevron-weave': ('chevron-weave.png', .112),
     'rug-scanned-wool': ('wool-rug-color.png', 1.7),
+    'rug-diamond-wool': ('wool-rug-color.png', 1.7),
 }
 
 
@@ -946,7 +981,7 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
             repeat.operation = 'SCALE'
             repeat.inputs['Scale'].default_value = 1 / repeat_m
             links.new(coordinates.outputs['Object'], repeat.inputs[0])
-            scanned = finish == 'rug-scanned-wool'
+            scanned = finish != 'rug-chevron-weave'
             uv = repeat.outputs[0]
             textile = surface_map(mat, texture_name, uv, color_space='sRGB' if scanned else 'Non-Color')
             if scanned:
@@ -966,7 +1001,10 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
             dyed.operation = 'SCALE'
             dyed.inputs[0].default_value = hex_to_rgba(color_hex)[:3]
             links.new(tone.outputs[0], dyed.inputs['Scale'])
-            links.new(dyed.outputs[0], bsdf.inputs['Base Color'])
+            pile_color = dyed.outputs[0]
+            if finish == 'rug-diamond-wool':
+                pile_color = diamond_wool_color(nodes, links, coordinates.outputs['Object'], pile_color)
+            links.new(pile_color, bsdf.inputs['Base Color'])
             weave = nodes.new('ShaderNodeBump')
             weave.inputs['Distance'].default_value = .0012 if scanned else .00065
             weave.inputs['Strength'].default_value = .6 if scanned else .45

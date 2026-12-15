@@ -2857,14 +2857,16 @@ function FurnitureSurfaceGeometry({ mesh, brushed }: { mesh: NonNullable<Furnitu
   return <primitive attach="geometry" object={geometry} />;
 }
 
+const scannedWoolSurface = { url: new URL('../../../../server/scripts/surfaces/wool-rug-color.png', import.meta.url).href, repeat: 1.7 };
 const mappedRugSurfaces = {
   'rug-chevron-weave': { url: new URL('../../../../server/scripts/surfaces/chevron-weave.png', import.meta.url).href, repeat: .112 },
-  'rug-scanned-wool': { url: new URL('../../../../server/scripts/surfaces/wool-rug-color.png', import.meta.url).href, repeat: 1.7 },
+  'rug-scanned-wool': scannedWoolSurface,
+  'rug-diamond-wool': scannedWoolSurface,
 };
 type MappedRugFinish = keyof typeof mappedRugSurfaces;
 
 function isMappedRug(finish: FurniturePart['finish']): finish is MappedRugFinish {
-  return finish === 'rug-chevron-weave' || finish === 'rug-scanned-wool';
+  return finish !== undefined && Object.hasOwn(mappedRugSurfaces, finish);
 }
 
 function mappedRugMaterial(part: FurniturePart, finish: MappedRugFinish, scaled: boolean) {
@@ -2875,7 +2877,7 @@ function mappedRugMaterial(part: FurniturePart, finish: MappedRugFinish, scaled:
   const key = [finish, part.color, part.roughness, width, depth, repeatMetres].join('|');
   const cached = getCachedMaterial(key);
   if (cached) return cached;
-  const scanned = finish === 'rug-scanned-wool';
+  const scanned = finish !== 'rug-chevron-weave';
   const weave = loadTex(surface.url, scanned, 1);
   const relief = scanned
     ? loadTex(new URL('../../../../server/scripts/surfaces/wool-rug-height.png', import.meta.url).href, false, 1)
@@ -2898,10 +2900,18 @@ function mappedRugMaterial(part: FurniturePart, finish: MappedRugFinish, scaled:
         vRoughnessMapUv = vMapUv;
       #endif
     `);
-    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>',
-      scanned
-        ? 'diffuseColor.rgb *= dot(texture2D(map, vMapUv).rgb, vec3(0.2126, 0.7152, 0.0722)) / 0.4396;'
-        : 'diffuseColor.rgb *= mix(0.58, 1.04, texture2D(map, vMapUv).r);');
+    const diamondDye = finish === 'rug-diamond-wool' ? `
+      // Keep the diamond repeat in metres, independently of fibre map scale.
+      vec2 rugPosition = vMapUv * ${repeatMetres.toFixed(6)};
+      vec2 diagonal = vec2(rugPosition.x + rugPosition.y, rugPosition.x - rugPosition.y) / 0.72;
+      vec2 phase = fract(diagonal);
+      vec2 distanceToLine = min(phase, 1.0 - phase);
+      diffuseColor.rgb *= mix(0.68, 1.025, smoothstep(0.012, 0.028, min(distanceToLine.x, distanceToLine.y)));
+    ` : '';
+    const pileColor = scanned
+      ? 'diffuseColor.rgb *= dot(texture2D(map, vMapUv).rgb, vec3(0.2126, 0.7152, 0.0722)) / 0.4396;'
+      : 'diffuseColor.rgb *= mix(0.58, 1.04, texture2D(map, vMapUv).r);';
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', pileColor + diamondDye);
   };
   setCachedMaterial(key, material);
   return material;
