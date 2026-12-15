@@ -143,6 +143,7 @@ export function CabinetLighting({ room }: { room: Space }) {
               >
                 <option value="down">Down</option>
                 <option value="cabinet-back">Toward cabinet back</option>
+                <option value="cabinet-back-shallow">Down toward cabinet back (15°)</option>
                 <option value="cabinet-back-down">Down toward cabinet back (45°)</option>
               </select>
             </label>

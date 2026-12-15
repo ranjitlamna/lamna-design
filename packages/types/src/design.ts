@@ -717,7 +717,7 @@ export const WardrobeInternalSchema = z.object({
   /** Additional recess from the shelf front for a shutter-anchored LED strip. */
   ledInsetFromFrontMm: nonNegativeDim.optional(),
   /** Aim a front-mounted shelf strip toward the cabinet back. Omitted means down. */
-  ledAim: z.enum(['cabinet-back', 'cabinet-back-down']).optional(),
+  ledAim: z.enum(['cabinet-back', 'cabinet-back-down', 'cabinet-back-shallow']).optional(),
   /** Constant-current driver SKU for BOQ (T-W5c). */
   ledDriverSku: z.string().max(120).optional(),
 });
@@ -1265,7 +1265,7 @@ export const LightFixtureSchema = z.object({
   /** Fade at the edge of an architectural spot beam, as a percentage. */
   beamEdgeSoftness: z.number().min(0).max(100).optional(),
   /** Emitting face of a linear LED profile. Omitted means down. */
-  profileDirection: z.enum(['down', 'up', 'side', 'diagonal-down']).optional(),
+  profileDirection: z.enum(['down', 'up', 'side', 'diagonal-down', 'shallow-down']).optional(),
   /** Task strip centre on the underside of a cabinet panel, in normalized panel coordinates. */
   panelMount: z.object({
     moduleId: idString,

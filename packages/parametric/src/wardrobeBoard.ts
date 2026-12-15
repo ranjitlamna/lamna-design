@@ -54,11 +54,14 @@ export function wardrobeLedStrip(mod: Module, insert: WardrobeInternal, style?: 
   const aim = insert.anchor === 'shutter' ? insert.ledAim : undefined;
   const rotationDeg = onSide ? 90 : aim ? 180 : 0;
   const profileDirection = insert.anchor === 'bottom' ? 'up' as const
-    : aim === 'cabinet-back-down' ? 'diagonal-down' as const
-      : aim === 'cabinet-back' ? 'side' as const : undefined;
+    : aim === 'cabinet-back-shallow' ? 'shallow-down' as const
+      : aim === 'cabinet-back-down' ? 'diagonal-down' as const
+        : aim === 'cabinet-back' ? 'side' as const : undefined;
   const housing = architecturalLightGeometry({ style: 'shelf-strip', length, rotationDeg, profileDirection })!;
   const tiltedExtent = housing.tiltedCasing && -2 * housing.tiltedCasing.centerZ;
-  const halfDepth = (tiltedExtent ?? housing.depth) / 2;
+  const halfDepth = housing.tiltedCasing
+    ? (housing.depth * Math.cos(housing.tiltedCasing.tilt) - housing.height * Math.sin(housing.tiltedCasing.tilt)) / 2
+    : housing.depth / 2;
   const mountHeight = tiltedExtent ?? housing.height;
   if (front - rear < 2 * halfDepth + 2 || top - bottom < mountHeight + 2) return null;
   const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));

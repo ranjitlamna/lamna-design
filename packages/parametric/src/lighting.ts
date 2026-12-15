@@ -61,16 +61,18 @@ export function architecturalLightGeometry(fixture: Pick<LightFixture, 'style' |
   }));
   const side = { x: -Math.sin(angle), y: Math.cos(angle), z: 0 };
   const profileDirection = fixture.style === 'vanity-bar' ? 'side' : adjustableProfile ? fixture.profileDirection : undefined;
-  const slope = Math.SQRT1_2;
+  const shallow = profileDirection === 'shallow-down';
+  const slope = shallow ? Math.sin(Math.PI / 12) : Math.SQRT1_2;
+  const down = shallow ? Math.cos(Math.PI / 12) : Math.SQRT1_2;
   // Keep the highest edge of the pitched casing at the saved mounting height.
-  const tiltedCasing = profileDirection === 'diagonal-down' ? {
-    centerZ: -(housing.depth + housing.height) * slope / 2,
-    tilt: -Math.PI / 4,
+  const tiltedCasing = shallow || profileDirection === 'diagonal-down' ? {
+    centerZ: -(housing.depth * slope + housing.height * down) / 2,
+    tilt: shallow ? -Math.PI / 12 : -Math.PI / 4,
   } : undefined;
   const profileFace = tiltedCasing ? {
     center: { x: side.x * housing.height * slope / 2, y: side.y * housing.height * slope / 2,
-      z: tiltedCasing.centerZ - housing.height * slope / 2 },
-    normal: { x: side.x * slope, y: side.y * slope, z: -slope },
+      z: tiltedCasing.centerZ - housing.height * down / 2 },
+    normal: { x: side.x * slope, y: side.y * slope, z: -down },
     breadth: housing.depth,
     tilt: tiltedCasing.tilt,
   } : profileDirection === 'up'

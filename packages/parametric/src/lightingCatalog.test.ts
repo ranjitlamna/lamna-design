@@ -165,16 +165,19 @@ describe('lightingCatalog', () => {
     expect(computeLuxGrid([side], sample(-850)).max).toBe(0);
     expect(architecturalLightGeometry({ ...side, rotationDeg: 90 })?.profileFace?.normal.x).toBeCloseTo(-1);
   });
-  it('pitches the casing and aperture together below the saved height for a diagonal wash', () => {
+  it.each([
+    ['diagonal-down', Math.PI / 4],
+    ['shallow-down', Math.PI / 12],
+  ] as const)('fits the casing and aperture below the saved height for %s', (profileDirection, pitch) => {
     const fixture = LightFixtureSchema.parse({ id: 'strip', style: 'under-cabinet-strip',
-      kind: 'strip', x: 0, y: 0, z: 1500, rotationDeg: 90, profileDirection: 'diagonal-down' });
+      kind: 'strip', x: 0, y: 0, z: 1500, rotationDeg: 90, profileDirection });
     const geometry = architecturalLightGeometry(fixture)!;
     const { profileFace: face, tiltedCasing: casing } = geometry;
-    expect(casing!.centerZ + (geometry.depth + geometry.height) * Math.SQRT1_2 / 2).toBeCloseTo(0);
+    expect(casing!.centerZ + (geometry.depth * Math.sin(pitch) + geometry.height * Math.cos(pitch)) / 2).toBeCloseTo(0);
     expect(face!.tilt).toBe(casing!.tilt);
-    expect(face!.normal.x).toBeCloseTo(-Math.SQRT1_2);
+    expect(face!.normal.x).toBeCloseTo(-Math.sin(pitch));
     expect(face!.normal.y).toBeCloseTo(0);
-    expect(face!.normal.z).toBeCloseTo(-Math.SQRT1_2);
+    expect(face!.normal.z).toBeCloseTo(-Math.cos(pitch));
     expect(face!.center.x).toBeCloseTo(face!.normal.x * geometry.height / 2);
     expect(face!.center.z - casing!.centerZ).toBeCloseTo(face!.normal.z * geometry.height / 2);
   });

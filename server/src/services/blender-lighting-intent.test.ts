@@ -49,6 +49,14 @@ it('exports an integrated shelf light using its cabinet transform, length and sa
   expect(backFacing.housing?.profileFace?.normal).toMatchObject({ z: 0 });
   expect(backFacing.housing?.profileFace?.normal.x).toBeCloseTo(1);
   expect(backFacing.housing?.profileFace?.normal.y).toBeCloseTo(0);
+  const shallow = scene(cabinet, { ...insert, ledAim: 'cabinet-back-shallow' }).lights![0]!;
+  const pitch = Math.PI / 12;
+  expect(shallow.power).toBe(light.power);
+  expect(shallow.y).toBe(light.y);
+  expect(shallow.x - light.x).toBeCloseTo((14 * Math.cos(pitch) + 8 * Math.sin(pitch) - 14) / 2);
+  expect(shallow.housing?.tiltedCasing?.centerZ).toBeCloseTo(-(14 * Math.sin(pitch) + 8 * Math.cos(pitch)) / 2);
+  expect(shallow.housing?.profileFace?.normal.x).toBeCloseTo(Math.sin(pitch));
+  expect(shallow.housing?.profileFace?.normal.z).toBeCloseTo(-Math.cos(pitch));
   const diagonal = scene(cabinet, { ...insert, ledAim: 'cabinet-back-down' }).lights![0]!;
   expect(diagonal.power).toBe(light.power);
   expect(diagonal.y).toBe(light.y);
