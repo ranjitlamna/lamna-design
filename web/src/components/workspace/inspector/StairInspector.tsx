@@ -10,8 +10,8 @@ import type { Stair } from '@lamna/types';
 export function StairInspector({ stairId }: { stairId: string }) {
   const displayUnit = useWorkspace((s) => s.displayLengthUnit);
   const roomId = useDesignStore((s) => s.selectedRoomId);
-  const floors = useDesignStore(s => s.state.buildings?.find(building => building.id === s.state.activeBuildingId)?.floors
-    ?? s.state.floors);
+  const floors = useDesignStore(s => s.state.floors
+    ?? s.state.buildings?.find(building => building.id === s.state.activeBuildingId)?.floors);
   const activeFloorId = useDesignStore(s => s.state.activeFloorId);
   const stair = useDesignStore((s) =>
     s.state.rooms.find((r) => r.id === s.selectedRoomId)?.stairs?.find((t) => t.id === stairId)

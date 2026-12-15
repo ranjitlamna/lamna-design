@@ -5,14 +5,15 @@ import { tileJointOrigin } from './floorTileSetout.js';
 import { computeStair } from './stairs.js';
 
 export function stairsOpeningOntoRoom(design: DesignState, roomId: string): Stair[] {
-  const floorSets = [design.floors ?? [], ...(design.buildings ?? []).map(building => building.floors)];
+  const activeFloors = design.floors ?? design.buildings?.find(building => building.id === design.activeBuildingId)?.floors;
+  const floorSets = [activeFloors, ...(design.buildings ?? [])
+    .filter(building => building.id !== design.activeBuildingId).map(building => building.floors)];
   const activeRooms = design.rooms ?? [];
   const active = activeRooms.some(room => room.id === roomId);
-  const activeFloors = design.buildings?.find(building => building.id === design.activeBuildingId)?.floors ?? design.floors;
-  const floors = active ? activeFloors : floorSets.find(group => group.some(floor => floor.rooms.some(room => room.id === roomId)));
+  const floors = active ? activeFloors : floorSets.find(group => group?.some(floor => floor.rooms.some(room => room.id === roomId)));
   const floorId = active ? design.activeFloorId ?? floors?.[0]?.id : floors?.find(floor => floor.rooms.some(room => room.id === roomId))?.id;
   if (!floors || !floorId) return [];
-  const rooms = floors.filter(floor => floor.id !== design.activeFloorId).flatMap(floor => floor.rooms);
+  const rooms = floors.filter(floor => floors !== activeFloors || floor.id !== design.activeFloorId).flatMap(floor => floor.rooms);
   const sources = active || floors === activeFloors ? [...rooms, ...activeRooms] : rooms;
   return [...new Map(sources.flatMap(room => room.stairs ?? []).filter(stair => !stair.hidden && stair.toFloorId === floorId)
     .map(stair => [stair.id, stair])).values()];

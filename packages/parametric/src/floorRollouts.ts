@@ -20,7 +20,8 @@ export function collectFloorRollouts(state: DesignState): FloorRollout[] {
     const out: FloorRollout[] = [];
     buildings.forEach((b: Building, bi) => {
       const buildingCode = `B${bi + 1}`;
-      b.floors.forEach((f: Floor, fi) => {
+      const floors = b.id === state.activeBuildingId ? state.floors ?? b.floors : b.floors;
+      floors.forEach((f: Floor, fi) => {
         const floorCode = `F${fi + 1}`;
         const rooms = roomsForBuildingFloor(state, b.id, f.id, f.rooms);
         out.push({

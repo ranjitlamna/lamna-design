@@ -1,11 +1,30 @@
 import { expect, it } from 'vitest';
-import type { FloorTiling } from '@lamna/types';
-import { floorRegionsAroundStairs, floorTileCoverageMesh, isLegacyFullRoomBoardLayout, visibleFloorTileRegions } from './floorFinishCoverage.js';
+import type { DesignState, FloorTiling, Space, Stair } from '@lamna/types';
+import { floorRegionsAroundStairs, floorTileCoverageMesh, isLegacyFullRoomBoardLayout, stairsOpeningOntoRoom, visibleFloorTileRegions } from './floorFinishCoverage.js';
 import { tileJointOrigin } from './floorTileSetout.js';
 import { patternedFloorTiles } from './patternedFloorTiles.js';
+import { collectFloorRollouts } from './floorRollouts.js';
 
 const rect = [{x:0,y:0},{x:5000,y:0},{x:5000,y:3200},{x:0,y:3200}];
 const legacy = {polygon:rect, pattern:'running-bond' as const, tileWidth:165, tileHeight:1250};
+
+it('uses the live active-building floor stack instead of its older building snapshot', () => {
+  const stair: Stair = { id: 'stair', kind: 'straight', position: { x: 500, y: 700 }, orientation: 0,
+    steps: 10, treadDepth: 260, riserHeight: 180, width: 900, toFloorId: 'upper' };
+  const room = (id: string): Space => ({ id, name: id, walls: [], modules: [] });
+  const lower = { id: 'lower', name: 'Lower', elevation: 0, height: 1800, rooms: [{ ...room('base'), stairs: [stair] }] };
+  const upper = { id: 'upper', name: 'Upper', elevation: 1800, height: 1800, rooms: [room('landing')] };
+  const design: DesignState = {
+    designName: 'Stair alignment test',
+    activeBuildingId: 'building', activeFloorId: 'upper', rooms: upper.rooms,
+    floors: [lower, upper], buildings: [{ id: 'building', name: 'Building', floors: [{ ...lower, rooms: [] }] }],
+  };
+  expect(stairsOpeningOntoRoom(design, 'landing')).toEqual([stair]);
+  expect(collectFloorRollouts(design)).toMatchObject([
+    { floorId: 'lower', elevationMm: 0, rooms: [{ id: 'base' }] },
+    { floorId: 'upper', elevationMm: 1800, rooms: [{ id: 'landing' }] },
+  ]);
+});
 
 it('cuts the linked stair run out of an upper surface without losing existing voids', () => {
   const existing = [{ x: 3400, y: 500 }, { x: 3900, y: 500 }, { x: 3900, y: 900 }, { x: 3400, y: 900 }];
