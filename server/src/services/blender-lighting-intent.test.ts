@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { projectStateToScene } from './blender-renderer.js';
 import { kelvinToRgbHex } from '@lamna/parametric';
-import { LightFixtureSchema, type WardrobeInternal } from '@lamna/types';
+import { LightFixtureSchema, WardrobeInternalSchema, type WardrobeInternal } from '@lamna/types';
 
 const shade = { id:'lamp', catalogItemId:'built-in:decor:lt-floor', position:{x:1250,y:700}, orientation:0,
   scale:1, z:0, lamp:{on:false, lumens:800, kelvin:3000} };
@@ -64,6 +64,10 @@ it('exports an integrated shelf light using its cabinet transform, length and sa
   expect(backFacing.housing?.profileFace?.normal.x).toBeCloseTo(1);
   expect(backFacing.housing?.profileFace?.normal.y).toBeCloseTo(0);
   const shallow = scene(cabinet, { ...insert, ledAim: 'cabinet-back-shallow' }).lights![0]!;
+  const withOptic = WardrobeInternalSchema.parse({ ...insert,
+    ledAim: 'cabinet-back-shallow', ledOptic: 'focused-60' });
+  expect(shallow).not.toHaveProperty('profileOptic');
+  expect(scene(cabinet, withOptic).lights[0]).toEqual({ ...shallow, profileOptic: 'focused-60' });
   const pitch = Math.PI / 12;
   expect(shallow.power).toBe(light.power);
   expect(shallow.y).toBe(light.y);

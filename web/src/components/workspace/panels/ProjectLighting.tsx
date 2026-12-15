@@ -148,6 +148,20 @@ export function CabinetLighting({ room }: { room: Space }) {
               </select>
             </label>
           )}
+          <label className="inspector-field col-span-2">
+            <span>Profile optic</span>
+            <select
+              className="ws-input w-full"
+              value={w.ledOptic ?? 'wide'}
+              onChange={event => updateWardrobeInternal(roomId, w.id, {
+                ledOptic: event.target.value === 'focused-60' ? 'focused-60' : undefined,
+              })}
+            >
+              <option value="wide">Wide diffuser</option>
+              <option value="focused-60">Focused lens (60° across strip)</option>
+            </select>
+            {w.ledOptic && <small>Visible in native Cycles renders.</small>}
+          </label>
           <NumberField
             label="Color temperature"
             unit="K"

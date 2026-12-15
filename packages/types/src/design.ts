@@ -658,6 +658,8 @@ export type Module = z.infer<typeof ModuleSchema>;
  * + the realtime preview, so they get their own array. Position is in the
  * cabinet's local coords (mm) measured from the bottom-front-left corner.
  */
+const LinearProfileOpticSchema = z.literal('focused-60');
+
 export const WardrobeInternalSchema = z.object({
   id: idString,
   /** Module id this insert sits inside. */
@@ -718,6 +720,8 @@ export const WardrobeInternalSchema = z.object({
   ledInsetFromFrontMm: nonNegativeDim.optional(),
   /** Aim a front-mounted shelf strip toward the cabinet back. Omitted means down. */
   ledAim: z.enum(['cabinet-back', 'cabinet-back-down', 'cabinet-back-shallow']).optional(),
+  /** Optional focusing optic for an integrated LED strip. */
+  ledOptic: LinearProfileOpticSchema.optional(),
   /** Constant-current driver SKU for BOQ (T-W5c). */
   ledDriverSku: z.string().max(120).optional(),
 });
@@ -1267,7 +1271,7 @@ export const LightFixtureSchema = z.object({
   /** Emitting face of a linear LED profile. Omitted means down. */
   profileDirection: z.enum(['down', 'up', 'side', 'diagonal-down', 'shallow-down']).optional(),
   /** Optional crosswise focusing optic for architectural linear LED profiles. */
-  profileOptic: z.literal('focused-60').optional(),
+  profileOptic: LinearProfileOpticSchema.optional(),
   /** Task strip centre on the underside of a cabinet panel, in normalized panel coordinates. */
   panelMount: z.object({
     moduleId: idString,

@@ -495,6 +495,7 @@ export function projectStateToScene(
               z: moduleCarcassCenterYMm(mod, style) + strip.y,
               rotationDeg: yaw + strip.rotationDeg, length: strip.length,
               kelvin: strip.kelvin, lumens: strip.lumens, profileDirection: strip.profileDirection,
+              ...(insert.ledOptic && { profileOptic: insert.ledOptic }),
             });
           }
           const compiled = moduleToBlenderBoxes(mod, style, !covered && !automatic, inserts, photographicFronts, useSavedFronts, legacySkirtingFinish);
