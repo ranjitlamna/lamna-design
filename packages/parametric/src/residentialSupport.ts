@@ -1,5 +1,5 @@
 import type { DecorInstance } from '@lamna/types';
-import { relaxedBedAssetSlug, residentialCollections, roundedSofaAssetSlug } from './residentialFurniture.js';
+import { deeperThrowAssetSlug, relaxedBedAssetSlug, residentialCollections, roundedSofaAssetSlug } from './residentialFurniture.js';
 import { gridDepth, gridWidth, residentialSurfaces } from './residentialSurfaces.js';
 import { bedGridDepth, bedGridWidth, bedSurfaces } from './bedSurfaces.js';
 import { sofaGridDepth, sofaGridWidth, sofaSurfaces } from './sofaSurfaces.js';
@@ -20,7 +20,9 @@ export function residentialSupportHeight(instance: DecorInstance, x: number, z: 
   const u = (dx * Math.cos(angle) - dz * Math.sin(angle)) / width + .5;
   const v = (dx * Math.sin(angle) + dz * Math.cos(angle)) / depth + .5;
   if (u < 0 || u > 1 || v < 0 || v > 1) return;
-  const relaxedBed = instance.duvetStyle && relaxedBedAssetSlug(slug, instance.duvetStyle);
+  const deepFolds = instance.duvetThrowDeepFolds &&
+    deeperThrowAssetSlug(slug, instance.duvetStyle, instance.duvetThrowFinish);
+  const relaxedBed = deepFolds || (instance.duvetStyle && relaxedBedAssetSlug(slug, instance.duvetStyle));
   const surface = relaxedBed ||
     (instance.sofaArmShape === 'rounded' && roundedSofaAssetSlug(slug)) || slug;
   const bedData = denseBed || relaxedBed || !residentialSurfaces.has(surface) ? bedSurfaces.get(surface) : undefined;

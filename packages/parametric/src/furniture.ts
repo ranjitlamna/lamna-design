@@ -9,7 +9,7 @@ import { DECOR_SEED } from './decorCatalog.js';
 import { studioPropById } from './studioProps.js';
 import { collectionById, collectionFamily, kitchenObjectParts } from './kitchenCollections.js';
 import { kelvinToRgbHex } from './lighting.js';
-import { relaxedBedAssetSlug, residentialFiberSheenWhiteShare, roundedSofaAssetSlug } from './residentialFurniture.js';
+import { deeperThrowAssetSlug, relaxedBedAssetSlug, residentialFiberSheenWhiteShare, roundedSofaAssetSlug } from './residentialFurniture.js';
 
 const studioModels: ReadonlyMap<string, string> = new Map([
   ['built-in:decor:app-fridge-sage-column', '/furniture/fridge-sage-column.glb'],
@@ -148,12 +148,20 @@ export function supportsWoolBoucleThrow(style: DecorInstance['duvetStyle']): boo
 }
 
 export function relaxedBedModelUrl(catalogItemId: string, style?: DecorInstance['duvetStyle'],
-  throwFinish?: DecorInstance['duvetThrowFinish']): string | undefined {
+  throwFinish?: DecorInstance['duvetThrowFinish'], deepFolds = false): string | undefined {
   const prop = studioPropById.get(catalogItemId);
+  const deeper = deepFolds && prop && deeperThrowAssetSlug(prop.slug, style, throwFinish);
+  if (deeper) return `/furniture/${deeper}.glb`;
   const slug = prop && relaxedBedAssetSlug(prop.slug, style);
   if (!slug) return;
   const suffix = supportsWoolBoucleThrow(style) && throwFinish === 'wool-boucle' ? '-boucle' : '';
   return `/furniture/${slug}${suffix}.glb`;
+}
+
+export function supportsDeeperThrowFolds(item: DecorInstance) {
+  const prop = studioPropById.get(item.catalogItemId);
+  return !item.catalogModel?.modelUrl && Boolean(prop &&
+    deeperThrowAssetSlug(prop.slug, item.duvetStyle, item.duvetThrowFinish));
 }
 
 export function litChandelierModelUrl(catalogItemId: string): string | undefined {
@@ -235,7 +243,7 @@ export function supplierThrowUpholstery(item: DecorInstance) {
 export function furnitureModelUrl(item: DecorInstance) {
   if (item.catalogModel?.modelUrl) return item.catalogModel.modelUrl;
   if (item.duvetStyle) {
-    const relaxed = relaxedBedModelUrl(item.catalogItemId, item.duvetStyle, item.duvetThrowFinish);
+    const relaxed = relaxedBedModelUrl(item.catalogItemId, item.duvetStyle, item.duvetThrowFinish, item.duvetThrowDeepFolds);
     if (relaxed) return relaxed;
   }
   if (item.lamp?.on) {

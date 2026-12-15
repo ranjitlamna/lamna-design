@@ -158,3 +158,27 @@ it('uses the actual fitted mattress and sofa surfaces when placing accessories o
     expect(outside.z).toBe(0);
   }
 });
+
+it.each([
+  { duvetStyle: 'gathered-with-floor-throw', duvetThrowFinish: 'wool-boucle' },
+  { duvetStyle: 'long-drape-with-fuller-pillows' },
+] as const)('loads the deeper throw for $duvetStyle and samples its support', dressing => {
+  const bed = DecorInstanceSchema.parse({
+    ...placeCatalogDecor(model('studio-bed-channel-floor-length'), room, point, 'bed'),
+    ...dressing,
+  });
+  const deeper = DecorInstanceSchema.parse({ ...bed, duvetThrowDeepFolds: true });
+  expect(furnitureModelUrl(deeper)).toBe(furnitureModelUrl(bed)!.replace('.glb', '-sewn-folds.glb'));
+  expect(supplierThrowUpholstery(deeper)).toEqual(supplierThrowUpholstery(bed));
+  expect(furnitureModelFit(deeper)).toEqual(furnitureModelFit(bed));
+  const probes = Array.from({ length: 19 * 19 }, (_, i) => [
+    point.x + 100 * (i % 19 - 9), point.y + 100 * (Math.floor(i / 19) - 9),
+  ] as const);
+  expect(probes.some(([x, y]) => {
+    const before = residentialSupportHeight(bed, x, y, true);
+    const after = residentialSupportHeight(deeper, x, y, true);
+    return before !== undefined && after !== undefined && after - before > 5;
+  })).toBe(true);
+  const unsupported = DecorInstanceSchema.parse({ ...deeper, duvetStyle: 'folded-with-throw' });
+  expect(furnitureModelUrl(unsupported)).toBe('/furniture/studio-bed-channel-floor-length-folded-with-throw.glb');
+});
