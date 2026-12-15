@@ -406,6 +406,7 @@ interface MatOpts extends CabinetSurfaceMaps {
   coatFollowsBaseNormal?: true;
   cabinetNormalStrength?: number;
   cabinetRoughnessRange?: [number, number];
+  centerWorktopRoughness?: boolean;
   catalogueMetres?: boolean;
   catalogueMirror?: boolean;
   mirrorFloorPhoto?: boolean;
@@ -489,6 +490,47 @@ function mirroredCatalogueSwatch(masterId: number, original: THREE.Texture, trim
 const mirroredPhotoNormals = THREE.ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;',
   'mapN.xy *= normalScale * (1.0 - 2.0 * mod(floor(vNormalMapUv), 2.0));');
 
+const roughnessMeans = new WeakMap<THREE.Texture, { value: number }>();
+
+function updateRoughnessMean(texture: THREE.Texture) {
+  const mean = roughnessMeans.get(texture);
+  const image: unknown = texture.image;
+  if (!mean || !(image instanceof HTMLImageElement)) return;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.min(image.naturalWidth, 256);
+  canvas.height = Math.min(image.naturalHeight, 256);
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!context || !canvas.width || !canvas.height) return;
+  try {
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const rgba = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    let sum = 0;
+    for (let index = 1; index < rgba.length; index += 4) sum += rgba[index]!;
+    mean.value = sum / (255 * canvas.width * canvas.height);
+  } catch {
+    // A remote image that forbids readback retains the midpoint mapping.
+  }
+}
+
+function centeredWorktopRoughness(shader: THREE.WebGLProgramParametersWithUniforms, map: THREE.Texture, target: number) {
+  let mean = roughnessMeans.get(map);
+  if (!mean) {
+    mean = { value: .5 };
+    roughnessMeans.set(map, mean);
+    updateRoughnessMean(map);
+  }
+  shader.uniforms.worktopRoughnessMean = mean;
+  const nominal = target.toFixed(6);
+  shader.fragmentShader = 'uniform float worktopRoughnessMean;\n' + shader.fragmentShader.replace(
+    '#include <roughnessmap_fragment>',
+    `float roughnessFactor = ${nominal};
+    float worktopRoughnessSpan = min(2.0 * min(${nominal}, 1.0 - ${nominal}),
+      min(${nominal} / max(worktopRoughnessMean, .000001),
+      (1.0 - ${nominal}) / max(1.0 - worktopRoughnessMean, .000001)));
+    roughnessFactor += worktopRoughnessSpan * (texture2D(roughnessMap, vRoughnessMapUv).g - worktopRoughnessMean);`,
+  );
+}
+
 /** Lazy texture loader. Pixels stream in async. Color maps are sRGB. The cache is capped. */
 function loadTex(url: string, sRGB: boolean, repeat: number, track = false, mirror = false): THREE.Texture {
   const k = `${url}|${sRGB ? 's' : 'l'}|${repeat}${mirror ? '|mirror' : ''}`;
@@ -497,7 +539,8 @@ function loadTex(url: string, sRGB: boolean, repeat: number, track = false, mirr
     if (track) trackViewportMaterialTexture(new Promise<void>(resolve => { ready = resolve; }));
     const t = TEX_LOADER.load(url, () => {
       ready?.();
-      if (track) invalidate();
+      updateRoughnessMean(t);
+      if (track || roughnessMeans.has(t)) invalidate();
     }, undefined, ready);
     if (sRGB) t.colorSpace = THREE.SRGBColorSpace;
     t.wrapS = t.wrapT = mirror ? THREE.MirroredRepeatWrapping : THREE.RepeatWrapping;
@@ -564,6 +607,7 @@ function mat(color: string, opts?: MatOpts): THREE.MeshStandardMaterial {
     mirror,
     opts?.cabinetRoughness ?? '',
     opts?.cabinetRoughnessRange?.join(',') ?? '',
+    opts?.centerWorktopRoughness ?? false,
     opts?.cabinetNormal ?? '',
     opts?.cabinetNormalStrength ?? 1,
     opts?.coatFollowsBaseNormal ?? false,
@@ -720,15 +764,20 @@ function mat(color: string, opts?: MatOpts): THREE.MeshStandardMaterial {
       };
     }
     if (m.roughnessMap && opts?.cabinetRoughnessRange) {
+      const roughnessMap = m.roughnessMap;
       const [low, high] = opts.cabinetRoughnessRange.map(v => v.toFixed(6));
       const compile = m.onBeforeCompile;
       const program = m.customProgramCacheKey();
       m.onBeforeCompile = function(shader, renderer) {
         compile.call(this, shader, renderer);
+        if (opts.centerWorktopRoughness) {
+          centeredWorktopRoughness(shader, roughnessMap, nominalRoughness);
+          return;
+        }
         shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>',
           `float roughnessFactor = mix(${low}, ${high}, texture2D(roughnessMap, vRoughnessMapUv).g);`);
       };
-      m.customProgramCacheKey = () => `${program}|cabinet-sheen:${low}:${high}`;
+      m.customProgramCacheKey = () => `${program}|cabinet-sheen:${low}:${high}:${Boolean(opts.centerWorktopRoughness)}`;
     }
     if (opts?.concretePanelJoints) {
       m.onBeforeCompile = shader => {
@@ -3497,9 +3546,9 @@ const marbleScanMeanRoughness = {
   'travertine-beige': .026,
 };
 
-function marbleWorktopMaterial(stone: keyof typeof marbleScanMeanRoughness, roughness: number, mapped: Pick<MatOpts, 'cabinetRoughness' | 'cabinetNormal' | 'cabinetRoughnessRange'>, tint = '#ffffff', reliefPercent = 100, tabletopRepeat?: number) {
-  const { cabinetRoughness, cabinetNormal, cabinetRoughnessRange } = mapped;
-  const key = ['worktop', stone, roughness, cabinetRoughness, cabinetNormal, cabinetRoughnessRange?.join(','), tint, reliefPercent, tabletopRepeat].join('|');
+function marbleWorktopMaterial(stone: keyof typeof marbleScanMeanRoughness, roughness: number, mapped: Pick<MatOpts, 'cabinetRoughness' | 'cabinetNormal' | 'cabinetRoughnessRange' | 'centerWorktopRoughness'>, tint = '#ffffff', reliefPercent = 100, tabletopRepeat?: number) {
+  const { cabinetRoughness, cabinetNormal, cabinetRoughnessRange, centerWorktopRoughness } = mapped;
+  const key = ['worktop', stone, roughness, cabinetRoughness, cabinetNormal, cabinetRoughnessRange?.join(','), centerWorktopRoughness, tint, reliefPercent, tabletopRepeat].join('|');
   const cached = getCachedMaterial(key);
   if (cached) return cached;
   const texture = (channel: string) => loadTex(`/tile-surfaces/${stone}-${channel}.jpg`, channel === 'color', 1);
@@ -3542,6 +3591,8 @@ function marbleWorktopMaterial(stone: keyof typeof marbleScanMeanRoughness, roug
       shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>',
         `float roughnessFactor = roughness + 0.65 * min(roughness, 1.0 - roughness)
           * (texture2D(roughnessMap, vRoughnessMapUv).g - ${mean.toFixed(3)});`);
+    } else if (centerWorktopRoughness && material.roughnessMap) {
+      centeredWorktopRoughness(shader, material.roughnessMap, roughness);
     } else if (cabinetRoughnessRange) {
       const [low, high] = cabinetRoughnessRange.map(value => value.toFixed(6));
       shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>',
@@ -3553,7 +3604,7 @@ function marbleWorktopMaterial(stone: keyof typeof marbleScanMeanRoughness, roug
     shader.fragmentShader = 'uniform vec3 stoneTint;\n' + (blackBase ? 'uniform vec3 blackStoneBase;\n' : '') +
       shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>\n${blackBase}\n diffuseColor.rgb *= stoneTint;`);
   };
-  material.customProgramCacheKey = () => [stone, Boolean(cabinetRoughness), cabinetRoughnessRange?.join(','), tabletopRepeat].join('|');
+  material.customProgramCacheKey = () => [stone, Boolean(cabinetRoughness), cabinetRoughnessRange?.join(','), centerWorktopRoughness, tabletopRepeat].join('|');
   setCachedMaterial(key, material);
   return material;
 }
@@ -3621,6 +3672,7 @@ function WorktopMesh({ worktop, roomId, ownerModuleId }: { worktop: Worktop; roo
       cabinetRoughness: mappedRoughness,
       cabinetNormal: mappedNormal,
       cabinetRoughnessRange: mappedRoughness && remapRoughness ? cabinetRoughnessMapRange(value) : undefined,
+      centerWorktopRoughness: Boolean(mappedRoughness && remapRoughness),
     };
     return stone ? marbleWorktopMaterial(stone, value, mapped, worktop.renderBaseColor, worktop.stoneReliefPercent)
       : mat(pbr?.albedo ? '#ffffff' : colour, {

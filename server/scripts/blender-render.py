@@ -194,6 +194,7 @@ def normalize_spotlight_power(light):
 
 material_cache = {}
 cabinet_data_images = {}
+roughness_map_means = {}
 catalogue_photo_bounds_cache = {}
 SHEER_FABRIC_PASS = 'Sheer fabric'
 CURTAIN_WEAVE_UV = 'Curtain weave metres'
@@ -655,9 +656,23 @@ def apply_conductor_optics(material, surface, kind):
     links.new(conductor.outputs['BSDF'], nodes.get('Material Output').inputs['Surface'])
 
 
-def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metallic: float = 0.0, albedo_path=None, finish='', plan_mapping=False, plan_rotation=0, plan_repeat=(1000, 1000), sheen=0, emission=0, curtain_fabric='linen', clearcoat=0, repeat_bounds=None, panel_uv=False, slab_top=None, surface_relief=None, mirror_photo=False, smooth_slab_return=False, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, photo_uv_map=None, brush_yaw=None, surface_tint=None, stone_relief_percent=100, veneer_roughness_override=False, plaster_variation_percent=100, curtain_yarn_width_percent=100, subsurface_mm=0, coat_roughness=None, rug_texture_scale_percent=100, coat_follows_base_normal=False, preserve_box_cap=False):
+def worktop_roughness_range(image, target, bounds):
+    import numpy as np
+
+    # Roughness maps are data. Use the green channel, as in the shader.
+    if image.name not in roughness_map_means:
+        values = np.empty(len(image.pixels), dtype=np.float32)
+        image.pixels.foreach_get(values)
+        roughness_map_means[image.name] = float(values[1::image.channels].mean(dtype=np.float64))
+    mean = roughness_map_means[image.name]
+    span = min(bounds[1] - bounds[0], target / max(mean, 1e-6),
+               (1 - target) / max(1 - mean, 1e-6))
+    return target - mean * span, target + (1 - mean) * span
+
+
+def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metallic: float = 0.0, albedo_path=None, finish='', plan_mapping=False, plan_rotation=0, plan_repeat=(1000, 1000), sheen=0, emission=0, curtain_fabric='linen', clearcoat=0, repeat_bounds=None, panel_uv=False, slab_top=None, surface_relief=None, mirror_photo=False, smooth_slab_return=False, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, photo_uv_map=None, brush_yaw=None, surface_tint=None, stone_relief_percent=100, veneer_roughness_override=False, plaster_variation_percent=100, curtain_yarn_width_percent=100, subsurface_mm=0, coat_roughness=None, rug_texture_scale_percent=100, coat_follows_base_normal=False, preserve_box_cap=False, center_worktop_roughness=False):
     cabinet_roughness_range = tuple(cabinet_roughness_range) if cabinet_roughness and cabinet_roughness_range else None
-    key = (color_hex, roughness, metallic, albedo_path, finish, plan_mapping, plan_rotation, plan_repeat, sheen, emission, curtain_fabric, clearcoat, repeat_bounds, panel_uv, slab_top, surface_relief, mirror_photo, smooth_slab_return, cabinet_roughness, cabinet_normal, cabinet_roughness_range, photo_uv_map, brush_yaw, surface_tint, stone_relief_percent, veneer_roughness_override, plaster_variation_percent, curtain_yarn_width_percent, subsurface_mm, coat_roughness, rug_texture_scale_percent, coat_follows_base_normal, preserve_box_cap)
+    key = (color_hex, roughness, metallic, albedo_path, finish, plan_mapping, plan_rotation, plan_repeat, sheen, emission, curtain_fabric, clearcoat, repeat_bounds, panel_uv, slab_top, surface_relief, mirror_photo, smooth_slab_return, cabinet_roughness, cabinet_normal, cabinet_roughness_range, photo_uv_map, brush_yaw, surface_tint, stone_relief_percent, veneer_roughness_override, plaster_variation_percent, curtain_yarn_width_percent, subsurface_mm, coat_roughness, rug_texture_scale_percent, coat_follows_base_normal, preserve_box_cap, center_worktop_roughness)
     if key in material_cache:
         return material_cache[key]
     mat = bpy.data.materials.new(name=name)
@@ -1505,11 +1520,14 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
         if cabinet_roughness and os.path.isfile(cabinet_roughness):
             nodes, links = mat.node_tree.nodes, mat.node_tree.links
             channels = nodes.new('ShaderNodeSeparateColor')
-            links.new(linked_surface_map(cabinet_roughness), channels.inputs['Color'])
+            roughness_map = linked_surface_map(cabinet_roughness)
+            links.new(roughness_map, channels.inputs['Color'])
             mapped = channels.outputs['Green']
             if cabinet_roughness_range is not None:
                 remap = nodes.new('ShaderNodeMapRange')
-                remap.inputs['To Min'].default_value, remap.inputs['To Max'].default_value = cabinet_roughness_range
+                bounds = (worktop_roughness_range(roughness_map.node.image, roughness, cabinet_roughness_range)
+                          if center_worktop_roughness else cabinet_roughness_range)
+                remap.inputs['To Min'].default_value, remap.inputs['To Max'].default_value = bounds
                 links.new(mapped, remap.inputs['Value'])
                 mapped = remap.outputs['Result']
             links.new(mapped, bsdf.inputs['Roughness'])
@@ -1578,6 +1596,7 @@ def reset_scene():
     bpy.ops.object.delete(use_global=False)
     material_cache.clear()
     cabinet_data_images.clear()
+    roughness_map_means.clear()
     catalogue_photo_bounds_cache.clear()
     for block in (bpy.data.meshes, bpy.data.materials, bpy.data.lights, bpy.data.cameras, bpy.data.images, bpy.data.worlds):
         for item in list(block):
@@ -2883,6 +2902,7 @@ def add_worktop(top):
             subsurface_mm=top.get('renderSubsurfaceMm', 0),
             panel_uv=bool(plan_uv), smooth_slab_return=bullnose,
             cabinet_roughness=mapped_roughness, cabinet_normal=mapped_normal, cabinet_roughness_range=roughness_range,
+            center_worktop_roughness=roughness_range is not None,
             plan_rotation=top.get('finishRotationDeg', 0), plan_repeat=(repeat.get('widthMm', 1000), repeat.get('heightMm', 1000)),
             slab_top=top['topZ']/1000 if marble or top.get('albedo') or mapped_roughness or mapped_normal or top.get('finishRotationDeg') or repeat.get('widthMm', 1000) != 1000 or repeat.get('heightMm', 1000) != 1000 else None)
 
