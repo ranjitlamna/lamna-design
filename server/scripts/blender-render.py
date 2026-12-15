@@ -2151,15 +2151,19 @@ def import_supplier(item, lamp_output=1):
                         surface.inputs['Subsurface Weight'].default_value = 1
                         surface.inputs['Subsurface Scale'].default_value = .0027
                         surface.inputs['Subsurface Radius'].default_value = (1, .84, .67)
+            finishes = {}
             if (model.get('catalogId') == 'built-in:decor:studio-arched-mixer'
                     and model.get('url') == '/furniture/studio-arched-mixer.glb'):
                 finishes = {'Satin brass': 'brass', 'Satin chrome': 'chromium', 'Polished chrome': 'chromium'}
-                for material in materials:
-                    kind = finishes.get(material.name.partition('.')[0])
-                    if kind is not None:
-                        bsdf = material.node_tree.nodes.get('Principled BSDF')
-                        if bsdf is not None:
-                            apply_conductor_optics(material, bsdf, kind)
+            elif (model.get('catalogId') == 'built-in:decor:art-vanity-mirror'
+                  and model.get('url') == '/furniture/oval-vanity-mirror.glb'):
+                finishes = {'Satin brass frame': 'brass'}
+            for material in materials:
+                kind = finishes.get(material.name.partition('.')[0])
+                if kind is not None:
+                    bsdf = material.node_tree.nodes.get('Principled BSDF')
+                    if bsdf is not None:
+                        apply_conductor_optics(material, bsdf, kind)
         if bpy.context.scene.get('lamna_refracted_shadows') and 'KHR_materials_transmission' in doc.get('extensionsUsed', ()):
             for obj in meshes:
                 if is_refractive_shadow_caster(obj):

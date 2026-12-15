@@ -55,3 +55,28 @@ for finish in ('Satin brass', 'Polished chrome'):
         check_conductor(selected, .23, *brass)
     else:
         check_conductor(selected, .095, *chromium)
+
+mirror_url = '/furniture/oval-vanity-mirror.glb'
+mirror = {'url': mirror_url, 'catalogId': 'built-in:decor:art-vanity-mirror',
+          'file': str(root / 'web/public' / mirror_url.lstrip('/')),
+          'size': [800, 40, 980], 'center': [0, 0, 1000], 'yaw': 0}
+for label, supplier in [('Stock', mirror), ('Other', {**mirror, 'catalogId': 'custom:mirror'})]:
+    original = set(bpy.data.materials)
+    assert worker['import_supplier']({'id': label, 'supplier': supplier})
+    imported = {m.name.partition('.')[0]: m for m in set(bpy.data.materials) - original}
+    rim = output_shader(imported['Satin brass frame'])
+    if label == 'Stock':
+        check_conductor(rim, .33, *brass)
+    else:
+        assert rim.type == 'BSDF_PRINCIPLED'
+    assert output_shader(imported['Silver mirror']).type == 'BSDF_PRINCIPLED'
+
+previous_objects = set(bpy.data.objects)
+assert worker['import_supplier']({'id': 'Silvered', 'supplier': {**mirror, 'mirrorConstruction': 'back-silvered'}})
+meshes = [obj for obj in set(bpy.data.objects) - previous_objects if obj.type == 'MESH']
+glass = worker['vanity_mirror_glass'](meshes)
+assert glass and len(glass.data.materials) == 2
+assert {face.material_index for face in glass.data.polygons} == {0, 1}
+assert output_shader(glass.data.materials[1]).type == 'BSDF_PRINCIPLED'
+frame_mesh = next(obj for obj in meshes if obj.name.startswith('Rolled brass perimeter'))
+check_conductor(output_shader(frame_mesh.data.materials[0]), .33, *brass)
