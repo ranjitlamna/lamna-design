@@ -1949,6 +1949,26 @@ def enable_refracted_shadows(scene):
     print(f'[lamna-refracted-shadows] {len(casters)} glass meshes', flush=True)
 
 
+def correct_gltf_volume_absorption(material):
+    """Match glTF transmission at its authored attenuation distance in Cycles."""
+    if not material.use_nodes:
+        return
+    for node in material.node_tree.nodes:
+        if node.type != 'VOLUME_ABSORPTION':
+            continue
+        color, density = node.inputs['Color'], node.inputs['Density']
+        if color.is_linked or density.is_linked or density.default_value <= 0:
+            continue
+        # Blender's glTF importer passes the linear transmittance and inverse
+        # distance to a shader that instead expects density times (1 - color).
+        coefficients = [-math.log(max(1e-6, min(1, channel))) * density.default_value
+                        for channel in color.default_value[:3]]
+        maximum = max(coefficients)
+        if maximum > 0:
+            color.default_value = (*(1 - coefficient / maximum for coefficient in coefficients), 1)
+            density.default_value = maximum
+
+
 def add_diffuse_transmission(material):
     """Add a diffuse transmission lobe for an opted-in thin dielectric material."""
     weight = material.get('lamnaDiffuseTransmissionFactor', 0)
@@ -2079,7 +2099,10 @@ def import_supplier(item, lamp_output=1):
         meshes = [obj for obj in imported if obj.type == 'MESH' and obj.data.vertices]
         if bpy.context.scene.render.engine == 'CYCLES':
             materials = {slot.material for obj in meshes for slot in obj.material_slots if slot.material}
+            has_volume = 'KHR_materials_volume' in doc.get('extensionsUsed', [])
             for material in materials:
+                if has_volume:
+                    correct_gltf_volume_absorption(material)
                 add_diffuse_transmission(material)
                 if model.get('porcelainBody') and material.use_nodes:
                     surface = material.node_tree.nodes.get('Principled BSDF')
