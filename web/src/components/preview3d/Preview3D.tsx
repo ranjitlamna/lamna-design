@@ -2371,11 +2371,11 @@ function useRectangularCeramicMaterial(
         clearcoat: roomCoat,
         clearcoatRoughness: (roughnessBand[0] + roughnessBand[1] / 2) * .7,
       }) : new THREE.MeshStandardMaterial(options);
-      const centeredTileRoughness = roomColor && roomRoughness ? roughnessCenter : undefined;
+      const centeredTileRoughness = (roomColor && roomRoughness) || stone ? roughnessCenter : undefined;
       const tileRoughnessMap = m.roughnessMap;
       const sheenKey = centeredTileRoughness === undefined ? '' : `-${centeredTileRoughness}-${roughnessBand[1]}`;
       m.customProgramCacheKey = () => roomColor ? `tile-room-finish-${mirror && !!roomNormal}-${roomCoat > 0}${sheenKey}`
-        : concrete ? 'tile-concrete-finish' : 'tile-stone-finish';
+        : concrete ? 'tile-concrete-finish' : `tile-stone-finish${sheenKey}`;
       m.onBeforeCompile = shader => {
         shader.uniforms.stoneScale = { value: roomColor ? new THREE.Vector2(1000 / repeatX, 1000 / repeatY)
           : concrete ? new THREE.Vector2(1000 / repeat, 1000 / repeat)

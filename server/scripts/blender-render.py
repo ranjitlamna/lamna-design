@@ -3592,7 +3592,13 @@ def tile_surface_material(tile):
     variation.inputs[0].default_value = 1
     links.new(surface_color if surface_color is not None else math_node('MULTIPLY', grain, grade), variation.inputs[2])
     tint = variation.outputs[0]
-    roughness = math_node('ADD', rough_min, math_node('MULTIPLY', rough_span, rough_map))
+    if stone and not room_finish and rough_center is not None:
+        low, high = centered_roughness_map_range(rough_map.node.image, rough_center, (rough_min, rough_min + rough_span))
+        channels = nodes.new('ShaderNodeSeparateColor')
+        links.new(rough_map, channels.inputs['Color'])
+        roughness = math_node('ADD', low, math_node('MULTIPLY', high - low, channels.outputs['Green']))
+    else:
+        roughness = math_node('ADD', rough_min, math_node('MULTIPLY', rough_span, rough_map))
     if oak:
         normal = pores.outputs['Normal']
     else:
