@@ -1003,3 +1003,18 @@ it('places saved fringe on both short edges at the floor without altering the ru
   const round = placeCatalogDecor(entry('rug-round-150'), room, point, 'round-rug');
   expect(catalogFurnitureParts({ ...round, rugFringeMm: 70 })).toEqual(catalogFurnitureParts(round));
 });
+
+it('rests each book on the cover below and fills the saved height at every scale', () => {
+  const item = entry('acc-books');
+  const books = placeCatalogDecor(item, room, point, 'stack');
+  for (const scale of [.58, .8, 1, 1.5]) {
+    const parts = catalogFurnitureParts({ ...books, scale, z: 340, orientation: 12 });
+    expect(parts).toHaveLength(9);
+    let top = 340;
+    for (const part of [...parts].sort((a, b) => a.center[1] - b.center[1])) {
+      expect(part.center[1] - part.size[1] / 2).toBeCloseTo(top, 6);
+      top = part.center[1] + part.size[1] / 2;
+    }
+    expect(top).toBeCloseTo(340 + item.defaultHeight * scale, 6);
+  }
+});

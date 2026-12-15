@@ -95,11 +95,16 @@ export function homePropParts(catalogId: string, w: number, d: number, h: number
       : [[0,-.5],[.27,-.5],[.37,-.44],[.49,-.19],[.5,.025],[.42,.19],[.23,.34],[.2,.46],[.21,.49],[.19,.5],[.17,.46],[.18,.34],[.39,.12],[.45,-.16],[.26,-.44],[0,-.46]];
   } else if (id === 'acc-books') {
     const covers = [tint ?? '#536a5e', '#b58871', '#404853'];
-    covers.forEach((cover,i) => {
-      const angle = [.07,-.04,.015][i]!, y = (i+.5)*h/3;
-      const pages = part('box', 0,y,0,w*.96,h*.28,d*.96,'#e3d7bf',.86);
-      pages.yaw = angle;
-      for (const edge of [-1,1]) part('box',0,y+edge*h*.148,0,w,h*.022,d,cover,.71).yaw = angle;
+    const bookHeight = h / covers.length;
+    const board = h * .022;
+    covers.forEach((cover, i) => {
+      const angle = [.07, -.04, .015][i]!;
+      const y = (i + .5) * bookHeight;
+      part('box', 0, y, 0, w * .96, bookHeight - 2 * board, d * .96, '#e3d7bf', .86).yaw = angle;
+      for (const edge of [-1, 1]) {
+        const center = y + edge * (bookHeight - board) / 2;
+        part('box', 0, center, 0, w, board, d, cover, .71).yaw = angle;
+      }
     });
   } else if (id === 'acc-candle') {
     for (const [x,z,s] of [[-.23,.09,.78],[.16,.21,.56],[.13,-.18,1]] as const) {
