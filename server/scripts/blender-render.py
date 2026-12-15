@@ -656,7 +656,7 @@ def apply_conductor_optics(material, surface, kind):
     links.new(conductor.outputs['BSDF'], nodes.get('Material Output').inputs['Surface'])
 
 
-def worktop_roughness_range(image, target, bounds):
+def centered_roughness_map_range(image, target, bounds):
     import numpy as np
 
     # Roughness maps are data. Use the green channel, as in the shader.
@@ -670,9 +670,9 @@ def worktop_roughness_range(image, target, bounds):
     return target - mean * span, target + (1 - mean) * span
 
 
-def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metallic: float = 0.0, albedo_path=None, finish='', plan_mapping=False, plan_rotation=0, plan_repeat=(1000, 1000), sheen=0, emission=0, curtain_fabric='linen', clearcoat=0, repeat_bounds=None, panel_uv=False, slab_top=None, surface_relief=None, mirror_photo=False, smooth_slab_return=False, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, photo_uv_map=None, brush_yaw=None, surface_tint=None, stone_relief_percent=100, veneer_roughness_override=False, plaster_variation_percent=100, curtain_yarn_width_percent=100, subsurface_mm=0, coat_roughness=None, rug_texture_scale_percent=100, coat_follows_base_normal=False, preserve_box_cap=False, center_worktop_roughness=False):
+def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metallic: float = 0.0, albedo_path=None, finish='', plan_mapping=False, plan_rotation=0, plan_repeat=(1000, 1000), sheen=0, emission=0, curtain_fabric='linen', clearcoat=0, repeat_bounds=None, panel_uv=False, slab_top=None, surface_relief=None, mirror_photo=False, smooth_slab_return=False, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, photo_uv_map=None, brush_yaw=None, surface_tint=None, stone_relief_percent=100, veneer_roughness_override=False, plaster_variation_percent=100, curtain_yarn_width_percent=100, subsurface_mm=0, coat_roughness=None, rug_texture_scale_percent=100, coat_follows_base_normal=False, preserve_box_cap=False, center_mapped_roughness=False):
     cabinet_roughness_range = tuple(cabinet_roughness_range) if cabinet_roughness and cabinet_roughness_range else None
-    key = (color_hex, roughness, metallic, albedo_path, finish, plan_mapping, plan_rotation, plan_repeat, sheen, emission, curtain_fabric, clearcoat, repeat_bounds, panel_uv, slab_top, surface_relief, mirror_photo, smooth_slab_return, cabinet_roughness, cabinet_normal, cabinet_roughness_range, photo_uv_map, brush_yaw, surface_tint, stone_relief_percent, veneer_roughness_override, plaster_variation_percent, curtain_yarn_width_percent, subsurface_mm, coat_roughness, rug_texture_scale_percent, coat_follows_base_normal, preserve_box_cap, center_worktop_roughness)
+    key = (color_hex, roughness, metallic, albedo_path, finish, plan_mapping, plan_rotation, plan_repeat, sheen, emission, curtain_fabric, clearcoat, repeat_bounds, panel_uv, slab_top, surface_relief, mirror_photo, smooth_slab_return, cabinet_roughness, cabinet_normal, cabinet_roughness_range, photo_uv_map, brush_yaw, surface_tint, stone_relief_percent, veneer_roughness_override, plaster_variation_percent, curtain_yarn_width_percent, subsurface_mm, coat_roughness, rug_texture_scale_percent, coat_follows_base_normal, preserve_box_cap, center_mapped_roughness)
     if key in material_cache:
         return material_cache[key]
     mat = bpy.data.materials.new(name=name)
@@ -1525,8 +1525,8 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
             mapped = channels.outputs['Green']
             if cabinet_roughness_range is not None:
                 remap = nodes.new('ShaderNodeMapRange')
-                bounds = (worktop_roughness_range(roughness_map.node.image, roughness, cabinet_roughness_range)
-                          if center_worktop_roughness else cabinet_roughness_range)
+                bounds = (centered_roughness_map_range(roughness_map.node.image, roughness, cabinet_roughness_range)
+                          if center_mapped_roughness else cabinet_roughness_range)
                 remap.inputs['To Min'].default_value, remap.inputs['To Max'].default_value = bounds
                 links.new(mapped, remap.inputs['Value'])
                 mapped = remap.outputs['Result']
@@ -2902,7 +2902,7 @@ def add_worktop(top):
             subsurface_mm=top.get('renderSubsurfaceMm', 0),
             panel_uv=bool(plan_uv), smooth_slab_return=bullnose,
             cabinet_roughness=mapped_roughness, cabinet_normal=mapped_normal, cabinet_roughness_range=roughness_range,
-            center_worktop_roughness=roughness_range is not None,
+            center_mapped_roughness=roughness_range is not None,
             plan_rotation=top.get('finishRotationDeg', 0), plan_repeat=(repeat.get('widthMm', 1000), repeat.get('heightMm', 1000)),
             slab_top=top['topZ']/1000 if marble or top.get('albedo') or mapped_roughness or mapped_normal or top.get('finishRotationDeg') or repeat.get('widthMm', 1000) != 1000 or repeat.get('heightMm', 1000) != 1000 else None)
 
@@ -3451,7 +3451,7 @@ def tile_surface_material(tile):
         cabinet_roughness=room_finish.get('roughnessMap'), cabinet_normal=room_finish.get('normalMap'),
         cabinet_roughness_range=(rough_min, rough_min + rough_span),
         repeat_bounds=photo_bounds, mirror_photo=mirrored, photo_uv_map='Room finish UV' if room_finish else None,
-        stone_relief_percent=relief_percent).copy()
+        stone_relief_percent=relief_percent, center_mapped_roughness=rough_center is not None).copy()
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
     bsdf = nodes.get('Principled BSDF')
     coords = nodes.new('ShaderNodeSeparateXYZ')
@@ -4767,7 +4767,7 @@ def build_scene(scene, use_ies=True):
             clearcoat=floor.get('clearcoat', 0),
             plan_repeat=span, mirror_photo=bool(floor.get('mirrored') and floor.get('albedo')),
             cabinet_roughness=floor_roughness, cabinet_normal=floor_normal, repeat_bounds=photo_bounds,
-            cabinet_roughness_range=tuple(floor['roughnessRange']) if floor.get('roughnessRange') else None))
+            cabinet_roughness_range=floor.get('roughnessRange'), center_mapped_roughness='roughnessRange' in floor))
     for tile in room.get('floorTilings', []):
         add_floor_tiling(resolve_floor_tiling(tile, floor))
     handled_coves = set()

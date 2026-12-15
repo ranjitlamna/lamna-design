@@ -406,7 +406,7 @@ interface MatOpts extends CabinetSurfaceMaps {
   coatFollowsBaseNormal?: true;
   cabinetNormalStrength?: number;
   cabinetRoughnessRange?: [number, number];
-  centerWorktopRoughness?: boolean;
+  centerMappedRoughness?: boolean;
   catalogueMetres?: boolean;
   catalogueMirror?: boolean;
   mirrorFloorPhoto?: boolean;
@@ -512,22 +512,23 @@ function updateRoughnessMean(texture: THREE.Texture) {
   }
 }
 
-function centeredWorktopRoughness(shader: THREE.WebGLProgramParametersWithUniforms, map: THREE.Texture, target: number) {
+function applyCenteredRoughnessMap(shader: THREE.WebGLProgramParametersWithUniforms, map: THREE.Texture, target: number,
+  maxSpan = 2 * Math.min(target, 1 - target)) {
   let mean = roughnessMeans.get(map);
   if (!mean) {
     mean = { value: .5 };
     roughnessMeans.set(map, mean);
     updateRoughnessMean(map);
   }
-  shader.uniforms.worktopRoughnessMean = mean;
+  shader.uniforms.roughnessMapMean = mean;
   const nominal = target.toFixed(6);
-  shader.fragmentShader = 'uniform float worktopRoughnessMean;\n' + shader.fragmentShader.replace(
+  shader.fragmentShader = 'uniform float roughnessMapMean;\n' + shader.fragmentShader.replace(
     '#include <roughnessmap_fragment>',
     `float roughnessFactor = ${nominal};
-    float worktopRoughnessSpan = min(2.0 * min(${nominal}, 1.0 - ${nominal}),
-      min(${nominal} / max(worktopRoughnessMean, .000001),
-      (1.0 - ${nominal}) / max(1.0 - worktopRoughnessMean, .000001)));
-    roughnessFactor += worktopRoughnessSpan * (texture2D(roughnessMap, vRoughnessMapUv).g - worktopRoughnessMean);`,
+    float roughnessMapSpan = min(${maxSpan.toFixed(6)},
+      min(${nominal} / max(roughnessMapMean, .000001),
+      (1.0 - ${nominal}) / max(1.0 - roughnessMapMean, .000001)));
+    roughnessFactor += roughnessMapSpan * (texture2D(roughnessMap, vRoughnessMapUv).g - roughnessMapMean);`,
   );
 }
 
@@ -607,7 +608,7 @@ function mat(color: string, opts?: MatOpts): THREE.MeshStandardMaterial {
     mirror,
     opts?.cabinetRoughness ?? '',
     opts?.cabinetRoughnessRange?.join(',') ?? '',
-    opts?.centerWorktopRoughness ?? false,
+    opts?.centerMappedRoughness ?? false,
     opts?.cabinetNormal ?? '',
     opts?.cabinetNormalStrength ?? 1,
     opts?.coatFollowsBaseNormal ?? false,
@@ -770,14 +771,14 @@ function mat(color: string, opts?: MatOpts): THREE.MeshStandardMaterial {
       const program = m.customProgramCacheKey();
       m.onBeforeCompile = function(shader, renderer) {
         compile.call(this, shader, renderer);
-        if (opts.centerWorktopRoughness) {
-          centeredWorktopRoughness(shader, roughnessMap, nominalRoughness);
+        if (opts.centerMappedRoughness) {
+          applyCenteredRoughnessMap(shader, roughnessMap, nominalRoughness);
           return;
         }
         shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>',
           `float roughnessFactor = mix(${low}, ${high}, texture2D(roughnessMap, vRoughnessMapUv).g);`);
       };
-      m.customProgramCacheKey = () => `${program}|cabinet-sheen:${low}:${high}:${Boolean(opts.centerWorktopRoughness)}`;
+      m.customProgramCacheKey = () => `${program}|cabinet-sheen:${low}:${high}:${Boolean(opts.centerMappedRoughness)}`;
     }
     if (opts?.concretePanelJoints) {
       m.onBeforeCompile = shader => {
@@ -2230,7 +2231,11 @@ function RoomFloorSurfaces({ room }: { room: Space }) {
     {geometry && <mesh name="room-floor-finish" geometry={geometry} position={[0, .0005, 0]} receiveShadow
       material={mat(fallbackColor, { roughness: .7, ...stockAppearance,
         ...(roughness && { roughness: 1 }),
-        ...(sheenRoughness !== undefined && { roughness: sheenRoughness, cabinetRoughnessRange: cabinetRoughnessMapRange(sheenRoughness) }),
+        ...(sheenRoughness !== undefined && {
+          roughness: sheenRoughness,
+          cabinetRoughnessRange: cabinetRoughnessMapRange(sheenRoughness),
+          centerMappedRoughness: true,
+        }),
         pbr: floorPbr, mirrorFloorPhoto: room.floorFinishMirror,
         laminateMasterId: masterId, catalogueMirror: room.floorFinishMirror })} />}
     {floorTilings.map((tiling, index) => <FloorTilingMesh key={`${tiling.id}:${index}`} tiling={tiling}
@@ -2366,7 +2371,11 @@ function useRectangularCeramicMaterial(
         clearcoat: roomCoat,
         clearcoatRoughness: (roughnessBand[0] + roughnessBand[1] / 2) * .7,
       }) : new THREE.MeshStandardMaterial(options);
-      m.customProgramCacheKey = () => roomColor ? `tile-room-finish-${mirror && !!roomNormal}-${roomCoat > 0}` : concrete ? 'tile-concrete-finish' : 'tile-stone-finish';
+      const centeredTileRoughness = roomColor && roomRoughness ? roughnessCenter : undefined;
+      const tileRoughnessMap = m.roughnessMap;
+      const sheenKey = centeredTileRoughness === undefined ? '' : `-${centeredTileRoughness}-${roughnessBand[1]}`;
+      m.customProgramCacheKey = () => roomColor ? `tile-room-finish-${mirror && !!roomNormal}-${roomCoat > 0}${sheenKey}`
+        : concrete ? 'tile-concrete-finish' : 'tile-stone-finish';
       m.onBeforeCompile = shader => {
         shader.uniforms.stoneScale = { value: roomColor ? new THREE.Vector2(1000 / repeatX, 1000 / repeatY)
           : concrete ? new THREE.Vector2(1000 / repeat, 1000 / repeat)
@@ -2376,6 +2385,8 @@ function useRectangularCeramicMaterial(
         shader.uniforms.tileGap = { value: gap };
         shader.uniforms.jointColor = { value: new THREE.Color(groutColor) };
         shader.uniforms.stoneRoughness = { value: new THREE.Vector2(...roughnessBand) };
+        const tileRoughness = centeredTileRoughness === undefined
+          ? 'stoneRoughness.x + stoneRoughness.y * roughnessFactor' : 'roughnessFactor';
         shader.vertexShader = 'uniform vec2 stoneScale; varying vec2 vTilePitchUv;\n' + shader.vertexShader.replace('#include <uv_vertex>', `
           #include <uv_vertex>
           vTilePitchUv = uv;
@@ -2403,8 +2414,11 @@ function useRectangularCeramicMaterial(
             diffuseColor.rgb = mix(jointColor, diffuseColor.rgb, stoneFace);
           `).replace('#include <roughnessmap_fragment>', `
             #include <roughnessmap_fragment>
-            roughnessFactor = mix(0.8, stoneRoughness.x + stoneRoughness.y * roughnessFactor, stoneFace);
+            roughnessFactor = mix(0.8, ${tileRoughness}, stoneFace);
           `);
+        if (centeredTileRoughness !== undefined && tileRoughnessMap) {
+          applyCenteredRoughnessMap(shader, tileRoughnessMap, centeredTileRoughness, roughnessBand[1]);
+        }
         if (roomCoat > 0) {
           shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>',
             '#include <lights_physical_fragment>\nmaterial.clearcoat *= stoneFace;');
@@ -3546,9 +3560,9 @@ const marbleScanMeanRoughness = {
   'travertine-beige': .026,
 };
 
-function marbleWorktopMaterial(stone: keyof typeof marbleScanMeanRoughness, roughness: number, mapped: Pick<MatOpts, 'cabinetRoughness' | 'cabinetNormal' | 'cabinetRoughnessRange' | 'centerWorktopRoughness'>, tint = '#ffffff', reliefPercent = 100, tabletopRepeat?: number) {
-  const { cabinetRoughness, cabinetNormal, cabinetRoughnessRange, centerWorktopRoughness } = mapped;
-  const key = ['worktop', stone, roughness, cabinetRoughness, cabinetNormal, cabinetRoughnessRange?.join(','), centerWorktopRoughness, tint, reliefPercent, tabletopRepeat].join('|');
+function marbleWorktopMaterial(stone: keyof typeof marbleScanMeanRoughness, roughness: number, mapped: Pick<MatOpts, 'cabinetRoughness' | 'cabinetNormal' | 'cabinetRoughnessRange' | 'centerMappedRoughness'>, tint = '#ffffff', reliefPercent = 100, tabletopRepeat?: number) {
+  const { cabinetRoughness, cabinetNormal, cabinetRoughnessRange, centerMappedRoughness } = mapped;
+  const key = ['worktop', stone, roughness, cabinetRoughness, cabinetNormal, cabinetRoughnessRange?.join(','), centerMappedRoughness, tint, reliefPercent, tabletopRepeat].join('|');
   const cached = getCachedMaterial(key);
   if (cached) return cached;
   const texture = (channel: string) => loadTex(`/tile-surfaces/${stone}-${channel}.jpg`, channel === 'color', 1);
@@ -3591,8 +3605,8 @@ function marbleWorktopMaterial(stone: keyof typeof marbleScanMeanRoughness, roug
       shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>',
         `float roughnessFactor = roughness + 0.65 * min(roughness, 1.0 - roughness)
           * (texture2D(roughnessMap, vRoughnessMapUv).g - ${mean.toFixed(3)});`);
-    } else if (centerWorktopRoughness && material.roughnessMap) {
-      centeredWorktopRoughness(shader, material.roughnessMap, roughness);
+    } else if (centerMappedRoughness && material.roughnessMap) {
+      applyCenteredRoughnessMap(shader, material.roughnessMap, roughness);
     } else if (cabinetRoughnessRange) {
       const [low, high] = cabinetRoughnessRange.map(value => value.toFixed(6));
       shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>',
@@ -3604,7 +3618,7 @@ function marbleWorktopMaterial(stone: keyof typeof marbleScanMeanRoughness, roug
     shader.fragmentShader = 'uniform vec3 stoneTint;\n' + (blackBase ? 'uniform vec3 blackStoneBase;\n' : '') +
       shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>\n${blackBase}\n diffuseColor.rgb *= stoneTint;`);
   };
-  material.customProgramCacheKey = () => [stone, Boolean(cabinetRoughness), cabinetRoughnessRange?.join(','), centerWorktopRoughness, tabletopRepeat].join('|');
+  material.customProgramCacheKey = () => [stone, Boolean(cabinetRoughness), cabinetRoughnessRange?.join(','), centerMappedRoughness, tabletopRepeat].join('|');
   setCachedMaterial(key, material);
   return material;
 }
@@ -3672,7 +3686,7 @@ function WorktopMesh({ worktop, roomId, ownerModuleId }: { worktop: Worktop; roo
       cabinetRoughness: mappedRoughness,
       cabinetNormal: mappedNormal,
       cabinetRoughnessRange: mappedRoughness && remapRoughness ? cabinetRoughnessMapRange(value) : undefined,
-      centerWorktopRoughness: Boolean(mappedRoughness && remapRoughness),
+      centerMappedRoughness: Boolean(mappedRoughness && remapRoughness),
     };
     return stone ? marbleWorktopMaterial(stone, value, mapped, worktop.renderBaseColor, worktop.stoneReliefPercent)
       : mat(pbr?.albedo ? '#ffffff' : colour, {
