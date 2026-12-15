@@ -495,7 +495,8 @@ for side in (-1, 1):
     if woven_shirt:
         # Extend the sleeve back into the bodice to close the shoulder opening
         # while keeping the garment's fitted catalogue envelope.
-        sleeve_root = [(side * (.148 + .036 * cos(phi)), .034 * sin(phi), .505 + .033 * cos(phi))
+        # Lift the sleeve cap over the wooden hanger while keeping the underarm fixed.
+        sleeve_root = [(side * (.148 + .036 * cos(phi)), .034 * sin(phi), .515 + .043 * cos(phi))
                        for phi in (2 * pi * i / 40 for i in range(40))]
         armhole = [[tuple(a + t * (b - a) for a, b in zip(start, end))
                     for start, end in zip(sleeve_root, sleeve[0])]
