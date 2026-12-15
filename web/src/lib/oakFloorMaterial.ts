@@ -40,6 +40,10 @@ export function oakFloorMaterial(options: {
       // Use the same linear scan normalization as the native floor shader.
       vec3 grain = texture2D(map,oakUv).rgb / vec3(${plainGrain ? '.391736,.255862,.165814' : '.361,.212,.099'});
       diffuseColor.rgb = mix(jointColor, diffuseColor.rgb * grain * (.89 * (.82+.36*red)), face);
+      float peak = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
+      float excess = max(peak - .8, 0.);
+      // Match the native reflectance bound while preserving the stain's hue.
+      diffuseColor.rgb *= 1. - excess * excess / ((.2 + excess) * max(peak, 1e-6));
     `).replace('#include <roughnessmap_fragment>', `
       float roughnessFactor = mix(.8,oakRoughness.x+oakRoughness.y*texture2D(roughnessMap,oakUv).g,face);
     `).replace('#include <normal_fragment_maps>', `

@@ -3597,6 +3597,22 @@ def tile_surface_material(tile):
         links.new(normal, joint_bump.inputs['Normal'])
         normal = joint_bump.outputs['Normal']
 
+    if oak:
+        # Bound the reflectance of light stains without clipping the channels
+        # separately or changing the response of darker stains.
+        channels = nodes.new('ShaderNodeSeparateColor')
+        links.new(tint, channels.inputs['Color'])
+        peak = math_node('MAXIMUM', channels.outputs['Red'],
+                         math_node('MAXIMUM', channels.outputs['Green'], channels.outputs['Blue']))
+        excess = math_node('MAXIMUM', 0, math_node('SUBTRACT', peak, .8))
+        reduction = math_node('DIVIDE', math_node('MULTIPLY', excess, excess), math_node('ADD', .2, excess))
+        scale = math_node('SUBTRACT', 1, math_node('DIVIDE', reduction, math_node('MAXIMUM', peak, 1e-6)))
+        bounded = nodes.new('ShaderNodeVectorMath')
+        bounded.operation = 'SCALE'
+        links.new(tint, bounded.inputs[0])
+        links.new(scale, bounded.inputs['Scale'])
+        tint = bounded.outputs[0]
+
     links.new(tint, bsdf.inputs['Base Color'])
     links.new(roughness, bsdf.inputs['Roughness'])
     links.new(normal, bsdf.inputs['Normal'])
