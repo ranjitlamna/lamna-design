@@ -19,7 +19,7 @@ import {
   supportsBackSilveredMirror, supportsSmokedOvenGlazing, supportsCeramicGlaze, supportsPorcelainBody, venetianBlindId,
   refitArtworkToWall, supportsArtworkWallFit,
 } from '@lamna/parametric';
-import { DEFAULT_DUVET_THROW_COLOR, relaxedBedModelUrl, roundedSofaModelUrl, supplierThrowUpholstery, supportsBedFrameFinish, supportsDeeperThrowFolds, supportsDuvetStyle, supportsFloorDrapeThrow, supportsWoolBoucleThrow } from '@lamna/parametric';
+import { DEFAULT_DUVET_THROW_COLOR, relaxedBedModelUrl, roundedSofaModelUrl, supplierThrowUpholstery, supportsBedFrameFinish, supportsDeeperThrowFolds, supportsDuvetStyle, supportsDuvetTopFold, supportsFloorDrapeThrow, supportsWoolBoucleThrow } from '@lamna/parametric';
 
 const hatchNames = { solid: 'Solid', hatch_45: 'Diagonal', cross_hatch: 'Crosshatch', dot: 'Dots', concrete: 'Concrete', sand: 'Sand', tile: 'Tile' };
 
@@ -470,6 +470,13 @@ export function OutlinerPanel() {
                                 <option value="long-drape-wide-throw">Long duvet and wide throw</option>}
                             </select>
                           </Field>}
+                        {!workflowLocked && supportsDuvetTopFold(item) && <label className="flex items-center gap-2">
+                          <input type="checkbox" checked={item.duvetTopFold ?? false}
+                            onChange={event => useDesignStore.getState().updateDecor(room.id, item.id, {
+                              duvetTopFold: event.target.checked || undefined,
+                            })} />
+                          Turn down duvet
+                        </label>}
                         {!workflowLocked && supplierThrowUpholstery(item) && <>
                           {supportsWoolBoucleThrow(item.duvetStyle) && <Field label="Throw fabric">
                             <select aria-label="Throw fabric" className="ws-input" value={item.duvetThrowFinish ?? ''}

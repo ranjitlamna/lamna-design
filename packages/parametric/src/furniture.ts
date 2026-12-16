@@ -9,7 +9,7 @@ import { DECOR_SEED } from './decorCatalog.js';
 import { studioPropById } from './studioProps.js';
 import { collectionById, collectionFamily, kitchenObjectParts } from './kitchenCollections.js';
 import { kelvinToRgbHex } from './lighting.js';
-import { deeperThrowAssetSlug, floorDrapeThrowAssetSlug, relaxedBedAssetSlug, residentialFiberSheenWhiteShare, roundedSofaAssetSlug } from './residentialFurniture.js';
+import { deeperThrowAssetSlug, floorDrapeThrowAssetSlug, relaxedBedAssetSlug, residentialFiberSheenWhiteShare, roundedSofaAssetSlug, turnedDuvetAssetSlug } from './residentialFurniture.js';
 
 const studioModels: ReadonlyMap<string, string> = new Map([
   ['built-in:decor:app-fridge-sage-column', '/furniture/fridge-sage-column.glb'],
@@ -176,6 +176,27 @@ function floorDrapeThrowModelUrl(catalogItemId: string, style: DecorInstance['du
   return slug && '/furniture/' + slug + '.glb';
 }
 
+export function supportsDuvetTopFold(item: DecorInstance) {
+  const prop = studioPropById.get(item.catalogItemId);
+  return Boolean(prop && turnedDuvetAssetSlug(prop.slug, item));
+}
+
+export function isTurnedDuvetModel(catalogItemId: string, url: string) {
+  const prop = studioPropById.get(catalogItemId);
+  if (!prop) return false;
+  const variants = [
+    { duvetStyle: 'long-drape-throw' },
+    { duvetStyle: 'long-drape-wide-throw' },
+    { duvetStyle: 'long-drape-wide-throw', duvetThrowFinish: 'wool-boucle' },
+    { duvetStyle: 'long-drape-with-fuller-pillows' },
+    { duvetStyle: 'long-drape-with-fuller-pillows', duvetThrowDeepFolds: true },
+  ] as const;
+  return variants.some(variant => {
+    const slug = turnedDuvetAssetSlug(prop.slug, variant);
+    return !!slug && url === `/furniture/${slug}.glb`;
+  });
+}
+
 export function supportsFloorDrapeThrow(item: DecorInstance) {
   return !item.catalogModel?.modelUrl && Boolean(floorDrapeThrowModelUrl(
     item.catalogItemId, item.duvetStyle, item.duvetThrowFinish));
@@ -271,6 +292,9 @@ export function furnitureModelUrl(item: DecorInstance) {
         item.catalogItemId, item.duvetStyle, item.duvetThrowFinish, item.duvetThrowDrapeWidth);
       if (draped) return draped;
     }
+    const prop = studioPropById.get(item.catalogItemId);
+    const turned = item.duvetTopFold && prop && turnedDuvetAssetSlug(prop.slug, item);
+    if (turned) return `/furniture/${turned}.glb`;
     const relaxed = relaxedBedModelUrl(item.catalogItemId, item.duvetStyle, item.duvetThrowFinish, item.duvetThrowDeepFolds);
     if (relaxed) return relaxed;
   }

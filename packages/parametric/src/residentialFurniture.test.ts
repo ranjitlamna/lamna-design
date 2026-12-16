@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { DecorInstanceSchema, type Space } from '@lamna/types';
 import { DECOR_SEED } from './decorCatalog.js';
 import { placeCatalogDecor } from './decorPlacement.js';
-import { catalogFurnitureOutline, furnitureModelFit, furnitureModelUrl, supplierThrowUpholstery, supportsBedFrameFinish, supportsDuvetStyle, supportsFloorDrapeThrow } from './furniture.js';
+import { catalogFurnitureOutline, furnitureModelFit, furnitureModelUrl, isTurnedDuvetModel, supplierThrowUpholstery, supportsBedFrameFinish, supportsDuvetStyle, supportsDuvetTopFold, supportsFloorDrapeThrow } from './furniture.js';
 import { pointInPolygon } from './placementWarnings.js';
 import { residentialCollections, roundedSofaAssetSlug } from './residentialFurniture.js';
 import { residentialSupportHeight } from './residentialSupport.js';
@@ -205,4 +205,35 @@ it.each([
   const unsupported = DecorInstanceSchema.parse({ ...draped, duvetStyle: 'folded-with-throw' });
   expect(supportsFloorDrapeThrow(unsupported)).toBe(false);
   expect(furnitureModelUrl(unsupported)).toBe('/furniture/studio-bed-channel-floor-length-folded-with-throw.glb');
+});
+
+it.each([
+  { duvetStyle: 'long-drape-throw' },
+  { duvetStyle: 'long-drape-wide-throw' },
+  { duvetStyle: 'long-drape-wide-throw', duvetThrowFinish: 'wool-boucle' },
+  { duvetStyle: 'long-drape-with-fuller-pillows' },
+  { duvetStyle: 'long-drape-with-fuller-pillows', duvetThrowDeepFolds: true },
+] as const)('saves the turned-down layer and uses its accessory support for $duvetStyle', dressing => {
+  const bed = DecorInstanceSchema.parse({
+    ...placeCatalogDecor(model('studio-bed-channel-floor-length'), room, point, 'bed'),
+    ...dressing,
+  });
+  const turned = DecorInstanceSchema.parse({ ...bed, duvetTopFold: true });
+  expect(supportsDuvetTopFold(bed)).toBe(true);
+  const url = furnitureModelUrl(turned)!;
+  expect(url).toBe(furnitureModelUrl(bed)!.replace('.glb', '-turned-down.glb'));
+  expect(isTurnedDuvetModel(bed.catalogItemId, url)).toBe(true);
+  expect(isTurnedDuvetModel(bed.catalogItemId, url.replace('-turned-down', '-custom'))).toBe(false);
+  expect(furnitureModelFit(turned)).toEqual(furnitureModelFit(bed));
+  expect(supplierThrowUpholstery(turned)).toEqual(supplierThrowUpholstery(bed));
+  const probes = [-240, -160, -80, 0, 80, 160, 240];
+  const lifts = probes.map(offset => {
+    const base = residentialSupportHeight(bed, point.x, point.y + offset, true);
+    const raised = residentialSupportHeight(turned, point.x, point.y + offset, true);
+    return base !== undefined && raised !== undefined ? raised - base : 0;
+  });
+  expect(Math.max(...lifts)).toBeGreaterThan(30);
+  const plain = DecorInstanceSchema.parse({ ...turned, duvetStyle: 'relaxed' });
+  expect(supportsDuvetTopFold(plain)).toBe(false);
+  expect(furnitureModelUrl(plain)).toBe(furnitureModelUrl({ ...plain, duvetTopFold: undefined }));
 });

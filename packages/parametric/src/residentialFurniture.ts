@@ -27,6 +27,20 @@ export function deeperThrowAssetSlug(slug: string, style?: DecorInstance['duvetS
   if (style === 'long-drape-with-fuller-pillows') return `${slug}-long-drape-with-fuller-pillows-sewn-folds`;
 }
 
+/** The available folded layers keep the exact bed and throw underneath. */
+export function turnedDuvetAssetSlug(slug: string,
+  item: Pick<DecorInstance, 'duvetStyle' | 'duvetThrowDeepFolds' | 'duvetThrowFinish' | 'catalogModel'>,
+): string | undefined {
+  const style = item.duvetStyle;
+  if (slug !== 'studio-bed-channel-floor-length' || item.catalogModel?.modelUrl ||
+    (style !== 'long-drape-throw' && style !== 'long-drape-wide-throw' && style !== 'long-drape-with-fuller-pillows')) return;
+  const sewn = item.duvetThrowDeepFolds && deeperThrowAssetSlug(slug, style, item.duvetThrowFinish);
+  const base = sewn || relaxedBedAssetSlug(slug, style);
+  if (!base) return;
+  const boucle = style === 'long-drape-wide-throw' && item.duvetThrowFinish === 'wool-boucle';
+  return `${base}${boucle ? '-boucle' : ''}-turned-down`;
+}
+
 export function floorDrapeThrowAssetSlug(slug: string, style?: DecorInstance['duvetStyle'],
   finish?: DecorInstance['duvetThrowFinish'], width?: DecorInstance['duvetThrowDrapeWidth']): string | undefined {
   if (slug !== 'studio-bed-channel-floor-length') return;

@@ -45,7 +45,7 @@ import { doorPresentationParts, rectangularLightFrame } from '@lamna/parametric'
 import { collectFloorRollouts, resolveRenderPassage, type RenderPassage } from '@lamna/parametric';
 import { RenderLightingSchema, type DesignState } from '@lamna/types';
 import { fillerDisplayBox, scribedFillerDisplayMesh } from '@lamna/parametric';
-import { isFloorDrapeThrowModel, litChandelierModelUrl, relaxedBedModelUrl, roundedSofaModelUrl } from '@lamna/parametric';
+import { isFloorDrapeThrowModel, isTurnedDuvetModel, litChandelierModelUrl, relaxedBedModelUrl, roundedSofaModelUrl } from '@lamna/parametric';
 import { cameraForScene, type BlenderSubjectRoom } from './blender-camera.js';
 import type { BlenderCamera } from '@lamna/parametric';
 import { personalModelFile, personalModelPrefix } from '../lib/personal-model.js';
@@ -1122,7 +1122,7 @@ async function sceneFromState(
       const allowed = new Map(entries.map(e => [e.id, e.modelUrl]));
       for (const model of models) {
         if (builtInFurnitureModelUrl(model.catalogId, model.variant) === model.url ||
-            isFloorDrapeThrowModel(model.catalogId, model.url) ||
+            isFloorDrapeThrowModel(model.catalogId, model.url) || isTurnedDuvetModel(model.catalogId, model.url) ||
             roundedSofaModelUrl(model.catalogId) === model.url || litChandelierModelUrl(model.catalogId) === model.url ||
             relaxedBedModelUrl(model.catalogId) === model.url ||
             relaxedBedModelUrl(model.catalogId, 'long-drape') === model.url ||
