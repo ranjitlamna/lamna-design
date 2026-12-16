@@ -194,6 +194,14 @@ it.each([
   expect(furnitureModelFit(draped)).toEqual(furnitureModelFit(bed));
   expect(supplierThrowUpholstery(draped)).toEqual(supplierThrowUpholstery(bed));
   expect(residentialSupportHeight(draped, point.x, point.y, true)).toBeGreaterThan(0);
+  const narrow = DecorInstanceSchema.parse({ ...draped, duvetThrowDrapeWidth: 'narrow' });
+  expect(furnitureModelUrl(narrow)).toBe(furnitureModelUrl(draped)!.replace('-draped.glb', '-narrow-draped.glb'));
+  expect(furnitureModelFit(narrow)).toEqual(furnitureModelFit(draped));
+  expect(supplierThrowUpholstery(narrow)).toEqual(supplierThrowUpholstery(draped));
+  expect(residentialSupportHeight(narrow, point.x, point.y, true)).toBeGreaterThan(0);
+  expect(furnitureModelUrl({ ...narrow, duvetThrowFloorDrape: undefined })).toBe(furnitureModelUrl(bed));
+  expect(furnitureModelUrl({ ...narrow, duvetStyle: 'folded-with-throw' }))
+    .toBe('/furniture/studio-bed-channel-floor-length-folded-with-throw.glb');
   const unsupported = DecorInstanceSchema.parse({ ...draped, duvetStyle: 'folded-with-throw' });
   expect(supportsFloorDrapeThrow(unsupported)).toBe(false);
   expect(furnitureModelUrl(unsupported)).toBe('/furniture/studio-bed-channel-floor-length-folded-with-throw.glb');

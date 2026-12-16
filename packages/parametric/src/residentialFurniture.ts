@@ -28,12 +28,13 @@ export function deeperThrowAssetSlug(slug: string, style?: DecorInstance['duvetS
 }
 
 export function floorDrapeThrowAssetSlug(slug: string, style?: DecorInstance['duvetStyle'],
-  finish?: DecorInstance['duvetThrowFinish']): string | undefined {
+  finish?: DecorInstance['duvetThrowFinish'], width?: DecorInstance['duvetThrowDrapeWidth']): string | undefined {
   if (slug !== 'studio-bed-channel-floor-length') return;
+  const variant = width === 'narrow' ? 'narrow-draped' : 'draped';
   if (style === 'gathered-with-floor-throw' && finish === 'wool-boucle') {
-    return `${slug}-gathered-with-floor-throw-boucle-draped`;
+    return `${slug}-gathered-with-floor-throw-boucle-${variant}`;
   }
-  if (style === 'folded-with-floor-throw') return `${slug}-folded-with-floor-throw-draped`;
+  if (style === 'folded-with-floor-throw') return `${slug}-folded-with-floor-throw-${variant}`;
 }
 
 const beds: Model[] = [

@@ -1810,6 +1810,7 @@ export const DecorInstanceSchema = z.object({
   duvetThrowFinish: z.literal('wool-boucle').optional(),
   duvetThrowDeepFolds: z.boolean().optional(),
   duvetThrowFloorDrape: z.boolean().optional(),
+  duvetThrowDrapeWidth: z.literal('narrow').optional(),
   duvetThrowColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   duvetThrowWeavePercent: z.number().int().min(50).max(200).optional(),
   beddingDrape: z.literal('hanging').optional(),

@@ -2214,6 +2214,8 @@ def import_supplier(item, lamp_output=1):
                 and model.get('url') in (
                     '/furniture/studio-bed-channel-floor-length-folded-with-floor-throw-draped.glb',
                     '/furniture/studio-bed-channel-floor-length-gathered-with-floor-throw-boucle-draped.glb',
+                    '/furniture/studio-bed-channel-floor-length-folded-with-floor-throw-narrow-draped.glb',
+                    '/furniture/studio-bed-channel-floor-length-gathered-with-floor-throw-boucle-narrow-draped.glb',
                 )):
             # The authored frame anchors the bed when the fabric extends past the foot.
             bounds = doc.get('asset', {}).get('extras', {}).get('lamnaReferenceBounds', {})

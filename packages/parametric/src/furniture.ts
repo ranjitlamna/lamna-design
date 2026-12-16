@@ -169,9 +169,9 @@ export function supportsDeeperThrowFolds(item: DecorInstance) {
 }
 
 function floorDrapeThrowModelUrl(catalogItemId: string, style: DecorInstance['duvetStyle'],
-  finish?: DecorInstance['duvetThrowFinish']) {
+  finish?: DecorInstance['duvetThrowFinish'], width?: DecorInstance['duvetThrowDrapeWidth']) {
   const prop = studioPropById.get(catalogItemId);
-  const slug = prop && floorDrapeThrowAssetSlug(prop.slug, style, finish);
+  const slug = prop && floorDrapeThrowAssetSlug(prop.slug, style, finish, width);
   return slug && '/furniture/' + slug + '.glb';
 }
 
@@ -181,8 +181,9 @@ export function supportsFloorDrapeThrow(item: DecorInstance) {
 }
 
 export function isFloorDrapeThrowModel(catalogItemId: string, url: string) {
-  return floorDrapeThrowModelUrl(catalogItemId, 'folded-with-floor-throw') === url ||
-    floorDrapeThrowModelUrl(catalogItemId, 'gathered-with-floor-throw', 'wool-boucle') === url;
+  return ([undefined, 'narrow'] as const).some(width =>
+    floorDrapeThrowModelUrl(catalogItemId, 'folded-with-floor-throw', undefined, width) === url ||
+    floorDrapeThrowModelUrl(catalogItemId, 'gathered-with-floor-throw', 'wool-boucle', width) === url);
 }
 
 export function litChandelierModelUrl(catalogItemId: string): string | undefined {
@@ -265,7 +266,8 @@ export function furnitureModelUrl(item: DecorInstance) {
   if (item.catalogModel?.modelUrl) return item.catalogModel.modelUrl;
   if (item.duvetStyle) {
     if (item.duvetThrowFloorDrape) {
-      const draped = floorDrapeThrowModelUrl(item.catalogItemId, item.duvetStyle, item.duvetThrowFinish);
+      const draped = floorDrapeThrowModelUrl(
+        item.catalogItemId, item.duvetStyle, item.duvetThrowFinish, item.duvetThrowDrapeWidth);
       if (draped) return draped;
     }
     const relaxed = relaxedBedModelUrl(item.catalogItemId, item.duvetStyle, item.duvetThrowFinish, item.duvetThrowDeepFolds);

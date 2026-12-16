@@ -23,7 +23,7 @@ export function residentialSupportHeight(instance: DecorInstance, x: number, z: 
   const deepFolds = instance.duvetThrowDeepFolds &&
     deeperThrowAssetSlug(slug, instance.duvetStyle, instance.duvetThrowFinish);
   const floorDrape = instance.duvetThrowFloorDrape &&
-    floorDrapeThrowAssetSlug(slug, instance.duvetStyle, instance.duvetThrowFinish);
+    floorDrapeThrowAssetSlug(slug, instance.duvetStyle, instance.duvetThrowFinish, instance.duvetThrowDrapeWidth);
   const relaxedBed = floorDrape || deepFolds || (instance.duvetStyle && relaxedBedAssetSlug(slug, instance.duvetStyle));
   const surface = relaxedBed ||
     (instance.sofaArmShape === 'rounded' && roundedSofaAssetSlug(slug)) || slug;

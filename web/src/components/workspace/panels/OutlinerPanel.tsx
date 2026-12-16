@@ -482,15 +482,23 @@ export function OutlinerPanel() {
                           </Field>}
                           {(supportsFloorDrapeThrow(item) || supportsDeeperThrowFolds(item)) && <Field label="Throw folds">
                             <select aria-label="Throw folds" className="ws-input"
-                              value={supportsFloorDrapeThrow(item) && item.duvetThrowFloorDrape ? 'floor'
+                              value={supportsFloorDrapeThrow(item) && item.duvetThrowFloorDrape
+                                ? item.duvetThrowDrapeWidth === 'narrow' ? 'narrow-floor' : 'floor'
                                 : supportsDeeperThrowFolds(item) && item.duvetThrowDeepFolds ? 'deep' : 'original'}
-                              onChange={event => useDesignStore.getState().updateDecor(room.id, item.id, {
-                                duvetThrowDeepFolds: event.target.value === 'deep' ? true : undefined,
-                                duvetThrowFloorDrape: event.target.value === 'floor' ? true : undefined,
-                              })}>
+                              onChange={event => {
+                                const value = event.target.value;
+                                useDesignStore.getState().updateDecor(room.id, item.id, {
+                                  duvetThrowDeepFolds: value === 'deep' ? true : undefined,
+                                  duvetThrowFloorDrape: value === 'floor' || value === 'narrow-floor' ? true : undefined,
+                                  duvetThrowDrapeWidth: value === 'narrow-floor' ? 'narrow' : undefined,
+                                });
+                              }}>
                               <option value="original">Original folds</option>
                               {supportsDeeperThrowFolds(item) && <option value="deep">Deeper folds</option>}
-                              {supportsFloorDrapeThrow(item) && <option value="floor">Floor drape</option>}
+                              {supportsFloorDrapeThrow(item) && <>
+                                <option value="floor">Floor drape</option>
+                                <option value="narrow-floor">Narrow floor drape</option>
+                              </>}
                             </select>
                           </Field>}
                           <ColorField label="Throw color" value={item.duvetThrowColor ?? DEFAULT_DUVET_THROW_COLOR}
