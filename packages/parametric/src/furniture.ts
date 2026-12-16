@@ -72,6 +72,7 @@ const leaningLinenPillowId = 'built-in:decor:studio-leaning-linen-pillow';
 const fullLoftFinish = 'Full loft';
 const quiltStackId = 'built-in:decor:studio-quilt-stack';
 const layeredFoldFinish = 'Layered folds';
+const neutralLayeredFoldFinish = 'Neutral layered folds';
 const pottedOliveId = 'built-in:decor:studio-potted-olive-tree';
 const weatheredOliveFinishes = ['Weathered bark', 'Weathered bark and terracotta'];
 const cushionPairFinishes = ['Natural Linen', 'Oat and Sage Linen', 'Oat and Slate Linen'];
@@ -115,7 +116,7 @@ export function builtInFurnitureModelUrl(catalogItemId: string, variant?: string
   if (catalogItemId === leaningLinenPillowId && variant === fullLoftFinish) {
     return '/furniture/studio-leaning-linen-pillow-full-loft.glb';
   }
-  if (catalogItemId === quiltStackId && variant === layeredFoldFinish) {
+  if (catalogItemId === quiltStackId && (variant === layeredFoldFinish || variant === neutralLayeredFoldFinish)) {
     return '/furniture/studio-quilt-stack-layered.glb';
   }
   if (catalogItemId === callaArrangementId && variant === clearVaseFinish) {
@@ -356,7 +357,7 @@ export function furnitureFinishVariants(item: DecorInstance): string[] {
   if (item.catalogItemId === callaArrangementId) return [clearVaseFinish];
   if (item.catalogItemId === glassCoffeeTableId) return [warmSmokeGlassFinish];
   if (item.catalogItemId === leaningLinenPillowId) return [fullLoftFinish];
-  if (item.catalogItemId === quiltStackId) return [layeredFoldFinish];
+  if (item.catalogItemId === quiltStackId) return [layeredFoldFinish, neutralLayeredFoldFinish];
   if (item.catalogItemId === 'built-in:decor:studio-ivory-oak-dining-table') return ['Oiled oak tabletop', 'Varnished oak tabletop', 'Smoked oak tabletop'];
   if (item.catalogItemId === terraceBalustradeId) return ['Matte charcoal powder coat'];
   if (item.catalogItemId === 'built-in:decor:studio-potted-plant-02') return ['Graphite planter'];
