@@ -809,31 +809,42 @@ it('keeps the stock glass coffee table fit when selecting the warm smoke finish'
   expect(model.materials[material].extensions.KHR_materials_volume.thicknessFactor).toBe(.012);
 });
 
-it('preserves the Modern arm chair geometry when selecting the flax finish', () => {
+it('preserves the Modern arm chair geometry when selecting an upholstery finish', () => {
   const chair = { id: 'chair', catalogItemId: 'built-in:decor:studio-modern-arm-chair-01',
     position: { x: 800, y: 1200 }, z: 0, orientation: 25, scale: .8 };
-  const supplierVariant = 'Woven flax upholstery';
-  const flax = { ...chair, supplierVariant };
+  const finishes = [
+    ['Woven flax upholstery', 'flax', 'Flax chair upholstery'],
+    ['Textured wool bouclé', 'boucle', 'Textured wool bouclé upholstery'],
+  ];
   const stockUrl = '/furniture/studio-modern-arm-chair-01.glb';
-  const flaxUrl = '/furniture/studio-modern-arm-chair-01-flax.glb';
-  expect(furnitureFinishVariants(chair)).toEqual([supplierVariant]);
+  expect(furnitureFinishVariants(chair)).toEqual(finishes.map(([name]) => name));
   expect(furnitureModelUrl(chair)).toBe(stockUrl);
-  expect(furnitureModelUrl(flax)).toBe(flaxUrl);
-  expect(furnitureModelFit(flax)).toEqual(furnitureModelFit(chair));
-
-  const [stock, variant] = [stockUrl, flaxUrl].map(url => {
+  const readModel = (url: string) => {
     const bytes = readFileSync(new URL('../../../web/public' + url, import.meta.url));
     return JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)));
-  });
-  expect(variant.accessors).toEqual(stock.accessors);
-  expect(variant.materials.slice(0, stock.materials.length)).toEqual(stock.materials);
-  expect(variant.meshes[0].primitives[0]).toEqual(stock.meshes[0].primitives[0]);
-  const key = 'KHR_materials_variants';
-  expect(variant.extensions[key].variants).toEqual([{ name: supplierVariant }]);
-  const [selection] = variant.meshes[0].primitives[1].extensions[key].mappings;
-  expect(selection.variants).toEqual([0]);
-  const fabric = variant.materials[selection.material];
-  expect(fabric.name).toBe('Flax chair upholstery');
-  expect(fabric.pbrMetallicRoughness.metallicFactor).toBe(0);
-  expect(fabric.normalTexture.scale).toBeGreaterThan(0);
+  };
+  const stock = readModel(stockUrl);
+  for (const [supplierVariant, slug, materialName] of finishes) {
+    const configuredChair = { ...chair, supplierVariant };
+    const url = `/furniture/studio-modern-arm-chair-01-${slug}.glb`;
+    expect(furnitureModelUrl(configuredChair)).toBe(url);
+    expect(furnitureModelFit(configuredChair)).toEqual(furnitureModelFit(chair));
+
+    const variant = readModel(url);
+    expect(variant.accessors).toEqual(stock.accessors);
+    expect(variant.materials.slice(0, stock.materials.length)).toEqual(stock.materials);
+    expect(variant.meshes[0].primitives[0]).toEqual(stock.meshes[0].primitives[0]);
+    const key = 'KHR_materials_variants';
+    expect(variant.extensions[key].variants).toEqual([{ name: supplierVariant }]);
+    const [selection] = variant.meshes[0].primitives[1].extensions[key].mappings;
+    expect(selection.variants).toEqual([0]);
+    const fabric = variant.materials[selection.material];
+    expect(fabric.name).toBe(materialName);
+    expect(fabric.pbrMetallicRoughness.metallicFactor).toBe(0);
+    expect(fabric.normalTexture.scale).toBeGreaterThan(0);
+    const transform = 'KHR_texture_transform';
+    const repeat = fabric.normalTexture.extensions[transform].scale;
+    expect(fabric.pbrMetallicRoughness.baseColorTexture.extensions[transform].scale).toEqual(repeat);
+    expect(fabric.pbrMetallicRoughness.metallicRoughnessTexture.extensions[transform].scale).toEqual(repeat);
+  }
 });
