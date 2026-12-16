@@ -13,7 +13,7 @@ import { CurtainFabricSchema, CurtainFoldSchema, DecorInstanceSchema, HatchPatte
 import { ColorField, Field, NumberField } from '../inspector/Field';
 import {
   beddingAccessoryElevation, cabinetShelfSupports, ceilingDecorElevation, canRestOnBedding, canRestOnSurface,
-  clearCurtainWindowSill, diningChairOrientation, insetBasinWorktopOpening, pendantCableExtensionToCeiling, refitBlindToWindow, refitCurtainToWindow,
+  clearCurtainBlindOverlap, clearCurtainWindowSill, diningChairOrientation, insetBasinWorktopOpening, pendantCableExtensionToCeiling, refitBlindToWindow, refitCurtainToWindow,
   refrigeratorWorktopConflicts, rugSupportElevation, surfaceAccessoryElevation, supportsDiningTableEdge, supportsStoneTabletop, supportsSupplierTabletopVarnish,
   supportsFurnitureWoodGrain, supportsPendantCableExtension, inspectWardrobeGarmentPlacement, worktopPlumbingElevation,
   supportsBackSilveredMirror, supportsSmokedOvenGlazing, supportsCeramicGlaze, supportsPorcelainBody, venetianBlindId,
@@ -204,6 +204,7 @@ export function OutlinerPanel() {
                       const railPlacement = railFit?.placement;
                       const chairAngle = diningChairOrientation(room, item);
                       const sillClearance = clearCurtainWindowSill(room, item);
+                      const blindClearance = clearCurtainBlindOverlap(room, item);
                       const updateFinish = (patch: { finishReference?: string; tint?: string; keepWoodGrain?: boolean; fabricSheenPercent?: number }) =>
                         useDesignStore.getState().updateDecor(room.id, item.id, patch);
                       return <details key={item.id} className="ml-2">
@@ -407,6 +408,10 @@ export function OutlinerPanel() {
                           {sillClearance && <button type="button" className="ws-btn" disabled={workflowLocked}
                             onClick={() => useDesignStore.getState().updateDecor(room.id, item.id, { position: sillClearance })}>
                             Clear window sill
+                          </button>}
+                          {blindClearance && <button type="button" className="ws-btn" disabled={workflowLocked}
+                            onClick={() => useDesignStore.getState().updateDecor(room.id, item.id, { position: blindClearance })}>
+                            Clear blind overlap
                           </button>}
                         </>}
                         {item.catalogItemId === venetianBlindId && !modelUrl && <>

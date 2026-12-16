@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { DecorInstanceSchema, type Module, type Space } from '@lamna/types';
 import { DECOR_SEED } from './decorCatalog.js';
 import { ceilingDecorElevation, clearCurtainWindowSill, pendantCableExtensionToCeiling, placeCatalogDecor, refitArtworkToWall, refitBlindToWindow, refitCurtainToWindow } from './decorPlacement.js';
+import { clearCurtainBlindOverlap } from './curtainClearance.js';
 import { catalogFurnitureParts } from './furniture.js';
 import { bedLinenMesh } from './bedLinen.js';
 import { beddingAccessoryElevation, drapedLinenMesh, sofaSurfaceHeight } from './drapedLinen.js';
@@ -499,6 +500,29 @@ it('clears a projecting sill in the room direction without resizing saved curtai
   expect(clearCurtainWindowSill(space, { ...curtain, position: position! })).toBeUndefined();
   expect(clearCurtainWindowSill(space, { ...curtain, z: 160 })).toBeUndefined();
   expect(clearCurtainWindowSill(space, { ...curtain, position: { x: 2200, y: 900 } })).toBeUndefined();
+});
+
+it('clears overlapping stock blinds along the shortest room-side curtain axis', () => {
+  const corners = [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 3000 }, { x: 0, y: 3000 }];
+  const walls = corners.map((start, index) => ({ id: 'w' + index, start, end: corners[(index + 1) % 4]!, thickness: 140, height: 2700 }));
+  const space = { ...room, walls } as Space;
+  const curtain = { ...placeCatalogDecor(entry('acc-curtains'), space, { x: 1300, y: 180 }, 'curtains'),
+    orientation: 0, z: 15, curtainOpeningPercent: 0 };
+  const blind = { ...placeCatalogDecor(entry('acc-venetian-blind'), space, { x: 1300, y: 170 }, 'blind'),
+    orientation: 0, z: 900 };
+  const parallel = { ...space, decor: [curtain, blind] };
+  const inward = clearCurtainBlindOverlap(parallel, curtain)!;
+  expect(inward.x).toBeCloseTo(curtain.position.x);
+  expect(inward.y).toBeGreaterThan(curtain.position.y);
+  expect(clearCurtainBlindOverlap(parallel, { ...curtain, position: inward })).toBeUndefined();
+
+  const corner = { ...space, decor: [curtain, { ...blind, orientation: 90, position: { x: 455, y: 655 } }] };
+  const sideways = clearCurtainBlindOverlap(corner, curtain)!;
+  expect(sideways.x).toBeGreaterThan(curtain.position.x);
+  expect(sideways.y).toBeCloseTo(curtain.position.y);
+  expect(clearCurtainBlindOverlap(corner, { ...curtain, position: sideways })).toBeUndefined();
+  expect(clearCurtainBlindOverlap(space, curtain)).toBeUndefined();
+  expect(clearCurtainBlindOverlap({ ...space, decor: [{ ...blind, z: 2700 }] }, curtain)).toBeUndefined();
 });
 
 it('fits curtains to the window and keeps both panels on the inside of a reversed wall', () => {
