@@ -1594,6 +1594,9 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
 
 
 def reset_scene():
+    for collection in tuple(bpy.data.collections):
+        if collection.get('lamna_globe_shadow_exclusion'):
+            bpy.data.collections.remove(collection)
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.object.delete(use_global=False)
     material_cache.clear()
@@ -5140,6 +5143,11 @@ def build_scene(scene, use_ies=True):
     for fitting in room.get('fittings', []):
         add_catalogue_hinge(fitting)
 
+    can_link_globe_shadows = (
+        bpy.context.scene.render.engine == 'CYCLES'
+        and bpy.types.Object.bl_rna.properties.get('light_linking') is not None
+        and bpy.types.Collection.bl_rna.properties.get('collection_objects') is not None
+    )
     for item in room.get('furniture', []):
         lamp_output = fixture_output * float(fixture_overrides.get(item['id'], 100)) / 100
         if item.get('supplier'):
@@ -5163,6 +5171,7 @@ def build_scene(scene, use_ies=True):
                                   smooth_slab_return=True, preserve_box_cap=True)
             etched_globe = part.get('finish') == 'pendant-etched-globe'
             glass_globe = etched_globe or part.get('finish') == 'pendant-clear-globe'
+            globe_shadow_linking = bool(glass_globe and part.get('lightBulb') and can_link_globe_shadows)
             if part.get('finish') == 'rug-binding':
                 add_rug_stitches(name, part, w, d, h, location)
             if part.get('mesh'):
@@ -5310,8 +5319,10 @@ def build_scene(scene, use_ies=True):
                 # transparency split instead of a nested refraction trace.
                 shade = (window_glazing('clear') if not use_ies and not etched_globe
                          else cabinet_glazing(etched=etched_globe, high_haze=bool(part.get('highHazeGlobe'))))
-                # The analytic distribution already represents light leaving the fixture.
-                obj.visible_shadow = False
+                # Keep external shadows when the globe can be excluded from
+                # its own bulb separately. That bulb's output is measured
+                # after light leaves the fixture.
+                obj.visible_shadow = bool(globe_shadow_linking)
                 obj.visible_diffuse = False
             else:
                 shade = make_pbr_material(name, surface_color, part['roughness'], part.get('metalness', 0),
@@ -5363,7 +5374,7 @@ def build_scene(scene, use_ies=True):
                 allow_light_through_bulb_shadow(shade)
             obj.data.materials.append(shade)
             if bulb and lamp_output > 0:
-                obj.visible_shadow = False
+                obj.visible_shadow = bool(globe_shadow_linking)
                 obj.visible_diffuse = False
                 if use_ies and not glass_globe and not inner_lamp:
                     # The finite analytic emitter owns reflected and transmitted
@@ -5386,6 +5397,12 @@ def build_scene(scene, use_ies=True):
                     # The real capsule is visible through the glass. The larger
                     # analytic area supplies soft light and should not appear as a disk.
                     light.visible_transmission = False
+                    if globe_shadow_linking:
+                        blockers = bpy.data.collections.new(name + ' bulb shadow exclusion')
+                        blockers['lamna_globe_shadow_exclusion'] = True
+                        blockers.objects.link(obj)
+                        blockers.collection_objects[0].light_linking.link_state = 'EXCLUDE'
+                        light.light_linking.blocker_collection = blockers
                 if item.get('iesText') and use_ies and not downward_area:
                     light.rotation_euler.z = obj.rotation_euler.z
                     attach_ies(light, {'iesText': item['iesText'], 'normalizeBeamFlux': True},
