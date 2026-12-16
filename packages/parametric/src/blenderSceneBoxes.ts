@@ -246,13 +246,13 @@ export function cabinetPullParts(solids: PanelSolid[], style?: PullStyle): Map<s
   return result;
 }
 
-/** A presentation roundover for plain rectangular door and drawer fronts. */
 export function isCabinetGlassShelf(panel: PanelSolid): boolean {
   return panel.role === 'shelf' && Math.abs(panel.thicknessAxis[1]) === 1 && !panel.shape;
 }
 
+/** A presentation roundover around a rectangular door or drawer front. */
 export function cabinetFrontEdgeRadius(front: PanelSolid, requested: number | undefined) {
-  if (requested === undefined || front.shape || front.shutterFace ||
+  if (requested === undefined || front.shape ||
       (front.role !== 'shutter' && front.role !== 'drawer-front')) return;
   return Math.min(requested, Math.min(...front.boxSize) / 2);
 }
@@ -369,10 +369,8 @@ export function moduleToBlenderBoxes(mod: Module, style?: CabinetStackStyle & Pu
       const recess = cabinetPresetRecess(s, style?.doorStyle);
       if (recess) box.shutterRoutes = [recess];
     }
-    if (!box.shutterRoutes) {
-      const edgeRadius = cabinetFrontEdgeRadius(s, mod.frontEdgeRadiusMm);
-      if (edgeRadius !== undefined) box.cornerRadiusMm = edgeRadius;
-    }
+    const edgeRadius = cabinetFrontEdgeRadius(s, mod.frontEdgeRadiusMm);
+    if (edgeRadius !== undefined) box.cornerRadiusMm = edgeRadius;
     return box;
   });
   for (const solid of solids) {

@@ -2,6 +2,7 @@
 from pathlib import Path
 import runpy
 import math
+import bpy
 from mathutils import Vector
 
 renderer = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts' / 'blender-render.py'))
@@ -87,3 +88,33 @@ for stock in ('Natural Oak', 'Walnut Veneer'):
                               routed_core={'name': 'HDHMR', 'color': '#b89e73'})
     assert 'Routed veneer projection' not in raw.data.uv_layers
 print('Passed. Verified continuous stock veneer across routed front faces with stable normal tangents.')
+
+rounded = renderer['add_box']('Round routed stock', (.6,.018,.7), (0,0,1), cabinet_front=True, corner_radius=.006,
+    shutter_routes=[slot(-.1,-.07,-.3,.3,0),slot(.2,.25,-.2,.2,-.6)],
+    routed_core={'name':'HDHMR','color':'#b89e73'})
+bpy.context.view_layer.update()
+eval_round = rounded.evaluated_get(bpy.context.evaluated_depsgraph_get())
+
+
+def front_hit(x):
+    hit, point, _, index = eval_round.ray_cast(Vector((x,-1,0)), Vector((0,1,0)))
+    return ((point.y+.009)*1000, eval_round.data.polygons[index].material_index) if hit else None
+
+
+assert front_hit(.299)[0] > 2.5, 'The requested radius must reach the outside edge.'
+assert front_hit(.299)[1] == 0
+assert abs(front_hit(.29)[0]) < .001
+assert front_hit(-.051)[1] == 1
+assert math.isclose(front_hit(-.051)[0], 9, abs_tol=.001)
+assert front_hit(.135) is None
+print('Passed. Verified outside roundover, retained groove and through-cut, and material ownership.')
+
+taped_round = renderer['add_box']('Taped roundover', (.6,.018,.7), (0,0,1), cabinet_front=True, corner_radius=.006,
+    shutter_routes=[slot(-.1,-.07,-.3,.3,0)], routed_core={'name':'HDHMR','color':'#b89e73'},
+    edge_band={'code':'B1','faces':[0,1,2,3],'finish':{'color':'#767676'}})
+bpy.context.view_layer.update()
+eval_round = taped_round.evaluated_get(bpy.context.evaluated_depsgraph_get())
+assert front_hit(.299)[1] == 1
+assert front_hit(.29)[1] == 0
+assert front_hit(-.051)[1] == 2
+print('Passed. Edge tape wraps the stock radius and does not cover a routed recess.')

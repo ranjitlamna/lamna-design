@@ -46,3 +46,22 @@ it('cuts the saved depth, including crossing, full-span and through grooves', ()
   expect(front?.uv1?.x).toBeCloseTo(.5+.2*.6, 5);
   expect(front?.uv1?.y).toBeCloseTo(.5+.2*.7, 5);
 });
+
+it('rounds the outside before cutting and assigns core only to the cut', () => {
+  const solid = { width:600, length:700, thick:18, boxSize:[600,700,18], role:'shutter',
+    shutterFace:resolveShutterFace({grooveWidthMm:12,regions:[
+      {id:'groove',kind:'groove',depthMm:5,poly:[{x:.2,y:.4},{x:.8,y:.4}]},
+    ]},600,700) } as PanelSolid;
+  const geometry = routedShutterGeometry(solid, undefined, [], undefined, 6)!;
+  const material = new THREE.MeshBasicMaterial();
+  const mesh = new THREE.Mesh(geometry, Array.from({length:7},()=>material));
+  const hit = (x:number,y:number) => new THREE.Raycaster(
+    new THREE.Vector3((x-.5)*.6,(y-.5)*.7,.1), new THREE.Vector3(0,0,-1)).intersectObject(mesh)[0]!;
+  const round = hit(.998,.6);
+  expect(round.point.z).toBeLessThan(.007);
+  expect(round.face?.materialIndex).not.toBe(6);
+  expect(hit(.6,.4).face?.materialIndex).toBe(6);
+  expect(hit(.6,.4).point.z).toBeCloseTo(.004,5);
+  geometry.dispose();
+  material.dispose();
+});

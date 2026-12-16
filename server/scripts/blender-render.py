@@ -2438,17 +2438,21 @@ def edge_tape_uv(u, v, size, span):
     return .5 + x / span[0], .5 + y / span[1]
 
 
-def route_shutter(obj, cutters):
+def route_shutter(obj, cutters, cut_material=None):
     for bit in cutters:
         mesh = bpy.data.meshes.new('Shutter route')
         mesh.from_pydata([(x, -z, y) for x, y, z in bit['vertices']], [], bit['faces'])
         mesh.update()
+        if cut_material:
+            mesh.materials.append(cut_material)
         tool = bpy.data.objects.new('Shutter route', mesh)
         bpy.context.collection.objects.link(tool)
         try:
             modifier = obj.modifiers.new('Machine shutter face', 'BOOLEAN')
             modifier.operation = 'DIFFERENCE'
             modifier.solver = 'EXACT'
+            if cut_material:
+                modifier.material_mode = 'TRANSFER'
             modifier.object = tool
             bpy.ops.object.modifier_apply(modifier=modifier.name)
         finally:
@@ -2456,16 +2460,44 @@ def route_shutter(obj, cutters):
             bpy.data.meshes.remove(mesh)
 
 
+def round_and_route_shutter(obj, size_m, radius, cutters):
+    """Machine the outside of the blank before cutting the decorative grooves."""
+    stock = bpy.data.materials.new('Routing stock marker')
+    cut = bpy.data.materials.new('Routing cut marker')
+    obj.data.materials.append(stock)
+    scale = Matrix.Diagonal((*size_m, 1))
+    try:
+        obj.data.transform(scale)
+        bevel = obj.modifiers.new('Shutter blank roundover', 'BEVEL')
+        bevel.width = min(radius, min(size_m) / 2)
+        bevel.segments = 5
+        bevel.limit_method = 'NONE'
+        bpy.ops.object.modifier_apply(modifier=bevel.name)
+        obj.data.transform(scale.inverted())
+        route_shutter(obj, cutters, cut)
+        materials = obj.data.materials
+        return {face.index for face in obj.data.polygons if materials[face.material_index] == cut}
+    finally:
+        obj.data.materials.clear()
+        bpy.data.materials.remove(stock)
+        bpy.data.materials.remove(cut)
+
+
 def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness=0.55, metallic=0.0, albedo=None, finish='', corner_radius=0, sheen=0, inner_face=None, clearcoat=0, laminate_mappings=None, laminate_master_id=None, edge_band=None, cabinet_front=False, panel_samples=None, shutter_routes=None, routed_core=None, surface_relief=None, photo_anchor=None, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, horizontal_brush=False, vertical_oak_grain=False, veneer_roughness_override=False, plaster_variation_percent=100, coat_roughness=None, rug_texture_scale_percent=100, coat_follows_base_normal=False):
     bpy.ops.mesh.primitive_cube_add(size=1, location=blender_point(location_m))
     obj = bpy.context.active_object
     obj.name = name
+    rounded_routes = bool(cabinet_front and shutter_routes and corner_radius > 0)
+    cut_faces = None
     if shutter_routes:
         # Both the bit and stock use the same local unit cube before placement.
         obj.location = (0, 0, 0)
-        route_shutter(obj, shutter_routes)
-        # Exact booleans on unpainted stock may insert an empty material slot.
-        obj.data.materials.clear()
+        if rounded_routes:
+            cut_faces = round_and_route_shutter(obj, size_m, corner_radius, shutter_routes)
+        else:
+            route_shutter(obj, shutter_routes)
+            # Exact booleans on unpainted stock may insert an empty material slot.
+            obj.data.materials.clear()
         obj.location = blender_point(location_m)
     obj.scale = size_m
     obj.rotation_euler = (0, 0, -rotation_z)
@@ -2476,15 +2508,31 @@ def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness
         inner_normal = Vector(local_face_normals[inner_face['index']])
     band_finish = edge_band.get('finish') if edge_band else None
     band_faces = {tuple(local_face_normals[index]) for index in edge_band['faces']} if band_finish else set()
+    taped_axes = [(axis, sign) for side in band_faces for axis, sign in enumerate(side) if sign]
     band_path = band_finish.get('albedo') if band_finish else None
     band_mapping = (laminate_mappings or {}).get(band_path)
     tape_span = band_mapping[0] if band_mapping else (1.22, 2.44)
     band_relief = edge_band.get('surfaceRelief') if band_finish else None
     def stock_face(face):
+        if cut_faces is not None:
+            return face.index not in cut_faces
         if not shutter_routes:
             return True
         axis = max(range(3), key=lambda i: abs(face.normal[i]))
         return abs(face.normal[axis]) > .99999 and abs(face.center[axis] * face.normal[axis] - .5) < 1e-5
+    def tape_normal(face):
+        if not band_faces or not stock_face(face):
+            return None
+        if not rounded_routes:
+            return face.normal if tuple(face.normal) in band_faces else None
+        candidates = [(face.normal[axis] * sign, axis, sign) for axis, sign in taped_axes
+                      if face.normal[axis] * sign > 1e-5
+                      and face.center[axis] * sign >= .5 - corner_radius / size_m[axis] - 1e-5]
+        if candidates:
+            _, axis, sign = max(candidates)
+            normal = Vector((0, 0, 0))
+            normal[axis] = sign
+            return normal
     def panel_finish(label, photo, master):
         # Catalogue names identify printed decor, not procedural stock recipes.
         if master:
@@ -2523,9 +2571,10 @@ def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness
         width, depth, height = size_m
         mappings = laminate_mappings or {}
         for face in obj.data.polygons:
-            n = face.normal
-            banded = tuple(n) in band_faces and stock_face(face)
-            inner = inner_normal is not None and n.dot(inner_normal) > .99 and stock_face(face)
+            band_axis = tape_normal(face)
+            banded = band_axis is not None
+            n = band_axis if banded else face.normal
+            inner = inner_normal is not None and face.normal.dot(inner_normal) > .99 and stock_face(face)
             face_finish = inner_finish if inner else finish
             custom = (panel_samples or {}).get('inner' if inner else 'outer')
             mapping = mappings.get(inner_face.get('albedo')) if inner and inner_face.get('id') else None
@@ -2625,7 +2674,7 @@ def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness
                                                    albedo_path=band_path, clearcoat=edge_band.get('clearcoat', 0),
                                                    repeat_bounds=band_bounds, mirror_photo=bool(band_path), surface_relief=band_relief))
         for face in obj.data.polygons:
-            if tuple(face.normal) in band_faces and stock_face(face):
+            if tape_normal(face) is not None:
                 face.material_index = band_slot
     if shutter_routes and routed_core:
         slot = len(obj.data.materials)
@@ -2637,7 +2686,11 @@ def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness
     # its local axes on the panel instead of baking the room yaw into the mesh.
     pressed = surface_relief == 'hpl-suede' or (inner_face or {}).get('surfaceRelief') == 'hpl-suede' or band_relief == 'hpl-suede'
     bpy.ops.object.transform_apply(location=False, rotation=not pressed and finish not in RUG_MAPPED_SURFACES, scale=True)
-    if corner_radius > 0 or ((cabinet_front or name.startswith('Mod') or finish == 'teak-veneer') and min(size_m) > 0.003):
+    if rounded_routes:
+        for face in obj.data.polygons:
+            face.use_smooth = face.index not in cut_faces
+        obj.modifiers.new('Flat front and rounded edge normals', 'WEIGHTED_NORMAL')
+    elif corner_radius > 0 or ((cabinet_front or name.startswith('Mod') or finish == 'teak-veneer') and min(size_m) > 0.003):
         bevel = obj.modifiers.new('Rounded edge', 'BEVEL')
         bevel.width = corner_radius or min(.002 if cabinet_front else .0012, min(size_m) / 8)
         bevel.segments = 5 if corner_radius or cabinet_front else 2
@@ -2651,7 +2704,6 @@ def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness
             round_width = bevel.width
             bpy.ops.object.modifier_apply(modifier=bevel.name)
             to_stock = Matrix.Rotation(0 if pressed else rotation_z, 3, 'Z')
-            taped_axes = [(axis, sign) for side in band_faces for axis, sign in enumerate(side) if sign]
             for face in obj.data.polygons:
                 normal, center = to_stock @ face.normal, to_stock @ face.center
                 sides = [(abs(normal[axis]), axis, sign) for axis, sign in taped_axes

@@ -319,7 +319,7 @@ function MappedPanelBox({ solid, sample, bands, preset, edgeRadius }: { solid: P
   const geometry = useMemo(() => {
     const [w,h,d] = solid.boxSize;
     const inner = panelInnerFace(solid.role, solid.boxSize);
-    const routed = (solid.shutterFace || preset) && routedShutterGeometry(solid, sample, taped, preset);
+    const routed = (solid.shutterFace || preset) && routedShutterGeometry(solid, sample, taped, preset, edgeRadius);
     const catalogue = solid.panelMaterials?.outer?.id || solid.panelMaterials?.inner?.id;
     const withPhotoUvs = (g: THREE.BufferGeometry) => catalogue || taped.length
       ? addCatalogueMetreUvs(g, { sizeMm: solid.boxSize, anchor: panelPhotoAnchor(solid.id), tapeFaces: taped }) : g;
@@ -5570,7 +5570,7 @@ function ModuleMesh({
           const glass = cabinetGlassParts(s, style);
           const glassShelf = mod.clearGlassShelves && isCabinetGlassShelf(s);
           const preset = presetRecesses.get(s.id);
-          const edgeRadius = preset ? undefined : cabinetFrontEdgeRadius(s, mod.frontEdgeRadiusMm);
+          const edgeRadius = cabinetFrontEdgeRadius(s, mod.frontEdgeRadiusMm);
           return (
           <group
             key={s.id}

@@ -18,7 +18,6 @@ import {
   cabinetGlassParts,
   isCabinetGlassShelf,
   cabinetPresentationPanels,
-  cabinetPresetRecess,
   DEFAULT_CABINET_GLASS_ROUGHNESS,
   DEFAULT_CABINET_GLASS_REED_DEPTH_MM,
   panelsOf,
@@ -885,8 +884,7 @@ export function ModuleInspector({ section }: { section?: ModuleSection } = {}) {
       </>}
       {(!section || section === 'fronts') && <>
       {cabinetPresentationPanels(fronts, style?.doorStyle).some(front =>
-        cabinetFrontEdgeRadius(front, 2) !== undefined && !cabinetGlassParts(front, style)
-        && !cabinetPresetRecess(front, style?.doorStyle)) && <>
+        cabinetFrontEdgeRadius(front, 2) !== undefined && !cabinetGlassParts(front, style)) && <>
         <NumberField label="Render front edge radius" min={1} max={8} value={mod.frontEdgeRadiusMm ?? 2}
           onChange={frontEdgeRadiusMm => set({ frontEdgeRadiusMm })} />
         {mod.frontEdgeRadiusMm !== undefined && <button type="button" className="ws-btn"

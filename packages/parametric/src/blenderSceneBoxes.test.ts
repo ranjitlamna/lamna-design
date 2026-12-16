@@ -140,14 +140,19 @@ describe('moduleToBlenderBoxes', () => {
     expect(glazed.filter((_, i) => i !== index)).toEqual(solid.filter((_, i) => i !== index));
   });
 
-  it('rounds only plain cabinet fronts at the requested radius', () => {
+  it('exports the requested stock radius for plain and routed opaque fronts', () => {
     const unit = looseRecordToModule({ ...base, frontEdgeRadiusMm: 6 });
     const slab = { doorStyle: 'slab' as const };
     const standard = moduleToBlenderBoxes(base, slab);
     const rounded = moduleToBlenderBoxes(unit, slab);
     expect(rounded.some(box => box.cabinetFront && box.cornerRadiusMm === 6)).toBe(true);
     expect(rounded).toEqual(standard.map(box => box.cabinetFront ? { ...box, cornerRadiusMm: 6 } : box));
-    for (const doorStyle of ['shaker', 'glass', 'open'] as const) {
+    const shaker = { doorStyle: 'shaker' as const };
+    const routed = moduleToBlenderBoxes(base, shaker);
+    expect(routed.some(box => box.shutterRoutes?.length)).toBe(true);
+    expect(moduleToBlenderBoxes(unit, shaker)).toEqual(
+      routed.map(box => box.cabinetFront ? { ...box, cornerRadiusMm: 6 } : box));
+    for (const doorStyle of ['glass', 'open'] as const) {
       expect(moduleToBlenderBoxes(unit, { doorStyle })).toEqual(moduleToBlenderBoxes(base, { doorStyle }));
     }
   });
