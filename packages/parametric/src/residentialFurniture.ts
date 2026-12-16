@@ -27,6 +27,15 @@ export function deeperThrowAssetSlug(slug: string, style?: DecorInstance['duvetS
   if (style === 'long-drape-with-fuller-pillows') return `${slug}-long-drape-with-fuller-pillows-sewn-folds`;
 }
 
+export function floorDrapeThrowAssetSlug(slug: string, style?: DecorInstance['duvetStyle'],
+  finish?: DecorInstance['duvetThrowFinish']): string | undefined {
+  if (slug !== 'studio-bed-channel-floor-length') return;
+  if (style === 'gathered-with-floor-throw' && finish === 'wool-boucle') {
+    return `${slug}-gathered-with-floor-throw-boucle-draped`;
+  }
+  if (style === 'folded-with-floor-throw') return `${slug}-folded-with-floor-throw-draped`;
+}
+
 const beds: Model[] = [
   ['arch', 'Arched linen bed', 1700, 2140, 1220],
   ['double-arch', 'Twin-arch upholstered bed', 1930, 2160, 1280],

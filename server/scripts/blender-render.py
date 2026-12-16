@@ -2210,6 +2210,18 @@ def import_supplier(item, lamp_output=1):
             high = np.maximum(high, points.max(axis=0))
         if not np.all(high > low):
             raise ValueError('Imported model must have solid extents.')
+        if (model.get('catalogId') == 'built-in:decor:studio-bed-channel-floor-length'
+                and model.get('url') in (
+                    '/furniture/studio-bed-channel-floor-length-folded-with-floor-throw-draped.glb',
+                    '/furniture/studio-bed-channel-floor-length-gathered-with-floor-throw-boucle-draped.glb',
+                )):
+            # The authored frame anchors the bed when the fabric extends past the foot.
+            bounds = doc.get('asset', {}).get('extras', {}).get('lamnaReferenceBounds', {})
+            lo, hi = np.asarray(bounds.get('min', ()), dtype=float), np.asarray(bounds.get('max', ()), dtype=float)
+            if lo.shape == hi.shape == (3,) and np.all(hi > lo):
+                lower, upper = np.array((lo[0], -hi[2], lo[1])), np.array((hi[0], -lo[2], hi[1]))
+                if np.all(lower >= low-.0001) and np.all(upper <= high+.0001):
+                    low, high = lower, upper
         scales = [mm / 1000 / (high[i]-low[i]) for i, mm in enumerate(model['size'])]
         outer = bpy.data.objects.new('Supplier-'+item['id'], None)
         bpy.context.collection.objects.link(outer)

@@ -19,7 +19,7 @@ import {
   supportsBackSilveredMirror, supportsSmokedOvenGlazing, supportsCeramicGlaze, supportsPorcelainBody, venetianBlindId,
   refitArtworkToWall, supportsArtworkWallFit,
 } from '@lamna/parametric';
-import { DEFAULT_DUVET_THROW_COLOR, relaxedBedModelUrl, roundedSofaModelUrl, supplierThrowUpholstery, supportsBedFrameFinish, supportsDeeperThrowFolds, supportsDuvetStyle, supportsWoolBoucleThrow } from '@lamna/parametric';
+import { DEFAULT_DUVET_THROW_COLOR, relaxedBedModelUrl, roundedSofaModelUrl, supplierThrowUpholstery, supportsBedFrameFinish, supportsDeeperThrowFolds, supportsDuvetStyle, supportsFloorDrapeThrow, supportsWoolBoucleThrow } from '@lamna/parametric';
 
 const hatchNames = { solid: 'Solid', hatch_45: 'Diagonal', cross_hatch: 'Crosshatch', dot: 'Dots', concrete: 'Concrete', sand: 'Sand', tile: 'Tile' };
 
@@ -480,13 +480,17 @@ export function OutlinerPanel() {
                               <option value="wool-boucle">Wool bouclé</option>
                             </select>
                           </Field>}
-                          {supportsDeeperThrowFolds(item) && <Field label="Throw folds">
-                            <select aria-label="Throw folds" className="ws-input" value={item.duvetThrowDeepFolds ? 'deep' : 'original'}
+                          {(supportsFloorDrapeThrow(item) || supportsDeeperThrowFolds(item)) && <Field label="Throw folds">
+                            <select aria-label="Throw folds" className="ws-input"
+                              value={supportsFloorDrapeThrow(item) && item.duvetThrowFloorDrape ? 'floor'
+                                : supportsDeeperThrowFolds(item) && item.duvetThrowDeepFolds ? 'deep' : 'original'}
                               onChange={event => useDesignStore.getState().updateDecor(room.id, item.id, {
                                 duvetThrowDeepFolds: event.target.value === 'deep' ? true : undefined,
+                                duvetThrowFloorDrape: event.target.value === 'floor' ? true : undefined,
                               })}>
                               <option value="original">Original folds</option>
-                              <option value="deep">Deeper folds</option>
+                              {supportsDeeperThrowFolds(item) && <option value="deep">Deeper folds</option>}
+                              {supportsFloorDrapeThrow(item) && <option value="floor">Floor drape</option>}
                             </select>
                           </Field>}
                           <ColorField label="Throw color" value={item.duvetThrowColor ?? DEFAULT_DUVET_THROW_COLOR}

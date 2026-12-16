@@ -9,7 +9,7 @@ import { DECOR_SEED } from './decorCatalog.js';
 import { studioPropById } from './studioProps.js';
 import { collectionById, collectionFamily, kitchenObjectParts } from './kitchenCollections.js';
 import { kelvinToRgbHex } from './lighting.js';
-import { deeperThrowAssetSlug, relaxedBedAssetSlug, residentialFiberSheenWhiteShare, roundedSofaAssetSlug } from './residentialFurniture.js';
+import { deeperThrowAssetSlug, floorDrapeThrowAssetSlug, relaxedBedAssetSlug, residentialFiberSheenWhiteShare, roundedSofaAssetSlug } from './residentialFurniture.js';
 
 const studioModels: ReadonlyMap<string, string> = new Map([
   ['built-in:decor:app-fridge-sage-column', '/furniture/fridge-sage-column.glb'],
@@ -168,6 +168,23 @@ export function supportsDeeperThrowFolds(item: DecorInstance) {
     deeperThrowAssetSlug(prop.slug, item.duvetStyle, item.duvetThrowFinish));
 }
 
+function floorDrapeThrowModelUrl(catalogItemId: string, style: DecorInstance['duvetStyle'],
+  finish?: DecorInstance['duvetThrowFinish']) {
+  const prop = studioPropById.get(catalogItemId);
+  const slug = prop && floorDrapeThrowAssetSlug(prop.slug, style, finish);
+  return slug && '/furniture/' + slug + '.glb';
+}
+
+export function supportsFloorDrapeThrow(item: DecorInstance) {
+  return !item.catalogModel?.modelUrl && Boolean(floorDrapeThrowModelUrl(
+    item.catalogItemId, item.duvetStyle, item.duvetThrowFinish));
+}
+
+export function isFloorDrapeThrowModel(catalogItemId: string, url: string) {
+  return floorDrapeThrowModelUrl(catalogItemId, 'folded-with-floor-throw') === url ||
+    floorDrapeThrowModelUrl(catalogItemId, 'gathered-with-floor-throw', 'wool-boucle') === url;
+}
+
 export function litChandelierModelUrl(catalogItemId: string): string | undefined {
   return catalogItemId === ornateChandelierId ? '/furniture/studio-chandelier-03-candles.glb' : undefined;
 }
@@ -247,6 +264,10 @@ export function supplierThrowUpholstery(item: DecorInstance) {
 export function furnitureModelUrl(item: DecorInstance) {
   if (item.catalogModel?.modelUrl) return item.catalogModel.modelUrl;
   if (item.duvetStyle) {
+    if (item.duvetThrowFloorDrape) {
+      const draped = floorDrapeThrowModelUrl(item.catalogItemId, item.duvetStyle, item.duvetThrowFinish);
+      if (draped) return draped;
+    }
     const relaxed = relaxedBedModelUrl(item.catalogItemId, item.duvetStyle, item.duvetThrowFinish, item.duvetThrowDeepFolds);
     if (relaxed) return relaxed;
   }

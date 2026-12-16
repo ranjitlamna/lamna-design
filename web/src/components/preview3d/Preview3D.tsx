@@ -214,6 +214,7 @@ import {
   type BedLinen,
   catalogFurnitureParts,
   furnitureModelUrl,
+  isFloorDrapeThrowModel,
   supplierUpholstery,
   supplierThrowUpholstery,
   supplierTabletopVarnish,
@@ -2677,13 +2678,25 @@ type FurnitureMeshData = Pick<GLTF, 'scene'> & {
 
 function SupplierFurnitureMesh({ inst, url, model }: { inst: DecorInstance; url: string; model: FurnitureMeshData }) {
   const { scene, parser } = model;
+  const useReferenceBounds = isFloorDrapeThrowModel(inst.catalogItemId, url);
   const { root, size, anchor } = useMemo(() => {
     const root = scene.clone(true);
     root.traverse(node => { if (node instanceof THREE.Mesh) node.castShadow = node.receiveShadow = true; });
     const box = new THREE.Box3().setFromObject(root, true);
+    if (useReferenceBounds) {
+      // Fit the bed frame as authored, even when the hem extends past the foot.
+      const { min, max }: { min?: unknown; max?: unknown } =
+        parser.json.asset?.extras?.lamnaReferenceBounds ?? {};
+      const valid = (value: unknown): value is [number, number, number] =>
+        Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
+      if (valid(min) && valid(max) && min.every((value, axis) => value < max[axis])) {
+        const reference = new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max));
+        if (box.clone().expandByScalar(.0001).containsBox(reference)) box.copy(reference);
+      }
+    }
     const center = box.getCenter(new THREE.Vector3());
     return { root, size: box.getSize(new THREE.Vector3()), anchor: new THREE.Vector3(-center.x, -box.min.y, -center.z) };
-  }, [scene]);
+  }, [scene, parser, useReferenceBounds]);
   const fit = furnitureModelFit(inst)!;
   const light = supplierLampOptics(inst);
   const bulbMaterial = light?.material;

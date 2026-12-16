@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { DecorInstanceSchema, type Space } from '@lamna/types';
 import { DECOR_SEED } from './decorCatalog.js';
 import { placeCatalogDecor } from './decorPlacement.js';
-import { catalogFurnitureOutline, furnitureModelFit, furnitureModelUrl, supplierThrowUpholstery, supportsBedFrameFinish, supportsDuvetStyle } from './furniture.js';
+import { catalogFurnitureOutline, furnitureModelFit, furnitureModelUrl, supplierThrowUpholstery, supportsBedFrameFinish, supportsDuvetStyle, supportsFloorDrapeThrow } from './furniture.js';
 import { pointInPolygon } from './placementWarnings.js';
 import { residentialCollections, roundedSofaAssetSlug } from './residentialFurniture.js';
 import { residentialSupportHeight } from './residentialSupport.js';
@@ -180,5 +180,21 @@ it.each([
     return before !== undefined && after !== undefined && after - before > 5;
   })).toBe(true);
   const unsupported = DecorInstanceSchema.parse({ ...deeper, duvetStyle: 'folded-with-throw' });
+  expect(furnitureModelUrl(unsupported)).toBe('/furniture/studio-bed-channel-floor-length-folded-with-throw.glb');
+});
+
+it.each([
+  { duvetStyle: 'gathered-with-floor-throw', duvetThrowFinish: 'wool-boucle' },
+  { duvetStyle: 'folded-with-floor-throw' },
+] as const)('preserves bed fit and throw finish with the saved floor drape for $duvetStyle', dressing => {
+  const bed = { ...placeCatalogDecor(model('studio-bed-channel-floor-length'), room, point, 'bed'), ...dressing };
+  const draped = DecorInstanceSchema.parse({ ...bed, duvetThrowFloorDrape: true });
+  expect(supportsFloorDrapeThrow(bed)).toBe(true);
+  expect(furnitureModelUrl(draped)).toBe(furnitureModelUrl(bed)!.replace('.glb', '-draped.glb'));
+  expect(furnitureModelFit(draped)).toEqual(furnitureModelFit(bed));
+  expect(supplierThrowUpholstery(draped)).toEqual(supplierThrowUpholstery(bed));
+  expect(residentialSupportHeight(draped, point.x, point.y, true)).toBeGreaterThan(0);
+  const unsupported = DecorInstanceSchema.parse({ ...draped, duvetStyle: 'folded-with-throw' });
+  expect(supportsFloorDrapeThrow(unsupported)).toBe(false);
   expect(furnitureModelUrl(unsupported)).toBe('/furniture/studio-bed-channel-floor-length-folded-with-throw.glb');
 });

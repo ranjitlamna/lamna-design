@@ -2,7 +2,7 @@
 from base64 import b64encode
 import json
 from pathlib import Path
-from struct import pack_into
+from struct import pack_into, unpack
 import sys
 
 import bpy
@@ -27,6 +27,12 @@ def sample(path):
         polygons.extend(tuple(start + i for i in face.vertices) for face in obj.data.polygons)
     minimum = [min(v[i] for v in vertices) for i in range(3)]
     maximum = [max(v[i] for v in vertices) for i in range(3)]
+    if path.stem.startswith('studio-bed-channel-floor-length-') and path.stem.endswith('-draped'):
+        with path.open('rb') as glb:
+            _, _, _, size, _ = unpack('<4sIIII', glb.read(20))
+            bounds = json.loads(glb.read(size))['asset']['extras']['lamnaReferenceBounds']
+        lo, hi = bounds['min'], bounds['max']
+        minimum, maximum = [lo[0], -hi[2], lo[1]], [hi[0], -lo[2], hi[1]]
     extent = [hi - lo for lo, hi in zip(minimum, maximum)]
     tree = BVHTree.FromPolygons(vertices, polygons)
     samples = bytearray(2 * WIDTH * DEPTH)
