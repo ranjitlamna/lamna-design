@@ -62,6 +62,10 @@ const saddleLinenFinish = 'Woven oatmeal linen';
 const saddleEbonizedFinish = 'Ebonized oak and linen';
 const linenShirtId = 'built-in:decor:studio-hanging-linen-shirt';
 const wovenShirtFinish = 'Textured linen with pocket';
+const garmentFiberSheen = new Map<string, { color: [number, number, number]; roughness: number }>([
+  [linenShirtId, { color: [.10, .091, .075], roughness: .48 }],
+  ['built-in:decor:studio-hanging-pleated-skirt', { color: [.053, .064, .045], roughness: .58 }],
+]);
 const woolCoatId = 'built-in:decor:studio-hanging-wool-coat';
 const woolTwillFinish = 'Wool twill';
 const callaArrangementId = 'built-in:decor:studio-flowers-calla';
@@ -237,15 +241,26 @@ export function supportsSupplierFabricColor(item: DecorInstance) {
   return supportsSupplierUpholstery(item) || hasStudioSofaWeave(item) || studioPropFabricSlot(item) !== undefined;
 }
 
+export function defaultFabricSheenPercent(item: DecorInstance) {
+  return !item.catalogModel?.modelUrl && garmentFiberSheen.has(item.catalogItemId) ? 0 : 100;
+}
+
 /** Only the catalogue mesh's authored upholstery slots receive finish overrides. */
 export function supplierUpholstery(item: DecorInstance) {
   const fabric = studioPropFabricSlot(item);
-  const sheenScale = item.fabricSheenPercent == null || item.fabricSheenPercent === 100
-    ? undefined : item.fabricSheenPercent / 100;
+  const defaultSheen = defaultFabricSheenPercent(item);
+  const scale = (item.fabricSheenPercent ?? defaultSheen) / 100;
+  const garment = defaultSheen === 0 ? garmentFiberSheen.get(item.catalogItemId) : undefined;
+  const fiberSheen = garment && scale > 0 ? {
+    color: garment.color.map(channel => channel * scale) as [number, number, number],
+    roughness: garment.roughness,
+  } : undefined;
+  const sheenScale = !garment && scale !== 1 ? scale : undefined;
   const sheen = sheenScale === undefined ? {} : { sheenScale };
-  if (fabric && (item.tint || sheenScale !== undefined)) {
+  if (fabric && (item.tint || fiberSheen || sheenScale !== undefined)) {
     return {
       materialPrefix: fabric, color: item.tint, keepBaseColorTexture: true, ...sheen,
+      ...(fiberSheen && { fiberSheen }),
       ...(fabric === 'Washed linen' && { sheenTintWhiteShare: residentialFiberSheenWhiteShare }),
     };
   }

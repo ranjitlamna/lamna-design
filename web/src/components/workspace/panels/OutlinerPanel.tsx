@@ -13,7 +13,7 @@ import { CurtainFabricSchema, CurtainFoldSchema, DecorInstanceSchema, HatchPatte
 import { ColorField, Field, NumberField } from '../inspector/Field';
 import {
   beddingAccessoryElevation, cabinetShelfSupports, ceilingDecorElevation, canRestOnBedding, canRestOnSurface,
-  clearCurtainBlindOverlap, clearCurtainWindowSill, diningChairOrientation, insetBasinWorktopOpening, pendantCableExtensionToCeiling, refitBlindToWindow, refitCurtainToWindow,
+  clearCurtainBlindOverlap, clearCurtainWindowSill, defaultFabricSheenPercent, diningChairOrientation, insetBasinWorktopOpening, pendantCableExtensionToCeiling, refitBlindToWindow, refitCurtainToWindow,
   refrigeratorWorktopConflicts, rugSupportElevation, surfaceAccessoryElevation, supportsDiningTableEdge, supportsStoneTabletop, supportsSupplierTabletopVarnish,
   supportsFurnitureWoodGrain, supportsPendantCableExtension, inspectWardrobeGarmentPlacement, worktopPlumbingElevation,
   supportsBackSilveredMirror, supportsSmokedOvenGlazing, supportsCeramicGlaze, supportsPorcelainBody, venetianBlindId,
@@ -187,6 +187,7 @@ export function OutlinerPanel() {
                       const hasRelaxedDuvet = Boolean(relaxedBedModelUrl(item.catalogItemId) || supportsBedFrameFinish(item));
                       const supplierUpholstery = supportsSupplierUpholstery(item);
                       const supplierFabricColor = supportsSupplierFabricColor(item);
+                      const defaultSheen = defaultFabricSheenPercent(item);
                       const kind = entry?.decorKind;
                       const hasFinishColor = !item.catalogModel?.modelUrl && kind &&
                         (supplierFabricColor || (!item.catalogItemId.startsWith('built-in:decor:studio-') &&
@@ -640,8 +641,8 @@ export function OutlinerPanel() {
                         </Field>
                         {supplierFabricColor && <NumberField
                           label={kind === 'bed' ? 'Duvet sheen' : 'Fabric sheen'}
-                          value={item.fabricSheenPercent ?? 100} unit="%" min={0} max={100} step={1} disabled={workflowLocked}
-                          onChange={value => updateFinish({ fabricSheenPercent: value === 100 ? undefined : value })} />}
+                          value={item.fabricSheenPercent ?? defaultSheen} unit="%" min={0} max={100} step={1} disabled={workflowLocked}
+                          onChange={value => updateFinish({ fabricSheenPercent: value === defaultSheen ? undefined : value })} />}
                         {hasFinishColor && <>
                           <ColorField label={item.catalogItemId === 'built-in:decor:studio-hanging-linen-shirt' ? 'Linen colour'
                             : supplierFabricColor && kind === 'bed' ? 'Duvet colour'

@@ -2718,18 +2718,26 @@ function SupplierFurnitureMesh({ inst, url, model }: { inst: DecorInstance; url:
       const isBulb = material.name === bulbMaterial && bulbLumens;
       const varnish = tabletopVarnish?.materials.includes(material.name) ? tabletopVarnish : undefined;
       const coat = glaze ? CERAMIC_GLAZE : varnish;
+      const fiberSheen = upholstery && 'fiberSheen' in upholstery ? upholstery.fiberSheen : undefined;
       if (!upholstery && !isBulb && !coat) return material;
       let instance = materialCopies.get(material);
       if (!instance) {
-        const copy = coat && !(material instanceof THREE.MeshPhysicalMaterial)
+        const copy = (coat || fiberSheen) && !(material instanceof THREE.MeshPhysicalMaterial)
           ? new THREE.MeshPhysicalMaterial() : material.clone();
-        if (coat && copy instanceof THREE.MeshPhysicalMaterial) {
+        if (copy instanceof THREE.MeshPhysicalMaterial) {
           if (!(material instanceof THREE.MeshPhysicalMaterial)) {
             THREE.MeshStandardMaterial.prototype.copy.call(copy, material);
             copy.defines = { STANDARD: '', PHYSICAL: '' };
           }
-          copy.clearcoat = coat.weight;
-          copy.clearcoatRoughness = coat.roughness;
+          if (coat) {
+            copy.clearcoat = coat.weight;
+            copy.clearcoatRoughness = coat.roughness;
+          }
+          if (fiberSheen) {
+            copy.sheen = 1;
+            copy.sheenColor.setRGB(...fiberSheen.color);
+            copy.sheenRoughness = fiberSheen.roughness;
+          }
         }
         if (upholstery?.color) {
           copy.color.set(upholstery.color);

@@ -1907,8 +1907,18 @@ def apply_supplier_upholstery(doc, upholstery):
                 }
             else:
                 extensions.pop('KHR_materials_sheen', None)
+        sheen_extension = 'KHR_materials_sheen'
+        fiber_sheen = upholstery.get('fiberSheen')
+        if fiber_sheen:
+            material.setdefault('extensions', {})[sheen_extension] = {
+                'sheenColorFactor': fiber_sheen['color'],
+                'sheenRoughnessFactor': fiber_sheen['roughness'],
+            }
+            used = doc.setdefault('extensionsUsed', [])
+            if sheen_extension not in used:
+                used.append(sheen_extension)
         scale = upholstery.get('sheenScale')
-        sheen = material.get('extensions', {}).get('KHR_materials_sheen')
+        sheen = material.get('extensions', {}).get(sheen_extension)
         if scale is not None and sheen is not None and 'sheenColorFactor' in sheen:
             sheen['sheenColorFactor'] = [channel * scale for channel in sheen['sheenColorFactor']]
 

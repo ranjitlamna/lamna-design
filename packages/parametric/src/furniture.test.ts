@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { builtInFurnitureModelUrl, catalogFurnitureOutline, catalogFurnitureParts, furnitureLampSettings, furnitureModelFit, furnitureModelUrl, furnitureFinishVariants, furnitureSubject, hasEditableUpholstery, supplierLampOptics, supplierUpholstery, supportsSupplierFabricColor, supportsPorcelainBody } from './furniture.js';
+import { builtInFurnitureModelUrl, catalogFurnitureOutline, catalogFurnitureParts, defaultFabricSheenPercent, furnitureLampSettings, furnitureModelFit, furnitureModelUrl, furnitureFinishVariants, furnitureSubject, hasEditableUpholstery, supplierLampOptics, supplierUpholstery, supportsSupplierFabricColor, supportsPorcelainBody } from './furniture.js';
 import { pointInPolygon } from './placementWarnings.js';
 import { DECOR_SEED } from './decorCatalog.js';
 import { canRestOnBedding } from './drapedLinen.js';
@@ -365,6 +365,30 @@ it('resolves textured linen to a separate fitted shirt asset with PBR maps', () 
   expect(asset.meshes.flatMap((mesh: { primitives: unknown[] }) => mesh.primitives)).toContainEqual(
     expect.objectContaining({ extensions: { [extension]: { mappings: [{ material: linenIndex, variants: [0] }] } } }),
   );
+});
+
+it('applies optional fiber sheen only to the selected garment fabric and preserves saved matte finishes', () => {
+  const shirt = { id: 'shirt', catalogItemId: 'built-in:decor:studio-hanging-linen-shirt',
+    position: { x: 0, y: 0 }, z: 0, orientation: 0, scale: 1 };
+  const skirt = { ...shirt, catalogItemId: 'built-in:decor:studio-hanging-pleated-skirt' };
+  const variant = { ...shirt, supplierVariant: 'Textured linen with pocket' };
+  expect(defaultFabricSheenPercent(shirt)).toBe(0);
+  expect(defaultFabricSheenPercent(skirt)).toBe(0);
+  expect(supplierUpholstery(variant)).toBeUndefined();
+  const tint = '#718990';
+  expect(supplierUpholstery({ ...variant, tint, fabricSheenPercent: 0 })).toEqual({
+    materialPrefix: 'Textured linen with pocket', color: tint, keepBaseColorTexture: true,
+  });
+  expect(supplierUpholstery({ ...variant, tint, fabricSheenPercent: 50 })).toEqual({
+    materialPrefix: 'Textured linen with pocket', color: tint, keepBaseColorTexture: true,
+    fiberSheen: { color: [.05, .0455, .0375], roughness: .48 },
+  });
+  expect(supplierUpholstery({ ...shirt, fabricSheenPercent: 100 })).toMatchObject({
+    materialPrefix: 'Stone linen', fiberSheen: { color: [.10, .091, .075], roughness: .48 },
+  });
+  expect(supplierUpholstery({ ...skirt, fabricSheenPercent: 100 })).toMatchObject({
+    materialPrefix: 'Olive twill', fiberSheen: { color: [.053, .064, .045], roughness: .58 },
+  });
 });
 
 it('offers wool twill without changing the hanging coat fit or tint slot', () => {
