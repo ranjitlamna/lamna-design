@@ -91,9 +91,9 @@ assert np.isclose(reflective_surface.inputs['Thin Film Thickness'].default_value
 assert glass(parallel=False, coating='reflective') == glass(parallel=False)
 assert glass(etched=True, coating='reflective') == glass(etched=True)
 
-def direct_green(material, ramp_label):
+def direct_green(material, ramp_label, incidence=1):
     ramp = next(node.color_ramp for node in material.node_tree.nodes if node.label == ramp_label)
-    return ramp.elements[-1].color[1] ** 2
+    return ramp.evaluate(incidence)[1] ** 2
 
 clear_green = direct_green(clear, 'Clear glass direct transmission per face')
 coated_green = direct_green(coated, 'Coated glass direct transmission per face')
@@ -103,6 +103,16 @@ assert np.isclose(low_green, .966, atol=.003)
 reflective_green = direct_green(reflective, 'Coated glass direct transmission per face')
 assert reflective_green < clear_green
 assert np.isclose(reflective_green, .839, atol=.003)
+
+# Held-out optical measurements use a clear 5 mm pane with separate unit rear radiance.
+for material, incidence, transmission in (
+    (coated, .0175, .06192),
+    (low_reflection, .03, .09312),
+    (reflective, .0425, .11436),
+    (low_reflection, .2, .53373),
+):
+    assert np.isclose(direct_green(material, 'Coated glass direct transmission per face', incidence),
+                      transmission, atol=.002)
 slabs = []
 for x, thickness in ((-1.35, .005), (-.45, .005), (.45, .010), (1.35, .015)):
     bpy.ops.mesh.primitive_cube_add(size=1, location=(x, 0, 0))

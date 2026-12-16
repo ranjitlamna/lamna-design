@@ -4380,6 +4380,36 @@ CABINET_GLASS_COATINGS = {
 }
 
 
+# Effective interface reflectance recovered from lossless Cycles slab
+# transmission under a unit rear source, at the grazing cosine stops.
+# Leave the established 0.05-to-1.0 samples and window coating profiles intact.
+CABINET_COATED_GRAZING_REFLECTANCE = {
+    'anti-reflective': {
+        0.005: (0.975818, 0.974153, 0.970815),
+        0.01: (0.934888, 0.9313, 0.924359),
+        0.015: (0.90396, 0.898796, 0.88887),
+        0.02: (0.874702, 0.868107, 0.855495),
+        0.025: (0.846008, 0.838076, 0.822988),
+        0.035: (0.792226, 0.781972, 0.762665),
+    },
+    'low-reflection': {
+        0.005: (0.978341, 0.977861, 0.977182),
+        0.01: (0.940309, 0.939304, 0.938009),
+        0.015: (0.91176, 0.910299, 0.908417),
+        0.02: (0.884823, 0.882936, 0.880498),
+        0.025: (0.858007, 0.855711, 0.852742),
+        0.035: (0.807705, 0.80467, 0.800732),
+    },
+    'reflective': {
+        0.005: (0.98095, 0.981043, 0.981121),
+        0.01: (0.946042, 0.946179, 0.946255),
+        0.015: (0.920322, 0.920543, 0.920669),
+        0.02: (0.89584, 0.896153, 0.89634),
+        0.025: (0.871674, 0.872091, 0.872346),
+        0.035: (0.826492, 0.827135, 0.827552),
+    },
+}
+
 def pane_transmittance(reflectance, single_pass):
     reflected = reflectance * single_pass
     denominator = (1 - reflected) * (1 + reflected)
@@ -4452,10 +4482,10 @@ def cabinet_shadow_color(nodes, links, ior, tint=None, thickness_mm=5, parallel=
             'Tinted glass direct transmission per face', CABINET_PANE_SHADOW_COSINES)
 
     def coated_weight(incidence):
-        reflected = coating_reflectance[round(incidence * 20)]
+        reflected = coating_reflectance[incidence]
         return tuple(math.sqrt(pane_transmittance(r, t)) for r, t in zip(reflected, bulk_transmission(incidence)))
     return angular_glazing_response(nodes, links, cosine.outputs[0], coated_weight,
-        'Coated glass direct transmission per face')
+        'Coated glass direct transmission per face', sorted(coating_reflectance))
 
 
 def cabinet_glazing(etched=False, tint=None, thickness_mm=5, parallel=True, roughness=None, coating=None, high_haze=False):
@@ -4480,7 +4510,9 @@ def cabinet_glazing(etched=False, tint=None, thickness_mm=5, parallel=True, roug
     surface = nodes.get('Principled BSDF')
     coating_reflectance = None
     if film is not None and 'Thin Film Thickness' in surface.inputs:
-        film_ior, coating_reflectance = film
+        film_ior, standard_reflectance = film
+        coating_reflectance = {index / 20: value for index, value in enumerate(standard_reflectance)}
+        coating_reflectance.update(CABINET_COATED_GRAZING_REFLECTANCE[coating])
         surface.inputs['Thin Film IOR'].default_value = film_ior
         surface.inputs['Thin Film Thickness'].default_value = 550 / (4 * film_ior)
     surface.inputs['Transmission Weight'].default_value = 1
