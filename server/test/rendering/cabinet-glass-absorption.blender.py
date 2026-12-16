@@ -25,6 +25,18 @@ shadow_curve = next(node.color_ramp for node in clear_pane.node_tree.nodes
 for cosine in (.0025, .025, .05, .5, 1):
     measured = shadow_curve.evaluate(cosine)[0] ** 2
     assert abs(measured - weight(cosine, 1.5) ** 2) < .004, (cosine, measured)
+for tint_hex in ('#ecdec7', '#dbdee2'):
+    tint = native['hex_to_rgba'](tint_hex)[:3]
+    for thickness in (5, 10):
+        pane = native['cabinet_glazing'](tint=tint_hex, thickness_mm=thickness)
+        curve = next(node.color_ramp for node in pane.node_tree.nodes
+                     if node.label == 'Tinted glass direct transmission per face')
+        assert len(curve.elements) == 32
+        for cosine in (.004, .009, .0175, .0275, .039, .07, .5, 1):
+            refracted = np.sqrt(1 - (1 - cosine**2) / 1.5**2)
+            expected = [weight(cosine, 1.5, channel ** (thickness / (5 * refracted)))**2 for channel in tint]
+            measured = np.asarray(curve.evaluate(cosine)[:3])**2
+            assert np.allclose(measured, expected, atol=.002), (tint_hex, thickness, cosine, measured, expected)
 scene.cycles.samples = 96
 scene.cycles.max_bounces = 12
 scene.render.resolution_x = 192

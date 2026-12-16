@@ -4414,6 +4414,14 @@ def angular_glazing_response(nodes, links, cosine, evaluate, label, incidence_sa
     return curve.outputs['Color']
 
 
+# A ColorRamp can hold 32 stops. Keep the standard angles and add resolution
+# where two grazing shadow crossings are most sensitive to interpolation.
+CABINET_PANE_SHADOW_COSINES = tuple(sorted(
+    [index / 20 for index in range(21)] +
+    [.005, .01, .015, .02, .025, .035, .075, .125, .175, .225, .275]
+))
+
+
 def cabinet_shadow_color(nodes, links, ior, tint=None, thickness_mm=5, parallel=True, coating_reflectance=None):
     geometry = nodes.new('ShaderNodeNewGeometry')
     angle = nodes.new('ShaderNodeVectorMath')
@@ -4427,33 +4435,27 @@ def cabinet_shadow_color(nodes, links, ior, tint=None, thickness_mm=5, parallel=
     links.new(angle.outputs['Value'], cosine.inputs[0])
     if tint is None and coating_reflectance is None:
         evaluate = parallel_pane_shadow_weight if parallel else cabinet_shadow_transmittance
-        samples = None
-        if parallel:
-            # Two crossings square the per-face weight. Resolve its steep
-            # grazing-angle response without moving any existing ramp stops.
-            grazing_samples = [.005, .01, .015, .02, .025, .035, .075, .125, .175, .225, .275]
-            samples = sorted([index / 20 for index in range(21)] + grazing_samples)
         return angular_glazing_response(nodes, links, cosine.outputs[0],
-            lambda incidence: evaluate(incidence, ior), 'Clear glass direct transmission per face', samples)
+            lambda incidence: evaluate(incidence, ior), 'Clear glass direct transmission per face',
+            CABINET_PANE_SHADOW_COSINES if parallel else None)
     # The visibility ray is straight, but the absorbed energy depends on how
     # far the refracted beam travels inside a parallel glass pane.
-    curve = nodes.new('ShaderNodeValToRGB')
-    curve.label = 'Coated glass direct transmission per face' if coating_reflectance is not None else 'Tinted glass direct transmission per face'
     tint = tint or (1, 1, 1)
-    for index in range(21):
-        incidence = index / 20
+    def bulk_transmission(incidence):
         refracted = math.sqrt(1 - (1 - incidence * incidence) / (ior * ior))
-        tint_path = thickness_mm / (10 * refracted)
-        element = (curve.color_ramp.elements[-1 if index else 0] if index in (0, 20)
-                   else curve.color_ramp.elements.new(incidence))
-        bulk = [channel ** (2 * tint_path) for channel in tint]
-        if coating_reflectance is not None:
-            reflection = coating_reflectance[index]
-            element.color = (*(math.sqrt(pane_transmittance(r, t)) for r, t in zip(reflection, bulk)), 1)
-        else:
-            element.color = (*(parallel_pane_shadow_weight(incidence, ior, t) for t in bulk), 1)
-    links.new(cosine.outputs[0], curve.inputs['Fac'])
-    return curve.outputs['Color']
+        return tuple(channel ** (thickness_mm / (5 * refracted)) for channel in tint)
+
+    if coating_reflectance is None:
+        def tinted_weight(incidence):
+            return tuple(parallel_pane_shadow_weight(incidence, ior, t) for t in bulk_transmission(incidence))
+        return angular_glazing_response(nodes, links, cosine.outputs[0], tinted_weight,
+            'Tinted glass direct transmission per face', CABINET_PANE_SHADOW_COSINES)
+
+    def coated_weight(incidence):
+        reflected = coating_reflectance[round(incidence * 20)]
+        return tuple(math.sqrt(pane_transmittance(r, t)) for r, t in zip(reflected, bulk_transmission(incidence)))
+    return angular_glazing_response(nodes, links, cosine.outputs[0], coated_weight,
+        'Coated glass direct transmission per face')
 
 
 def cabinet_glazing(etched=False, tint=None, thickness_mm=5, parallel=True, roughness=None, coating=None, high_haze=False):
