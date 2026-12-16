@@ -2585,13 +2585,22 @@ def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness
         return dict(repeat_bounds=mapping[1] if mapping[1] != (0., 0., 1., 1.) else None,
                     mirror_photo=bool(master and (not custom or custom.get('wrap') == 'mirror')))
 
-    obj.data.materials.append(make_pbr_material(f"{name}-mat", color, roughness, metallic, albedo_path=albedo, finish=finish, sheen=sheen, clearcoat=clearcoat, coat_roughness=coat_roughness, coat_follows_base_normal=coat_follows_base_normal, panel_uv=bool((panel_samples or {}).get('outer')), surface_relief=surface_relief, cabinet_roughness=cabinet_roughness, cabinet_normal=cabinet_normal, cabinet_roughness_range=cabinet_roughness_range, photo_uv_map=routed_veneer_uv, brush_yaw=rotation_z if horizontal_brush else None, veneer_roughness_override=veneer_roughness_override, plaster_variation_percent=plaster_variation_percent, rug_texture_scale_percent=rug_texture_scale_percent, **photo_wrap('outer', albedo, laminate_master_id)))
+    obj.data.materials.append(make_pbr_material(
+        f"{name}-mat", color, roughness, metallic, albedo_path=albedo, finish=finish, sheen=sheen,
+        clearcoat=clearcoat, coat_roughness=coat_roughness, coat_follows_base_normal=coat_follows_base_normal,
+        panel_uv=bool((panel_samples or {}).get('outer')), surface_relief=surface_relief,
+        cabinet_roughness=cabinet_roughness, cabinet_normal=cabinet_normal,
+        cabinet_roughness_range=cabinet_roughness_range, center_mapped_roughness=cabinet_roughness_range is not None,
+        photo_uv_map=routed_veneer_uv, brush_yaw=rotation_z if horizontal_brush else None,
+        veneer_roughness_override=veneer_roughness_override, plaster_variation_percent=plaster_variation_percent,
+        rug_texture_scale_percent=rug_texture_scale_percent, **photo_wrap('outer', albedo, laminate_master_id)))
     if inner_face:
         obj.data.materials.append(make_pbr_material(name+'-inner', inner_face['color'], inner_face.get('roughness', .45),
                                 metallic=inner_face.get('metalness', 0), albedo_path=inner_face.get('albedo'),
                                 finish=inner_finish, clearcoat=inner_face.get('clearcoat', 0), coat_roughness=inner_face.get('coatRoughness'), coat_follows_base_normal=bool(inner_face.get('coatFollowsBaseNormal')), panel_uv=bool((panel_samples or {}).get('inner')), surface_relief=inner_face.get('surfaceRelief'),
                                 cabinet_roughness=inner_face.get('cabinetRoughness'), cabinet_normal=inner_face.get('cabinetNormal'),
                                 cabinet_roughness_range=inner_face.get('cabinetRoughnessRange'),
+                                center_mapped_roughness=inner_face.get('cabinetRoughnessRange') is not None,
                                 **photo_wrap('inner', inner_face.get('albedo'), inner_face.get('id'))))
         for face in obj.data.polygons:
             if face.normal.dot(inner_normal) > 0.99 and stock_face(face):
@@ -2782,6 +2791,7 @@ def add_custom_body(name, module, location, laminate_mappings=None, material=Non
         cabinet_roughness=None if module.get('overrideMappedRoughness') else module.get('cabinetRoughness'),
         cabinet_normal=module.get('cabinetNormal'),
         cabinet_roughness_range=module.get('cabinetRoughnessRange'),
+        center_mapped_roughness=module.get('cabinetRoughnessRange') is not None,
         mirror_photo=not aligned_to_worktop and (metres or automatic or bool(
             module.get('laminateMasterId') and ((module.get('sample') or {}).get('outer') or {}).get('wrap') == 'mirror')),
         repeat_bounds=mapping[1] if not aligned_to_worktop and (metres or sampled or automatic) and

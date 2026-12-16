@@ -365,14 +365,16 @@ function panelSurfaceMaterials(s: PanelSolid, pbrFor: (name: string, localId?: s
     const walnut = walnutTone ? walnutVeneerMapping(s.boxSize, !!custom) : undefined;
     const front = s.role === 'shutter' || s.role === 'drawer-front';
     const appearance = cabinetPanelSurface(name, surface, laminateMasterId, front && !localId && !pbr);
+    const roughnessRange = !laminateMasterId && maps?.cabinetRoughness && surface && appearance
+      ? cabinetRoughnessMapRange(appearance.roughness) : undefined;
     return mat(colorForMaterial(name, laminateMasterId), {
       roughness: oak ? .45 : .65, metalness: oak ? 0 : .05,
       ...appearance, pbr, laminateMasterId, oakFront: oak, walnutVeneer: walnut, smokedWalnut: walnutTone === 'smoked',
       catalogueMetres: !!laminateMasterId && !custom,
       catalogueMirror: custom?.wrap === 'mirror',
       ...(!laminateMasterId && maps),
-      cabinetRoughnessRange: !laminateMasterId && maps?.cabinetRoughness && surface && appearance
-        ? cabinetRoughnessMapRange(appearance.roughness) : undefined,
+      cabinetRoughnessRange: roughnessRange,
+      centerMappedRoughness: roughnessRange !== undefined,
     });
   };
   const outerId = s.panelMaterials?.outer?.id ?? (s.localMaterialId ? undefined : s.panelMaterials?.inner?.id);
@@ -4944,11 +4946,13 @@ function ShutterFaceOverlays({ solid, hostMaterial, pbrFor, sheen, sample, lamin
     const walnut = walnutTone ? walnutVeneerMapping(solid.boxSize, same && !!sample) : undefined;
     const appearance = cabinetPanelSurface(face.material, same ? sheen : undefined, id, !localId && !pbr);
     const maps = id ? undefined : cabinetMapsFor?.(face.material, localId);
+    const roughnessRange = same && sheen && appearance && maps?.cabinetRoughness
+      ? cabinetRoughnessMapRange(appearance.roughness) : undefined;
     return <mesh key={face.id} geometry={face.mesh} receiveShadow material={mat(colorForMaterial(face.material, id), {
       roughness: oak ? .45 : .55, metalness: oak ? 0 : .04,
       ...appearance, ...maps,
-      cabinetRoughnessRange: same && sheen && appearance && maps?.cabinetRoughness
-        ? cabinetRoughnessMapRange(appearance.roughness) : undefined,
+      cabinetRoughnessRange: roughnessRange,
+      centerMappedRoughness: roughnessRange !== undefined,
       catalogueMetres: !!id && !sample, catalogueMirror: same && sample?.wrap === 'mirror', laminateMasterId: id, pbr,
       oakFront: oak, walnutVeneer: walnut, smokedWalnut: walnutTone === 'smoked',
     })} />;
