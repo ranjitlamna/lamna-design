@@ -31,6 +31,7 @@ it.each([
   { firstError: 'EXR_ERR_OUT_OF_MEMORY', secondError: 'Malloc returns null', thirdError: undefined, count: 3, exitsSuccessfully: false },
   { firstError: 'EXR_ERR_OUT_OF_MEMORY', secondError: 'The Cycles GPU device failed', thirdError: undefined, count: 3, exitsSuccessfully: false },
   { firstError: 'out of memory during denoising', secondError: undefined, thirdError: undefined, count: 2, exitsSuccessfully: true },
+  { firstError: 'Error: System is out of GPU and shared host memory', secondError: undefined, thirdError: undefined, count: 2, exitsSuccessfully: false },
   { firstError: 'out of memory during denoising', secondError: 'Malloc returns null', thirdError: 'Out of memory', count: 3, exitsSuccessfully: true },
   { firstError: 'Calloc returns null: len=33177600 in Combined', secondError: undefined, thirdError: undefined, count: 2, exitsSuccessfully: false },
   { firstError: 'Asset file could not be read', secondError: undefined, thirdError: undefined, count: 1, exitsSuccessfully: false },
