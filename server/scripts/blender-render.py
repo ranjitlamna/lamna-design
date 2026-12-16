@@ -3200,10 +3200,24 @@ def add_cove_aperture(edge, z, height, strip_color, lamp, output):
     transmitted.operation = 'MAXIMUM'
     tree.links.new(visible.outputs[0], transmitted.inputs[0])
     tree.links.new(ray.outputs['Is Transmission Ray'], transmitted.inputs[1])
+    # Diffuse transmission can still set Is Transmission Ray, and a later
+    # glossy bounce does not erase an earlier diffuse reflection.
+    diffuse = tree.nodes.new('ShaderNodeMath')
+    diffuse.operation = 'MAXIMUM'
+    tree.links.new(ray.outputs['Is Diffuse Ray'], diffuse.inputs[0])
+    tree.links.new(ray.outputs['Diffuse Depth'], diffuse.inputs[1])
+    optical = tree.nodes.new('ShaderNodeMath')
+    optical.operation = 'LESS_THAN'
+    optical.inputs[1].default_value = .5
+    tree.links.new(diffuse.outputs[0], optical.inputs[0])
+    appearance = tree.nodes.new('ShaderNodeMath')
+    appearance.operation = 'MULTIPLY'
+    tree.links.new(transmitted.outputs[0], appearance.inputs[0])
+    tree.links.new(optical.outputs[0], appearance.inputs[1])
     gain = tree.nodes.new('ShaderNodeMath')
     gain.operation = 'MULTIPLY'
     gain.inputs[1].default_value = shader.inputs['Emission Strength'].default_value
-    tree.links.new(transmitted.outputs[0], gain.inputs[0])
+    tree.links.new(appearance.outputs[0], gain.inputs[0])
     tree.links.new(gain.outputs[0], shader.inputs['Emission Strength'])
     mat.cycles.emission_sampling = 'NONE'
     return mat
