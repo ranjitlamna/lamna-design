@@ -187,7 +187,8 @@ it('pins maps only for the chosen catalogue IDs and exact photos, independently 
     const partWithNoPhoto = { ...front, albedo: undefined, innerFace: undefined };
     const side = { ...front, cabinetFront: undefined, innerFace: undefined };
     const finish = { side: 1, from: 0, to: 1, width: 3000, bottom: 0, top: 2600, u: 0, v: 0, layer: 0,
-      laminate: { id: 150, name: 'Walnut', sampleWidthMm: 1220, sampleHeightMm: 2440 }, laminateAlbedo: 'wall.jpg' };
+      laminate: { id: 150, name: 'Walnut', sampleWidthMm: 1220, sampleHeightMm: 2440 },
+      laminateAlbedo: 'wall.jpg', laminateRoughnessRange: [0, .72] as [number, number] };
     const scene: BlenderScene = { rooms: [{ width: 3000, depth: 3000, height: 2600,
       walls: [{ x: 0, z: 0, length: 3000, angleDeg: 0, thickness: 120, finishes: [finish] }],
       lights: [], modules: [front, partWithNoPhoto, side] }] };
@@ -219,11 +220,14 @@ it('pins maps only for the chosen catalogue IDs and exact photos, independently 
     expect(side.cabinetRoughnessRange).toBeUndefined();
     expect(await readFile(wallFinish.laminateNormalMap!, 'utf8')).toBe('inner normal');
     expect(wallFinish.laminateAlbedo).toBe('wall.jpg');
+    expect(wallFinish.laminateRoughnessRange).toEqual([0, .72]);
+    expect(wallFinish.centerMappedLaminateRoughness).toBeUndefined();
     applyPinnedLaminateMaps(current, snapshot, 'assigned-surfaces-v2');
     const [currentFront, , currentSide] = current.rooms[0]!.modules;
     expect(currentFront?.cabinetRoughnessRange).toEqual([.52, 1]);
     expect(currentFront?.innerFace?.cabinetRoughnessRange).toEqual([0, .72]);
     expect(currentSide?.cabinetRoughnessRange).toEqual([.52, 1]);
+    expect(current.rooms[0]!.walls[0]!.finishes![0]!.centerMappedLaminateRoughness).toBe(true);
     expect(await readFile(currentSide?.cabinetRoughness!, 'utf8')).toBe('outer roughness');
   } finally {
     env.UPLOAD_DIR = previous;

@@ -137,6 +137,7 @@ type BlenderWallFinish = WallFinishSlice & {
   laminateAlbedo?: string;
   laminateRoughness?: number;
   laminateRoughnessRange?: [number, number];
+  centerMappedLaminateRoughness?: true;
   laminateClearcoat?: number;
   laminateRoughnessMap?: string;
   laminateNormalMap?: string;
@@ -1023,9 +1024,14 @@ export function applyPinnedLaminateMaps(scene: BlenderScene, snapshot: LaminateM
       if (back && inner?.normal) back.cabinetNormal = renderSwatchPath(inner.normal);
     }
     for (const wall of room.walls) for (const face of wall.finishes ?? []) {
-      const maps = face.laminate && face.laminateAlbedo && coverageFor(face.laminate.id)
+      const wallCoverage = coverageFor(face.laminate?.id);
+      const maps = face.laminate && face.laminateAlbedo && wallCoverage
         ? snapshot[face.laminate.id] : undefined;
-      if (maps?.roughness) face.laminateRoughnessMap = renderSwatchPath(maps.roughness);
+      if (maps?.roughness) {
+        face.laminateRoughnessMap = renderSwatchPath(maps.roughness);
+        face.centerMappedLaminateRoughness = wallCoverage === 'assigned-surfaces-v2' && face.laminateRoughnessRange
+          ? true : undefined;
+      }
       if (maps?.normal) face.laminateNormalMap = renderSwatchPath(maps.normal);
     }
   }

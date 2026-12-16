@@ -3768,6 +3768,7 @@ def add_wall_finish(name, face, start_x, start_y, length, thickness, angle):
                 repeat_bounds=bounds, mirror_photo=continuous,
                 cabinet_roughness=roughness_map, cabinet_normal=normal_map,
                 cabinet_roughness_range=face.get('laminateRoughnessRange') if roughness_map else None,
+                center_mapped_roughness=bool(face.get('centerMappedLaminateRoughness')),
                 photo_uv_map=layer.name if roughness_map or normal_map else None))
         else:
             mesh.materials.append(tile_surface_material(tile))
