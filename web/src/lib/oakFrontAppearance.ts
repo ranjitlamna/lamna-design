@@ -29,7 +29,9 @@ export const woodFaceMetreUvs = (mapping: string) => `
   vec3 oakAxis = abs(normal);
   vec2 oakUv = oakAxis.x > max(oakAxis.y, oakAxis.z) ? vec2(-oakP.z * sign(normal.x), oakP.y) :
     oakAxis.y > oakAxis.z ? vec2(oakP.x, -oakP.z * sign(normal.y)) : vec2(oakP.x * sign(normal.z), oakP.y);
-  oakUv += vec2(dot(modelMatrix[3].xyz, normalize(oakX)), modelMatrix[3].y);
+  float runOffset = dot(modelMatrix[3].xyz, normalize(oakX));
+  if (oakAxis.z >= max(oakAxis.x, oakAxis.y) && normal.z < 0.0) runOffset = -runOffset;
+  oakUv += vec2(runOffset, modelMatrix[3].y);
   ${mapping}
   vMapUv = oakUv;
   vNormalMapUv = oakUv;

@@ -2492,9 +2492,10 @@ def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness
     veneer = ('teak-veneer', 'oak-veneer', 'stained-teak-veneer', *WALNUT_VENEER_FINISHES)
     routed_veneer_uv = None
 
-    def front_veneer_uv(face_finish, u, v, face_size):
+    def front_veneer_uv(face_finish, u, v, face_size, reverse=False):
         along_run = location_m[0] * math.cos(rotation_z) + location_m[1] * math.sin(rotation_z)
-        sheet_u = u * face_size[0] + along_run
+        # The reverse face inverts U. Its projected origin must follow the same axis.
+        sheet_u = u * face_size[0] + (-along_run if reverse else along_run)
         sheet_v = v * face_size[1] + location_m[2]
         if face_finish == 'horizontal-oak-front':
             return (sheet_v, -sheet_u) if vertical_oak_grain else (sheet_u, sheet_v)
@@ -2548,7 +2549,7 @@ def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness
                     uv.data[index].uv = (.5 + (x*math.cos(angle) + y*math.sin(angle))/custom['widthMm'],
                                          .5 + (y*math.cos(angle) - x*math.sin(angle))/custom['heightMm'])
                 elif face_finish in CABINET_VENEER_SCANS and not banded:
-                    uv.data[index].uv = front_veneer_uv(face_finish, u, v, face_size)
+                    uv.data[index].uv = front_veneer_uv(face_finish, u, v, face_size, reverse=n.y > .5)
                 elif face_finish in veneer and not banded and not mapping:
                     # Align the scanned grain with the long dimension of each face.
                     length, span = face_size
