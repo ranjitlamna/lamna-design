@@ -62,4 +62,33 @@ describe('sunThroughWindow', () => {
     expect(sunThroughWindow({ walls, windows }, 'win', { ...point, height: 2000 })).toBeUndefined();
     expect(sunThroughWindow({ walls, windows }, 'win', { x: 4900, y: 160, height: 700 })).toBeUndefined();
   });
+
+  it.each([0, 350])('aims through clear glazing beside crossing bars with arch rise %s', archRise => {
+    const room = { walls, windows: [{ ...windows[0]!, glazingColumns: 2, glazingRows: 2,
+      glazingBarWidth: 40, ...(archRise ? { archRise } : {}) }] };
+    const point = { x: 2000, y: 2000, height: 750 };
+    const aim = sunThroughWindow(room, 'win', point);
+    expect(aim).toBeDefined();
+    const azimuth = aim!.azimuthDeg * Math.PI / 180;
+    const elevation = aim!.elevationDeg * Math.PI / 180;
+    // Both applied bar faces sit within 15 mm of the pane centre.
+    for (const y of [-15, 0, 15]) {
+      const travel = (y - point.y) / Math.cos(azimuth);
+      const x = point.x + Math.sin(azimuth) * travel;
+      const h = point.height + Math.tan(elevation) * travel;
+      expect(Math.abs(x - 2000)).toBeGreaterThan(20);
+      expect(Math.abs(h - 1500)).toBeGreaterThan(20);
+      expect(x).toBeGreaterThan(1425);
+      expect(x).toBeLessThan(2575);
+      expect(h).toBeGreaterThan(925);
+      expect(h).toBeLessThan(2075);
+    }
+  });
+
+  it('keeps the centre aim when the central pane has no glazing bar', () => {
+    const point = { x: 2000, y: 2000, height: 750 };
+    const divided = [{ ...windows[0]!, glazingColumns: 3, glazingRows: 3 }];
+    expect(sunThroughWindow({ walls, windows: divided }, 'win', point))
+      .toEqual(sunThroughWindow({ walls, windows }, 'win', point));
+  });
 });

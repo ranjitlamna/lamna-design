@@ -1,7 +1,8 @@
 import { SunSchema, type Space, type Sun } from '@lamna/types';
 import { closedRoomBoundary } from './layoutConflicts.js';
 import { pointInPolygon } from './placementWarnings.js';
-import { openingInfill } from './wallSolids.js';
+import { openingInfill, openingTrim } from './wallSolids.js';
+import { buildWindowArch } from './windowArch.js';
 
 /**
  * Solar position calculator. Returns a normalised 3D direction vector
@@ -107,7 +108,42 @@ export function blenderSunFromDesignState(parsed: unknown): BlenderSunLighting |
   };
 }
 
-/** Aim the central ray through the window so it lands well inside the room. */
+function roomDepth(boundary: { x: number; y: number }[], start: { x: number; y: number },
+  direction: { x: number; y: number }, halfWall: number) {
+  let depth = Infinity;
+  for (const [i, a] of boundary.entries()) {
+    const b = boundary[(i + 1) % boundary.length]!;
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const det = direction.x * dy - direction.y * dx;
+    if (Math.abs(det) < 1e-6) continue;
+    const wx = a.x - start.x, wy = a.y - start.y;
+    const distance = (wx * dy - wy * dx) / det;
+    const edge = (wx * direction.y - wy * direction.x) / det;
+    if (distance > halfWall && edge >= 0 && edge <= 1) depth = Math.min(depth, distance);
+  }
+  return depth;
+}
+
+function crossesGlazingBar(along: number, height: number, alongSlope: number,
+  heightSlope: number, bar: { across: number; along: number; height: number; depth: number; width: number; sizeY: number }) {
+  let near = bar.across - bar.depth / 2, far = bar.across + bar.depth / 2;
+  for (const [offset, slope, halfExtent] of [
+    [along - bar.along, alongSlope, bar.width / 2],
+    [height - bar.height, heightSlope, bar.sizeY / 2],
+  ] as const) {
+    if (Math.abs(slope) < 1e-8) {
+      if (Math.abs(offset) > halfExtent) return false;
+      continue;
+    }
+    const a = (-halfExtent - offset) / slope, b = (halfExtent - offset) / slope;
+    near = Math.max(near, Math.min(a, b));
+    far = Math.min(far, Math.max(a, b));
+    if (near > far) return false;
+  }
+  return true;
+}
+
+/** Aim the central solar ray through the opening and around its glazing bars. */
 export function sunThroughWindow(room: Pick<Space, 'walls' | 'windows'>, windowId: string,
   target?: { x: number; y: number; height: number }) {
   const window = room.windows?.find(w => w.id === windowId && !w.hidden);
@@ -125,41 +161,65 @@ export function sunThroughWindow(room: Pick<Space, 'walls' | 'windows'>, windowI
   const side = inside(1) ? 1 : inside(-1) ? -1 : 0;
   if (!side) return;
   const inward = { x: normal.x * side, y: normal.y * side };
-  let reach = 0;
-  if (target) {
-    const dx = target.x - center.x, dy = target.y - center.y;
-    const inset = dx * inward.x + dy * inward.y;
-    const drop = pane.y - target.height;
-    if (![dx, dy, drop].every(Number.isFinite) || !pointInPolygon(target, boundary) ||
-      inset <= wall.thickness / 2 || drop <= 0 || target.height < 0) return;
-    // A grazing ray through thick masonry can hit the jamb or head.
-    const throughWall = wall.thickness / (2 * inset);
-    if (Math.abs(dx * inward.y - dy * inward.x) * throughWall >= pane.width / 2 ||
-      drop * throughWall >= pane.height / 2) return;
-    reach = Math.hypot(dx, dy);
-    inward.x = dx / reach;
-    inward.y = dy / reach;
-  }
-  let depth = Infinity;
-  for (const [i, a] of boundary.entries()) {
-    const b = boundary[(i + 1) % boundary.length]!;
-    const dx = b.x - a.x, dy = b.y - a.y;
-    const det = inward.x * dy - inward.y * dx;
-    if (Math.abs(det) < 1e-6) continue;
-    const wx = a.x - center.x, wy = a.y - center.y;
-    const distance = (wx * dy - wy * dx) / det;
-    const edge = (wx * inward.y - wy * inward.x) / det;
-    if (distance > wall.thickness / 2 && edge >= 0 && edge <= 1) depth = Math.min(depth, distance);
-  }
-  if (!Number.isFinite(depth) || reach > depth) return;
-  if (target) {
+  const halfWall = wall.thickness / 2;
+  if (!target) {
+    const depth = roomDepth(boundary, center, inward, halfWall);
+    if (!Number.isFinite(depth)) return;
     return {
-      azimuthDeg: (360 + Math.atan2(-inward.x, -inward.y) / DEG) % 360,
-      elevationDeg: Math.atan2(pane.y - target.height, reach) / DEG,
+      azimuthDeg: (360 + Math.round(Math.atan2(-inward.x, -inward.y) / DEG)) % 360,
+      elevationDeg: Math.max(5, Math.min(85, Math.round(Math.atan2(pane.y, depth * .7) / DEG))),
     };
   }
-  return {
-    azimuthDeg: (360 + Math.round(Math.atan2(-inward.x, -inward.y) / DEG)) % 360,
-    elevationDeg: Math.max(5, Math.min(85, Math.round(Math.atan2(pane.y, depth * .7) / DEG))),
+  if (![target.x, target.y, target.height].every(Number.isFinite) || target.height < 0 ||
+    !pointInPolygon(target, boundary)) return;
+
+  const tangent = { x: Math.cos(angle), y: Math.sin(angle) };
+  const dx = target.x - center.x, dy = target.y - center.y;
+  const targetAcross = dx * inward.x + dy * inward.y;
+  const targetAlong = dx * tangent.x + dy * tangent.y;
+  if (targetAcross <= halfWall) return;
+
+  const columns = window.glazingColumns ?? 1, rows = window.glazingRows ?? 1;
+  const bars = columns > 1 || rows > 1 ? openingTrim(wall, [], [window])
+    .filter(part => part.key.startsWith(window.id + '-glazing-bar-'))
+    .map(part => {
+      const x = part.x + part.width / 2 - center.x, y = part.z + part.depth / 2 - center.y;
+      return {
+        along: x * tangent.x + y * tangent.y, across: x * inward.x + y * inward.y,
+        height: part.y, depth: part.depth, width: part.width, sizeY: part.height,
+      };
+    }) : [];
+  const arch = bars.length ? buildWindowArch(wall, window) : undefined;
+  const halfWidth = arch?.innerHalf ?? pane.width / 2;
+  const halfHeight = arch ? window.height / 2 - arch.rail : pane.height / 2;
+  const insidePane = (along: number, height: number) => {
+    if (Math.abs(along) >= halfWidth || height <= -halfHeight) return false;
+    const head = arch ? arch.spring + arch.innerRise * Math.sqrt(1 - (along / halfWidth) ** 2) : halfHeight;
+    return height < head;
   };
+  const offsets = (count: number, half: number) =>
+    Array.from({ length: count }, (_, i) => ((2 * i + 1) / count - 1) * half);
+  const candidates = bars.length ? offsets(columns, halfWidth).flatMap(along =>
+    offsets(rows, halfHeight).map(height => ({ along, height }))) : [];
+  candidates.sort((a, b) => Math.hypot(a.along, a.height) - Math.hypot(b.along, b.height)
+    || Math.abs(a.along - targetAlong) - Math.abs(b.along - targetAlong));
+  for (const { along, height } of [{ along: 0, height: 0 }, ...candidates]) {
+    const drop = pane.y + height - target.height;
+    if (drop <= 0) continue;
+    const alongSlope = (targetAlong - along) / targetAcross;
+    const heightSlope = -drop / targetAcross;
+    if (!insidePane(along - halfWall * alongSlope, height - halfWall * heightSlope) ||
+      !insidePane(along + halfWall * alongSlope, height + halfWall * heightSlope) ||
+      bars.some(bar => crossesGlazingBar(along, pane.y + height, alongSlope, heightSlope, bar))) continue;
+
+    const start = { x: center.x + along * tangent.x, y: center.y + along * tangent.y };
+    const x = target.x - start.x, y = target.y - start.y;
+    const reach = Math.hypot(x, y);
+    const depth = roomDepth(boundary, start, { x: x / reach, y: y / reach }, halfWall);
+    if (!Number.isFinite(depth) || reach > depth) continue;
+    return {
+      azimuthDeg: (360 + Math.atan2(-x, -y) / DEG) % 360,
+      elevationDeg: Math.atan2(drop, reach) / DEG,
+    };
+  }
 }

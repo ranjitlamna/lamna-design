@@ -819,7 +819,7 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
       setPickFocus(false);
     } else if (sunPick && activeRoom) {
       const direction = sunThroughWindow(activeRoom, sunPick.id, { x: roomTarget.x, y: roomTarget.y, height: roomTarget.z });
-      if (!direction) { toast.error('Pick a surface inside the window wall and below the window centre.'); return; }
+      if (!direction) { toast.error('Pick an interior surface with a clear path from higher in the window.'); return; }
       if (surfaceNormal && !sunReachesSurfaceFront(surfaceNormal, direction, sunDiameterDeg)) {
         toast.error('This face points away from the window. Pick a facing wall or floor to bounce the light.');
         return;
@@ -1554,9 +1554,12 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
               {sunWindows.length > 0 && <label className="block text-[11px] text-slate-500">
                 Aim sunlight through a window
                 <select className="ws-input" value="" onChange={event => {
-                  const option = event.target.selectedOptions[0];
-                  const windowId = option?.dataset.windowId ?? event.target.value;
-                  if (option?.dataset.pick) {
+                  const choice = event.currentTarget.value;
+                  const separator = choice.indexOf(':');
+                  if (separator < 0) return;
+                  const mode = choice.slice(0, separator);
+                  const windowId = choice.slice(separator + 1);
+                  if (mode === 'pick') {
                     setPickFocus(false);
                     setPickHighlight(false);
                     setPickSunWindow(windowId);
@@ -1566,24 +1569,30 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
                   }
                   setPickSunWindow(undefined);
                   let aim = sunWindows.find(window => window.id === windowId)?.aim;
-                  if (option?.dataset.windowId && activeRoom) {
-                    const pose = getPreviewCameraPoseOrNull();
-                    if (!pose) { toast.error('Open the 3D view and frame the point to light.'); return; }
+                  if ((mode === 'target' || mode === 'saved') && activeRoom) {
+                    const pose = mode === 'saved' ? savedView : getPreviewCameraPoseOrNull();
+                    if (!pose) {
+                      toast.error(mode === 'saved' ? 'Select a saved still view to aim at its target.' : 'Open the 3D view and frame the point to light.');
+                      return;
+                    }
                     const [x, depth, height] = viewportPoseToBlenderCamera(pose).target;
                     aim = sunThroughWindow(activeRoom, windowId, { x: x * 1000, y: depth * 1000, height: height * 1000 });
-                    if (!aim) { toast.error('Choose a point inside the room, below the window centre, with a clear path through the opening.'); return; }
+                    if (!aim) { toast.error('Choose an interior point with a clear path from higher in the window.'); return; }
                   }
                   if (aim) { setCustomSun(sun => ({ ...sun, ...aim })); setActivePresetId(null); }
                 }}>
                   <option value="">Choose a window</option>
                   <optgroup label="Into the room">{sunWindows.map(window => (
-                    <option key={window.id} value={window.id}>{window.label}</option>
+                    <option key={window.id} value={'room:' + window.id}>{window.label}</option>
                   ))}</optgroup>
                   <optgroup label="Toward the 3D orbit target">{sunWindows.map(window => (
-                    <option key={window.id} value={'target:' + window.id} data-window-id={window.id}>{window.label} to orbit target</option>
+                    <option key={window.id} value={'target:' + window.id}>{window.label} to orbit target</option>
                   ))}</optgroup>
+                  {savedView && <optgroup label="Toward the saved still view target">{sunWindows.map(window => (
+                    <option key={window.id} value={'saved:' + window.id}>{window.label} to saved still target</option>
+                  ))}</optgroup>}
                   <optgroup label="Pick a surface in the still preview">{sunWindows.map(window => (
-                    <option key={window.id} value={'pick:' + window.id} data-window-id={window.id} data-pick="true">{window.label} to picked surface</option>
+                    <option key={window.id} value={'pick:' + window.id}>{window.label} to picked surface</option>
                   ))}</optgroup>
                 </select>
               </label>}
