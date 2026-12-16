@@ -2184,7 +2184,7 @@ def import_supplier(item, lamp_output=1):
                 if (model.get('catalogId') == 'built-in:decor:studio-courtyard-balustrade'
                         and model.get('url') == '/furniture/studio-courtyard-balustrade.glb'
                         and material.name.partition('.')[0] == 'Clear glass'):
-                    preserve_diffuse_through_parallel_glass(material)
+                    apply_parallel_glass_transport(material)
                 if kind is not None:
                     bsdf = material.node_tree.nodes.get('Principled BSDF')
                     if bsdf is not None:
@@ -4564,8 +4564,8 @@ def glazing_incidence_cosine(nodes, links):
     return magnitude.outputs[0]
 
 
-def preserve_diffuse_through_parallel_glass(material):
-    """Use the flat panel's optical response without reclassifying diffuse rays."""
+def apply_parallel_glass_transport(material):
+    """Carry diffuse and direct-light visibility rays through a flat panel."""
     nodes, links = material.node_tree.nodes, material.node_tree.links
     output = next(node for node in nodes if node.type == 'OUTPUT_MATERIAL' and node.is_active_output)
     surface = output.inputs['Surface'].links[0].from_socket
@@ -4592,7 +4592,7 @@ def preserve_diffuse_through_parallel_glass(material):
     reflection.inputs['Roughness'].default_value = glass.inputs['Roughness'].default_value
     cosine = glazing_incidence_cosine(nodes, links)
     for shader, reflected in ((through, False), (reflection, True)):
-        label = 'Diffuse pane reflectance' if reflected else 'Diffuse pane transmission'
+        label = 'Parallel pane reflectance' if reflected else 'Parallel pane transmission'
         weight = angular_glazing_response(nodes, links, cosine, lambda c: response(c, reflected), label)
         links.new(weight, shader.inputs['Color'])
     entry = nodes.new('ShaderNodeAddShader')
@@ -4605,8 +4605,15 @@ def preserve_diffuse_through_parallel_glass(material):
     links.new(nodes.new('ShaderNodeNewGeometry').outputs['Backfacing'], slab.inputs[0])
     links.new(entry.outputs[0], slab.inputs[1])
     links.new(nodes.new('ShaderNodeBsdfTransparent').outputs[0], slab.inputs[2])
+    ray = nodes.new('ShaderNodeLightPath')
+    visibility = nodes.new('ShaderNodeMath')
+    visibility.operation = 'MAXIMUM'
+    links.new(ray.outputs['Is Diffuse Ray'], visibility.inputs[0])
+    # Direct lighting needs the same pane transmission. The stock refractive
+    # closure otherwise blocks the light visibility ray with caustics off.
+    links.new(ray.outputs['Is Shadow Ray'], visibility.inputs[1])
     select = nodes.new('ShaderNodeMixShader')
-    links.new(nodes.new('ShaderNodeLightPath').outputs['Is Diffuse Ray'], select.inputs[0])
+    links.new(visibility.outputs[0], select.inputs[0])
     links.new(surface, select.inputs[1])
     links.new(slab.outputs[0], select.inputs[2])
     links.new(select.outputs[0], output.inputs['Surface'])
