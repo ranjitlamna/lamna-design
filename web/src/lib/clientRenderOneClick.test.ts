@@ -1,8 +1,8 @@
 import { expect, it, vi } from 'vitest';
 import { designApi } from './api';
-import { CLIENT_PRESENTATION_RENDER, ClientPresentationWorktopError, enqueueClientRender, renderSurfaceClearances } from './clientRenderOneClick';
+import { CLIENT_PRESENTATION_RENDER, ClientPresentationWorktopError, enqueueClientRender, renderAccessoryClearances } from './clientRenderOneClick';
 import { CameraBookmarkSchema, SpaceSchema } from '@lamna/types';
-import { buildWorktopFromModules } from '@lamna/parametric';
+import { buildWorktopFromModules, wardrobeGarmentPlacement } from '@lamna/parametric';
 
 vi.mock('./api', () => ({ designApi: { post: vi.fn().mockResolvedValue({ data: {} }) } }));
 vi.mock('../stores/workspace.store', () => ({ useWorkspaceStore: { getState: () => ({ viewMode: '3d' }) } }));
@@ -24,7 +24,7 @@ it('reports floating and buried worktop props while leaving seated items and uns
     }],
     decor: [kettle('above', 930, 150), kettle('below', 903, 500), kettle('seated', 915, 950), kettle('cutout', 930, 1330)],
   });
-  expect(renderSurfaceClearances(room).map(({ item, clearanceMm }) => [item.id, clearanceMm]))
+  expect(renderAccessoryClearances(room).map(({ item, clearanceMm }) => [item.id, clearanceMm]))
     .toEqual([['above', 15], ['below', -12]]);
   expect(room.decor?.map(item => item.z)).toEqual([930, 903, 915, 930]);
 });
@@ -53,13 +53,39 @@ it.each([
     }],
   });
 
-  expect(renderSurfaceClearances(room)).toEqual([]);
+  expect(renderAccessoryClearances(room)).toEqual([]);
   const vase = room.decor![0]!;
   const pastShelfEdge = { ...vase, position: { x: 965, y: 800 } };
   const tooTall = { ...vase, sizeFactors: { width: 1, depth: 1, height: 5 } };
-  expect(renderSurfaceClearances({ ...room, decor: [pastShelfEdge] })).toEqual([{ item: pastShelfEdge, clearanceMm: seatedZ - 900 }]);
-  expect(renderSurfaceClearances({ ...room, decor: [tooTall] })).toEqual([{ item: tooTall, clearanceMm: seatedZ - 900 }]);
+  expect(renderAccessoryClearances({ ...room, decor: [pastShelfEdge] })).toEqual([
+    { kind: 'surface', item: pastShelfEdge, clearanceMm: seatedZ - 900, fit: { z: 900 } },
+  ]);
+  expect(renderAccessoryClearances({ ...room, decor: [tooTall] })).toEqual([
+    { kind: 'surface', item: tooTall, clearanceMm: seatedZ - 900, fit: { z: 900 } },
+  ]);
   expect(vase.z).toBe(seatedZ);
+});
+
+it('checks garment hooks against their rail and keeps them away from the cabinet-top fit action', () => {
+  const room = SpaceSchema.parse({
+    id: 'dressing', name: 'Dressing room', walls: [],
+    modules: [{ id: 'cabinet', type: 'base', x: 1000, y: 800, width: 740,
+      depth: 620, height: 2280, thick: 18, drawers: 0, shelves: 0, material: 'Walnut' }],
+    wardrobeInternals: [{ id: 'rail', moduleId: 'cabinet', kind: 'hanger-rod', anchor: 'shutter',
+      u: 0, v: 0, width: 740, height: 2000, rodHeightFromBottomMm: 1400, rodDiameterMm: 25 }],
+    decor: [{ id: 'coat', catalogItemId: 'built-in:decor:studio-hanging-wool-coat',
+      position: { x: 1370, y: 1110 }, z: 850, orientation: 52, scale: .61 }],
+  });
+  const coat = room.decor![0]!;
+  const fit = wardrobeGarmentPlacement(room, coat)!;
+  expect(fit).toBeDefined();
+  const seated = { ...coat, ...fit };
+  expect(renderAccessoryClearances({ ...room, decor: [seated] })).toEqual([]);
+  const slipped = { ...seated, z: seated.z - 20 };
+  expect(renderAccessoryClearances({ ...room, decor: [slipped] })).toEqual([
+    { kind: 'rail', item: slipped, clearanceMm: 20, fit },
+  ]);
+  expect(renderAccessoryClearances({ ...room, decor: [slipped], wardrobeInternals: [] })).toEqual([]);
 });
 
 it('queues the selected lighting and camera together on the saved HD revision', async () => {

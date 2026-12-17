@@ -25,7 +25,7 @@ import type { CameraBookmark, DesignTour, RoomRenderSetup } from '@lamna/types';
 import { BACKDROP_EXPOSURE_LIMIT_EV, RenderNearClipSchema } from '@lamna/types';
 import { SaveViewButton } from './SaveViewButton';
 import { runClientRenderFlow } from '../../lib/clientRenderFlow';
-import { CLIENT_PRESENTATION_RENDER, enqueueClientRender, renderSurfaceClearances, renderWorktopClearances } from '../../lib/clientRenderOneClick';
+import { CLIENT_PRESENTATION_RENDER, enqueueClientRender, renderAccessoryClearance, renderAccessoryClearances, renderWorktopClearances } from '../../lib/clientRenderOneClick';
 import { formatUserFacingError } from '../../lib/apiErrors';
 import { useSavedDesignSnapshot } from '../../hooks/useSavedDesignSnapshot';
 import { useWorkspaceStore } from '../../stores/workspace.store';
@@ -46,7 +46,7 @@ import { powerForSoftboxLock, type SoftboxPowerSource } from '../../lib/softboxP
 import { clippedDaylightWindows } from '../../lib/renderWindowFit';
 import { cabinetDetailView, furnishedLightingView, furnishedRoomView } from '../../lib/sceneBounds3d';
 import { moduleDisplayName } from '../../lib/moduleDisplayName';
-import { architecturalHeadOutput, closedRoomBoundary, drawingUnitNumbers, furnitureLampSettings, placedFurnitureModel, productionRoom, refrigeratorWorktopConflicts, resolveCeilingDownlights, resolveRenderPassage, sunThroughWindow, surfaceAccessoryElevation } from '@lamna/parametric';
+import { architecturalHeadOutput, closedRoomBoundary, drawingUnitNumbers, furnitureLampSettings, placedFurnitureModel, productionRoom, refrigeratorWorktopConflicts, resolveCeilingDownlights, resolveRenderPassage, sunThroughWindow } from '@lamna/parametric';
 import { ColorField, NumberField } from './inspector/Field';
 import { PreviewLighting, CabinetLighting } from './panels/ProjectLighting';
 import { CeilingLighting } from './inspector/FalseCeilingInspector';
@@ -220,7 +220,7 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
   const floorRooms = useDesignStore(s => s.state.rooms);
   const refrigeratorClashes = activeRoom?.decor?.filter(item => refrigeratorWorktopConflicts(activeRoom, item).length) ?? [];
   const misalignedWorktops = useMemo(() => renderWorktopClearances(activeRoom), [activeRoom]);
-  const misalignedAccessories = useMemo(() => renderSurfaceClearances(activeRoom), [activeRoom]);
+  const misalignedAccessories = useMemo(() => renderAccessoryClearances(activeRoom), [activeRoom]);
   const updateWorktop = useDesignStore(s => s.updateWorktop);
   const workflowLocked = useDesignStore(s => s.workflowLocked);
   const [savingRoomLighting, setSavingRoomLighting] = useState(false);
@@ -1994,21 +1994,23 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
             {modeledSupport ? 'Fit to support' : 'Fit to cabinets'}
           </button>
         </div>)}
-      {activeRoom && misalignedAccessories.map(({ item, clearanceMm }) => {
+      {activeRoom && misalignedAccessories.map(({ item, clearanceMm, kind }) => {
         const name = placedFurnitureModel(item)?.name ?? 'Accessory';
+        const distance = Math.round(Math.abs(clearanceMm) * 10) / 10;
         return <div key={item.id} data-surface-contact={item.id} className="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
-          <span role="status">{name} sits {Math.round(Math.abs(clearanceMm) * 10) / 10} mm {clearanceMm > 0 ? 'above' : 'below'} its support.</span>
+          <span role="status">{kind === 'rail' ? `${name} is ${distance} mm from its seated rail position.`
+            : `${name} sits ${distance} mm ${clearanceMm > 0 ? 'above' : 'below'} its support.`}</span>
           <button type="button" className="ws-btn" disabled={workflowLocked}
-            aria-label={`Rest ${name} on surface`}
+            aria-label={kind === 'rail' ? `Hang ${name} on rod` : `Rest ${name} on surface`}
             onClick={() => {
               const store = useDesignStore.getState();
               const room = store.state.rooms.find(candidate => candidate.id === activeRoom.id);
               const current = room?.decor?.find(candidate => candidate.id === item.id);
               if (!room || !current || store.workflowLocked) return;
-              const z = surfaceAccessoryElevation(room, current);
-              if (z !== undefined) store.updateDecor(room.id, current.id, { z });
+              const adjustment = renderAccessoryClearance(room, current);
+              if (adjustment?.kind === kind) store.updateDecor(room.id, current.id, adjustment.fit);
             }}>
-            Rest on surface
+            {kind === 'rail' ? 'Hang on rod' : 'Rest on surface'}
           </button>
         </div>;
       })}

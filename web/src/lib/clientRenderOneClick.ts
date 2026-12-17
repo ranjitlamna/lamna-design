@@ -1,6 +1,6 @@
 import { submitNativeRender } from './localRender';
-import { cabinetShelfSupports, canRestOnBedding, closedRoomBoundary, pointInPolygon, productionRoom, surfaceAccessoryElevation, worktopCabinetClearance, type BlenderCamera } from '@lamna/parametric';
-import type { Space } from '@lamna/types';
+import { cabinetShelfSupports, canRestOnBedding, closedRoomBoundary, inspectWardrobeGarmentPlacement, pointInPolygon, productionRoom, surfaceAccessoryElevation, worktopCabinetClearance, type BlenderCamera } from '@lamna/parametric';
+import type { DecorInstance, Space } from '@lamna/types';
 import type { useSavedDesignSnapshot } from '../hooks/useSavedDesignSnapshot';
 import type { RenderCameraBookmark, RenderJob, RenderJobPayload } from '../hooks/useRender';
 import { getPreviewCameraPoseOrNull } from './previewCameraBookmark';
@@ -55,14 +55,28 @@ export function renderWorktopClearances(room?: Space) {
   }) ?? [];
 }
 
-export function renderSurfaceClearances(room?: Space) {
-  return room?.decor?.flatMap(item => {
-    if (canRestOnBedding(item)) return [];
-    const elevation = surfaceAccessoryElevation(room, item);
-    if (elevation === undefined || Math.abs(item.z - elevation) <= 0.5) return [];
-    if (cabinetShelfSupports(room, item).some(shelf => Math.abs(item.z - shelf.z) <= 0.5)) return [];
-    return [{ item, clearanceMm: item.z - elevation }];
-  }) ?? [];
+type RenderAccessoryClearance =
+  | { kind: 'surface'; item: DecorInstance; clearanceMm: number; fit: { z: number } }
+  | { kind: 'rail'; item: DecorInstance; clearanceMm: number; fit: Pick<DecorInstance, 'position' | 'z'> };
+
+export function renderAccessoryClearance(room: Space, item: DecorInstance): RenderAccessoryClearance | undefined {
+  const garment = inspectWardrobeGarmentPlacement(room, item);
+  if (garment) {
+    const fit = garment.placement;
+    if (!fit) return;
+    const distance = Math.hypot(item.position.x - fit.position.x, item.position.y - fit.position.y, item.z - fit.z);
+    if (distance > .5) return { kind: 'rail', item, clearanceMm: distance, fit };
+    return;
+  }
+  if (canRestOnBedding(item)) return;
+  const elevation = surfaceAccessoryElevation(room, item);
+  if (elevation === undefined || Math.abs(item.z - elevation) <= 0.5) return;
+  if (cabinetShelfSupports(room, item).some(shelf => Math.abs(item.z - shelf.z) <= 0.5)) return;
+  return { kind: 'surface', item, clearanceMm: item.z - elevation, fit: { z: elevation } };
+}
+
+export function renderAccessoryClearances(room?: Space) {
+  return room?.decor?.flatMap(item => renderAccessoryClearance(room, item) ?? []) ?? [];
 }
 
 export class ClientPresentationWorktopError extends Error {
