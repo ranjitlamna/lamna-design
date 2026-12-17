@@ -278,6 +278,20 @@ assert evaluated_slab.ray_cast((.2, -.25, 1), (0, 0, -1))[0]
 assert not evaluated_slab.ray_cast((.6, -.25, 1), (0, 0, -1))[0]
 square_slab = renderer.add_worktop({**counter, 'id': 'quartz-square-regression', 'edgeProfile': 'square'})
 assert not square_slab.modifiers
+# Cap triangulation must not skew a constant-width eased section towards a corner.
+outline_only = renderer.add_worktop({**counter, 'id': 'quartz-eased-no-cutout', 'cutouts': []})
+bpy.context.view_layer.update()
+outline_eval = outline_only.evaluated_get(bpy.context.evaluated_depsgraph_get())
+for inset in (.00025, .00075, .00125, .0014):
+    depths = []
+    for x, y in ((.75, -inset), (.75, -.62 + inset), (inset, -.31), (1.5 - inset, -.31)):
+        hit, location, _, _ = outline_eval.ray_cast((x, y, 1), (0, 0, -1))
+        assert hit
+        depths.append(.02 - location.z)
+    assert min(depths) > .000015 and max(depths) - min(depths) < .00001, depths
+for x, y in ((.75, -.0016), (.0016, -.31)):
+    hit, location, _, _ = outline_eval.ray_cast((x, y, 1), (0, 0, -1))
+    assert hit and math.isclose(location.z, .02, abs_tol=1e-6)
 for material in ('quartz-white', 'White Marble'):
     for target in (.14, .55):
         custom = renderer.add_worktop({**counter, 'id': 'finish-study', 'material': material,

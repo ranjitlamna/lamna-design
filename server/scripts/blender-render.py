@@ -3074,6 +3074,8 @@ def add_worktop(top):
             bevel.width = .0015
             bevel.segments = 3
             bevel.limit_method = 'ANGLE'
+            # Keep the 1.5 mm profile independent of the cap's hidden triangulation.
+            bevel.loop_slide = False
             bevel.harden_normals = True
     else:
         slab = obj
