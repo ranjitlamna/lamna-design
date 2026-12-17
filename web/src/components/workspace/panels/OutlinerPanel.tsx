@@ -19,7 +19,7 @@ import {
   supportsBackSilveredMirror, supportsSmokedOvenGlazing, supportsCeramicGlaze, supportsPorcelainBody, venetianBlindId,
   refitArtworkToWall, supportsArtworkWallFit,
 } from '@lamna/parametric';
-import { DEFAULT_DUVET_THROW_COLOR, relaxedBedModelUrl, roundedSofaModelUrl, supplierThrowUpholstery, supportsBedFrameFinish, supportsDeeperThrowFolds, supportsDuvetStyle, supportsDuvetTopFold, supportsFloorDrapeThrow, supportsWoolBoucleThrow } from '@lamna/parametric';
+import { DEFAULT_DUVET_THROW_COLOR, relaxedBedModelUrl, roundedSofaModelUrl, supplierThrowUpholstery, supportsAsymmetricThrow, supportsBedFrameFinish, supportsDeeperThrowFolds, supportsDuvetStyle, supportsDuvetTopFold, supportsFloorDrapeThrow, supportsWoolBoucleThrow } from '@lamna/parametric';
 
 const hatchNames = { solid: 'Solid', hatch_45: 'Diagonal', cross_hatch: 'Crosshatch', dot: 'Dots', concrete: 'Concrete', sand: 'Sand', tile: 'Tile' };
 
@@ -491,6 +491,16 @@ export function OutlinerPanel() {
                               })}>
                               <option value="">Woven</option>
                               <option value="wool-boucle">Wool bouclé</option>
+                            </select>
+                          </Field>}
+                          {supportsAsymmetricThrow(item) && <Field label="Throw arrangement">
+                            <select aria-label="Throw arrangement" className="ws-input"
+                              value={item.duvetThrowAsymmetric ? 'asymmetric' : 'original'}
+                              onChange={event => useDesignStore.getState().updateDecor(room.id, item.id, {
+                                duvetThrowAsymmetric: event.target.value === 'asymmetric' ? true : undefined,
+                              })}>
+                              <option value="original">Original</option>
+                              <option value="asymmetric">Asymmetric drape</option>
                             </select>
                           </Field>}
                           {(supportsFloorDrapeThrow(item) || supportsDeeperThrowFolds(item)) && <Field label="Throw folds">

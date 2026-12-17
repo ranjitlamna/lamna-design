@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { DecorInstanceSchema, type Space } from '@lamna/types';
 import { DECOR_SEED } from './decorCatalog.js';
 import { placeCatalogDecor } from './decorPlacement.js';
-import { catalogFurnitureOutline, furnitureModelFit, furnitureModelUrl, isTurnedDuvetModel, supplierThrowUpholstery, supportsBedFrameFinish, supportsDuvetStyle, supportsDuvetTopFold, supportsFloorDrapeThrow } from './furniture.js';
+import { catalogFurnitureOutline, furnitureModelFit, furnitureModelUrl, isTurnedDuvetModel, supplierThrowUpholstery, supportsAsymmetricThrow, supportsBedFrameFinish, supportsDuvetStyle, supportsDuvetTopFold, supportsFloorDrapeThrow } from './furniture.js';
 import { pointInPolygon } from './placementWarnings.js';
 import { residentialCollections, roundedSofaAssetSlug } from './residentialFurniture.js';
 import { residentialSupportHeight } from './residentialSupport.js';
@@ -236,4 +236,29 @@ it.each([
   const plain = DecorInstanceSchema.parse({ ...turned, duvetStyle: 'relaxed' });
   expect(supportsDuvetTopFold(plain)).toBe(false);
   expect(furnitureModelUrl(plain)).toBe(furnitureModelUrl({ ...plain, duvetTopFold: undefined }));
+});
+
+it.each([
+  { duvetStyle: 'long-drape-throw' },
+  { duvetStyle: 'long-drape-wide-throw', duvetThrowFinish: 'wool-boucle' },
+] as const)('resolves the saved asymmetric throw for $duvetStyle', dressing => {
+  const bed = DecorInstanceSchema.parse({
+    ...placeCatalogDecor(model('studio-bed-channel-floor-length'), room, point, 'bed'),
+    ...dressing, duvetTopFold: true,
+  });
+  const asymmetric = DecorInstanceSchema.parse({ ...bed, duvetThrowAsymmetric: true });
+  const original = furnitureModelUrl(bed)!;
+  const candidate = furnitureModelUrl(asymmetric)!;
+  expect(supportsAsymmetricThrow(asymmetric)).toBe(true);
+  expect(candidate).toBe(original.replace('.glb', '-asymmetric.glb'));
+  expect(isTurnedDuvetModel(asymmetric.catalogItemId, candidate)).toBe(true);
+  expect(isTurnedDuvetModel(asymmetric.catalogItemId, candidate.replace('-asymmetric', '-unlisted'))).toBe(false);
+  expect(furnitureModelFit(asymmetric)).toEqual(furnitureModelFit(bed));
+  expect(supplierThrowUpholstery(asymmetric)).toEqual(supplierThrowUpholstery(bed));
+  const footElevations = [-680, -480, -280].flatMap(dz => [-300, 0, 300].map(dx =>
+    residentialSupportHeight(asymmetric, point.x + dx, point.y + dz, true)));
+  expect(footElevations.some(height => height !== undefined)).toBe(true);
+  const withoutFold = { ...asymmetric, duvetTopFold: undefined };
+  expect(supportsAsymmetricThrow(withoutFold)).toBe(false);
+  expect(furnitureModelUrl(withoutFold)).toBe(furnitureModelUrl({ ...withoutFold, duvetThrowAsymmetric: undefined }));
 });

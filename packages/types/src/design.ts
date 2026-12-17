@@ -1811,6 +1811,7 @@ export const DecorInstanceSchema = z.object({
   duvetStyle: z.enum(['relaxed', 'long-drape', 'long-drape-throw', 'folded', 'folded-with-throw', 'folded-with-floor-throw', 'gathered-with-floor-throw', 'gathered-with-fuller-pillows', 'long-drape-with-fuller-pillows', 'long-drape-wide-throw']).optional(),
   duvetThrowFinish: z.literal('wool-boucle').optional(),
   duvetTopFold: z.boolean().optional(),
+  duvetThrowAsymmetric: z.literal(true).optional(),
   duvetThrowDeepFolds: z.boolean().optional(),
   duvetThrowFloorDrape: z.boolean().optional(),
   duvetThrowDrapeWidth: z.literal('narrow').optional(),
@@ -2530,7 +2531,7 @@ export const DEFAULT_LAYERS: Layer[] = [
   { id: 'layer-tracing', name: 'Tracing Background', color: '#94a3b8', lineWidth: 1, visible: true, locked: true, builtin: true },
 ];
 
-export const DesignStateSchema = z.object({
+const designStateShape = {
   stockSelections: z.array(ProjectSheetSchema).max(1000).refine(
     sheets => new Set(sheets.map(s => sheetScheduleKey(s.finish, s.core, s.thick))).size === sheets.length,
     'Choose one sheet per finish, core and thickness.',
@@ -2582,7 +2583,8 @@ export const DesignStateSchema = z.object({
   productionMethods: z.object({ methods: z.array(ConstructionMethodSchema), typeDefaults: z.array(ConstructionMethodTypeDefaultSchema) }).optional(),
   /** B3 — job-level construction method override (wins over room/type/org). */
   constructionMethodId: idString.optional(),
-});
+};
+export const DesignStateSchema: z.ZodObject<typeof designStateShape> = z.object(designStateShape);
 export type DesignState = z.infer<typeof DesignStateSchema>;
 
 export const CommentSchema = z.object({

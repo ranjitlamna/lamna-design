@@ -9,7 +9,7 @@ import { DECOR_SEED } from './decorCatalog.js';
 import { studioPropById } from './studioProps.js';
 import { collectionById, collectionFamily, kitchenObjectParts } from './kitchenCollections.js';
 import { kelvinToRgbHex } from './lighting.js';
-import { deeperThrowAssetSlug, floorDrapeThrowAssetSlug, relaxedBedAssetSlug, residentialFiberSheenWhiteShare, roundedSofaAssetSlug, turnedDuvetAssetSlug } from './residentialFurniture.js';
+import { deeperThrowAssetSlug, floorDrapeThrowAssetSlug, hasAsymmetricThrowVariant, relaxedBedAssetSlug, residentialFiberSheenWhiteShare, roundedSofaAssetSlug, turnedDuvetAssetSlug } from './residentialFurniture.js';
 
 const studioModels: ReadonlyMap<string, string> = new Map([
   ['built-in:decor:app-fridge-sage-column', '/furniture/fridge-sage-column.glb'],
@@ -185,6 +185,10 @@ export function supportsDuvetTopFold(item: DecorInstance) {
   return Boolean(prop && turnedDuvetAssetSlug(prop.slug, item));
 }
 
+export function supportsAsymmetricThrow(item: DecorInstance) {
+  return Boolean(item.duvetTopFold && supportsDuvetTopFold(item) && hasAsymmetricThrowVariant(item));
+}
+
 export function isTurnedDuvetModel(catalogItemId: string, url: string) {
   const prop = studioPropById.get(catalogItemId);
   if (!prop) return false;
@@ -194,6 +198,8 @@ export function isTurnedDuvetModel(catalogItemId: string, url: string) {
     { duvetStyle: 'long-drape-wide-throw', duvetThrowFinish: 'wool-boucle' },
     { duvetStyle: 'long-drape-with-fuller-pillows' },
     { duvetStyle: 'long-drape-with-fuller-pillows', duvetThrowDeepFolds: true },
+    { duvetStyle: 'long-drape-throw', duvetThrowAsymmetric: true },
+    { duvetStyle: 'long-drape-wide-throw', duvetThrowFinish: 'wool-boucle', duvetThrowAsymmetric: true },
   ] as const;
   return variants.some(variant => {
     const slug = turnedDuvetAssetSlug(prop.slug, variant);

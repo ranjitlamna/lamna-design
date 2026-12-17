@@ -27,9 +27,14 @@ export function deeperThrowAssetSlug(slug: string, style?: DecorInstance['duvetS
   if (style === 'long-drape-with-fuller-pillows') return `${slug}-long-drape-with-fuller-pillows-sewn-folds`;
 }
 
-/** The available folded layers keep the exact bed and throw underneath. */
+export function hasAsymmetricThrowVariant(item: Pick<DecorInstance, 'duvetStyle' | 'duvetThrowFinish'>) {
+  return item.duvetStyle === 'long-drape-throw' ||
+    (item.duvetStyle === 'long-drape-wide-throw' && item.duvetThrowFinish === 'wool-boucle');
+}
+
+/** The available folded layers retain the same fitted bed bounds. */
 export function turnedDuvetAssetSlug(slug: string,
-  item: Pick<DecorInstance, 'duvetStyle' | 'duvetThrowDeepFolds' | 'duvetThrowFinish' | 'catalogModel'>,
+  item: Pick<DecorInstance, 'duvetStyle' | 'duvetThrowDeepFolds' | 'duvetThrowFinish' | 'duvetThrowAsymmetric' | 'catalogModel'>,
 ): string | undefined {
   const style = item.duvetStyle;
   if (slug !== 'studio-bed-channel-floor-length' || item.catalogModel?.modelUrl ||
@@ -38,7 +43,8 @@ export function turnedDuvetAssetSlug(slug: string,
   const base = sewn || relaxedBedAssetSlug(slug, style);
   if (!base) return;
   const boucle = style === 'long-drape-wide-throw' && item.duvetThrowFinish === 'wool-boucle';
-  return `${base}${boucle ? '-boucle' : ''}-turned-down`;
+  const asymmetric = item.duvetThrowAsymmetric && hasAsymmetricThrowVariant(item);
+  return `${base}${boucle ? '-boucle' : ''}-turned-down${asymmetric ? '-asymmetric' : ''}`;
 }
 
 export function floorDrapeThrowAssetSlug(slug: string, style?: DecorInstance['duvetStyle'],
