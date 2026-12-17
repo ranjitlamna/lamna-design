@@ -1,5 +1,6 @@
 """The exposed cove's visual surface must not double-light diffuse paths."""
-from math import pi
+from math import pi, tan
+from mathutils import Vector
 from pathlib import Path
 from runpy import run_path
 from tempfile import TemporaryDirectory
@@ -87,6 +88,14 @@ with TemporaryDirectory() as folder_name:
     through_clear = mean_radiance(folder / 'clear-transmission.exr')
     clear.hide_render = True
     direct = mean_radiance(folder / 'direct-view.exr')
+    camera_position = scene.camera.location.copy()
+    camera_rotation = scene.camera.rotation_euler.copy()
+    scene.camera.location = (.9, 0, .15)
+    view_target = Vector((0, 0, -.1))
+    scene.camera.rotation_euler = (view_target - scene.camera.location).to_track_quat('-Z', 'Y').to_euler()
+    grazing = mean_radiance(folder / 'outside-spread.exr')
+    scene.camera.location = camera_position
+    scene.camera.rotation_euler = camera_rotation
     emitter.hide_render = True
     plane('Matte receiver', (0, 0, 0), (.48, .48), shader_type='ShaderNodeBsdfDiffuse')
     plane('Mirror', (1, 0, .68), (.66, .65), vertical=True, shader_type='ShaderNodeBsdfGlossy')
@@ -96,7 +105,24 @@ with TemporaryDirectory() as folder_name:
     reflected_emitter.visible_diffuse = False
     returned = mean_radiance(folder / 'reflection-after-diffuse.exr')
 
-assert abs(direct - 1) < .01, direct
+    for obj in scene.objects:
+        if obj.type == 'MESH':
+            obj.hide_render = True
+    plane('Specular receiver', (0, 0, 0), (.5, .5), shader_type='ShaderNodeBsdfGlossy')
+    optical_diffuser = plane('Angular diffuser', (.6, 0, 1), (.48, .48))
+    optical_diffuser.rotation_euler = (pi, 0, 0)
+    optical_diffuser.data.materials.append(cove)
+    optical_diffuser.visible_camera = False
+    scene.camera.location = (-.96, 0, 1.6)
+    scene.camera.rotation_euler = (-scene.camera.location).to_track_quat('-Z', 'Y').to_euler()
+    specular = mean_radiance(folder / 'angular-mirror.exr')
+
+half_spread = pi / 3
+on_axis_gain = tan(half_spread) / (tan(half_spread) - half_spread)
+assert abs(direct - on_axis_gain) < .01, direct
+assert grazing < 1e-5, grazing
 assert abs(through_clear - direct) < .01, through_clear
 assert transmitted < 1e-5, transmitted
 assert returned < 1e-5, returned
+mirror_gain = (tan(half_spread) - .6) / (tan(half_spread) - half_spread)
+assert abs(specular - mirror_gain) < .01, specular

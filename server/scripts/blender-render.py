@@ -3276,8 +3276,35 @@ def default_cove_aperture(edge, lamp, mount_mm):
             and abs(lamp['y'] - mount_mm) <= 1 and abs(lamp['size']*1000 - edge['length']) <= 1)
 
 
+def cove_diffuser_angular_gain(nodes, links, spread):
+    """Match the visible diffuser to the normalized Cycles area-light spread."""
+    half = spread / 2
+    tangent = math.tan(half)
+    # The small-angle limit avoids subtracting nearly equal values.
+    normalization = 1 / (tangent - half) if half > .05 else 3 / half**3
+    geometry = nodes.new('ShaderNodeNewGeometry')
+    cosine = nodes.new('ShaderNodeVectorMath')
+    cosine.operation = 'DOT_PRODUCT'
+    links.new(geometry.outputs['True Normal'], cosine.inputs[0])
+    links.new(geometry.outputs['Incoming'], cosine.inputs[1])
+
+    def scalar(operation, source, value=None, reverse=False):
+        node = nodes.new('ShaderNodeMath')
+        node.operation = operation
+        links.new(source, node.inputs[1 if reverse else 0])
+        if value is not None:
+            node.inputs[0 if reverse else 1].default_value = value
+        return node.outputs[0]
+
+    bounded_cosine = scalar('MINIMUM', scalar('MAXIMUM', cosine.outputs['Value'], 1e-5), 1)
+    ray_tangent = scalar('TANGENT', scalar('ARCCOSINE', bounded_cosine))
+    falloff = scalar('MAXIMUM', scalar('SUBTRACT', ray_tangent, tangent, reverse=True), 0)
+    return scalar('MULTIPLY', falloff, normalization)
+
+
 def add_cove_aperture(edge, z, height, strip_color, lamp, output):
     length, width = edge['length']/1000, .02
+    spread = math.radians(max(1, min(180, lamp.get('beamDeg', 140))))
     watts = lamp['power'] * output
     tint = hex_to_rgba(strip_color)
     color = lamp.get('color') or '#ffffff'
@@ -3300,7 +3327,7 @@ def add_cove_aperture(edge, z, height, strip_color, lamp, output):
             source.data.shape = 'RECTANGLE'
             source.data.size, source.data.size_y = length, breadth
             source.rotation_euler = rotation
-            source.data.spread = math.radians(max(1, min(180, lamp.get('beamDeg', 140))))
+            source.data.spread = spread
             set_fixture_output(source.data, color, watts*breadth/(width+2*height),
                                lamp.get('normalizeLuminousOutput'), tint=strip_color)
             radiant_watts += source.data.energy
@@ -3338,7 +3365,14 @@ def add_cove_aperture(edge, z, height, strip_color, lamp, output):
     gain = tree.nodes.new('ShaderNodeMath')
     gain.operation = 'MULTIPLY'
     gain.inputs[1].default_value = shader.inputs['Emission Strength'].default_value
-    tree.links.new(appearance.outputs[0], gain.inputs[0])
+    visible_response = appearance.outputs[0]
+    if spread < math.pi and watts > 0:
+        angular = tree.nodes.new('ShaderNodeMath')
+        angular.operation = 'MULTIPLY'
+        tree.links.new(visible_response, angular.inputs[0])
+        tree.links.new(cove_diffuser_angular_gain(tree.nodes, tree.links, spread), angular.inputs[1])
+        visible_response = angular.outputs[0]
+    tree.links.new(visible_response, gain.inputs[0])
     tree.links.new(gain.outputs[0], shader.inputs['Emission Strength'])
     mat.cycles.emission_sampling = 'NONE'
     return mat
