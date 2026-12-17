@@ -215,6 +215,7 @@ import {
   catalogFurnitureParts,
   furnitureModelUrl,
   isFloorDrapeThrowModel,
+  isLowerFoldDuvetModel,
   supplierUpholstery,
   supplierThrowUpholstery,
   supplierTabletopVarnish,
@@ -2678,7 +2679,7 @@ type FurnitureMeshData = Pick<GLTF, 'scene'> & {
 
 function SupplierFurnitureMesh({ inst, url, model }: { inst: DecorInstance; url: string; model: FurnitureMeshData }) {
   const { scene, parser } = model;
-  const useReferenceBounds = isFloorDrapeThrowModel(inst.catalogItemId, url);
+  const useReferenceBounds = isFloorDrapeThrowModel(inst.catalogItemId, url) || isLowerFoldDuvetModel(inst.catalogItemId, url);
   const { root, size, anchor } = useMemo(() => {
     const root = scene.clone(true);
     root.traverse(node => { if (node instanceof THREE.Mesh) node.castShadow = node.receiveShadow = true; });

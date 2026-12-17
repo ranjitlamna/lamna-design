@@ -202,11 +202,17 @@ export function isTurnedDuvetModel(catalogItemId: string, url: string) {
     { duvetStyle: 'long-drape-wide-throw', duvetThrowFinish: 'wool-boucle', duvetThrowAsymmetric: true },
     { duvetStyle: 'long-drape-throw', duvetThrowGathered: true },
     { duvetStyle: 'long-drape-wide-throw', duvetThrowFinish: 'wool-boucle', duvetThrowGathered: true },
+    { duvetStyle: 'long-drape-throw', duvetThrowGathered: true, duvetLowerFolds: true },
+    { duvetStyle: 'long-drape-wide-throw', duvetThrowFinish: 'wool-boucle', duvetThrowGathered: true, duvetLowerFolds: true },
   ] as const;
   return variants.some(variant => {
     const slug = turnedDuvetAssetSlug(prop.slug, variant);
     return !!slug && url === `/furniture/${slug}.glb`;
   });
+}
+
+export function isLowerFoldDuvetModel(catalogItemId: string, url: string) {
+  return url.endsWith('-gathered-lower-folds.glb') && isTurnedDuvetModel(catalogItemId, url);
 }
 
 export function supportsFloorDrapeThrow(item: DecorInstance) {

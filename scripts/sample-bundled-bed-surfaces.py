@@ -27,7 +27,7 @@ def sample(path):
         polygons.extend(tuple(start + i for i in face.vertices) for face in obj.data.polygons)
     minimum = [min(v[i] for v in vertices) for i in range(3)]
     maximum = [max(v[i] for v in vertices) for i in range(3)]
-    if path.stem.startswith('studio-bed-channel-floor-length-') and path.stem.endswith('-draped'):
+    if path.stem.startswith('studio-bed-channel-floor-length-') and path.stem.endswith(('-draped', '-lower-folds')):
         with path.open('rb') as glb:
             _, _, _, size, _ = unpack('<4sIIII', glb.read(20))
             bounds = json.loads(glb.read(size))['asset']['extras']['lamnaReferenceBounds']

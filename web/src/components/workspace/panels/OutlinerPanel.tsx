@@ -495,14 +495,16 @@ export function OutlinerPanel() {
                           </Field>}
                           {supportsAsymmetricThrow(item) && <Field label="Throw arrangement">
                             <select aria-label="Throw arrangement" className="ws-input"
-                              value={item.duvetThrowGathered ? 'gathered' : item.duvetThrowAsymmetric ? 'asymmetric' : 'original'}
+                              value={item.duvetThrowGathered ? (item.duvetLowerFolds ? 'lower-folds' : 'gathered') : item.duvetThrowAsymmetric ? 'asymmetric' : 'original'}
                               onChange={event => useDesignStore.getState().updateDecor(room.id, item.id, {
                                 duvetThrowAsymmetric: event.target.value === 'asymmetric' ? true : undefined,
-                                duvetThrowGathered: event.target.value === 'gathered' ? true : undefined,
+                                duvetThrowGathered: ['gathered', 'lower-folds'].includes(event.target.value) ? true : undefined,
+                                duvetLowerFolds: event.target.value === 'lower-folds' ? true : undefined,
                               })}>
                               <option value="original">Original</option>
                               <option value="asymmetric">Asymmetric drape</option>
                               <option value="gathered">Gathered drape</option>
+                              <option value="lower-folds">Gathered with lower folds</option>
                             </select>
                           </Field>}
                           {(supportsFloorDrapeThrow(item) || supportsDeeperThrowFolds(item)) && <Field label="Throw folds">

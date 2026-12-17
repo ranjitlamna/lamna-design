@@ -266,6 +266,18 @@ it.each([
   expect(gatheredUrl).toBe(original.replace('.glb', '-gathered.glb'));
   expect(isTurnedDuvetModel(gathered.catalogItemId, gatheredUrl)).toBe(true);
   expect(furnitureModelFit(gathered)).toEqual(furnitureModelFit(bed));
+  const lowerFolds = DecorInstanceSchema.parse({ ...gathered, duvetLowerFolds: true });
+  const lowerFoldUrl = furnitureModelUrl(lowerFolds)!;
+  expect(lowerFoldUrl).toBe(gatheredUrl.replace('.glb', '-lower-folds.glb'));
+  expect(isTurnedDuvetModel(lowerFolds.catalogItemId, lowerFoldUrl)).toBe(true);
+  expect(furnitureModelFit(lowerFolds)).toEqual(furnitureModelFit(gathered));
+  expect(supplierThrowUpholstery(lowerFolds)).toEqual(supplierThrowUpholstery(gathered));
+  expect(residentialSupportHeight(lowerFolds, point.x, point.y, true)).toBe(
+    residentialSupportHeight(gathered, point.x, point.y, true),
+  );
+  const withoutGathered = { ...lowerFolds, duvetThrowGathered: undefined };
+  expect(furnitureModelUrl(withoutGathered)).toBe(original);
+
   const gatheredWithoutFold = { ...gathered, duvetTopFold: undefined };
   expect(furnitureModelUrl(gatheredWithoutFold)).toBe(furnitureModelUrl(withoutFold));
 });

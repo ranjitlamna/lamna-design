@@ -35,7 +35,7 @@ export function hasAsymmetricThrowVariant(item: Pick<DecorInstance, 'duvetStyle'
 /** The available folded layers retain the same fitted bed bounds. */
 export function turnedDuvetAssetSlug(slug: string,
   item: Pick<DecorInstance, 'duvetStyle' | 'duvetThrowDeepFolds' | 'duvetThrowFinish' | 'duvetThrowAsymmetric'
-    | 'duvetThrowGathered' | 'catalogModel'>,
+    | 'duvetThrowGathered' | 'duvetLowerFolds' | 'catalogModel'>,
 ): string | undefined {
   const style = item.duvetStyle;
   if (slug !== 'studio-bed-channel-floor-length' || item.catalogModel?.modelUrl ||
@@ -46,7 +46,7 @@ export function turnedDuvetAssetSlug(slug: string,
   const boucle = style === 'long-drape-wide-throw' && item.duvetThrowFinish === 'wool-boucle';
   let arrangement = '';
   if (hasAsymmetricThrowVariant(item)) {
-    if (item.duvetThrowGathered) arrangement = '-gathered';
+    if (item.duvetThrowGathered) arrangement = item.duvetLowerFolds ? '-gathered-lower-folds' : '-gathered';
     else if (item.duvetThrowAsymmetric) arrangement = '-asymmetric';
   }
   return `${base}${boucle ? '-boucle' : ''}-turned-down${arrangement}`;
