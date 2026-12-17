@@ -257,6 +257,7 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
   const [removeSkySun, setRemoveSkySun] = useState(false);
   const [hdriStrength, setHdriStrength] = useState<number>();
   const [backdrop, setBackdrop] = useState<Backdrop>('');
+  const [highDetailBackdrop, setHighDetailBackdrop] = useState(false);
   const [backdropExposure, setBackdropExposure] = useState(0);
   const [backdropReflectionExposure, setBackdropReflectionExposure] = useState<number>();
   const [backdropColorPercent, setBackdropColorPercent] = useState(100);
@@ -471,6 +472,7 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
       ...(hasFixtureBalance && { fixtureOutputOverrides }),
       ...(hasConnectedFixtureBalance && { connectedFixtureOutputOverrides }),
       ...(backdrop && { backdropHdri: backdrop, backdropExposure, ...(backdropRotation && { backdropRotationDeg: backdropRotation }),
+        ...(backdrop === 'city-night.hdr' && highDetailBackdrop && { highDetailBackdrop: true as const }),
         ...(backdropColorPercent < 100 && { backdropColorPercent }),
         ...(backdropElevation && { backdropElevationDeg: backdropElevation }),
         ...(independentBackdropExposure && { independentBackdropExposure }),
@@ -603,6 +605,7 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
     setSkyColorPercent(lighting.skyColorPercent ?? 100);
     setRemoveSkySun(lighting.removeSkySun ?? false);
     setBackdrop(lighting.backdropHdri ?? '');
+    setHighDetailBackdrop(lighting.highDetailBackdrop === true);
     setBackdropExposure(lighting.backdropExposure ?? 0);
     setBackdropReflectionExposure(lighting.backdropReflectionExposure);
     setBackdropColorPercent(lighting.backdropColorPercent ?? 100);
@@ -918,6 +921,7 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
     const fixedNight = preset.id === 'night-interior' && hasClearExteriorWindow;
     const presetBackdrop = preset.backdropHdri ?? (fixedNight ? 'night.hdr' : '');
     setBackdrop(presetBackdrop);
+    setHighDetailBackdrop(false);
     setBackdropExposure(preset.backdropExposure ?? (fixedNight ? NIGHT_BACKDROP_EXPOSURE : 0));
     setBackdropReflectionExposure(undefined);
     setBackdropColorPercent(100);
@@ -1447,6 +1451,7 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
           <select aria-label="Exterior backdrop" className="ws-input" value={backdrop} onChange={event => {
             const selected = event.target.value as Backdrop;
             setBackdrop(selected);
+            setHighDetailBackdrop(false);
             setBackdropExposure(selected === 'city-night.hdr' ? -5 : 0);
             setBackdropReflectionExposure(undefined);
             setBackdropColorPercent(100);
@@ -1460,6 +1465,15 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
           </select>
         </label>
         {backdrop && <>
+          {backdrop === 'city-night.hdr' && engine !== 'eevee' && (
+            <label className="flex items-start gap-2 text-[11px] text-slate-600">
+              <input type="checkbox" checked={highDetailBackdrop} onChange={event => {
+                setHighDetailBackdrop(event.target.checked);
+                setActivePresetId(null);
+              }} />
+              High-detail skyline in stills
+            </label>
+          )}
           <NumberField label="Backdrop exposure" unit="EV" value={backdropExposure} min={-BACKDROP_EXPOSURE_LIMIT_EV} max={BACKDROP_EXPOSURE_LIMIT_EV} step={.25}
             precision={2} onChange={value => { setBackdropExposure(value); setActivePresetId(null); }} />
           <NumberField label="Backdrop colour in renders" unit="%" value={backdropColorPercent} min={0} max={100} precision={0}

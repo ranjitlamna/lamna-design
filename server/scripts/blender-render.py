@@ -6021,7 +6021,9 @@ def load_environment_image(hdri_name, *, backdrop=False):
         candidates = [os.path.join(hdri_dir, hdri_name)] if hdri_dir else []
         # Keep the live editor on its lightweight HDR, and use the same panorama
         # at photographic resolution for the background and material reflections.
-        if hdri_name in ('park.hdr', 'courtyard.hdr', 'city-night.hdr') or (backdrop and hdri_name == 'night.hdr'):
+        if backdrop and hdri_name == 'city-night-8k.exr':
+            candidates.append(os.path.join(script_dir, 'lighting-hq', hdri_name))
+        elif hdri_name in ('park.hdr', 'courtyard.hdr', 'city-night.hdr') or (backdrop and hdri_name == 'night.hdr'):
             candidates.append(os.path.join(script_dir, 'lighting-hq', hdri_name[:-4] + '.exr'))
         elif backdrop and hdri_name == 'suburban-garden.hdr':
             candidates.append(os.path.join(script_dir, 'lighting-hq', hdri_name))
@@ -6179,7 +6181,7 @@ def environment_chroma(nodes, links, color, saturation):
     return blend.outputs[0]
 
 
-def configure_world(scene, interior_eevee_daylight=False):
+def configure_world(scene, interior_eevee_daylight=False, *, allow_high_detail_backdrop=True):
     lighting = scene.get("lighting") or {}
     preset_name = (lighting.get("timeOfDay") or "noon").lower()
     preset = TIME_OF_DAY_PRESETS.get(preset_name, TIME_OF_DAY_PRESETS["noon"])
@@ -6222,7 +6224,13 @@ def configure_world(scene, interior_eevee_daylight=False):
         # the neutral world. Match their approximate luminance, not a shot EV.
         merged.setdefault('backdropExposure', math.log2(8 * float(merged.get('hdriStrength', 1))))
         merged.setdefault('backdropReflections', True)
-    backdrop_image = load_environment_image(merged.get('backdropHdri'), backdrop=True)
+    backdrop_name = merged.get('backdropHdri')
+    backdrop_image = None
+    if (allow_high_detail_backdrop and merged.get('highDetailBackdrop') and backdrop_name == 'city-night.hdr'
+            and bpy.context.scene.render.engine == 'CYCLES'):
+        backdrop_image = load_environment_image('city-night-8k.exr', backdrop=True)
+    if backdrop_image is None:
+        backdrop_image = load_environment_image(backdrop_name, backdrop=True)
     if backdrop_image is None and sky_image != original_sky and original_sky is not None:
         backdrop_image = original_sky
         merged['backdropExposure'] = math.log2(max(float(merged.get('hdriStrength', 1)), 1e-10))
@@ -7430,7 +7438,8 @@ def prepare_native_scene(scene_data, args):
         and bool(room.get('floorOutline'))
         and inside_room(camera.get('pos'), room['floorOutline'], rh)
     )
-    backdrop_strength, shoulder = configure_world(scene_data, interior_eevee_daylight)
+    backdrop_strength, shoulder = configure_world(
+        scene_data, interior_eevee_daylight, allow_high_detail_backdrop=args.kind != 'panorama_360')
     add_frosted_sun_transfer(room, camera, rh)
     fill = (lighting.get('presentationFillPercent', 100) / 100) if lighting.get('presentationFill') else 0
     has_skylight = add_presentation_fill(scene_data, rw, rd, rh, fill, interior_eevee_daylight)

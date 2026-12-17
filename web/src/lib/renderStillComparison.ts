@@ -37,6 +37,7 @@ export function stillLightingDifferences(before: RenderLightingInput = {}, after
     ['timeOfDay', 'Time of day'], ['hdri', 'Lighting environment'], ['hdriStrength', 'Sky light strength'],
     ['backdropHdri', 'Exterior backdrop'], ['backdropRotationDeg', 'Backdrop rotation', '°'], ['backdropElevationDeg', 'Backdrop view elevation', '°'], ['backdropExposure', 'Backdrop exposure', ' EV'],
     ['backdropReflections', 'Backdrop in reflections'],
+    ['highDetailBackdrop', 'High-detail skyline'],
     ['protectBackdropHighlights', 'Backdrop highlight protection'],
     ['environmentRotationDeg', 'Sky light rotation', '°'],
     ['tone', 'Contrast'], ['meterWhiteBalance', 'Metered white balance'], ['whiteBalanceKelvin', 'White balance', ' K'],

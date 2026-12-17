@@ -279,6 +279,7 @@ export const IES_PRESET_KEYS = Object.keys(IES_PRESETS) as IesPresetKey[];
 export interface BlenderLighting {
   hdri?: string;
   backdropHdri?: RenderLightingInput['backdropHdri'];
+  highDetailBackdrop?: RenderLightingInput['highDetailBackdrop'];
   backdropExposure?: number;
   backdropReflectionExposure?: number;
   independentBackdropExposure?: boolean;

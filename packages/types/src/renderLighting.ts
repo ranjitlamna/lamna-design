@@ -15,6 +15,7 @@ export const RenderLightingSchema = z
     timeOfDay: z.enum(['dawn', 'noon', 'dusk', 'night']).optional(),
     hdri: z.string().max(200).optional(),
     backdropHdri: z.enum(['park.hdr', 'city.hdr', 'courtyard.hdr', 'suburban-garden.hdr', 'night.hdr', 'city-night.hdr']).optional(),
+    highDetailBackdrop: z.literal(true).optional(),
     backdropExposure: z.number().min(-BACKDROP_EXPOSURE_LIMIT_EV).max(BACKDROP_EXPOSURE_LIMIT_EV).optional(),
     backdropReflectionExposure: z.number().min(-BACKDROP_EXPOSURE_LIMIT_EV).max(BACKDROP_EXPOSURE_LIMIT_EV).optional(),
     backdropColorPercent: z.number().int().min(0).max(100).optional(),
