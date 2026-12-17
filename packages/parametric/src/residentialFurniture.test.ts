@@ -261,4 +261,11 @@ it.each([
   const withoutFold = { ...asymmetric, duvetTopFold: undefined };
   expect(supportsAsymmetricThrow(withoutFold)).toBe(false);
   expect(furnitureModelUrl(withoutFold)).toBe(furnitureModelUrl({ ...withoutFold, duvetThrowAsymmetric: undefined }));
+  const gathered = DecorInstanceSchema.parse({ ...bed, duvetThrowGathered: true });
+  const gatheredUrl = furnitureModelUrl(gathered)!;
+  expect(gatheredUrl).toBe(original.replace('.glb', '-gathered.glb'));
+  expect(isTurnedDuvetModel(gathered.catalogItemId, gatheredUrl)).toBe(true);
+  expect(furnitureModelFit(gathered)).toEqual(furnitureModelFit(bed));
+  const gatheredWithoutFold = { ...gathered, duvetTopFold: undefined };
+  expect(furnitureModelUrl(gatheredWithoutFold)).toBe(furnitureModelUrl(withoutFold));
 });

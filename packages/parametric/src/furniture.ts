@@ -200,6 +200,8 @@ export function isTurnedDuvetModel(catalogItemId: string, url: string) {
     { duvetStyle: 'long-drape-with-fuller-pillows', duvetThrowDeepFolds: true },
     { duvetStyle: 'long-drape-throw', duvetThrowAsymmetric: true },
     { duvetStyle: 'long-drape-wide-throw', duvetThrowFinish: 'wool-boucle', duvetThrowAsymmetric: true },
+    { duvetStyle: 'long-drape-throw', duvetThrowGathered: true },
+    { duvetStyle: 'long-drape-wide-throw', duvetThrowFinish: 'wool-boucle', duvetThrowGathered: true },
   ] as const;
   return variants.some(variant => {
     const slug = turnedDuvetAssetSlug(prop.slug, variant);
