@@ -704,6 +704,40 @@ for branch, degrees in ((1, 30), (2, -40)):
     angle = texture.inputs['Vector'].links[0].from_node.inputs['Angle'].default_value
     assert math.isclose(angle, -math.radians(degrees % 360), abs_tol=1e-6)
 
+standard_sky = bpy.data.images.new('Regression city panorama', 32, 16)
+high_detail_sky = bpy.data.images.new('Regression high-detail city panorama', 64, 32)
+filtered_sky = bpy.data.images.new('Regression city panorama without compact source', 32, 16)
+load_environment_image = renderer.load_environment_image
+diffuse_sky_image = renderer.diffuse_sky_image
+try:
+    renderer.load_environment_image = lambda name, **_: {
+        'city-night.hdr': standard_sky,
+        'city-night-8k.exr': high_detail_sky,
+    }.get(name)
+    renderer.diffuse_sky_image = lambda _: filtered_sky
+    for strip_sun in (False, True):
+        renderer.configure_world({'lighting': {
+            'hdri': 'city-night.hdr', 'backdropHdri': 'city-night.hdr', 'highDetailBackdrop': True,
+            'backdropReflections': True, 'removeSkySun': strip_sun,
+        }})
+        tree = bpy.context.scene.world.node_tree
+        mix = tree.nodes.get('World Output').inputs['Surface'].links[0].from_node
+        reflection_mix = mix.inputs[1].links[0].from_node
+
+        def background_image(background):
+            return background.inputs['Color'].links[0].from_node.image
+
+        assert background_image(mix.inputs[2].links[0].from_node) == high_detail_sky
+        assert background_image(reflection_mix.inputs[1].links[0].from_node) == (
+            filtered_sky if strip_sun else standard_sky)
+        assert background_image(reflection_mix.inputs[2].links[0].from_node) == (
+            filtered_sky if strip_sun else high_detail_sky)
+finally:
+    renderer.load_environment_image = load_environment_image
+    renderer.diffuse_sky_image = diffuse_sky_image
+    for test_image in (standard_sky, high_detail_sky, filtered_sky):
+        bpy.data.images.remove(test_image)
+
 for colour in (0, 50, 100):
     renderer.configure_world({'lighting': {'hdri': 'park.hdr', 'backdropHdri': 'night.hdr',
         'skyColorPercent': colour, 'hdriStrength': 2, 'backdropExposure': -2}})

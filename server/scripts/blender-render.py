@@ -6225,12 +6225,11 @@ def configure_world(scene, interior_eevee_daylight=False, *, allow_high_detail_b
         merged.setdefault('backdropExposure', math.log2(8 * float(merged.get('hdriStrength', 1))))
         merged.setdefault('backdropReflections', True)
     backdrop_name = merged.get('backdropHdri')
-    backdrop_image = None
+    standard_backdrop = load_environment_image(backdrop_name, backdrop=True)
+    backdrop_image = standard_backdrop
     if (allow_high_detail_backdrop and merged.get('highDetailBackdrop') and backdrop_name == 'city-night.hdr'
             and bpy.context.scene.render.engine == 'CYCLES'):
-        backdrop_image = load_environment_image('city-night-8k.exr', backdrop=True)
-    if backdrop_image is None:
-        backdrop_image = load_environment_image(backdrop_name, backdrop=True)
+        backdrop_image = load_environment_image('city-night-8k.exr', backdrop=True) or standard_backdrop
     if backdrop_image is None and sky_image != original_sky and original_sky is not None:
         backdrop_image = original_sky
         merged['backdropExposure'] = math.log2(max(float(merged.get('hdriStrength', 1)), 1e-10))
@@ -6303,7 +6302,7 @@ def configure_world(scene, interior_eevee_daylight=False, *, allow_high_detail_b
                 links.new(glass_path.outputs[0], visible_path.inputs[1])
                 camera_path = visible_path.outputs[0]
                 if merged.get('backdropReflections'):
-                    if backdrop_image == original_sky and sky_image != original_sky:
+                    if sky_image != original_sky and (backdrop_image == original_sky or standard_backdrop == original_sky):
                         # Keep the photographic sun visible through the window.
                         # Its removed radiance must not return in reflected paths.
                         filtered_backdrop = nodes.new('ShaderNodeTexEnvironment')
