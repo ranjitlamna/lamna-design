@@ -19,7 +19,15 @@ for loop in pillow.data.loops:
     point = pillow.matrix_world @ pillow.data.vertices[loop.vertex_index].co
     uv.data[loop.index].uv = (point.x / .64 + .5, point.y / .39 + .5)
 bpy.ops.import_scene.gltf(filepath=str(furniture / 'studio-bed-channel.glb'))
-pillow.data.materials[0] = bpy.data.materials['Washed linen']
+linen = bpy.data.materials['Washed linen']
+pillow.data.materials[0] = linen
+# The paired maps describe the same weave and must repeat at the same scale.
+nodes, links = linen.node_tree.nodes, linen.node_tree.links
+shader = next(node for node in nodes if node.type == 'BSDF_PRINCIPLED')
+normal_map = shader.inputs['Normal'].links[0].from_node
+normal_texture = normal_map.inputs['Color'].links[0].from_node
+color_texture, = [node for node in nodes if node.type == 'TEX_IMAGE' and node != normal_texture]
+links.new(normal_texture.inputs['Vector'].links[0].from_socket, color_texture.inputs['Vector'])
 for obj in list(bpy.context.scene.objects):
     if obj != pillow:
         bpy.data.objects.remove(obj, do_unlink=True)
