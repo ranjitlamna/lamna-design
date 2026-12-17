@@ -49,6 +49,7 @@ import { isFloorDrapeThrowModel, isTurnedDuvetModel, litChandelierModelUrl, rela
 import { cameraForScene, type BlenderSubjectRoom } from './blender-camera.js';
 import type { BlenderCamera } from '@lamna/parametric';
 import { personalModelFile, personalModelPrefix } from '../lib/personal-model.js';
+import { renderableFurnitureGlb } from '../lib/compressed-furniture-glb.js';
 import { nativeRenderProgressFromLine, nativeRenderProgressReporter, type NativeRenderProgress } from './render-progress.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1147,10 +1148,10 @@ async function sceneFromState(
         } else if (allowed.get(model.catalogId) === model.url) {
           const file = path.basename(model.url);
           if (model.url.startsWith(personalModelPrefix)) {
-            model.file = personalModelFile(file);
+            model.file = await renderableFurnitureGlb(personalModelFile(file));
           } else {
             const subdir = model.url.toLowerCase().startsWith('/uploads/imports/') ? 'imports' : '';
-            model.file = path.resolve(env.UPLOAD_DIR, subdir, file);
+            model.file = await renderableFurnitureGlb(path.resolve(env.UPLOAD_DIR, subdir, file));
           }
         }
       }

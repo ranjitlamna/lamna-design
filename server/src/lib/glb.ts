@@ -76,6 +76,11 @@ export function buildGlb(mesh: PropMesh, opts: { name: string; baseColor: [numbe
     buffers: [{ byteLength: binLen }],
   };
 
+  return encodeGlb(json, bin);
+}
+
+export function encodeGlb(json: unknown, bin: Buffer): Buffer {
+  const binLen = align4(bin.length);
   let jsonBuf = Buffer.from(JSON.stringify(json), 'utf8');
   const jsonPad = align4(jsonBuf.length) - jsonBuf.length;
   if (jsonPad > 0) jsonBuf = Buffer.concat([jsonBuf, Buffer.alloc(jsonPad, 0x20)]);

@@ -10,12 +10,13 @@ import { randomUUID, createHash } from 'node:crypto';
 import { env } from './config/env.js';
 import { logger } from './logger.js';
 import { prisma } from './db.js';
-import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
+import { asyncHandler, errorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { authMiddleware } from './middleware/auth.js';
 import v1Router from './routes/v1/index.js';
 import { getOpenApiDocument } from './openapi/openapi-spec.js';
 import { httpRequestDuration, prometheusContentType, renderPrometheusText } from './metrics.js';
 import { API_KEY_PREFIX } from './lib/apiKeyCrypto.js';
+import { renderableFurnitureGlb } from './lib/compressed-furniture-glb.js';
 
 export function createApp() {
   const app = express();
@@ -225,6 +226,14 @@ export function createApp() {
   app.get(/^\/uploads\/work-orders\/[^/]+\/(?:cnc-bundle-|edgeband-)[^/]+$/i, (_req,res)=>{
     res.set('Cache-Control','no-store').status(409).json({error:'Download the current factory artifact from the work order.'});
   });
+  // Existing public catalog uploads keep their URLs when a renderer-compatible copy is needed.
+  app.get(/^\/uploads\/(?:imports\/)?[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}\.glb$/i, asyncHandler(async (req, res, next) => {
+    const original = path.resolve(env.UPLOAD_DIR, req.path.slice('/uploads/'.length));
+    const compatible = await renderableFurnitureGlb(original);
+    if (compatible === original) return next();
+    res.set('Cross-Origin-Resource-Policy', 'cross-origin').type('model/gltf-binary');
+    res.sendFile(compatible, { dotfiles: 'allow', maxAge: '7d' });
+  }));
   // Static uploads (Phase 5)
   app.use('/uploads', express.static(path.resolve(env.UPLOAD_DIR), {
     dotfiles: 'ignore',

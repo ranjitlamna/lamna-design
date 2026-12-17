@@ -26,6 +26,7 @@ import {
   resolveCatalogChannelContext,
 } from '../../services/catalog-channel.service.js';
 import { convertSketchupOrBlendToGlb } from '../../services/asset-convert.service.js';
+import { normalizeCompressedFurnitureGlb, renderableFurnitureGlb } from '../../lib/compressed-furniture-glb.js';
 import { catalogItemVisibleToUser, deriveCatalogScope } from '../../lib/catalogScope.js';
 import { designContainsPersonalModel, personalModelFile, personalModelPrefix } from '../../lib/personal-model.js';
 
@@ -45,7 +46,7 @@ router.get('/personal-models/:filename', asyncHandler(async (req, res) => {
     if (!design?.currentVersion || !designContainsPersonalModel(JSON.parse(design.currentVersion.state), asset.id, modelUrl)) throw NotFound();
   }
   res.set('Cache-Control','private, no-store').type('model/gltf-binary');
-  res.sendFile(personalModelFile(filename), {dotfiles:'allow', cacheControl:false});
+  res.sendFile(await renderableFurnitureGlb(personalModelFile(filename)), {dotfiles:'allow', cacheControl:false});
 }));
 const IdParam = z.object({ id: z.string().min(1).max(128) });
 
@@ -985,9 +986,16 @@ router.post(
       if (req.file.size > env.MAX_UPLOAD_MB * 1024 * 1024) throw PayloadTooLarge();
       const ext = path.extname(req.file.originalname).toLowerCase();
       const furniture = placementDefaults && JSON.parse(placementDefaults).decorKind;
+      let modelBytes = req.file.buffer;
       if (furniture && ext === '.gltf') throw BadRequest('Export furniture as a self-contained GLB.');
       if ((furniture || personalModel) && ext === '.glb') {
         const supplierVariants = validateFurnitureGlb(req.file.buffer);
+        try {
+          modelBytes = await normalizeCompressedFurnitureGlb(modelBytes);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'Could not decode the model.';
+          throw UnprocessableEntity(message);
+        }
         if (supplierVariants?.length) placementDefaults = JSON.stringify({ ...JSON.parse(placementDefaults!), supplierVariants });
       }
       if (ext === '.skp' || ext === '.blend' || ext === '.obj' || ext === '.fbx') {
@@ -1003,7 +1011,7 @@ router.post(
         const safeName = `${id}${ext || '.glb'}`;
         const dir = personalModel ? path.dirname(personalModelFile(safeName)) : path.resolve(env.UPLOAD_DIR);
         await fs.mkdir(dir, { recursive: true });
-        await fs.writeFile(path.join(dir, safeName), req.file.buffer);
+        await fs.writeFile(path.join(dir, safeName), modelBytes);
         modelUrl = personalModel ? personalModelPrefix + safeName : `/uploads/${safeName}`;
       } else {
         throw BadRequest('Only .glb, .gltf, .obj, .fbx, .skp, or .blend models are allowed');
