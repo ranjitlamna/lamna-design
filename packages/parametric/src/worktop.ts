@@ -46,11 +46,11 @@ export function automaticWorktopForDisplay(module: Module, style?: CabinetStackS
   };
 }
 
-/** A repair suggestion only: opening or rendering a design never moves its slab. */
-export function worktopCabinetClearance(
+function worktopSupportClearance(
   top: Worktop,
   room: Pick<Space, 'modules' | 'moduleStyles'>,
-): { fitTopZ: number; overlapMm: number; gapMm: number } | undefined {
+  includeModeledSupports: boolean,
+): { fitTopZ: number; overlapMm: number; gapMm: number; modeledSupport?: true } | undefined {
   if (top.hidden || top.polygon.length < 3 || (!top.sourceModuleIds?.length && top.thickness > 120)) return;
   const slab = worktopStock(top);
   const supportHeights = room.modules.flatMap(module => {
@@ -65,9 +65,32 @@ export function worktopCabinetClearance(
     return [moduleCarcassCenterYMm(module, style) + module.height / 2];
   });
   if (!supportHeights.length) return;
-  const fitTopZ = Math.max(...supportHeights) + top.thickness;
-  const overlapMm = fitTopZ - displayWorktopTopZ(top, room.modules, room.moduleStyles);
-  return { fitTopZ, overlapMm: Math.max(0, overlapMm), gapMm: Math.max(0, -overlapMm) };
+  const cabinetTop = Math.max(...supportHeights);
+  const displayedTop = displayWorktopTopZ(top, room.modules, room.moduleStyles);
+  const underside = displayedTop - top.thickness;
+  let supportTop = cabinetTop;
+  if (includeModeledSupports && underside > cabinetTop) {
+    for (const module of room.modules) {
+      // Only planar native solids have a reliable cap at the saved height.
+      if (module.type !== 'massing' || module.hidden || module.excludedFromProduction ||
+        module.massingPitchDeg || module.massingRollDeg || module.importMeshGeometry ||
+        module.csgOps?.length || module.massingEdgeRadiusMm) continue;
+      const cap = (module.mountBottomMm ?? 0) + module.height;
+      if (cap <= supportTop || cap > underside + 0.5) continue;
+      if (polygonClipping.intersection(slab, slabPolygon(module, 0)).length) supportTop = cap;
+    }
+  }
+  const fitTopZ = supportTop + top.thickness;
+  const overlapMm = fitTopZ - displayedTop;
+  return {
+    fitTopZ, overlapMm: Math.max(0, overlapMm), gapMm: Math.max(0, -overlapMm),
+    ...(supportTop > cabinetTop && { modeledSupport: true }),
+  };
+}
+
+/** Fit a slab against its cabinets without lowering it through a modeled support. */
+export function worktopCabinetClearance(top: Worktop, room: Pick<Space, 'modules' | 'moduleStyles'>) {
+  return worktopSupportClearance(top, room, true);
 }
 
 /** Move only slabs still at their generated height. Explicit offsets and outlines stay authored. */
@@ -77,8 +100,8 @@ export function refitLinkedWorktopElevations(room: Space, moduleId: string, next
   let changed = false;
   const fitted = room.worktops.map(top => {
     if (top.outlineLocked || !top.sourceModuleIds?.includes(moduleId)) return top;
-    const prior = worktopCabinetClearance(top, room);
-    const next = worktopCabinetClearance(top, nextRoom);
+    const prior = worktopSupportClearance(top, room, false);
+    const next = worktopSupportClearance(top, nextRoom, false);
     if (!prior || !next || Math.abs(top.topZ - prior.fitTopZ) > 0.5 || top.topZ === next.fitTopZ) return top;
     changed = true;
     return { ...top, topZ: next.fitTopZ };

@@ -1983,15 +1983,15 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
       {refrigeratorClashes.map(item => <p key={item.id} role="status" className="mb-3 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
         {placedFurnitureModel(item)?.name ?? 'Refrigerator'} overlaps a worktop. Check its position in the Outliner.
       </p>)}
-      {activeRoom && misalignedWorktops.map(({ top, index, overlapMm, gapMm, fitTopZ }) =>
+      {activeRoom && misalignedWorktops.map(({ top, index, overlapMm, gapMm, fitTopZ, modeledSupport }) =>
         <div key={top.id} className="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
           <span role="status">Worktop {index + 1} ({top.material}) sits {gapMm > 0
-            ? `${Math.round(gapMm)} mm above its supporting cabinets.`
-            : `${Math.round(overlapMm)} mm inside its supporting cabinets.`}</span>
+            ? `${Math.round(gapMm)} mm above`
+            : `${Math.round(overlapMm)} mm inside`} its {modeledSupport ? 'modeled support' : 'supporting cabinets'}.</span>
           <button type="button" className="ws-btn" disabled={workflowLocked}
-            aria-label={`Fit worktop ${index + 1} to cabinets`}
+            aria-label={`Fit worktop ${index + 1} to ${modeledSupport ? 'support' : 'cabinets'}`}
             onClick={() => updateWorktop(activeRoom.id, top.id, { topZ: fitTopZ })}>
-            Fit to cabinets
+            {modeledSupport ? 'Fit to support' : 'Fit to cabinets'}
           </button>
         </div>)}
       {activeRoom && misalignedAccessories.map(({ item, clearanceMm }) => {

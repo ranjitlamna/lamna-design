@@ -93,6 +93,26 @@ it('fits an authored slab to a shallow buffet while excluding wall cabinets', ()
   expect(worktopCabinetClearance(worktop, { ...buffet, modules: [upper] })).toBeUndefined();
 });
 
+it('fits across a modeled waterfall return before lowering to the cabinets', () => {
+  const returnPanel: Module = {
+    ...cabinet, id: 'return', type: 'massing', x: -15, width: 25, height: 841,
+  };
+  const slabLeft = Math.min(...low.polygon.map(point => point.x));
+  const island = { ...room, modules: [cabinet, returnPanel] };
+  expect(worktopCabinetClearance({ ...low, topZ: 881 }, island)).toEqual({
+    fitTopZ: 881, overlapMm: 0, gapMm: 0, modeledSupport: true,
+  });
+  expect(worktopCabinetClearance({ ...low, topZ: 886 }, island)).toEqual({
+    fitTopZ: 881, overlapMm: 0, gapMm: 5, modeledSupport: true,
+  });
+  expect(worktopCabinetClearance({ ...low, topZ: 886 }, {
+    ...room, modules: [cabinet, { ...returnPanel, x: slabLeft - returnPanel.width }],
+  })).toEqual({ fitTopZ: 872, overlapMm: 0, gapMm: 14 });
+  expect(worktopCabinetClearance({ ...low, topZ: 886 }, {
+    ...room, modules: [cabinet, { ...returnPanel, excludedFromProduction: true }],
+  })).toEqual({ fitTopZ: 872, overlapMm: 0, gapMm: 14 });
+});
+
 it('moves seated props and appliances only, with no guessing between two supports', () => {
   const bowl: DecorInstance = { id: 'bowl', catalogItemId: 'built-in:decor:studio-wooden-bowl-01',
     position: { x: 240, y: 240 }, z: 872, scale: 1, orientation: 0 };

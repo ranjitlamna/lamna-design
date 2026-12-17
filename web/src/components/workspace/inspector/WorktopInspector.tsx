@@ -33,6 +33,7 @@ export function WorktopInspector({ worktopId, roomId }: { worktopId: string; roo
   const stockStone = !libraryAlbedo && worktopMarbleTexture(finish);
   const defaultRepeat = worktopDefaultRepeatMm(stockStone || undefined);
   const clearance = worktopCabinetClearance(worktop, room);
+  const supportName = clearance?.modeledSupport ? 'modeled support' : 'cabinet tops';
 
   const xs = worktop.polygon.map((p) => p.x);
   const ys = worktop.polygon.map((p) => p.y);
@@ -64,10 +65,10 @@ export function WorktopInspector({ worktopId, roomId }: { worktopId: string; roo
       {clearance && Math.max(clearance.overlapMm, clearance.gapMm) > 0.5 && (
         <div className="my-2">
           <p role="status" className="text-xs text-amber-700">Worktop underside is {clearance.gapMm > 0
-            ? `${Math.round(clearance.gapMm)} mm above the cabinet tops.`
-            : `${Math.round(clearance.overlapMm)} mm below the cabinet tops.`}</p>
+            ? `${Math.round(clearance.gapMm)} mm above the ${supportName}.`
+            : `${Math.round(clearance.overlapMm)} mm below the ${supportName}.`}</p>
           <button type="button" className="ws-btn" disabled={locked} onClick={() => set({ topZ: clearance.fitTopZ })}>
-            Fit height to cabinets
+            {clearance.modeledSupport ? 'Fit height to support' : 'Fit height to cabinets'}
           </button>
         </div>
       )}
