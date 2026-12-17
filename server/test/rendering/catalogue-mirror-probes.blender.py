@@ -70,6 +70,7 @@ for yaw, anchor in ((0, [1200, 600, 940]), (-math.pi / 2, [4675, 1725, 1360])):
     assert worker['import_supplier']({'id': 'mirror', 'supplier': {**supplier, 'mirrorConstruction': 'back-silvered'}})
     bpy.context.view_layer.update()
     glass = scene.objects['Silvered glass face']
+    rim = scene.objects['Rolled brass perimeter']
     front_shader = glass.data.materials[0].node_tree.nodes['Principled BSDF']
     silver_shader = glass.data.materials[1].node_tree.nodes['Principled BSDF']
     ior = front_shader.inputs['IOR'].default_value
@@ -82,6 +83,13 @@ for yaw, anchor in ((0, [1200, 600, 940]), (-math.pi / 2, [4675, 1725, 1360])):
     bounds = [glass.matrix_world @ Vector(vertex) for vertex in glass.bound_box]
     center = sum(bounds, Vector()) / len(bounds)
     front_center = center + normal * (max(vertex.dot(normal) for vertex in bounds) - center.dot(normal))
+    rim_front = max((rim.matrix_world @ Vector(vertex)).dot(normal) for vertex in rim.bound_box)
+    assert math.isclose(rim_front - front_center.dot(normal), .0012, abs_tol=.00001)
+    graph = bpy.context.evaluated_depsgraph_get()
+    seat_start = front_center - normal * .0031
+    found, seat, _, _, obj, _ = scene.ray_cast(graph, seat_start, -normal)
+    assert found and obj == rim
+    assert math.isclose((front_center - seat).dot(normal), .00317, abs_tol=.0001)
     eye = front_center + normal * 1.5 - tangent * .55
     incident = (front_center - eye).normalized()
     target = front_center + 1.3 * incident.reflect(normal)
