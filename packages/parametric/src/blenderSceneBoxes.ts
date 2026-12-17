@@ -54,6 +54,7 @@ export interface BlenderSceneBox {
   localMaterialId?: string;
   laminateMasterId?: number;
   innerFace?: { index: number; id?: number; localMaterialId?: string; name: string; roughness?: number; metalness?: number; clearcoat?: number; coatRoughness?: number; coatFollowsBaseNormal?: true; surfaceRelief?: 'hpl-suede'; cabinetRoughnessRange?: [number, number] };
+  backPanelFilter?: { index: number; tint: string };
   edgeBand?: NonNullable<ReturnType<typeof panelEdgeBandSurface>> & { roughness?: number; clearcoat?: number };
   /** Vertical centre in mm. Omit to sit the box on the floor (`height/2`). */
   y?: number;
@@ -120,8 +121,9 @@ function solidToBox(mod: Module, s: Pick<PanelSolid, 'origin' | 'boxSize' | 'mat
   const { x: cx, y: cz } = modulePlanCenter(mod);
   const rot = rotatePlan(s.origin[0], s.origin[2], yaw);
   const inner = s.panelMaterials?.inner;
-  const sheen = s.id && s.moduleId ? mod.panelSheen?.[panelFinishKey({ id: s.id, moduleId: s.moduleId })] : undefined;
-  const sample = s.id && s.moduleId ? mod.panelSamples?.[panelFinishKey({ id: s.id, moduleId: s.moduleId })] : undefined;
+  const panelKey = s.id && s.moduleId ? panelFinishKey({ id: s.id, moduleId: s.moduleId }) : undefined;
+  const sheen = panelKey ? mod.panelSheen?.[panelKey] : undefined;
+  const sample = panelKey ? mod.panelSamples?.[panelKey] : undefined;
   const outerId = s.panelMaterials?.outer?.id ?? (s.localMaterialId ? undefined : inner?.id);
   const cabinetFront = s.role === 'shutter' || s.role === 'drawer-front';
   const surface = cabinetPanelSurface(s.material, sheen?.outer, outerId, cabinetFront && !s.localMaterialId);
@@ -134,6 +136,7 @@ function solidToBox(mod: Module, s: Pick<PanelSolid, 'origin' | 'boxSize' | 'mat
   const innerRoughnessRange = (innerId || (!outerId && (cabinetFront || s.localMaterialId))) && innerSheen && innerSurface
     ? cabinetRoughnessMapRange(innerSurface.roughness) : undefined;
   const index = s.role && panelInnerFace(s.role, s.boxSize);
+  const innerTint = panelKey === 'back' ? mod.backPanelInnerTint : undefined;
   const w = s.boxSize[0];
   const h = s.boxSize[1];
   const d = s.boxSize[2];
@@ -153,6 +156,7 @@ function solidToBox(mod: Module, s: Pick<PanelSolid, 'origin' | 'boxSize' | 'mat
     ...(s.localMaterialId && { localMaterialId: s.localMaterialId }),
     ...(sample && { sample }),
     ...(surface && { roughness: surface.roughness, metallic: surface.metalness, clearcoat: surface.clearcoat, ...(surface.coatRoughness !== undefined && { coatRoughness: surface.coatRoughness }), ...(surface.coatFollowsBaseNormal && { coatFollowsBaseNormal: true as const }), surfaceRelief: surface.surfaceRelief }),
+    ...(innerTint && innerTint.toLowerCase() !== '#ffffff' && index !== undefined && { backPanelFilter: { index, tint: innerTint } }),
     ...((inner || sheen?.inner || sample?.inner || sample?.outer) && index !== undefined && { innerFace: {
       index, id: innerId, name: innerName,
       ...(!innerId && s.localMaterialId && { localMaterialId: s.localMaterialId }),
@@ -532,6 +536,8 @@ export function looseRecordToModule(m: Record<string, unknown>): Module {
     frontFinishes: m.frontFinishes as Module['frontFinishes'],
     panelFinishes: m.panelFinishes as Module['panelFinishes'],
     panelMaterials: m.panelMaterials as Module['panelMaterials'],
+    ...(typeof m.backPanelInnerTint === 'string' && /^#[0-9a-f]{6}$/i.test(m.backPanelInnerTint) &&
+      { backPanelInnerTint: m.backPanelInnerTint }),
     panelSheen: m.panelSheen as Module['panelSheen'],
     panelSamples: m.panelSamples as Module['panelSamples'],
     materialRule: m.materialRule as Module['materialRule'],

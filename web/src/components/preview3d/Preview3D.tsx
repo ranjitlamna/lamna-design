@@ -358,9 +358,9 @@ type CabinetSurfaceMaps = Pick<import('@lamna/types').Material, 'cabinetRoughnes
 function panelSurfaceMaterials(s: PanelSolid, pbrFor: (name: string, localId?: string) => import('@lamna/types').PbrMaps | undefined,
   sheen?: NonNullable<import('@lamna/types').Module['panelSheen']>[string],
   bands?: import('@lamna/types').ProjectSettings['bands'], sample?: import('@lamna/types').PanelSample,
-  cabinetMaps?: CabinetSurfaceMaps, hasPreset = false, verticalOakGrain = false) {
+  cabinetMaps?: CabinetSurfaceMaps, hasPreset = false, verticalOakGrain = false, backPanelInnerTint?: string) {
   const finish = (name: string, laminateMasterId?: number, surface?: import('@lamna/types').PanelSheen,
-    custom?: import('@lamna/types').LaminateSample, maps?: CabinetSurfaceMaps, localId?: string) => {
+    custom?: import('@lamna/types').LaminateSample, maps?: CabinetSurfaceMaps, localId?: string, baseColorFilter?: string) => {
     const pbr = laminateMasterId ? undefined : pbrFor(name, localId);
     const oak = oakFrontMapping(s.role, name, laminateMasterId, pbr, !!custom, verticalOakGrain);
     const walnutTone = !hasPreset && !laminateMasterId && !pbr?.albedo ? walnutVeneerFinish(name) : undefined;
@@ -372,6 +372,7 @@ function panelSurfaceMaterials(s: PanelSolid, pbrFor: (name: string, localId?: s
     return mat(colorForMaterial(name, laminateMasterId), {
       roughness: oak ? .45 : .65, metalness: oak ? 0 : .05,
       ...appearance, pbr, laminateMasterId, oakFront: oak, walnutVeneer: walnut, smokedWalnut: walnutTone === 'smoked',
+      baseColorFilter,
       catalogueMetres: !!laminateMasterId && !custom,
       catalogueMirror: custom?.wrap === 'mirror',
       ...(!laminateMasterId && maps),
@@ -388,16 +389,21 @@ function panelSurfaceMaterials(s: PanelSolid, pbrFor: (name: string, localId?: s
   const edge = panelEdgeBandSurface(s);
   const band = edge && bands?.find(item => item.code === edge.code);
   const hasLocalMaps = !!(outerMaps?.cabinetNormal || outerMaps?.cabinetRoughness);
+  const tint = panelFinishKey(s) === 'back' ? backPanelInnerTint : undefined;
   const showInner = index !== undefined && (sheen?.inner || (inner && (inner.id !== outerId || sheen?.outer))
     || (outerId && (!!sample?.inner !== !!sample?.outer ||
       (sample?.inner?.wrap === 'mirror') !== (sample?.outer?.wrap === 'mirror')))
     || (!outerId && hasLocalMaps && !!sample?.inner !== !!sample?.outer));
   const cutCore = s.shutterFace?.grooves.length && s.panelMaterials?.outer && s.panelMaterials.core;
-  if (!showInner && !band && !cutCore) return outer;
+  if (!showInner && !tint && !band && !cutCore) return outer;
   const faces = Array<THREE.MeshStandardMaterial>(s.shutterFace || hasPreset ? 7 : 6).fill(outer);
   if (cutCore) faces[6] = mat(colorForMaterial(cutCore), { roughness: .85, metalness: 0 });
-  if (showInner && index !== undefined) faces[index] = finish(inner?.name ?? s.material, inner?.id ?? outerId,
-    sheen?.inner ?? (!inner ? sheen?.outer : undefined), sample?.inner, !inner ? outerMaps : undefined, !inner ? s.localMaterialId : undefined);
+  if (index !== undefined) {
+    if (showInner) faces[index] = finish(inner?.name ?? s.material, inner?.id ?? outerId,
+      sheen?.inner ?? (!inner ? sheen?.outer : undefined), sample?.inner, !inner ? outerMaps : undefined,
+      !inner ? s.localMaterialId : undefined, tint);
+    else if (tint) faces[index] = finish(s.material, outerId, sheen?.outer, sample?.outer, outerMaps, s.localMaterialId, tint);
+  }
   if (edge && band) {
     const material = mat(colorForMaterial(band.laminate.name, band.laminate.id), { laminateMasterId: band.laminate.id, catalogueMetres: true, roughness: .48,
       ...edgeBandStockSurface(band.laminate.name, band.laminate.id, sheen?.edge) });
@@ -407,6 +413,7 @@ function panelSurfaceMaterials(s: PanelSolid, pbrFor: (name: string, localId?: s
 }
 
 interface MatOpts extends CabinetSurfaceMaps {
+  baseColorFilter?: string;
   coatFollowsBaseNormal?: true;
   cabinetNormalStrength?: number;
   cabinetRoughnessRange?: [number, number];
@@ -620,6 +627,7 @@ function mat(color: string, opts?: MatOpts): THREE.MeshStandardMaterial {
     walnut ?? '',
     opts?.surfaceRelief ?? '',
     color,
+    opts?.baseColorFilter ?? '',
     opts?.transparent ?? false,
     opts?.opacity ?? 1,
     opts?.roughness ?? 0.7,
@@ -641,9 +649,11 @@ function mat(color: string, opts?: MatOpts): THREE.MeshStandardMaterial {
   if (!m) {
     // A colour photograph already contains its albedo; only a specified tint should multiply it.
     const baseColor = pbr?.tint ?? (pbr?.albedo ? '#ffffff' : color);
+    const filter = opts?.baseColorFilter ? new THREE.Color(opts.baseColorFilter) : undefined;
+    const filteredBaseColor = filter ? new THREE.Color(baseColor).multiply(filter) : baseColor;
     const nominalRoughness = opts?.roughness ?? pbr?.roughnessScalar ?? 0.7;
     const appearance = {
-      color: baseColor,
+      color: filteredBaseColor,
       roughness: opts?.cabinetRoughness ? 1 : nominalRoughness,
       metalness: opts?.metalness ?? pbr?.metalnessScalar ?? 0.05,
       transparent: opts?.transparent ?? false,
@@ -675,7 +685,7 @@ function mat(color: string, opts?: MatOpts): THREE.MeshStandardMaterial {
       }) : opts?.catalogueMirror ? mirroredCatalogueSwatch(opts.laminateMasterId!, original, trimCatalogueFloorRim) : original;
       const applySwatch = () => {
         material.map = swatch;
-        material.color.set('#ffffff');
+        material.color.set(filter ?? '#ffffff');
         material.needsUpdate = true;
       };
       if (swatch.image) applySwatch();
@@ -5610,7 +5620,8 @@ function ModuleMesh({
                 selection.kind === 'module-panel' && selection.id === s.id && <Edges color="#0284c7" />}
             </mesh> : glass ? <CabinetGlassPreview parts={glass} solid={s} moduleId={mod.id} roomId={roomId} /> : <mesh
               material={panelSurfaceMaterials(s, pbrFor, mod.panelSheen?.[panelFinishKey(s)], edgeBandSettings,
-                mod.panelSamples?.[panelFinishKey(s)], cabinetMapsFor(s.material, s.localMaterialId), !!preset, style?.oakGrainDirection === 'vertical')}
+                mod.panelSamples?.[panelFinishKey(s)], cabinetMapsFor(s.material, s.localMaterialId), !!preset,
+                style?.oakGrainDirection === 'vertical', mod.backPanelInnerTint)}
               castShadow
               receiveShadow
               userData={{ lamnaModuleId: mod.id, lamnaRoomId: roomId }}

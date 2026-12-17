@@ -315,6 +315,23 @@ def tint_albedo(nodes, links, albedo, tint):
     return color_filter.outputs[0]
 
 
+def material_with_albedo_filter(original, tint):
+    key = ('albedo-filter', original.name, tint)
+    if key in material_cache:
+        return material_cache[key]
+    material = original.copy()
+    nodes, links = material.node_tree.nodes, material.node_tree.links
+    base = nodes.get('Principled BSDF').inputs['Base Color']
+    if base.is_linked:
+        links.new(tint_albedo(nodes, links, base.links[0].from_socket, tint), base)
+    else:
+        filter_color = hex_to_rgba(tint)
+        color = base.default_value
+        base.default_value = tuple(color[i] * filter_color[i] for i in range(3)) + (color[3],)
+    material_cache[key] = material
+    return material
+
+
 def apply_marble_maps(mat, shader, prefix, roughness, position, box_projection, tint=None, relief_percent=100):
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
     # One repeat represents one metre. World coordinates align the veins on
@@ -2500,7 +2517,7 @@ def round_and_route_shutter(obj, size_m, radius, cutters):
         bpy.data.materials.remove(cut)
 
 
-def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness=0.55, metallic=0.0, albedo=None, finish='', corner_radius=0, sheen=0, inner_face=None, clearcoat=0, laminate_mappings=None, laminate_master_id=None, edge_band=None, cabinet_front=False, panel_samples=None, shutter_routes=None, routed_core=None, surface_relief=None, photo_anchor=None, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, horizontal_brush=False, vertical_oak_grain=False, veneer_roughness_override=False, plaster_variation_percent=100, coat_roughness=None, rug_texture_scale_percent=100, coat_follows_base_normal=False):
+def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness=0.55, metallic=0.0, albedo=None, finish='', corner_radius=0, sheen=0, inner_face=None, clearcoat=0, laminate_mappings=None, laminate_master_id=None, edge_band=None, cabinet_front=False, panel_samples=None, shutter_routes=None, routed_core=None, surface_relief=None, photo_anchor=None, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, horizontal_brush=False, vertical_oak_grain=False, veneer_roughness_override=False, plaster_variation_percent=100, coat_roughness=None, rug_texture_scale_percent=100, coat_follows_base_normal=False, back_panel_filter=None):
     bpy.ops.mesh.primitive_cube_add(size=1, location=blender_point(location_m))
     obj = bpy.context.active_object
     obj.name = name
@@ -2698,6 +2715,16 @@ def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness
         obj.data.materials.append(make_pbr_material(name+'-cut-core', routed_core['color'], .85, finish=routed_core['name']))
         for face in obj.data.polygons:
             if not stock_face(face):
+                face.material_index = slot
+    if back_panel_filter:
+        backing_normal = Vector(local_face_normals[back_panel_filter['index']])
+        faces = [face for face in obj.data.polygons
+                 if face.normal.dot(backing_normal) > .99 and stock_face(face)]
+        if faces:
+            slot = len(obj.data.materials)
+            material = obj.data.materials[faces[0].material_index]
+            obj.data.materials.append(material_with_albedo_filter(material, back_panel_filter['tint']))
+            for face in faces:
                 face.material_index = slot
     # The press map uses metre-scale object coordinates and box normals. Keep
     # its local axes on the panel instead of baking the room yaw into the mesh.
@@ -5148,6 +5175,7 @@ def build_scene(scene, use_ies=True):
             finish=finish,
             corner_radius=float(m.get('cornerRadiusMm', 0)) / 1000,
             inner_face=m.get('innerFace'),
+            back_panel_filter=m.get('backPanelFilter'),
             clearcoat=m.get('clearcoat', 0),
             coat_roughness=m.get('coatRoughness'),
             coat_follows_base_normal=bool(m.get('coatFollowsBaseNormal')),

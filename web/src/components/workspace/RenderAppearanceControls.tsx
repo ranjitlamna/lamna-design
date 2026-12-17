@@ -5,7 +5,7 @@ import { useDesignStore } from '../../stores/design.store';
 import { moduleDisplayName } from '../../lib/moduleDisplayName';
 import { renderFixtureName } from '../../lib/renderStillComparison';
 import { defaultPanelSheenLabel } from '../../lib/panelSheenLabel';
-import { NumberField } from './inspector/Field';
+import { ColorField, Field, NumberField } from './inspector/Field';
 import { useDesign } from '../../hooks/useDesigns';
 import { useDesignProjectSettingsId, useProjectSettings } from '../../hooks/useProjectSettings';
 
@@ -77,6 +77,13 @@ function CabinetFinish({ room, designId }: { room: Space; designId: string }) {
   const edge = part && panelEdgeBandSurface(part);
   const band = edge && settings.data?.bands.find(b => b.code === edge.code);
   if (band) sides.push('edge');
+  const backingTint = unit.backPanelInnerTint ?? '#ffffff';
+  const changeBackingTint = (tint: string) => {
+    const store = useDesignStore.getState();
+    if (store.workflowLocked || !/^#[0-9a-f]{6}$/i.test(tint)) return;
+    const color = tint.toLowerCase();
+    store.updateModule(room.id, unit.id, { backPanelInnerTint: color === '#ffffff' ? undefined : color });
+  };
   return <div className="space-y-1">
     <label>Cabinet<select className="ws-input block w-full" value={unit.id} onChange={e => { setUnitId(e.target.value); setPartId(''); }}>
       {units.map(m => <option key={m.id} value={m.id}>Unit {numbers.get(m.id)} · {moduleDisplayName(m)}</option>)}
@@ -110,6 +117,19 @@ function CabinetFinish({ room, designId }: { room: Space; designId: string }) {
         <option value="smoked">Smoked walnut</option>
       </select>
     </label>}
+    {key === 'back' && sides.includes('inner') && <div className="grid grid-cols-2 gap-2">
+      <ColorField label="Backing colour filter" value={backingTint} onChange={changeBackingTint} />
+      <Field label="Hex colour">
+        <input key={backingTint} className="ws-input w-full" aria-label="Backing hex colour" defaultValue={backingTint}
+          pattern="#[0-9A-Fa-f]{6}" maxLength={7} spellCheck={false}
+          onBlur={(event) => {
+            const input = event.currentTarget;
+            if (input.validity.valid) changeBackingTint(input.value);
+            else input.value = backingTint;
+          }}
+          onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
+      </Field>
+    </div>}
     {sides.map(side => <label key={side} className="block">{side === 'edge' ? 'Edge band sheen' : side === 'outer' ? 'Outer finish sheen' : 'Inner finish sheen'}
       <select className="ws-input block w-full" value={unit.panelSheen?.[key]?.[side] ?? ''} onChange={e => {
         const store = useDesignStore.getState();

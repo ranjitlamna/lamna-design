@@ -393,6 +393,8 @@ export const ModuleSchema = z.object({
   }).optional(),
   panelMaterials: z.record(z.string().max(240), PanelMaterialsSchema).optional(),
   panelSamples: z.record(z.string().max(240), PanelSampleSchema).optional(),
+  /** Linear light colour filter for the visible inside face of the cabinet back. */
+  backPanelInnerTint: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   /** Presentation roundover on solid rectangular cabinet fronts. */
   frontEdgeRadiusMm: z.number().min(1).max(8).optional(),
   /** Render standard horizontal shelves as clear glass. */

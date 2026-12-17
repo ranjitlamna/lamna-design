@@ -80,6 +80,7 @@ interface BlenderModule {
   glazing?: WindowOpening['glazing'];
   laminateMasterId?: number;
   innerFace?: { index: number; id?: number; localMaterialId?: string; name: string; color: string; albedo?: string; roughness?: number; metalness?: number; clearcoat?: number; coatRoughness?: number; coatFollowsBaseNormal?: true; surfaceRelief?: 'hpl-suede'; cabinetRoughness?: string; cabinetNormal?: string; cabinetRoughnessRange?: [number, number] };
+  backPanelFilter?: { index: number; tint: string };
   localMaterialId?: string;
   edgeBand?: { code: string; faces: number[]; roughness?: number; clearcoat?: number; surfaceRelief?: 'hpl-suede'; finish?: { color: string; albedo?: string } };
   geometry?: import('@lamna/parametric').RenderBodyMesh;
@@ -539,6 +540,7 @@ export function projectStateToScene(
               ...(b.localMaterialId && { localMaterialId: b.localMaterialId }),
               ...(b.edgeBand && { edgeBand: b.edgeBand }),
               ...(b.innerFace && { innerFace: { ...b.innerFace, color: colorForMaterialName(b.innerFace.name, b.innerFace.id) } }),
+              ...(b.backPanelFilter && { backPanelFilter: b.backPanelFilter }),
             };
             out.color = b.color ?? (color && /^#[0-9a-f]{6}$/i.test(color) ? color : colorForMaterialName(out.materialName ?? 'White Laminate', b.laminateMasterId));
             const surface = stockSurface(out.materialName ?? '');

@@ -374,6 +374,17 @@ describe('moduleToBlenderBoxes', () => {
     expect(colorForMaterialName('Smoked Walnut Veneer')).toBe('#483322');
   });
 
+  it('carries a backing filter on its inside face with the original finish and geometry', () => {
+    const cabinet = { ...base, material: 'Walnut Veneer', localMaterialId: 'walnut-scan' };
+    const original = moduleToBlenderBoxes(cabinet);
+    const tinted = moduleToBlenderBoxes({ ...cabinet, backPanelInnerTint: '#808080' });
+    const affected = tinted.filter(part => part.backPanelFilter);
+    expect(affected).toHaveLength(1);
+    expect(affected[0]?.backPanelFilter).toEqual({ index: 4, tint: '#808080' });
+    expect(tinted.map(({ backPanelFilter, ...part }) => part)).toEqual(original);
+    expect(moduleToBlenderBoxes({ ...cabinet, backPanelInnerTint: '#ffffff' })).toEqual(original);
+  });
+
   it('uses the stock dielectric finish for colour-only fronts and honours explicit sheen', () => {
     const unit = { ...base, material: '#70756a' };
     const front = panelsOf(unit).find(panel => panel.role === 'shutter')!;
