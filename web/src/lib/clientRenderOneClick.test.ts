@@ -29,20 +29,27 @@ it('reports floating and buried worktop props while leaving seated items and uns
   expect(room.decor?.map(item => item.z)).toEqual([930, 903, 915, 930]);
 });
 
-it('leaves a prop seated on a fitted cabinet shelf out of the worktop warnings', () => {
+it.each([
+  { support: 'fitted', seatedZ: 1018, shelves: 2, wardrobeInternals: [] },
+  { support: 'inserted', seatedZ: 1308, shelves: 0, wardrobeInternals: [{
+    id: 'display-glass-shelf', moduleId: 'cabinet', kind: 'shelf', anchor: 'left',
+    u: 0, v: 280, width: 564, height: 10, boardThicknessMm: 10, boardDepthMm: 300, clearGlassShelf: true,
+  }] },
+])('leaves a prop seated on an $support cabinet shelf out of the worktop warnings', ({ seatedZ, shelves, wardrobeInternals }) => {
   const room = SpaceSchema.parse({
     id: 'display', name: 'Display', walls: [],
     modules: [{
       id: 'cabinet', type: 'wall', x: 1000, y: 500, orientation: 90, mountBottomMm: 1000,
-      width: 600, height: 900, depth: 400, thick: 18, shelves: 2, drawers: 0, material: 'Natural Oak',
+      width: 600, height: 900, depth: 400, thick: 18, shelves, drawers: 0, material: 'Natural Oak',
     }],
     worktops: [{
       id: 'counter', material: 'Quartz', thickness: 40, topZ: 900,
       polygon: [{ x: 500, y: 450 }, { x: 1250, y: 450 }, { x: 1250, y: 1200 }, { x: 500, y: 1200 }],
     }],
+    wardrobeInternals,
     decor: [{
       id: 'vase', catalogItemId: 'built-in:decor:studio-ceramic-vase-02',
-      position: { x: 800, y: 800 }, z: 1018, orientation: 0, scale: .5,
+      position: { x: 800, y: 800 }, z: seatedZ, orientation: 0, scale: .5,
     }],
   });
 
@@ -50,9 +57,9 @@ it('leaves a prop seated on a fitted cabinet shelf out of the worktop warnings',
   const vase = room.decor![0]!;
   const pastShelfEdge = { ...vase, position: { x: 965, y: 800 } };
   const tooTall = { ...vase, sizeFactors: { width: 1, depth: 1, height: 5 } };
-  expect(renderSurfaceClearances({ ...room, decor: [pastShelfEdge] })).toEqual([{ item: pastShelfEdge, clearanceMm: 118 }]);
-  expect(renderSurfaceClearances({ ...room, decor: [tooTall] })).toEqual([{ item: tooTall, clearanceMm: 118 }]);
-  expect(vase.z).toBe(1018);
+  expect(renderSurfaceClearances({ ...room, decor: [pastShelfEdge] })).toEqual([{ item: pastShelfEdge, clearanceMm: seatedZ - 900 }]);
+  expect(renderSurfaceClearances({ ...room, decor: [tooTall] })).toEqual([{ item: tooTall, clearanceMm: seatedZ - 900 }]);
+  expect(vase.z).toBe(seatedZ);
 });
 
 it('queues the selected lighting and camera together on the saved HD revision', async () => {

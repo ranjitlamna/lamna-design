@@ -87,6 +87,33 @@ it('only offers cabinet bases and shelves that contain the footprint and leave c
   expect(cabinetShelfSupports(angled, { ...longProp, orientation: 45 })).toEqual([]);
 });
 
+it('uses independently added shelves and partitions for accessory support and clearance', () => {
+  const room: Space = {
+    id: 'display', name: 'Display', walls: [], modules: [{
+      id: 'cabinet', type: 'wall', x: 1000, y: 500, orientation: 90, mountBottomMm: 1000,
+      width: 600, height: 900, depth: 400, thick: 18, shelves: 0, drawers: 0, material: 'Natural Oak',
+    }],
+    wardrobeInternals: [
+      { id: 'glass', moduleId: 'cabinet', kind: 'shelf', anchor: 'left', u: 0, v: 280, width: 564,
+        height: 10, boardThicknessMm: 10, boardDepthMm: 300, clearGlassShelf: true },
+      { id: 'partition', moduleId: 'cabinet', kind: 'horizontal-partition', anchor: 'left',
+        u: 0, v: 475, width: 564, height: 18 },
+    ],
+  };
+  const item = { id: 'vase', catalogItemId: 'built-in:decor:studio-ceramic-vase-02',
+    position: { x: 800, y: 800 }, z: 1308, orientation: 0, scale: .5 };
+  const fit = cabinetShelfSupports(room, item);
+  expect(fit.map(({ id, z }) => [id, z])).toEqual([
+    ['cabinet-bottom', 1018], ['glass', 1308], ['partition', 1511],
+  ]);
+  const tall = { ...item, sizeFactors: { width: 1, depth: 1, height: 2.5 } };
+  expect(cabinetShelfSupports(room, tall).map(shelf => shelf.id)).not.toContain('glass');
+  const blocked: Space = { ...room, wardrobeInternals: [...room.wardrobeInternals!, {
+    id: 'divider', moduleId: 'cabinet', kind: 'vertical-divider', anchor: 'left',
+    u: 273, v: 0, width: 18, height: 864,
+  }] };
+  expect(cabinetShelfSupports(blocked, item)).toEqual([]);
+});
 it.each(['/uploads/', '/uploads/imports/', '/api/v1/catalog/personal-models/'])(
   'persists a catalogue model under %s with nullable fields returned by the catalogue', prefix => {
   const modelUrl = prefix + '37653f07-ee02-4ec1-891d-889790ce0b0f.glb';

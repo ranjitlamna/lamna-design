@@ -12,6 +12,7 @@ import { studioPropById } from './studioProps.js';
 import { collectionById } from './kitchenCollections.js';
 import { residentialSupportHeight } from './residentialSupport.js';
 import { panelsOf } from './panelsOf.js';
+import { wardrobeBoard } from './wardrobeBoard.js';
 import { venetianBlindId } from './venetianBlind.js';
 import polygonClipping, { type Polygon } from 'polygon-clipping';
 
@@ -293,7 +294,20 @@ export function cabinetShelfSupports(room: Space, item: DecorInstance) {
     const footprintWidth = Math.abs(Math.cos(relative)) * fit.width + Math.abs(Math.sin(relative)) * fit.depth;
     const footprintDepth = Math.abs(Math.sin(relative)) * fit.width + Math.abs(Math.cos(relative)) * fit.depth;
     const centerY = moduleCarcassCenterYMm(module, style);
-    const panels = panelsOf(module, undefined, { style });
+    if (module.type === 'massing' || module.importMeshGeometry) return [];
+    const carcass = panelsOf(module, undefined, { style });
+    const inserts = (room.wardrobeInternals ?? []).flatMap(insert => {
+      if (insert.moduleId !== module.id) return [];
+      const board = wardrobeBoard(module, insert, style);
+      if (!board) return [];
+      return [{
+        ...board,
+        id: insert.id,
+        name: insert.clearGlassShelf ? 'Glass shelf' : insert.kind === 'horizontal-partition' ? 'Horizontal partition' : 'Shelf',
+        role: insert.kind === 'vertical-divider' ? 'divider' : 'shelf',
+      }];
+    });
+    const panels = [...carcass, ...inserts];
     return panels.flatMap(shelf => {
       const [x, y, z] = shelf.origin;
       const [width, height, depth] = shelf.boxSize;
