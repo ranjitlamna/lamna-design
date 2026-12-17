@@ -153,3 +153,19 @@ it('preserves saved CCT for strips and spots while respecting RGB overrides', ()
   expect(lights[2]).toMatchObject({ id: 'accent', color: '#804080' });
   expect(lights[2]).not.toHaveProperty('kelvin');
 });
+it('exports the authored wall wash with rated flux and keeps existing wall wash profiles intact', () => {
+  const oldText = 'IESNA:LM-63-2002\nTILT=NONE\n1 -1 1 3 1 1 2 0 0 0 1 1 1\n0 90 180\n0\n100 40 0';
+  const iesUrl = 'data:application/octet-stream;base64,' + Buffer.from(oldText).toString('base64');
+  const fixture = LightFixtureSchema.parse({ id: 'front-wash', kind: 'wall-wash', x: 500, y: 1000, z: 2500,
+    lumens: 100, kelvin: 3700, iesUrl, iesRotationDeg: 90, target: { x: 500, y: 0, z: 1100 } });
+  const wallWash = { x: 500, y: 0, z: 1100, widthMm: 700, heightMm: 2100, angleDeg: 0 };
+  const edited = LightFixtureSchema.parse({ ...fixture, wallWash });
+  const native = room({ lights: [edited] }).lights[0]!;
+  expect(native).toMatchObject({ power: 100 / 300, kelvin: 3700, normalizeBeamFlux: true, emitterDiameterMm: 0 });
+  expect(native.iesText).toContain('Lamna analytic wall wash');
+  expect(native.aim).toBeUndefined();
+  expect(native.iesRotationDeg).toBeUndefined();
+  expect(room({ lights: [fixture] }).lights[0]).toMatchObject({ iesText: oldText, iesRotationDeg: 90 });
+  expect(room({ lights: [{ ...edited, y: 0 }] }).lights[0]).toMatchObject({ on: false });
+  expect(room({ lights: [{ ...edited, on: false }] }).lights).toEqual([]);
+});

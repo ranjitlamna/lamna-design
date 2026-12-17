@@ -1252,6 +1252,15 @@ export const LightFixtureSchema = z.object({
    * without a server round-trip.
    */
   iesUrl: z.string().max(300_000).optional(),
+  /** Vertical receiver rectangle for an analytic wall-wash distribution. */
+  wallWash: z.object({
+    x: z.number().finite(),
+    y: z.number().finite(),
+    z: nonNegativeDim,
+    widthMm: z.number().min(100).max(12_000),
+    heightMm: z.number().min(100).max(12_000),
+    angleDeg: z.number().min(-360).max(360),
+  }).optional(),
   /** Rotation of the photometric distribution about its aim axis. */
   iesRotationDeg: z.number().min(0).max(360).optional(),
   /** Full outer beam angle, degrees. */

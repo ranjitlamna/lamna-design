@@ -14,7 +14,7 @@ import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUnifo
 import { useOptionalDesignId } from '../workspace/dock/DesignContext';
 import { useAuthStore } from '../../stores/auth.store';
 import type React from 'react';
-import { architecturalHeadOutput, architecturalLightGeometry, architecturalLightTarget, cabinetFrontEdgeRadius, cabinetPresetRecess, cabinetPullLength, cabinetPullParts, fixtureBeamDegrees, moduleFittingPlacements, moduleRunnerPlacements, rectangularLightFrame, sensysPlatePreviews, spotBeamOptics, symmetricFixtureBeam, type CabinetPullPart, type ShutterRouterBit } from '@lamna/parametric';
+import { architecturalHeadOutput, architecturalLightGeometry, architecturalLightTarget, cabinetFrontEdgeRadius, cabinetPresetRecess, cabinetPullLength, cabinetPullParts, fixtureBeamDegrees, moduleFittingPlacements, moduleRunnerPlacements, rectangularLightFrame, sensysPlatePreviews, spotBeamOptics, symmetricFixtureBeam, wallWashSetbackMm, type CabinetPullPart, type ShutterRouterBit } from '@lamna/parametric';
 import { CABINET_GLASS_FILM_IOR, cabinetGlassParts, DEFAULT_CABINET_GLASS_ROUGHNESS, isCabinetGlassShelf, reededGlassMesh } from '@lamna/parametric';
 import { RoomTapeMeasure } from './RoomTapeMeasure';
 import { PreviewEnvironment, type PreviewLightReadiness } from './PreviewEnvironment';
@@ -1730,11 +1730,11 @@ function LightingAimSurface({ space, room }: { space: Space; room: { current: TH
     const height = Math.max(0, ...space.walls.filter(wall => !wall.hidden).map(wall => wall.height)) || 2700;
     return outline && { height: height * M, outline };
   }, [space.walls]);
-  useEffect(() => registerSurfaceTarget((id, frame) => {
+  useEffect(() => registerSurfaceTarget((id, frame, includeNormal) => {
     if (id === space.id && room.current && camera instanceof THREE.PerspectiveCamera) {
       if (frame) frame.camera.layers.mask = camera.layers.mask;
       return pickCentreSurface(frame?.camera ?? camera, room.current, frame?.ndc, frame?.clearGlass,
-        frame?.highlightDistanceMm, frame?.includeNormal, lid, frame?.highlightRadiusMm);
+        frame?.highlightDistanceMm, includeNormal ?? frame?.includeNormal, lid, frame?.highlightRadiusMm);
     }
   }), [camera, space.id, room, lid]);
   useEffect(() => registerBeamImpact((id, fixtureId) => id === space.id && room.current
@@ -4221,11 +4221,17 @@ function LightMesh({ fixture, fittedLens = false }: { fixture: LightFixture; fit
     case 'spot':
     case 'wall-wash':
     case 'track': {
-      const tx = (fixture.target?.x ?? fixture.x) * M;
-      const ty = (fixture.target?.y ?? fixture.y) * M;
-      const tz = (fixture.target?.z ?? 0) * M;
-      const beam = spotBeamOptics(beamDegrees ?? 35, 25);
-      const symmetric = symmetricFixtureBeam(fixture);
+      const wash = fixture.kind === 'wall-wash' ? fixture.wallWash : undefined;
+      if (wash && (wallWashSetbackMm(fixture) ?? 0) < 50) return null;
+      const target = wash ?? fixture.target;
+      const tx = (target?.x ?? fixture.x) * M;
+      const ty = (target?.y ?? fixture.y) * M;
+      const tz = (target?.z ?? 0) * M;
+      const previewBeam = wash ? Math.max(1, 360 / Math.PI * Math.atan2(
+        Math.hypot(wash.widthMm, wash.heightMm) * M / 2, Math.hypot(tx - x, ty - y, tz - z),
+      )) : beamDegrees ?? 35;
+      const beam = spotBeamOptics(previewBeam, 25);
+      const symmetric = wash ? undefined : symmetricFixtureBeam(fixture);
       return (
         <group>
           <spotLight
@@ -4246,7 +4252,7 @@ function LightMesh({ fixture, fittedLens = false }: { fixture: LightFixture; fit
           <DistributionEnvelope
             from={[x, z, y]}
             to={[tx, tz, ty]}
-            iesUrl={fixture.iesUrl}
+            iesUrl={wash ? undefined : fixture.iesUrl}
             iesRotationDeg={fixture.iesRotationDeg}
             beamDeg={beamDegrees ?? 35}
             colour={colour}

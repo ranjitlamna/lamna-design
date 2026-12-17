@@ -17,6 +17,7 @@ export * from './infer3d.js';
 export * from './constraints.js';
 export * from './rowFill.js';
 export * from './lighting.js';
+export * from './wallWash.js';
 export * from './lightingSetout.js';
 export * from './lightingCatalog.js';
 export * from './sections.js';

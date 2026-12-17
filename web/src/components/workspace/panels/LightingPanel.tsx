@@ -8,7 +8,7 @@ import { useWorkspaceStore } from '../../../stores/workspace.store';
 import { LUX_LEGEND, LIGHTING_CATALOG, architecturalLightGeometry, architecturalLightTarget, fixtureBeamDegrees, furnitureLampSettings, furnitureModelFit, supportsPendantGlobeFinish, supportsPendantPhotometry, isDirectionalLinearProfile, isHangingFixture, luxRampColor, placedFurnitureModel } from '@lamna/parametric';
 import { newId } from '../../../lib/ids';
 import { readIesPhotometry } from '../../../lib/iesPhotometry';
-import { ceilingFixtureHeightAt, closedRoomBoundary, falseCeilingHeightMm, falseCeilingPolygon, initialFixturePosition, LIGHT_DEFAULTS, makeFixture, planRecessedGrid, spotConeAtConstantBeam } from '@lamna/parametric';
+import { ceilingFixtureHeightAt, closedRoomBoundary, falseCeilingHeightMm, falseCeilingPolygon, initialFixturePosition, LIGHT_DEFAULTS, makeFixture, planRecessedGrid, spotConeAtConstantBeam, wallWashSetbackMm } from '@lamna/parametric';
 import type { LightFixture } from '@lamna/types';
 import { catalogueLightAt, worktopTaskStrips } from '../../../lib/placeCatalogLight';
 import { currentBeamImpact, currentSurfaceTarget } from '../../../lib/previewSurfaceTarget';
@@ -289,7 +289,9 @@ export function LightingPanel({ pick, setPick }: { pick: string; setPick: (id: s
             }
             const geometry = architecturalLightGeometry(l);
             const keepBeamWidth = beamWidthLocks[l.id] ?? false;
-            const canAim = geometry ? !geometry.area : fixtureBeamDegrees(l) !== undefined;
+            const canConfigureWash = l.kind === 'wall-wash' && !geometry;
+            const wash = canConfigureWash ? l.wallWash : undefined;
+            const canAim = !wash && (geometry ? !geometry.area : fixtureBeamDegrees(l) !== undefined);
             const directionalProfile = isDirectionalLinearProfile(l.style);
             const upClearance = directionalProfile && l.profileDirection === 'up'
               ? ceilingFixtureHeightAt(room, l) - l.z : undefined;
@@ -301,8 +303,8 @@ export function LightingPanel({ pick, setPick }: { pick: string; setPick: (id: s
             return (
               <li key={l.id} className="p-2 space-y-1">
                 <div className="flex items-center gap-2">
-                  {!geometry?.area && <span className="shrink-0 text-[11px]">IES preset</span>}
-                  {!geometry?.area && <select
+                  {!geometry?.area && !wash && <span className="shrink-0 text-[11px]">IES preset</span>}
+                  {!geometry?.area && !wash && <select
                     value={l.iesPreset ?? ''}
                     onChange={(e) => updateLight(room.id, l.id, { iesPreset: (e.target.value || undefined) as LightFixture['iesPreset'] })}
                     aria-label="IES preset"
@@ -332,7 +334,7 @@ export function LightingPanel({ pick, setPick }: { pick: string; setPick: (id: s
                   <NumField label="x mm" value={l.x} readOnly={!!l.panelMount} onChange={(v) => updateLight(room.id, l.id, { x: v })} />
                   <NumField label="y mm" value={l.y} readOnly={!!l.panelMount} onChange={(v) => updateLight(room.id, l.id, { y: v })} />
                   <NumField label="Mount height (mm)" value={l.z} readOnly={!!l.panelMount} onChange={(v) => updateLight(room.id, l.id, { z: v })} />
-                  {!geometry?.area && !l.iesUrl?.startsWith('data:') && <NumField
+                  {!geometry?.area && !wash && !l.iesUrl?.startsWith('data:') && <NumField
                     label={geometry ? 'Outer cone (°)' : 'beam°'}
                     value={l.beamDeg ?? (geometry ? 36 : fixtureBeamDegrees(l) ?? def.beamDeg)}
                     onChange={(v) => updateLight(room.id, l.id, { beamDeg: v })}
@@ -460,14 +462,53 @@ export function LightingPanel({ pick, setPick }: { pick: string; setPick: (id: s
                     })}
                   </details>
                 )}
-                {!geometry?.area && <IesUrlField
+                {canConfigureWash && <fieldset className="space-y-1 rounded border border-slate-200 p-2">
+                  <legend>Wall wash area</legend>
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" checked={!!wash} onChange={event => {
+                      if (!event.target.checked) {
+                        updateLight(room.id, l.id, { wallWash: undefined });
+                        return;
+                      }
+                      const target = l.target?.z !== undefined ? l.target : { x: l.x, y: l.y - 700, z: Math.max(0, l.z - 1200) };
+                      const angleDeg = Math.atan2(target.x - l.x, l.y - target.y) * 180 / Math.PI;
+                      updateLight(room.id, l.id, { wallWash: { x: target.x, y: target.y, z: target.z ?? 0,
+                        widthMm: 700, heightMm: 2200, angleDeg } });
+                    }} />
+                    Shape light to a rectangle
+                  </label>
+                  {wash && <>
+                    <button type="button" className="ws-btn" onClick={() => {
+                      const target = currentSurfaceTarget(room.id, undefined, true);
+                      const normal = target?.surfaceNormal;
+                      if (!target || !normal || Math.abs(normal.z) > .1) { toast.info('Switch to 3D and centre a vertical surface.'); return; }
+                      const angleDeg = Math.round(Math.atan2(-normal.x, normal.y) * 18000 / Math.PI) / 100;
+                      updateLight(room.id, l.id, { wallWash: { ...wash, x: target.x, y: target.y, z: target.z, angleDeg } });
+                    }}>Centre wash on view</button>
+                    <div className="space-y-1">
+                      {([
+                        ['x', 'Wash centre X', 'mm'], ['y', 'Wash centre Y', 'mm'],
+                        ['z', 'Wash centre height', 'mm', 0],
+                        ['widthMm', 'Wash width', 'mm', 100, 12000],
+                        ['heightMm', 'Wash height', 'mm', 100, 12000],
+                        ['angleDeg', 'Surface angle', '°', -360, 360],
+                      ] as const).map(([key, label, unit, min, max]) => <NumberField key={key} label={label}
+                        unit={unit} value={wash[key]} min={min} max={max}
+                        onChange={value => updateLight(room.id, l.id, { wallWash: { ...wash, [key]: value } })} />)}
+                    </div>
+                    {(wallWashSetbackMm(l) ?? 0) < 50
+                      ? <p role="status">Move the fixture at least 50 mm off the surface plane.</p>
+                      : <p>Surface angle follows the rectangle’s horizontal edge in plan. The 3D preview uses an approximate beam.</p>}
+                  </>}
+                </fieldset>}
+                {!geometry?.area && !wash && <IesUrlField
                   value={l.iesUrl ?? ''}
                   recessed={l.kind === 'recessed' || l.style === 'cob-downlight'}
                   onChange={(v) =>
                     updateLight(room.id, l.id, { iesUrl: v.trim() === '' ? undefined : v.trim() })
                   }
                 />}
-                {!geometry?.area && l.iesUrl && <NumberField label="IES rotation" unit="°"
+                {!geometry?.area && !wash && l.iesUrl && <NumberField label="IES rotation" unit="°"
                   value={l.iesRotationDeg ?? 0} min={0} max={360} precision={0}
                   onChange={iesRotationDeg => updateLight(room.id, l.id, { iesRotationDeg })} />}
               </li>

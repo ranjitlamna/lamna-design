@@ -41,7 +41,7 @@ import { DOWNWARD_GLOBE_IES, supportsPendantGlobeFinish } from '@lamna/parametri
 import { CabinetMapSnapshotSchema, LaminateMapCoverageSchema, LaminateMapRecoveredIdsSchema, LaminateMapSnapshotSchema, WorktopMapSnapshotSchema, cabinetMaterialMapKey, verifyPinnedCabinetMaps,
   type CabinetMapIdentityVersion, type CabinetMapSnapshot, type LaminateMapCoverage, type LaminateMapSnapshot, type WorktopMapSnapshot } from './render-cabinet-maps.js';
 import { LIGHT_DEFAULTS, productionSelection, tileJointOrigin, patternedFloorTiles, closedRoomBoundary, roomSkirting, kelvinToRgbHex, falseCeilingHeightMm, falseCeilingPolygon, ceilingCoveEdges, resolveCeilingDownlights, COVE_LIGHT_ID_PREFIX, hasManagedCeilingCove, canUseConcealedCove, CONCEALED_COVE_GEOMETRY, floorFinishFallbackColor, floorFinishRoughness, cabinetRoughnessMapRange } from '@lamna/parametric';
-import { doorPresentationParts, rectangularLightFrame } from '@lamna/parametric';
+import { doorPresentationParts, rectangularLightFrame, wallWashIes } from '@lamna/parametric';
 import { collectFloorRollouts, resolveRenderPassage, type RenderPassage } from '@lamna/parametric';
 import { RenderLightingSchema, type DesignState } from '@lamna/types';
 import { fillerDisplayBox, scribedFillerDisplayMesh } from '@lamna/parametric';
@@ -659,6 +659,11 @@ export function projectStateToScene(
               if (!geometry.area && typeof l.beamEdgeSoftness === 'number') out.beamEdgeSoftness = l.beamEdgeSoftness;
             }
             out.on = l.on !== false;
+          }
+          if (l.kind === 'wall-wash' && !l.style && l.wallWash) {
+            const iesText = wallWashIes(l as LightFixture);
+            // Generated photometry already uses the fixture's unrotated world axes.
+            return { ...out, emitterDiameterMm: 0, ...(iesText ? { iesText } : { on: false }) };
           }
           if (ies !== undefined) out.ies = ies;
           if (typeof l.iesRotationDeg === 'number' && Number.isFinite(l.iesRotationDeg)) out.iesRotationDeg = l.iesRotationDeg;

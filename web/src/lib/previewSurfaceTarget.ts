@@ -7,7 +7,7 @@ type Surface = Target & { reflectionSource?: Target; surfaceNormal?: Target };
 type RoomLid = { height: number; outline: { x: number; y: number }[] };
 type FramePick = { camera: PerspectiveCamera; ndc: Vector2; clearGlass: boolean; highlightDistanceMm?: number;
   includeNormal?: boolean; highlightRadiusMm?: number };
-type ReadSurface = (roomId: string, frame?: FramePick) => Surface | undefined;
+type ReadSurface = (roomId: string, frame?: FramePick, includeNormal?: boolean) => Surface | undefined;
 let read: ReadSurface | undefined;
 type BeamImpact = { offsetMm: number } | { open: true };
 type ReadBeamImpact = (roomId: string, fixtureId: string) => BeamImpact | undefined;
@@ -18,8 +18,8 @@ export function registerSurfaceTarget(reader: ReadSurface) {
   return () => { if (read === reader) read = undefined; };
 }
 
-export function currentSurfaceTarget(roomId: string, frame?: FramePick) {
-  return read?.(roomId, frame);
+export function currentSurfaceTarget(roomId: string, frame?: FramePick, includeNormal?: boolean) {
+  return read?.(roomId, frame, includeNormal);
 }
 
 export function registerBeamImpact(reader: ReadBeamImpact) {
