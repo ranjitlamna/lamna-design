@@ -7352,6 +7352,46 @@ def configure_render(kind, output_path, pano_res: str = "4k", eevee_indirect=Tru
     scene.render.resolution_percentage = 100
 
 
+def share_supplier_render_images(scene):
+    """Share immutable packed catalog images with identical sampling settings."""
+    materials = set()
+    for assembly in scene.objects:
+        if assembly.type != 'EMPTY' or not assembly.name.startswith('Supplier-'):
+            continue
+        for obj in assembly.children_recursive:
+            if obj.type == 'MESH':
+                materials.update(slot.material for slot in obj.material_slots
+                                 if slot.material is not None and slot.material.use_nodes)
+
+    nodes = [node for material in materials for node in material.node_tree.nodes
+             if node.type == 'TEX_IMAGE' and node.image is not None]
+    canonical_images = {}
+    replacements = {}
+    for image in sorted({node.image for node in nodes}, key=lambda image: image.name):
+        if (image.source != 'FILE' or image.is_dirty or image.is_multiview or image.is_stereo_3d
+                or len(image.packed_files) != 1 or image.packed_file is None):
+            continue
+        raw = image.packed_file.data
+        key = (len(raw), hashlib.sha256(raw).digest(), image.colorspace_settings.name, image.alpha_mode,
+               image.use_half_precision, image.use_view_as_render)
+        canonical = canonical_images.setdefault(key, image)
+        if canonical != image:
+            replacements[image] = canonical
+
+    for node in nodes:
+        replacement = replacements.get(node.image)
+        if replacement is not None:
+            node.image = replacement
+
+    released = 0
+    for image in replacements:
+        if image.users == 0:
+            bpy.data.images.remove(image)
+            released += 1
+    if released:
+        print(f'[lamna-render] Released {released} duplicate packed supplier images', flush=True)
+
+
 def prepare_native_scene(scene_data, args):
     reset_scene()
     room = (scene_data.get('rooms') or [{}])[0]
@@ -7423,6 +7463,8 @@ def prepare_native_scene(scene_data, args):
     if refracted_shadows:
         enable_refracted_shadows(scene)
     add_camera(args.kind, rw, rd, rh, camera, (room.get('minX', 0)/1000, room.get('minZ', 0)/1000), scene_data.get('stillFocus'))
+    if scene.render.engine == 'CYCLES' and args.kind != 'panorama_360' and not args.save_blend:
+        share_supplier_render_images(scene)
     return backdrop_strength, shoulder, rh
 
 
