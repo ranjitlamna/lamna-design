@@ -2270,7 +2270,7 @@ function PatternedFloorTilingMesh({ tiling, roomFinish }: FloorTilingProps) {
     const faceGeometry = new THREE.BufferGeometry();
     const vertices: number[] = [];
     for (let i = 0; i < layout.positions.length; i += 2)
-      vertices.push(layout.positions[i]! * M, .0014, layout.positions[i + 1]! * M);
+      vertices.push(layout.positions[i]! * M, .0014 - (layout.depthsMm?.[i / 2] ?? 0) * M, layout.positions[i + 1]! * M);
     faceGeometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
     faceGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(layout.uv, 2));
     faceGeometry.setIndex(layout.indices);

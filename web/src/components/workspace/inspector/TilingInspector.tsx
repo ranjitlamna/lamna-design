@@ -1,6 +1,6 @@
 import { useDesignStore } from '../../../stores/design.store';
 import { NumberField, ColorField, SectionHeader } from './Field';
-import { floorFinishRoughness, patternedTileIssue, tileJointOrigin, worktopDefaultRepeatMm, worktopMarbleTexture } from '@lamna/parametric';
+import { floorFinishRoughness, patternedTileIssue, supportsOakBoardBevel, tileJointOrigin, worktopDefaultRepeatMm, worktopMarbleTexture } from '@lamna/parametric';
 import { FloorSurfaceMaterialSchema, TileFinishSchema, TilingPatternSchema, WallTileMaterialSchema, type FloorTiling, type WallTreatment } from '@lamna/types';
 
 type TileAppearance = Pick<FloorTiling, 'finish' | 'groutColor'>;
@@ -75,6 +75,9 @@ export function TilingInspector({ wallId }: { wallId: string }) {
         <NumberField label="Oak directional sheen in renders" unit="%" min={0} max={100} precision={0}
           value={floor.woodSheenPercent ?? 0}
           onChange={value => updateFloor(roomId, wallId, { woodSheenPercent: value || undefined })} />
+        {supportsOakBoardBevel(floor) && <NumberField label="Oak board edge chamfer" unit="mm" min={0} max={2}
+          step={.05} precision={2} value={floor.woodEdgeBevelMm ?? 0}
+          onChange={value => updateFloor(roomId, wallId, { woodEdgeBevelMm: value || undefined })} />}
       </>}
       {floor.surfaceMaterial === 'room-finish' && <>
         <ColorField label="Room finish tint" value={floor.roomFinishTint ?? '#ffffff'}

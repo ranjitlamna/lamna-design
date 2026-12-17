@@ -1097,6 +1097,8 @@ export const FloorTilingSchema = TileSurfaceSchema.extend({
   surfaceRoughness: z.number().min(0).max(1).optional(),
   /** Roughness of the clear finish on satin or polished natural oak. */
   woodCoatRoughness: z.number().min(0).max(1).optional(),
+  /** Chamfer width at the edge of each patterned oak board, in millimetres. */
+  woodEdgeBevelMm: z.number().min(0).max(2).optional(),
   /** Physical repeat of the selected room photo, independently of tile size. */
   roomFinishRepeat: FinishSampleSizeSchema.optional(),
   /** Linear reflectance multiplier encoded as an sRGB hex colour. */

@@ -87,6 +87,21 @@ it('exports zero mapped tile relief without changing grout or roughness', () => 
   expect(floorTilings?.[0]).toMatchObject({ roomFinishReliefPercent: 0, surfaceRoughness: .24, grout: 2 });
 });
 
+it('exports the saved oak chamfer depths only for supported patterned boards', () => {
+  const stock = { id: 'oak', polygon: corners.map(([x, y]) => ({ x, y })),
+    tileWidth: 625, tileHeight: 125, grout: 1, color: '#9a816a', pattern: 'herringbone', surfaceMaterial: 'natural-oak' };
+  const exportTile = (tile: unknown) => projectStateToScene(JSON.stringify({
+    rooms: [{ walls, floorTilings: [FloorTilingSchema.parse(tile)] }],
+  })).rooms[0]!.floorTilings![0]!;
+  const plain = exportTile(stock);
+  const beveled = exportTile({ ...stock, woodEdgeBevelMm: .75 });
+  expect(beveled.woodEdgeBevelMm).toBe(.75);
+  expect(beveled.faces?.depthsMm).toHaveLength(beveled.faces!.positions.length / 2);
+  expect(beveled.faces?.depthsMm).toContain(.38);
+  expect(plain.faces).not.toHaveProperty('depthsMm');
+  expect(exportTile({ ...stock, pattern: 'running-bond', woodEdgeBevelMm: .75 }).faces).toBeUndefined();
+});
+
 it('uses pinned catalogue optics for continuous floors while respecting a saved sheen and legacy jobs', () => {
   const stock = scene('lp-701', 'Fine Touch 701 HGL').rooms[0]!;
   const legacy = structuredClone(stock);

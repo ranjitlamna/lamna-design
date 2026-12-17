@@ -3488,7 +3488,12 @@ def add_floor_tiling(tile):
 def add_patterned_floor_faces(tile):
     layout = tile['faces']
     points = layout['positions']
-    vertices = [(x / 1000, -y / 1000, .0014) for x, y in zip(points[::2], points[1::2])]
+    depths = layout.get('depthsMm')
+    if depths:
+        vertices = [(x / 1000, -y / 1000, .0014 - depth / 1000)
+                    for x, y, depth in zip(points[::2], points[1::2], depths)]
+    else:
+        vertices = [(x / 1000, -y / 1000, .0014) for x, y in zip(points[::2], points[1::2])]
     triangles = layout['indices']
     mesh = bpy.data.meshes.new('Patterned floor faces-' + tile['id'])
     mesh.from_pydata(vertices, [], list(zip(triangles[::3], triangles[1::3], triangles[2::3])))

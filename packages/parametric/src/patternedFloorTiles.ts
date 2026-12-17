@@ -30,17 +30,25 @@ export function patternedTileIssue(tile: FloorTiling): string | undefined {
   }
 }
 
+export function supportsOakBoardBevel(tile: Pick<FloorTiling, 'surfaceMaterial' | 'pattern'>) {
+  return tile.surfaceMaterial === 'natural-oak' && (tile.pattern === 'herringbone' || tile.pattern === 'basket-weave');
+}
+
 /** One tessellation serves the drawn joint centrelines and the grout-separated tile faces. */
 export function patternedFloorTiles(tile: FloorTileRegion, origin: Point2D, faces: boolean): {
   positions: number[];
   uv: number[];
   indices: number[];
+  depthsMm?: number[];
   lines: Array<[Point2D, Point2D]>;
   issue?: string;
 } {
   const positions: number[] = [], uv: number[] = [], indices: number[] = [];
   const lines: Array<[Point2D, Point2D]> = [];
-  const result = { positions, uv, indices, lines };
+  const bevel = faces && supportsOakBoardBevel(tile)
+    ? Math.min(tile.woodEdgeBevelMm ?? 0, tile.tileWidth / 4, tile.tileHeight / 4) : 0;
+  const depthsMm: number[] | undefined = bevel > 0 ? [] : undefined;
+  const result = { positions, uv, indices, lines, ...(depthsMm && { depthsMm }) };
   const failure = (issue: string) => ({ positions: [], uv: [], indices: [], lines: [], issue });
   if (tile.polygon.length < 3) return result;
   const issue = patternedTileIssue(tile);
@@ -62,10 +70,9 @@ export function patternedFloorTiles(tile: FloorTileRegion, origin: Point2D, face
   if (((maxX - minX) / shortPitch + 1) * ((maxY - minY) / longPitch + 1) > LIMIT) return failure(limitIssue);
   const edges = new Set<string>();
   let cell = 0;
-  const add = (polygon: Pair[], texture: (p: Pair) => Pair, seed: Pair) => {
+  const add = (polygon: Pair[], texture: (p: Pair) => Pair, seed: Pair, depthAt?: (p: Pair) => number) => {
     const clipped = polygonClipping.intersection(coverage, [polygon]);
     const [seedX, seedY] = seed;
-    cell++;
     for (const [outline, ...holes] of clipped) {
       if (!outline || outline.length < 4) continue;
       if (faces) {
@@ -77,6 +84,7 @@ export function patternedFloorTiles(tile: FloorTileRegion, origin: Point2D, face
           positions.push(p.x, p.y);
           const [u, v] = texture(point);
           uv.push(seedX + u, seedY + v);
+          depthsMm?.push(depthAt?.(point) ?? 0);
         }
         const tris = earcut(flat.vertices, flat.holes);
         for (let i = 0; i < tris.length; i += 3)
@@ -95,14 +103,34 @@ export function patternedFloorTiles(tile: FloorTileRegion, origin: Point2D, face
   };
   const rectangle = (x: number, y: number, w: number, h: number, a: number, b: number, part: number) => {
     if (x > maxX || y > maxY || x + w < minX || y + h < minY) return;
+    cell++;
     const gap = faces ? halfGap : 0;
     const turned = (w > h) !== (width > height);
-    add([[x + gap, y + gap], [x + w - gap, y + gap], [x + w - gap, y + h - gap], [x + gap, y + h - gap]],
-      ([u, v]) => {
-        const s = (u - x) / w, t = (v - y) / h;
-        // U and V follow the board's own width and height as the layout turns it.
-        return turned ? [t, 1 - s] : [s, t];
-      }, tileSeed(a,b,part));
+    const texture = ([u, v]: Pair): Pair => {
+      const s = (u - x) / w, t = (v - y) / h;
+      // U and V follow the board's own width and height as the layout turns it.
+      return turned ? [t, 1 - s] : [s, t];
+    };
+    const seed = tileSeed(a, b, part);
+    const left = x + gap, top = y + gap, right = x + w - gap, bottom = y + h - gap;
+    const outer: Pair[] = [[left, top], [right, top], [right, bottom], [left, bottom]];
+    if (!depthsMm) {
+      add(outer, texture, seed);
+      return;
+    }
+    const inner: Pair[] = [[left + bevel, top + bevel], [right - bevel, top + bevel],
+      [right - bevel, bottom - bevel], [left + bevel, bottom - bevel]];
+    // The board sits 0.4 mm above the grout. Keep the chamfer above it.
+    const depth = .38 * Math.min(1, bevel / .75);
+    const depthAt = ([u, v]: Pair) => {
+      const distance = Math.min(u - left, right - u, v - top, bottom - v);
+      return depth * Math.max(0, Math.min(1, 1 - distance / bevel));
+    };
+    add(inner, texture, seed);
+    for (let edge = 0; edge < 4; edge++) {
+      const next = (edge + 1) % 4;
+      add([outer[edge]!, outer[next]!, inner[next]!, inner[edge]!], texture, seed, depthAt);
+    }
   };
 
   if (tile.pattern === 'herringbone') {
@@ -147,6 +175,7 @@ export function patternedFloorTiles(tile: FloorTileRegion, origin: Point2D, face
       const x = col * stepX, offset = Math.abs(col % 2) * jointFlat;
       for (let row = Math.ceil((minY - h - offset) / stepY); row * stepY + offset - h < maxY; row++) {
         if (cell > LIMIT) return failure(limitIssue);
+        cell++;
         const y = row * stepY + offset;
         add([[x - a, y], [x - b, y - h], [x + b, y - h], [x + a, y], [x + b, y + h], [x - b, y + h]],
           ([u, v]) => [((u - x) / a + 1) / 2, ((v - y) / h + 1) / 2], tileSeed(col,row,0));

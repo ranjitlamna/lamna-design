@@ -233,7 +233,7 @@ interface BlenderRoom {
   floorTilings?: (NonNullable<Space['floorTilings']>[number] & {
     legacyFullRoomBoardLayout?: true;
     coverageMesh?: ReturnType<typeof floorTileCoverageMesh>;
-    faces?: Pick<ReturnType<typeof patternedFloorTiles>, 'positions' | 'uv' | 'indices'>;
+    faces?: Pick<ReturnType<typeof patternedFloorTiles>, 'positions' | 'uv' | 'indices' | 'depthsMm'>;
   })[];
   worktops?: Array<Pick<NonNullable<Space['worktops']>[number], 'id' | 'polygon' | 'cutouts' | 'topZ' | 'thickness' | 'material' | 'materialId' | 'edgeProfile' | 'finishRotationDeg' | 'finishRepeat' | 'renderRoughness' | 'renderEdgeRoughness' | 'renderBaseColor' | 'stoneReliefPercent' | 'renderSubsurfaceMm'> & { color: string; materialName?: string; albedo?: string; roughnessMap?: string; normalMap?: string; metallic?: number; clearcoat?: number; profileMesh?: ReturnType<typeof ogeeWorktopMesh> }>;
   lights: BlenderLight[];
@@ -858,8 +858,10 @@ export function projectStateToScene(
         .map(({ cutouts, ...tile }) => {
           const resolved = { ...tile, ...(cutouts && { coverageMesh: floorTileCoverageMesh({ ...tile, cutouts }) }) };
           if (!tile.pattern || tile.pattern === 'grid' || tile.pattern === 'running-bond') return resolved;
-          const { positions, uv, indices } = patternedFloorTiles({ ...tile, cutouts }, tile.origin, true);
-          return { ...resolved, ...(indices.length && { faces: { positions, uv, indices } }) };
+          const { positions, uv, indices, depthsMm } = patternedFloorTiles({ ...tile, cutouts }, tile.origin, true);
+          return { ...resolved, ...(indices.length && {
+            faces: { positions, uv, indices, ...(depthsMm && { depthsMm }) },
+          }) };
         }),
       worktops: [...worktops, ...automaticWorktops].map(top => {
         const stock = automaticWorktops.includes(top) ? stockSurface(top.material) : undefined;

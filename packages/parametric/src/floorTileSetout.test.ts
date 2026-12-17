@@ -98,3 +98,44 @@ it.each([['herringbone', 299, 74], ['basket-weave', 299, 74]] as const)(
     }
   }
 );
+
+it.each(['herringbone', 'basket-weave'] as const)(
+  'chamfers %s oak faces while preserving coverage, grain scale, and drawing joints',
+  (pattern) => {
+    const tile = { ...area, pattern, surfaceMaterial: 'natural-oak' as const, tileWidth: 299, tileHeight: 74,
+      grout: 1, rotation: 37, cutouts: [[{ x: 250, y: 250 }, { x: 400, y: 250 }, { x: 400, y: 400 }, { x: 250, y: 400 }]] };
+    const origin = tileJointOrigin(tile);
+    const flat = patternedFloorTiles(tile, origin, true);
+    const beveled = { ...tile, woodEdgeBevelMm: .75 };
+    const mesh = patternedFloorTiles(beveled, origin, true);
+    expect(mesh.issue).toBeUndefined();
+    expect(flat.depthsMm).toBeUndefined();
+    expect(patternedFloorTiles({ ...tile, woodEdgeBevelMm: 0 }, origin, true)).toEqual(flat);
+    expect(patternedFloorTiles(beveled, origin, false)).toEqual(patternedFloorTiles(tile, origin, false));
+    const depths = mesh.depthsMm!;
+    expect(depths.length).toEqual(mesh.positions.length / 2);
+    expect(Math.min(...depths)).toBe(0);
+    expect(Math.max(...depths)).toBeCloseTo(.38);
+    expect(depths.every(depth => depth < .4)).toBe(true);
+
+    function coverage({ positions, indices, uv }: typeof flat) {
+      let total = 0;
+      for (let i = 0; i < indices.length; i += 3) {
+        const a = 2 * indices[i]!, b = 2 * indices[i + 1]!, c = 2 * indices[i + 2]!;
+        const x1 = positions[b]! - positions[a]!, y1 = positions[b + 1]! - positions[a + 1]!;
+        const x2 = positions[c]! - positions[a]!, y2 = positions[c + 1]! - positions[a + 1]!;
+        const det = x1 * y2 - x2 * y1;
+        expect(det).toBeLessThanOrEqual(1e-6);
+        total -= det / 2;
+        if (Math.abs(det) < 1e-5) continue;
+        const u1 = uv[b]! - uv[a]!, u2 = uv[c]! - uv[a]!;
+        expect(Math.hypot((u1 * y2 - u2 * y1) / det, (x1 * u2 - x2 * u1) / det))
+          .toBeCloseTo(1 / (tile.tileWidth + tile.grout), 8);
+      }
+      return total;
+    }
+    expect(mesh.indices.length).toBeGreaterThan(flat.indices.length);
+    expect(coverage(mesh)).toBeCloseTo(coverage(flat), 5);
+    expect(patternedFloorTiles({ ...beveled, surfaceMaterial: 'ceramic' }, origin, true).depthsMm).toBeUndefined();
+  }
+);
