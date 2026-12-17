@@ -1595,7 +1595,7 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
 
 def reset_scene():
     for collection in tuple(bpy.data.collections):
-        if collection.get('lamna_globe_shadow_exclusion'):
+        if collection.get('lamna_fixture_shadow_exclusion') or collection.get('lamna_globe_shadow_exclusion'):
             bpy.data.collections.remove(collection)
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.object.delete(use_global=False)
@@ -4129,6 +4129,22 @@ def add_recessed_catalog_lens(obj, shade, bulb, width, height, depth, rgb, outpu
     return True
 
 
+def supports_fixture_shadow_linking():
+    return (
+        bpy.context.scene.render.engine == 'CYCLES'
+        and bpy.types.Object.bl_rna.properties.get('light_linking') is not None
+        and bpy.types.Collection.bl_rna.properties.get('collection_objects') is not None
+    )
+
+
+def exclude_fixture_body_from_emitter(emitter, body):
+    blockers = bpy.data.collections.new(emitter.name + ' fixture shadow exclusion')
+    blockers['lamna_fixture_shadow_exclusion'] = True
+    blockers.objects.link(body)
+    blockers.collection_objects[0].light_linking.link_state = 'EXCLUDE'
+    emitter.light_linking.blocker_collection = blockers
+
+
 def add_architectural_light(fixture, presets, sequence, fixture_output=1, use_ies=True):
     housing = fixture['housing']
     x, y, z = (float(fixture[k]) / 1000 for k in ('x', 'z', 'y'))
@@ -4183,8 +4199,8 @@ def add_architectural_light(fixture, presets, sequence, fixture_output=1, use_ie
 
     if is_round:
         mount_height = mini_mount if swivel_mini else height
-        cylinder(style + ' housing', (x, y, z - mount_height / 2), depth / 2, mount_height,
-                 make_pbr_material('Downlight housing', dark if style == 'mini-spot' else '#e8e8e5', .42))
+        body = cylinder(style + ' housing', (x, y, z - mount_height / 2), depth / 2, mount_height,
+                        make_pbr_material('Downlight housing', dark if style == 'mini-spot' else '#e8e8e5', .42))
     else:
         casing = housing.get('tiltedCasing')
         center_z = casing['centerZ'] / 1000 if casing else -height / 2
@@ -4294,8 +4310,13 @@ def add_architectural_light(fixture, presets, sequence, fixture_output=1, use_ie
                 if direction.length_squared > 1e-12:
                     emitter.rotation_euler = direction.to_track_quat('-Z', 'Y').to_euler()
             has_ies = attach_ies(emitter, fixture, presets, sequence, use_ies)
-            if fixture.get('normalizeBeamFlux') and not has_ies:
-                normalize_spotlight_power(emitter.data)
+            if fixture.get('normalizeBeamFlux'):
+                if not has_ies:
+                    normalize_spotlight_power(emitter.data)
+                # The rated beam already describes flux leaving the aperture.
+                # Keep the housing in the path of other fixtures and daylight.
+                if style == 'cob-downlight' and supports_fixture_shadow_linking():
+                    exclude_fixture_body_from_emitter(emitter, body)
 
 
 def dielectric_interface_reflectance(cosine, ior):
@@ -5158,11 +5179,7 @@ def build_scene(scene, use_ies=True):
     for fitting in room.get('fittings', []):
         add_catalogue_hinge(fitting)
 
-    can_link_globe_shadows = (
-        bpy.context.scene.render.engine == 'CYCLES'
-        and bpy.types.Object.bl_rna.properties.get('light_linking') is not None
-        and bpy.types.Collection.bl_rna.properties.get('collection_objects') is not None
-    )
+    can_link_globe_shadows = supports_fixture_shadow_linking()
     for item in room.get('furniture', []):
         lamp_output = fixture_output * float(fixture_overrides.get(item['id'], 100)) / 100
         if item.get('supplier'):
@@ -5413,11 +5430,7 @@ def build_scene(scene, use_ies=True):
                     # analytic area supplies soft light and should not appear as a disk.
                     light.visible_transmission = False
                     if globe_shadow_linking:
-                        blockers = bpy.data.collections.new(name + ' bulb shadow exclusion')
-                        blockers['lamna_globe_shadow_exclusion'] = True
-                        blockers.objects.link(obj)
-                        blockers.collection_objects[0].light_linking.link_state = 'EXCLUDE'
-                        light.light_linking.blocker_collection = blockers
+                        exclude_fixture_body_from_emitter(light, obj)
                 if item.get('iesText') and use_ies and not downward_area:
                     light.rotation_euler.z = obj.rotation_euler.z
                     attach_ies(light, {'iesText': item['iesText'], 'normalizeBeamFlux': True},

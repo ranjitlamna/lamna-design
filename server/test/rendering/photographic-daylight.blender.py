@@ -1001,6 +1001,34 @@ for beam in (12, 36, 72):
     assert abs(photometric_power(explicit) - 3) < 1e-5
 
 
+renderer.reset_scene()
+rated_cob = {
+    'x': 1200, 'y': 2900, 'z': 1400, 'power': 2, 'kind': 'recessed', 'beamDeg': 68,
+    'normalizeBeamFlux': True, 'normalizeLuminousOutput': True,
+    'housing': {'style': 'cob-downlight', 'width': 78, 'depth': 78, 'height': 20,
+                'angle': 0, 'area': False, 'points': [{'x': 0, 'y': 0}],
+                'optic': {'lensRadiusMm': 25.74, 'rimRadiusMm': 35, 'recessMm': 3.5}},
+}
+previous_engine = bpy.context.scene.render.engine
+bpy.context.scene.render.engine = 'CYCLES'
+for x, rated in ((1200, True), (1800, True), (2400, False)):
+    renderer.add_architectural_light({**rated_cob, 'x': x, 'normalizeBeamFlux': rated}, {}, x)
+emitters = sorted((obj for obj in bpy.data.objects if obj.type == 'LIGHT'), key=lambda obj: obj.location.x)
+housings = sorted((obj for obj in bpy.data.objects if obj.name.startswith('cob-downlight housing')),
+                  key=lambda obj: obj.location.x)
+assert len(emitters) == len(housings) == 3
+for emitter, housing in zip(emitters[:2], housings[:2]):
+    blockers = emitter.light_linking.blocker_collection
+    # Keep the other fixtures in each beam's shadow calculation.
+    assert list(blockers.objects) == [housing]
+    assert blockers.collection_objects[0].light_linking.link_state == 'EXCLUDE'
+    assert housing.visible_shadow
+assert emitters[2].light_linking.blocker_collection is None
+renderer.reset_scene()
+assert not any(col.get('lamna_fixture_shadow_exclusion') for col in bpy.data.collections)
+bpy.context.scene.render.engine = previous_engine
+
+
 ies = ('IESNA:LM-63-2002\nTILT=NONE\n1 -1 1 3 3 1 2 0 0 0\n1 1 10\n'
        '0 45 90\n0 180 360\n40 850 0\n40 20 0\n40 850 0\n')
 uniform_profile = [float(v) for v in '1 -1 1 2 1 1 2 0 0 0 1 1 10 0 90 0 100 100'.split()]
