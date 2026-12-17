@@ -5852,6 +5852,10 @@ def add_presentation_fill(scene_data, rw, rd, rh, fill_ratio, interior_eevee_day
             width, height = pane['width'] / 1000, pane['height'] / 1000
             if min(width, height) <= 0:
                 continue
+            use_portal = uses_window_sky(lighting)
+            if use_portal and bpy.context.scene.world.cycles.sampling_method == 'NONE':
+                has_skylight = True
+                continue
             center, inward = window_aperture(pane, eye, outline, rh)
             # EEVEE's aperture light models transmitted skylight, so place it
             # inside the pane. The outdoor sun still uses the glazing shadow pass.
@@ -5862,7 +5866,7 @@ def add_presentation_fill(scene_data, rw, rd, rh, fill_ratio, interior_eevee_day
             source.rotation_euler = inward.to_track_quat('-Z', 'Y').to_euler()
             source.data.shape = 'RECTANGLE'
             source.data.size, source.data.size_y = width * .94, height * .94
-            if uses_window_sky(lighting):
+            if use_portal:
                 source.name = 'Window sky portal'
                 source.data.energy = 0
                 if hasattr(source.data.cycles, 'is_portal'):
@@ -6188,6 +6192,8 @@ def configure_world(scene, interior_eevee_daylight=False, *, allow_high_detail_b
     merged = {**preset, **{k: v for k, v in lighting.items() if v is not None}}
 
     world = bpy.context.scene.world
+    if bpy.context.scene.render.engine == 'CYCLES':
+        world.cycles.sampling_method = 'AUTOMATIC'
     world.use_nodes = True
     nodes = world.node_tree.nodes
     links = world.node_tree.links
@@ -6302,6 +6308,7 @@ def configure_world(scene, interior_eevee_daylight=False, *, allow_high_detail_b
                 links.new(glass_path.outputs[0], visible_path.inputs[1])
                 camera_path = visible_path.outputs[0]
                 if merged.get('backdropReflections'):
+                    reflection_image = backdrop_image
                     if sky_image != original_sky and (backdrop_image == original_sky or standard_backdrop == original_sky):
                         # Keep the photographic sun visible through the window.
                         # Its removed radiance must not return in reflected paths.
@@ -6311,6 +6318,19 @@ def configure_world(scene, interior_eevee_daylight=False, *, allow_high_detail_b
                         if vector.is_linked:
                             links.new(vector.links[0].from_socket, filtered_backdrop.inputs['Vector'])
                         reflection_color = environment_chroma(nodes, links, filtered_backdrop.outputs['Color'], backdrop_chroma)
+                        reflection_image = sky_image
+                    shares_sky_radiance = (
+                        reflection_image == sky_image
+                        and math.isclose(reflected_backdrop_strength, bg.inputs['Strength'].default_value, rel_tol=1e-6)
+                        and merged.get('backdropRotationDeg', 0) % 360 == merged.get('environmentRotationDeg', 0) % 360
+                        and not merged.get('backdropElevationDeg')
+                        and backdrop_chroma == sky_colour
+                    )
+                    if not shares_sky_radiance:
+                        # Direct environment samples combine closures before evaluating
+                        # the world shader. Sample through the BSDF instead so the
+                        # independently exposed glossy paths get the authored radiance.
+                        world.cycles.sampling_method = 'NONE'
                     # A visible specular chain can include glazing between the
                     # reflector and the sky. Keep diffuse bounces on the light sky.
                     glossy = nodes.new('ShaderNodeMath')

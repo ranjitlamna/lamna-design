@@ -695,6 +695,24 @@ for engine in ('BLENDER_EEVEE', 'CYCLES'):
     assert ray.outputs['Glossy Depth'].is_linked == (engine == 'CYCLES')
     assert ray.outputs['Diffuse Depth'].is_linked == (engine == 'CYCLES')
 
+# Direct world sampling cannot evaluate an independent reflection image per closure.
+linked = {**physical_day['lighting'], 'hdri': 'park.hdr', 'backdropHdri': 'park.hdr',
+          'backdropReflections': True, 'hdriStrength': 1, 'backdropExposure': 2,
+          'backdropReflectionExposure': 0, 'sun': {'strength': 0}}
+for override in ({'backdropReflectionExposure': 1}, {'backdropRotationDeg': 30},
+                 {'backdropElevationDeg': 1}, {'backdropColorPercent': 80},
+                 {'backdropHdri': 'courtyard.hdr'}, {}):
+    renderer.reset_scene()
+    renderer.configure_world({'lighting': {**linked, **override}})
+    scene = bpy.context.scene
+    assert scene.world.cycles.sampling_method == ('NONE' if override else 'AUTOMATIC')
+    assert renderer.add_presentation_fill(physical_day, 4, 4, 2.8, 0)
+    portals = [obj for obj in scene.objects if obj.type == 'LIGHT' and obj.data.cycles.is_portal]
+    assert len(portals) == (0 if override else 1)
+    renderer.configure_world({'lighting': linked})
+    assert scene.world.cycles.sampling_method == 'AUTOMATIC'
+
+
 renderer.configure_world({'lighting': {'hdri':'park.hdr', 'backdropHdri':'park.hdr',
     'environmentRotationDeg': 30, 'backdropRotationDeg': -40}})
 world_nodes = bpy.context.scene.world.node_tree.nodes
