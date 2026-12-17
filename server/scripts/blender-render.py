@@ -6031,6 +6031,13 @@ def add_sun(sun_cfg, diameter_deg=0.53):
     sun.rotation_euler = (-toward_sun).to_track_quat('-Z', 'Y').to_euler()
 
 
+HIGH_DETAIL_BACKDROPS = {
+    'city-night.hdr': 'city-night-8k.exr',
+    'courtyard.hdr': 'residential-garden-8k.exr',
+    'suburban-garden.hdr': 'suburban-garden-8k.hdr',
+}
+
+
 def load_environment_image(hdri_name, *, backdrop=False):
     hdri_dir = os.environ.get("HDRI_DIR", "")
     if hdri_name and os.path.basename(hdri_name) == hdri_name and hdri_name.lower().endswith(('.hdr', '.exr')):
@@ -6038,7 +6045,7 @@ def load_environment_image(hdri_name, *, backdrop=False):
         candidates = [os.path.join(hdri_dir, hdri_name)] if hdri_dir else []
         # Keep the live editor on its lightweight HDR, and use the same panorama
         # at photographic resolution for the background and material reflections.
-        if backdrop and hdri_name == 'city-night-8k.exr':
+        if backdrop and hdri_name in HIGH_DETAIL_BACKDROPS.values():
             candidates.append(os.path.join(script_dir, 'lighting-hq', hdri_name))
         elif hdri_name in ('park.hdr', 'courtyard.hdr', 'city-night.hdr') or (backdrop and hdri_name == 'night.hdr'):
             candidates.append(os.path.join(script_dir, 'lighting-hq', hdri_name[:-4] + '.exr'))
@@ -6246,9 +6253,10 @@ def configure_world(scene, interior_eevee_daylight=False, *, allow_high_detail_b
     backdrop_name = merged.get('backdropHdri')
     standard_backdrop = load_environment_image(backdrop_name, backdrop=True)
     backdrop_image = standard_backdrop
-    if (allow_high_detail_backdrop and merged.get('highDetailBackdrop') and backdrop_name == 'city-night.hdr'
+    high_detail_name = HIGH_DETAIL_BACKDROPS.get(backdrop_name)
+    if (allow_high_detail_backdrop and merged.get('highDetailBackdrop') and high_detail_name
             and bpy.context.scene.render.engine == 'CYCLES'):
-        backdrop_image = load_environment_image('city-night-8k.exr', backdrop=True) or standard_backdrop
+        backdrop_image = load_environment_image(high_detail_name, backdrop=True) or standard_backdrop
     if backdrop_image is None and sky_image != original_sky and original_sky is not None:
         backdrop_image = original_sky
         merged['backdropExposure'] = math.log2(max(float(merged.get('hdriStrength', 1)), 1e-10))
@@ -6325,13 +6333,18 @@ def configure_world(scene, interior_eevee_daylight=False, *, allow_high_detail_b
                     if sky_image != original_sky and (backdrop_image == original_sky or standard_backdrop == original_sky):
                         # Keep the photographic sun visible through the window.
                         # Its removed radiance must not return in reflected paths.
-                        filtered_backdrop = nodes.new('ShaderNodeTexEnvironment')
-                        filtered_backdrop.image = sky_image
+                        reflection_image = sky_image
+                    elif (high_detail_name and backdrop_name != 'city-night.hdr' and standard_backdrop is not None
+                          and backdrop_image != standard_backdrop):
+                        # Daylight backdrop resolution does not alter lighting or reflected radiance.
+                        reflection_image = standard_backdrop
+                    if reflection_image != backdrop_image:
+                        reflection_tex = nodes.new('ShaderNodeTexEnvironment')
+                        reflection_tex.image = reflection_image
                         vector = backdrop_tex.inputs['Vector']
                         if vector.is_linked:
-                            links.new(vector.links[0].from_socket, filtered_backdrop.inputs['Vector'])
-                        reflection_color = environment_chroma(nodes, links, filtered_backdrop.outputs['Color'], backdrop_chroma)
-                        reflection_image = sky_image
+                            links.new(vector.links[0].from_socket, reflection_tex.inputs['Vector'])
+                        reflection_color = environment_chroma(nodes, links, reflection_tex.outputs['Color'], backdrop_chroma)
                     shares_sky_radiance = (
                         reflection_image == sky_image
                         and math.isclose(reflected_backdrop_strength, bg.inputs['Strength'].default_value, rel_tol=1e-6)

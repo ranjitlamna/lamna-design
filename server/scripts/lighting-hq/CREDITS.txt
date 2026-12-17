@@ -20,3 +20,7 @@ Bund panorama by Greg Zaal, Poly Haven, CC0. The renderer uses the 4K source
 for standard exterior backdrops and environment lighting. The web preview uses the 1K version.
 city-night-8k.exr is the original 8K file used for the optional high-detail native still backdrop.
 https://polyhaven.com/a/shanghai_bund
+
+residential-garden-8k.exr and suburban-garden-8k.hdr are the original 8K
+Poly Haven files for high-detail still backdrops. They are CC0 and leave
+the standard daylight maps in use for lighting and reflection.

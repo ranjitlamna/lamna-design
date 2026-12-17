@@ -756,6 +756,38 @@ finally:
     for test_image in (standard_sky, high_detail_sky, filtered_sky):
         bpy.data.images.remove(test_image)
 
+garden = bpy.data.images.new('Regression standard garden panorama', 32, 16)
+garden_high = bpy.data.images.new('Regression high-detail garden panorama', 64, 32)
+filtered_garden = bpy.data.images.new('Regression garden without compact source', 32, 16)
+try:
+    renderer.diffuse_sky_image = lambda _: filtered_garden
+    for backdrop, asset in (
+            ('courtyard.hdr', 'residential-garden-8k.exr'),
+            ('suburban-garden.hdr', 'suburban-garden-8k.hdr')):
+        renderer.load_environment_image = lambda name, **_: {
+            backdrop: garden, asset: garden_high,
+        }.get(name)
+        for strip_sun, allow_high_detail in ((False, True), (True, True), (False, False)):
+            renderer.configure_world({'lighting': {
+                'hdri': backdrop, 'backdropHdri': backdrop, 'highDetailBackdrop': True,
+                'backdropReflections': True, 'removeSkySun': strip_sun,
+                'backdropExposure': 2, 'backdropReflectionExposure': 0,
+            }}, allow_high_detail_backdrop=allow_high_detail)
+            tree = bpy.context.scene.world.node_tree
+            mix = tree.nodes.get('World Output').inputs['Surface'].links[0].from_node
+            reflection_mix = mix.inputs[1].links[0].from_node
+            assert background_image(mix.inputs[2].links[0].from_node) == (
+                garden_high if allow_high_detail else garden)
+            for branch in (1, 2):
+                assert background_image(reflection_mix.inputs[branch].links[0].from_node) == (
+                    filtered_garden if strip_sun else garden)
+finally:
+    renderer.load_environment_image = load_environment_image
+    renderer.diffuse_sky_image = diffuse_sky_image
+    for test_image in (garden, garden_high, filtered_garden):
+        bpy.data.images.remove(test_image)
+
+
 for colour in (0, 50, 100):
     renderer.configure_world({'lighting': {'hdri': 'park.hdr', 'backdropHdri': 'night.hdr',
         'skyColorPercent': colour, 'hdriStrength': 2, 'backdropExposure': -2}})

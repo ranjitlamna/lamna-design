@@ -126,6 +126,7 @@ const BACKDROPS = [
   ['city-night.hdr', 'City skyline at night'],
 ] as const;
 type Backdrop = (typeof BACKDROPS)[number][0];
+const HIGH_DETAIL_BACKDROPS = new Set<Backdrop>(['city-night.hdr', 'courtyard.hdr', 'suburban-garden.hdr']);
 
 type RenderPreset = {
   id: string;
@@ -472,7 +473,7 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
       ...(hasFixtureBalance && { fixtureOutputOverrides }),
       ...(hasConnectedFixtureBalance && { connectedFixtureOutputOverrides }),
       ...(backdrop && { backdropHdri: backdrop, backdropExposure, ...(backdropRotation && { backdropRotationDeg: backdropRotation }),
-        ...(backdrop === 'city-night.hdr' && highDetailBackdrop && { highDetailBackdrop: true as const }),
+        ...(HIGH_DETAIL_BACKDROPS.has(backdrop) && highDetailBackdrop && { highDetailBackdrop: true as const }),
         ...(backdropColorPercent < 100 && { backdropColorPercent }),
         ...(backdropElevation && { backdropElevationDeg: backdropElevation }),
         ...(independentBackdropExposure && { independentBackdropExposure }),
@@ -1465,13 +1466,13 @@ export function RenderPanel({ designId, inTray = false, lightingTab = false }: P
           </select>
         </label>
         {backdrop && <>
-          {backdrop === 'city-night.hdr' && engine !== 'eevee' && (
+          {HIGH_DETAIL_BACKDROPS.has(backdrop) && engine !== 'eevee' && (
             <label className="flex items-start gap-2 text-[11px] text-slate-600">
               <input type="checkbox" checked={highDetailBackdrop} onChange={event => {
                 setHighDetailBackdrop(event.target.checked);
                 setActivePresetId(null);
               }} />
-              High-detail skyline in stills
+              {backdrop === 'city-night.hdr' ? 'High-detail skyline in stills' : 'High-detail backdrop in stills'}
             </label>
           )}
           <NumberField label="Backdrop exposure" unit="EV" value={backdropExposure} min={-BACKDROP_EXPOSURE_LIMIT_EV} max={BACKDROP_EXPOSURE_LIMIT_EV} step={.25}
