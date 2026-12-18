@@ -78,15 +78,98 @@ export function curtainGatherForWidth(width: number, depth: number, closedWidth:
   return gather;
 }
 
-export function bedLinenMesh(kind: BedLinen, panel: CurtainPanel = 'left', gather = 1, foldStyle?: CurtainFold): LinenMesh {
+type CurtainHeading = { width: number; depth: number; closedWidth: number };
+
+export function curtainLinenMesh(part: {
+  size: readonly [number, number, number];
+  curtainPanel?: CurtainPanel;
+  curtainGather?: number;
+  curtainFold?: CurtainFold;
+  curtainClosedWidth?: number;
+}): LinenMesh {
+  const [width, , depth] = part.size;
+  const closedWidth = part.curtainClosedWidth;
+  return bedLinenMesh('curtain', part.curtainPanel, part.curtainGather, part.curtainFold,
+    closedWidth !== undefined && closedWidth > width && width > 0 && depth > 0
+      ? { width, depth, closedWidth } : undefined);
+}
+
+function fittedCurtainHeading(columns: number, rows: number, hand: number, gather: number,
+  foldStyle: CurtainFold | undefined, { width, depth, closedWidth }: CurtainHeading) {
+  const sections = Array.from({ length: rows + 1 }, (_, row) => Array.from({ length: columns + 1 }, (_, column) =>
+    curtainSection(2 * column / columns - 1, row / rows, hand, gather, foldStyle)));
+  let nearest = 0, farthest = 0;
+  for (const section of sections) {
+    for (const { z } of section) {
+      nearest = Math.min(nearest, z);
+      farthest = Math.max(farthest, z);
+    }
+  }
+
+  const headingRows = Math.ceil(rows * .30);
+  return sections.slice(0, headingRows).map((section, row) => {
+    let previous = curtainSection(-1, row / rows, hand, 1, foldStyle);
+    let targetWidth = 0;
+    for (let column = 1; column <= columns; column++) {
+      const current = curtainSection(2 * column / columns - 1, row / rows, hand, 1, foldStyle);
+      targetWidth += Math.hypot((current.x - previous.x) * closedWidth, (current.z - previous.z) * depth);
+      previous = current;
+    }
+
+    // Take up the heading fabric between the existing carriers. They sit at
+    // 12% of the projected panel width and stay at their original depth.
+    const pleat = section.map(({ x }, column) => {
+      const carrier = x / .12;
+      const interval = Math.floor(carrier);
+      const position = carrier - interval;
+      const edge = Math.min(1, Math.min(column, columns - column) / (columns * .12));
+      return hand * (Math.abs(interval) % 2 ? -1 : 1) * Math.sin(10 * Math.PI * position)
+        * Math.sin(Math.PI * position) * edge * edge * (3 - 2 * edge);
+    });
+    const developedWidth = (amount: number) => {
+      let length = 0;
+      for (let column = 1; column <= columns; column++) {
+        const a = section[column - 1]!, b = section[column]!;
+        const displacement = amount * (pleat[column]! - pleat[column - 1]!);
+        length += Math.hypot((b.x - a.x) * width, (b.z - a.z + displacement) * depth);
+      }
+      return length;
+    };
+    let amount = 0;
+    if (developedWidth(0) < targetWidth) {
+      // Do not increase the panel's overall projection toward the window or room.
+      let limit = .20 * Math.min(1, (headingRows - row) / (rows * .10));
+      for (const [column, { z }] of section.entries()) {
+        const direction = pleat[column]!;
+        if (direction > 0) limit = Math.min(limit, (farthest - z) / direction);
+        if (direction < 0) limit = Math.min(limit, (nearest - z) / direction);
+      }
+      let low = 0, high = limit;
+      for (let i = 0; i < 18; i++) {
+        const mid = (low + high) / 2;
+        if (developedWidth(mid) < targetWidth) low = mid;
+        else high = mid;
+      }
+      amount = high;
+    }
+    return section.map(({ z }, column) => z + amount * pleat[column]!);
+  });
+}
+
+export function bedLinenMesh(kind: BedLinen, panel: CurtainPanel = 'left', gather = 1, foldStyle?: CurtainFold,
+  heading?: CurtainHeading): LinenMesh {
   const isCurtain = kind === 'curtain';
-  const key = isCurtain ? [panel, gather, foldStyle ?? 'relaxed'].join(':') : kind;
+  const fitHeading = isCurtain && gather > 1 ? heading : undefined;
+  const key = isCurtain ? [panel, gather, foldStyle ?? 'relaxed', fitHeading?.width, fitHeading?.depth,
+    fitHeading?.closedWidth].join(':') : kind;
   const cache = isCurtain ? curtainSurfaces : surfaces;
   const cached = cache.get(key);
   if (cached) return cached;
   const positions: number[] = [], indices: number[] = [];
-  const nx = isCurtain ? Math.max(48, Math.min(144, Math.ceil(48 * gather))) : 48;
+  const baseColumns = isCurtain ? Math.max(48, Math.min(144, Math.ceil(48 * gather))) : 48;
+  const nx = fitHeading ? baseColumns * 3 : baseColumns;
   const nz = isCurtain ? 60 : 36;
+  const headerDepth = fitHeading && fittedCurtainHeading(nx, nz, panel === 'left' ? 1 : -1, gather, foldStyle, fitHeading);
   // Two skins share their perimeter strip. The turned hem remains visible in low views.
   for (const lower of [false, true]) {
     for (let row = 0; row <= nz; row++) {
@@ -127,7 +210,7 @@ export function bedLinenMesh(kind: BedLinen, panel: CurtainPanel = 'left', gathe
           const section = curtainSection(u, drop, hand, gather, foldStyle);
           x = section.x;
           y = -.496 * v + (foldStyle === 'wave' ? 0 : .004 * Math.pow(drop, 4) * (1 + .75 * Math.sin(6.3 * u + hand)));
-          z = section.z - (lower ? .014 : 0);
+          z = (headerDepth?.[row]?.[col] ?? section.z) - (lower ? .014 : 0);
         } else if (kind === 'fold') {
           x = u * (.495 - .012 * Math.pow(v, 8));
           z = v * (.493 - .012 * Math.pow(u, 8));

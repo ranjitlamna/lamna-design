@@ -208,7 +208,7 @@ import {
   panelEdgeBandSurface,
   panelFinishKey,
   type PanelSolid,
-  bedLinenMesh,
+  bedLinenMesh, curtainLinenMesh,
   drapedLinenMesh,
   type FurniturePart,
   type BedLinen,
@@ -3092,14 +3092,15 @@ function CurtainViewportMaterial({ part }: { part: FurniturePart }) {
 }
 
 function CurtainViewportGeometry({ part }: { part: FurniturePart }) {
-  const { curtainPanel, curtainGather, curtainFold } = part;
+  const { curtainPanel, curtainGather, curtainFold, curtainClosedWidth } = part;
   const [width, height, depth] = part.size;
   const geometry = useMemo(() => {
-    const sheet = curtainViewportSheet(bedLinenMesh('curtain', curtainPanel, curtainGather, curtainFold));
+    const sheet = curtainViewportSheet(curtainLinenMesh({ size: [width, height, depth],
+      curtainPanel, curtainGather, curtainFold, curtainClosedWidth }));
     const mesh = clothGeometry(sheet);
     mesh.setAttribute('uv', new THREE.BufferAttribute(curtainWeaveUv(sheet, [width, height, depth]), 2));
     return mesh;
-  }, [curtainPanel, curtainGather, curtainFold, width, height, depth]);
+  }, [curtainPanel, curtainGather, curtainFold, curtainClosedWidth, width, height, depth]);
   useEffect(() => () => geometry.dispose(), [geometry]);
   return <primitive object={geometry} attach="geometry" />;
 }

@@ -647,6 +647,7 @@ export interface FurniturePart {
   curtainYarnWidthPercent?: number;
   curtainPanel?: CurtainPanel;
   curtainGather?: number;
+  curtainClosedWidth?: number;
   sheen?: number;
   emission?: number;
   lightBulb?: { lumens: number; radiusMm: number; downwardArea?: true; opalDiffuser?: true; recessedAperture?: { widthMm: number; depthMm: number; centerInsetMm: number } };
@@ -986,8 +987,12 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
             placed.curtainYarnWidthPercent = item.curtainYarnWidthPercent;
           }
           placed.curtainPanel = x < 0 ? 'left' : 'right';
-          const gather = curtainGatherForWidth(placed.size[0], placed.size[2], curtainPanelWidth(w * sx, 0), placed.curtainPanel, placed.curtainFold);
-          if (gather > 1) placed.curtainGather = gather;
+          const closedWidth = curtainPanelWidth(w * sx, 0);
+          const gather = curtainGatherForWidth(placed.size[0], placed.size[2], closedWidth, placed.curtainPanel, placed.curtainFold);
+          if (gather > 1) {
+            placed.curtainGather = gather;
+            placed.curtainClosedWidth = closedWidth;
+          }
         }
         placed.emission = p.emission;
         placed.finish = p.finish ?? placed.finish;

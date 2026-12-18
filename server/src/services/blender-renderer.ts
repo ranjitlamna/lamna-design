@@ -16,7 +16,7 @@ import { readShotBlendReceipt, shotBlendPath, type ShotBlendReceipt } from './re
 import { ArchitecturalLightStyleSchema, BeamSchema, CatalogAccessoryRefSchema, ColumnSchema, DecorInstanceSchema, FillerSchema, FinishSampleSizeSchema, SpaceSchema, StairSchema, SweepSolidSchema, TileFinishSchema, type DecorInstance } from '@lamna/types';
 import { architecturalLightGeometry, isDirectionalLinearProfile, computeStair, moduleFittingPlacements, moduleRunnerPlacements, ogeeWorktopMesh, panelsOf, stairMonoStringerDropMm, stairTreadFront, wallLength } from '@lamna/parametric';
 import { linkedMassingWorktop, projectMassingWorktopFinish, supportsBackSilveredMirror, supportsMassingFinishRepeat } from '@lamna/parametric';
-import { bedLinenMesh, drapedLinenMesh, builtInFurnitureModelUrl, furnitureModelUrl, furnitureModelFit, catalogFurnitureParts, furnitureLampSettings, supportsPendantPhotometry, supplierLampOptics, supplierUpholstery, supplierThrowUpholstery, supportsCeramicGlaze, supportsPorcelainBody, CERAMIC_GLAZE, supplierTabletopVarnish, furnitureSubject, type FurniturePart } from '@lamna/parametric';
+import { bedLinenMesh, curtainLinenMesh, drapedLinenMesh, builtInFurnitureModelUrl, furnitureModelUrl, furnitureModelFit, catalogFurnitureParts, furnitureLampSettings, supportsPendantPhotometry, supplierLampOptics, supplierUpholstery, supplierThrowUpholstery, supportsCeramicGlaze, supportsPorcelainBody, CERAMIC_GLAZE, supplierTabletopVarnish, furnitureSubject, type FurniturePart } from '@lamna/parametric';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -840,7 +840,7 @@ export function projectStateToScene(
         return parts.length ? [{ id: d.id, supplier, ...(iesText && { iesText }), ...(lampOptics?.lumens && { lampOptics }),
           ...(lampKelvin !== undefined && { lampKelvin }), parts: parts.map(part =>
           part.linen ? { ...part, linen: part.linen === 'relaxed-duvet' ? 'duvet' : part.linen,
-            mesh: drapedLinenMesh(part, decor) ?? bedLinenMesh(part.linen, part.curtainPanel, part.curtainGather, part.curtainFold) } : part) }] : [];
+            mesh: part.linen === 'curtain' ? curtainLinenMesh(part) : drapedLinenMesh(part, decor) ?? bedLinenMesh(part.linen) } : part) }] : [];
       }) }),
       subjects,
       trim,

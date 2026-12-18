@@ -4,7 +4,7 @@ import { DECOR_SEED } from './decorCatalog.js';
 import { ceilingDecorElevation, clearCurtainWindowSill, pendantCableExtensionToCeiling, placeCatalogDecor, refitArtworkToWall, refitBlindToWindow, refitCurtainToWindow } from './decorPlacement.js';
 import { clearCurtainBlindOverlap } from './curtainClearance.js';
 import { catalogFurnitureParts } from './furniture.js';
-import { bedLinenMesh } from './bedLinen.js';
+import { bedLinenMesh, curtainGatherForWidth, curtainLinenMesh, type LinenMesh } from './bedLinen.js';
 import { beddingAccessoryElevation, drapedLinenMesh, sofaSurfaceHeight } from './drapedLinen.js';
 import { residentialSupportHeight } from './residentialSupport.js';
 
@@ -655,6 +655,51 @@ it('retains wave-fold curtain width while the panel opens', () => {
   expect(wave.positions).not.toEqual(bedLinenMesh('curtain', closed.curtainPanel).positions);
   const hem = 3 * wave.columns * (wave.rows - 1);
   expect(new Set(wave.positions.slice(hem, hem + 3 * wave.columns).filter((_, i) => i % 3 === 1)).size).toBe(1);
+});
+
+it.each([undefined, 'wave'] as const)('carries developed curtain width into the gathered %s heading', curtainFold => {
+  const closedWidth = 2424.8;
+  const width = 1216.73;
+  const height = 2558;
+  const depth = 111.8;
+  const size: [number, number, number] = [width, height, depth];
+  const gather = curtainGatherForWidth(width, depth, closedWidth, 'left', curtainFold);
+  const stock = bedLinenMesh('curtain', 'left', gather, curtainFold);
+  const closed = bedLinenMesh('curtain', 'left', 1, curtainFold);
+  const gathered = curtainLinenMesh({ size, curtainPanel: 'left', curtainGather: gather, curtainFold,
+    curtainClosedWidth: closedWidth });
+  function developedWidth(mesh: LinenMesh, projectedWidth: number, row: number) {
+    const start = row * mesh.columns * 3;
+    let widthMm = 0;
+    for (let i = start + 3; i < start + mesh.columns * 3; i += 3) {
+      widthMm += Math.hypot((mesh.positions[i]! - mesh.positions[i - 3]!) * projectedWidth,
+        (mesh.positions[i + 2]! - mesh.positions[i - 1]!) * depth);
+    }
+    return widthMm;
+  }
+  expect(developedWidth(stock, width, 0) / developedWidth(closed, closedWidth, 0)).toBeLessThan(.6);
+  expect(developedWidth(gathered, width, 0) / developedWidth(closed, closedWidth, 0)).toBeGreaterThan(.95);
+  const depthBounds = (mesh: LinenMesh) => mesh.positions.reduce<[number, number]>(([min, max], coordinate, index) =>
+    index % 3 === 2 ? [Math.min(min, coordinate), Math.max(max, coordinate)] : [min, max], [Infinity, -Infinity]);
+  const [oldNear, oldFar] = depthBounds(stock);
+  const [newNear, newFar] = depthBounds(gathered);
+  expect(newNear).toBeGreaterThanOrEqual(oldNear - .001);
+  expect(newFar).toBeLessThanOrEqual(oldFar + .001);
+  for (const row of [0, 6, 18, 30, 60]) {
+    for (const side of [0, 1]) {
+      const oldEdge = 3 * (row * stock.columns + side * (stock.columns - 1));
+      const newEdge = 3 * (row * gathered.columns + side * (gathered.columns - 1));
+      for (let axis = 0; axis < 3; axis++) {
+        expect(gathered.positions[newEdge + axis]).toBeCloseTo(stock.positions[oldEdge + axis]!, 12);
+      }
+    }
+  }
+  // The body keeps the original points at the shared columns.
+  for (let col = 0; col < stock.columns; col++) {
+    const oldIndex = 3 * (30 * stock.columns + col);
+    const newIndex = 3 * (30 * gathered.columns + col * 3);
+    expect(gathered.positions[newIndex + 2]).toBeCloseTo(stock.positions[oldIndex + 2]!, 12);
+  }
 });
 
 it('rests books on a rotated coffee table and positions the draped cloth over the support', () => {
