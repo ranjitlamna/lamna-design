@@ -689,9 +689,9 @@ def centered_roughness_map_range(image, target, bounds):
     return target - mean * span, target + (1 - mean) * span
 
 
-def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metallic: float = 0.0, albedo_path=None, finish='', plan_mapping=False, plan_rotation=0, plan_repeat=(1000, 1000), sheen=0, emission=0, curtain_fabric='linen', clearcoat=0, repeat_bounds=None, panel_uv=False, slab_top=None, surface_relief=None, mirror_photo=False, smooth_slab_return=False, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, photo_uv_map=None, brush_yaw=None, surface_tint=None, stone_relief_percent=100, veneer_roughness_override=False, plaster_variation_percent=100, curtain_yarn_width_percent=100, subsurface_mm=0, coat_roughness=None, rug_texture_scale_percent=100, coat_follows_base_normal=False, preserve_box_cap=False, center_mapped_roughness=False):
+def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metallic: float = 0.0, albedo_path=None, finish='', plan_mapping=False, plan_rotation=0, plan_repeat=(1000, 1000), sheen=0, emission=0, curtain_fabric='linen', clearcoat=0, repeat_bounds=None, panel_uv=False, slab_top=None, surface_relief=None, mirror_photo=False, smooth_slab_return=False, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, photo_uv_map=None, brush_yaw=None, surface_tint=None, stone_relief_percent=100, veneer_roughness_override=False, plaster_variation_percent=100, curtain_yarn_width_percent=100, subsurface_mm=0, coat_roughness=None, rug_texture_scale_percent=100, coat_follows_base_normal=False, preserve_box_cap=False, center_mapped_roughness=False, cabinet_metalness=None):
     cabinet_roughness_range = tuple(cabinet_roughness_range) if cabinet_roughness and cabinet_roughness_range else None
-    key = (color_hex, roughness, metallic, albedo_path, finish, plan_mapping, plan_rotation, plan_repeat, sheen, emission, curtain_fabric, clearcoat, repeat_bounds, panel_uv, slab_top, surface_relief, mirror_photo, smooth_slab_return, cabinet_roughness, cabinet_normal, cabinet_roughness_range, photo_uv_map, brush_yaw, surface_tint, stone_relief_percent, veneer_roughness_override, plaster_variation_percent, curtain_yarn_width_percent, subsurface_mm, coat_roughness, rug_texture_scale_percent, coat_follows_base_normal, preserve_box_cap, center_mapped_roughness)
+    key = (color_hex, roughness, metallic, albedo_path, finish, plan_mapping, plan_rotation, plan_repeat, sheen, emission, curtain_fabric, clearcoat, repeat_bounds, panel_uv, slab_top, surface_relief, mirror_photo, smooth_slab_return, cabinet_roughness, cabinet_normal, cabinet_roughness_range, photo_uv_map, brush_yaw, surface_tint, stone_relief_percent, veneer_roughness_override, plaster_variation_percent, curtain_yarn_width_percent, subsurface_mm, coat_roughness, rug_texture_scale_percent, coat_follows_base_normal, preserve_box_cap, center_mapped_roughness, cabinet_metalness)
     if key in material_cache:
         return material_cache[key]
     mat = bpy.data.materials.new(name=name)
@@ -1550,6 +1550,11 @@ def make_pbr_material(name: str, color_hex: str, roughness: float = 0.55, metall
                 links.new(mapped, remap.inputs['Value'])
                 mapped = remap.outputs['Result']
             links.new(mapped, bsdf.inputs['Roughness'])
+        if cabinet_metalness and os.path.isfile(cabinet_metalness):
+            nodes, links = mat.node_tree.nodes, mat.node_tree.links
+            channels = nodes.new('ShaderNodeSeparateColor')
+            links.new(linked_surface_map(cabinet_metalness), channels.inputs['Color'])
+            links.new(channels.outputs['Blue'], bsdf.inputs['Metallic'])
         if cabinet_normal and os.path.isfile(cabinet_normal):
             nodes, links = mat.node_tree.nodes, mat.node_tree.links
             color = linked_surface_map(cabinet_normal)
@@ -2517,7 +2522,7 @@ def round_and_route_shutter(obj, size_m, radius, cutters):
         bpy.data.materials.remove(cut)
 
 
-def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness=0.55, metallic=0.0, albedo=None, finish='', corner_radius=0, sheen=0, inner_face=None, clearcoat=0, laminate_mappings=None, laminate_master_id=None, edge_band=None, cabinet_front=False, panel_samples=None, shutter_routes=None, routed_core=None, surface_relief=None, photo_anchor=None, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, horizontal_brush=False, vertical_oak_grain=False, veneer_roughness_override=False, plaster_variation_percent=100, coat_roughness=None, rug_texture_scale_percent=100, coat_follows_base_normal=False, back_panel_filter=None):
+def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness=0.55, metallic=0.0, albedo=None, finish='', corner_radius=0, sheen=0, inner_face=None, clearcoat=0, laminate_mappings=None, laminate_master_id=None, edge_band=None, cabinet_front=False, panel_samples=None, shutter_routes=None, routed_core=None, surface_relief=None, photo_anchor=None, cabinet_roughness=None, cabinet_normal=None, cabinet_roughness_range=None, horizontal_brush=False, vertical_oak_grain=False, veneer_roughness_override=False, plaster_variation_percent=100, coat_roughness=None, rug_texture_scale_percent=100, coat_follows_base_normal=False, back_panel_filter=None, cabinet_metalness=None):
     bpy.ops.mesh.primitive_cube_add(size=1, location=blender_point(location_m))
     obj = bpy.context.active_object
     obj.name = name
@@ -2600,7 +2605,7 @@ def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness
             return (-sheet_v / 1.8, sheet_u / 1.8)
         return (sheet_u / 1.8, sheet_v / 1.8)
 
-    if panel_samples or albedo or cabinet_roughness or cabinet_normal or band_finish or finish in CABINET_VENEER_SCANS or inner_finish in CABINET_VENEER_SCANS or finish in veneer or inner_finish in veneer or (inner_face and inner_face.get('albedo')):
+    if panel_samples or albedo or cabinet_roughness or cabinet_normal or cabinet_metalness or band_finish or finish in CABINET_VENEER_SCANS or inner_finish in CABINET_VENEER_SCANS or finish in veneer or inner_finish in veneer or (inner_face and inner_face.get('albedo')):
         uv = obj.data.uv_layers.active
         width, depth, height = size_m
         mappings = laminate_mappings or {}
@@ -2659,7 +2664,7 @@ def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness
                     uv.data[index].uv = ((u + .5) * extent[0] + offset[0], (v + .5) * extent[1] + offset[1])
         if (shutter_routes and not routed_core and cabinet_front and
                 finish in CABINET_VENEER_SCANS and
-                not (panel_samples or albedo or laminate_master_id or cabinet_roughness or cabinet_normal)):
+                not (panel_samples or albedo or laminate_master_id or cabinet_roughness or cabinet_normal or cabinet_metalness)):
             # Carry the visible veneer across the groove, using the same front
             # coordinates on the cut surfaces and the original outer face.
             projected = obj.data.uv_layers.new(name='Routed veneer projection', do_init=True)
@@ -2685,7 +2690,7 @@ def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness
         f"{name}-mat", color, roughness, metallic, albedo_path=albedo, finish=finish, sheen=sheen,
         clearcoat=clearcoat, coat_roughness=coat_roughness, coat_follows_base_normal=coat_follows_base_normal,
         panel_uv=bool((panel_samples or {}).get('outer')), surface_relief=surface_relief,
-        cabinet_roughness=cabinet_roughness, cabinet_normal=cabinet_normal,
+        cabinet_roughness=cabinet_roughness, cabinet_normal=cabinet_normal, cabinet_metalness=cabinet_metalness,
         cabinet_roughness_range=cabinet_roughness_range, center_mapped_roughness=cabinet_roughness_range is not None,
         photo_uv_map=routed_veneer_uv, brush_yaw=rotation_z if horizontal_brush else None,
         veneer_roughness_override=veneer_roughness_override, plaster_variation_percent=plaster_variation_percent,
@@ -2696,6 +2701,7 @@ def add_box(name, size_m, location_m, rotation_z=0.0, color="#dddddd", roughness
                                 finish=inner_finish, clearcoat=inner_face.get('clearcoat', 0), coat_roughness=inner_face.get('coatRoughness'), coat_follows_base_normal=bool(inner_face.get('coatFollowsBaseNormal')), panel_uv=bool((panel_samples or {}).get('inner')), surface_relief=inner_face.get('surfaceRelief'),
                                 cabinet_roughness=inner_face.get('cabinetRoughness'), cabinet_normal=inner_face.get('cabinetNormal'),
                                 cabinet_roughness_range=inner_face.get('cabinetRoughnessRange'),
+                                cabinet_metalness=inner_face.get('cabinetMetalness'),
                                 center_mapped_roughness=inner_face.get('cabinetRoughnessRange') is not None,
                                 **photo_wrap('inner', inner_face.get('albedo'), inner_face.get('id'))))
         for face in obj.data.polygons:
@@ -2899,6 +2905,7 @@ def add_custom_body(name, module, location, laminate_mappings=None, material=Non
         clearcoat=module.get('clearcoat', 0), coat_roughness=module.get('coatRoughness'), coat_follows_base_normal=bool(module.get('coatFollowsBaseNormal')), panel_uv=sampled, surface_relief=module.get('surfaceRelief'),
         cabinet_roughness=None if module.get('overrideMappedRoughness') else module.get('cabinetRoughness'),
         cabinet_normal=module.get('cabinetNormal'),
+        cabinet_metalness=module.get('cabinetMetalness'),
         cabinet_roughness_range=module.get('cabinetRoughnessRange'),
         center_mapped_roughness=module.get('cabinetRoughnessRange') is not None,
         mirror_photo=not aligned_to_worktop and (metres or automatic or bool(
@@ -5219,6 +5226,7 @@ def build_scene(scene, use_ies=True):
             cabinet_roughness=None if m.get('overrideMappedRoughness') else m.get('cabinetRoughness'),
             cabinet_roughness_range=m.get('cabinetRoughnessRange'),
             cabinet_normal=m.get('cabinetNormal'),
+            cabinet_metalness=m.get('cabinetMetalness'),
             edge_band=m.get('edgeBand'),
             cabinet_front=m.get('cabinetFront', False),
             panel_samples=m.get('sample'),

@@ -59,6 +59,7 @@ export interface DesignMaterial {
   pbr?: PbrMaps;
   cabinetRoughness?: string;
   cabinetNormal?: string;
+  cabinetMetalness?: string;
   boardSizes?: Material['boardSizes'];
 }
 
@@ -127,6 +128,7 @@ function localToDesignMaterial(m: Material): DesignMaterial {
     pbr: m.pbr,
     cabinetRoughness: m.cabinetRoughness,
     cabinetNormal: m.cabinetNormal,
+    cabinetMetalness: m.cabinetMetalness,
     boardSizes: m.boardSizes,
   };
 }
@@ -149,7 +151,7 @@ export function useUploadMaterialAlbedo() {
 export function useCabinetSurfaceMap() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ materialId, kind, file }: { materialId: string; kind: 'roughness' | 'normal'; file?: File }) => {
+    mutationFn: async ({ materialId, kind, file }: { materialId: string; kind: 'roughness' | 'normal' | 'metalness'; file?: File }) => {
       const url = `/materials/${materialId}/cabinet-${kind}`;
       if (!file) return (await designApi.delete<Material>(url)).data;
       const data = new FormData();

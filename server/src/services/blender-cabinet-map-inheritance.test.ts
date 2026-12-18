@@ -16,8 +16,10 @@ it('keeps optical maps when only back sheen changes, not on a distinct back fini
   const room: BlenderScene['rooms'][number] = { width: 3000, depth: 3000, height: 2600, walls: [], modules: [part, satin, distinct, catalogue], lights: [] };
   await stampOrgAlbedoOnScene({ rooms: [room] }, 'org');
   expect(room.modules[0]).toMatchObject({ cabinetNormal: 'normal.png', cabinetRoughness: 'roughness.png',
-    innerFace: { cabinetNormal: 'normal.png', cabinetRoughness: 'roughness.png' } });
+    cabinetMetalness: 'metalness.png', innerFace: { cabinetNormal: 'normal.png', cabinetRoughness: 'roughness.png', cabinetMetalness: 'metalness.png' } });
   expect(room.modules[1]!.innerFace).toMatchObject({ cabinetNormal: 'normal.png', cabinetRoughness: 'roughness.png', cabinetRoughnessRange: [0, .72] });
   expect(room.modules[2]!.innerFace).not.toHaveProperty('cabinetNormal');
+  expect(room.modules[2]!.innerFace).not.toHaveProperty('cabinetMetalness');
   expect(room.modules[3]).not.toHaveProperty('cabinetNormal');
+  expect(room.modules[3]).not.toHaveProperty('cabinetMetalness');
 });

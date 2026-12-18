@@ -10,7 +10,7 @@ import { prisma } from '../../db.js';
 import { Unauthorized, BadRequest, Conflict, HttpError, NotFound } from '../../errors.js';
 import { env } from '../../config/env.js';
 import { requireRole } from '../../middleware/auth.js';
-import { CABINET_MAPS, deleteCabinetSurfaceMap, findCabinetSurfaceMap, laminateSurfaceMapKey, saveCabinetSurfaceMap, validCabinetSurfaceMap } from '../../lib/cabinetSurfaceMap.js';
+import { LAMINATE_SURFACE_MAPS, deleteCabinetSurfaceMap, findCabinetSurfaceMap, laminateSurfaceMapKey, saveCabinetSurfaceMap, validCabinetSurfaceMap } from '../../lib/cabinetSurfaceMap.js';
 import * as audit from '../../services/audit.service.js';
 import {
   LamnaPlusError,
@@ -64,13 +64,13 @@ const LaminateCatalogueQuery = z.object({
 });
 
 const LaminateMapsParams = z.object({ id: z.coerce.number().int().safe().positive() });
-const LaminateMapParams = LaminateMapsParams.extend({ kind: z.enum(CABINET_MAPS) });
+const LaminateMapParams = LaminateMapsParams.extend({ kind: z.enum(LAMINATE_SURFACE_MAPS) });
 const PhotoSpanBody = z.object({ photo: CataloguePhotoIdSchema, spanMm: CataloguePhotoSpanSchema });
 const mapUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: env.MAX_UPLOAD_MB * 1024 * 1024, files: 1 } });
 
 async function laminateMapStatus(orgId: string, id: number, photo: string) {
   const key = laminateSurfaceMapKey(id, photo);
-  const [roughness, normal] = await Promise.all(CABINET_MAPS.map(kind => findCabinetSurfaceMap(orgId, key, kind)));
+  const [roughness, normal] = await Promise.all(LAMINATE_SURFACE_MAPS.map(kind => findCabinetSurfaceMap(orgId, key, kind)));
   return { photo, roughness: !!roughness, normal: !!normal };
 }
 

@@ -310,7 +310,7 @@ export function MaterialsPanel() {
               onClose={() => setFocusMaterial(null)}
               onUpdated={updated => setFocusMaterial(current =>
                 current?.id === updated.id && current.source === updated.source
-                  ? { ...current, pbr: updated.pbr, cabinetRoughness: updated.cabinetRoughness, cabinetNormal: updated.cabinetNormal }
+                  ? { ...current, pbr: updated.pbr, cabinetRoughness: updated.cabinetRoughness, cabinetNormal: updated.cabinetNormal, cabinetMetalness: updated.cabinetMetalness }
                   : current
               )}
             />
@@ -371,8 +371,13 @@ function MaterialSideEditor({
   const [sampleHeight, setSampleHeight] = useState('');
   const fillSampleSizes = useDesignStore(s => s.fillLaminateSampleSizes);
   const validSample = [sampleWidth, sampleHeight].every(value => Number(value) >= 1 && Number(value) <= 100000);
-  const saveMap = (kind: 'roughness' | 'normal', file?: File) => surfaceMap.mutate({ materialId: material.id, kind, file }, {
-    onSuccess: row => onUpdated?.({ ...material, cabinetRoughness: row.cabinetRoughness, cabinetNormal: row.cabinetNormal }),
+  const maps = {
+    roughness: { label: 'Surface roughness PNG', path: material.cabinetRoughness },
+    normal: { label: 'Surface normal PNG (OpenGL)', path: material.cabinetNormal },
+    metalness: { label: 'Cabinet metalness PNG', path: material.cabinetMetalness },
+  };
+  const saveMap = (kind: 'roughness' | 'normal' | 'metalness', file?: File) => surfaceMap.mutate({ materialId: material.id, kind, file }, {
+    onSuccess: row => onUpdated?.({ ...material, cabinetRoughness: row.cabinetRoughness, cabinetNormal: row.cabinetNormal, cabinetMetalness: row.cabinetMetalness }),
     onError: () => toast.error(file ? `Cabinet ${kind} upload failed` : `Could not remove cabinet ${kind}`),
   });
   return (
@@ -450,16 +455,16 @@ function MaterialSideEditor({
           Texture upload is for local org materials. Link a LamnaPlus project to manage LP finishes there.
         </p>
       )}
-      {canUpload && (['roughness', 'normal'] as const).map(kind => <div key={kind} className="flex flex-col gap-1">
+      {canUpload && (Object.keys(maps) as (keyof typeof maps)[]).map(kind => <div key={kind} className="flex flex-col gap-1">
         <label className="text-[10px]">
-          {kind === 'roughness' ? 'Surface roughness PNG' : 'Surface normal PNG (OpenGL)'}
+          {maps[kind].label}
           <input type="file" accept="image/png,.png" className="w-full" disabled={surfaceMap.isPending}
             onChange={e => { const file = e.currentTarget.files?.[0]; if (file) saveMap(kind, file); e.currentTarget.value = ''; }} />
         </label>
-        {(kind === 'roughness' ? material.cabinetRoughness : material.cabinetNormal) && <button className="ws-btn self-start" type="button"
+        {maps[kind].path && <button className="ws-btn self-start" type="button"
           disabled={surfaceMap.isPending} onClick={() => saveMap(kind)}>Remove {kind} map</button>}
       </div>)}
-      {canUpload && (material.pbr?.albedo || material.cabinetNormal || material.cabinetRoughness) && (
+      {canUpload && (material.pbr?.albedo || Object.values(maps).some(map => map.path)) && (
         <form className="space-y-1" onSubmit={event => {
           event.preventDefault();
           if (!validSample) return;

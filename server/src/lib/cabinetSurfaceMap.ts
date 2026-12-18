@@ -4,7 +4,8 @@ import path from 'node:path';
 import { PNG } from 'pngjs';
 import { env } from '../config/env.js';
 
-export const CABINET_MAPS = ['roughness', 'normal'] as const;
+export const LAMINATE_SURFACE_MAPS = ['roughness', 'normal'] as const;
+export const CABINET_MAPS = [...LAMINATE_SURFACE_MAPS, 'metalness'] as const;
 export type CabinetMap = (typeof CABINET_MAPS)[number];
 const LAMINATE_MAP_PREFIX = 'laminate-master-';
 export const laminateSurfaceMapKey = (id: number, photo: string) => `${LAMINATE_MAP_PREFIX}${id}-${photo}`;

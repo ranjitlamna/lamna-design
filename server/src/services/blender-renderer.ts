@@ -79,7 +79,7 @@ interface BlenderModule {
   kind?: 'door' | 'window';
   glazing?: WindowOpening['glazing'];
   laminateMasterId?: number;
-  innerFace?: { index: number; id?: number; localMaterialId?: string; name: string; color: string; albedo?: string; roughness?: number; metalness?: number; clearcoat?: number; coatRoughness?: number; coatFollowsBaseNormal?: true; surfaceRelief?: 'hpl-suede'; cabinetRoughness?: string; cabinetNormal?: string; cabinetRoughnessRange?: [number, number] };
+  innerFace?: { index: number; id?: number; localMaterialId?: string; name: string; color: string; albedo?: string; roughness?: number; metalness?: number; clearcoat?: number; coatRoughness?: number; coatFollowsBaseNormal?: true; surfaceRelief?: 'hpl-suede'; cabinetRoughness?: string; cabinetNormal?: string; cabinetMetalness?: string; cabinetRoughnessRange?: [number, number] };
   backPanelFilter?: { index: number; tint: string };
   localMaterialId?: string;
   edgeBand?: { code: string; faces: number[]; roughness?: number; clearcoat?: number; surfaceRelief?: 'hpl-suede'; finish?: { color: string; albedo?: string } };
@@ -112,6 +112,7 @@ interface BlenderModule {
   cabinetRoughness?: string;
   cabinetRoughnessRange?: [number, number];
   cabinetNormal?: string;
+  cabinetMetalness?: string;
   /** Vertical centre in mm. Omit → sit on floor (`height/2`). */
   y?: number;
 }
@@ -926,7 +927,7 @@ export async function stampOrgAlbedoOnScene(scene: BlenderScene, orgId: string):
   const paths = new Map<string, string>();
   const frontNames = new Set(parts.filter(part => part.cabinetFront && part.laminateMasterId === undefined).map(p => p.materialName));
   const floorIds = new Set(floors.map(floor => floor.materialId));
-  const cabinetMaps = new Map<string, Pick<BlenderModule, 'cabinetRoughness' | 'cabinetNormal'>>();
+  const cabinetMaps = new Map<string, Pick<BlenderModule, 'cabinetRoughness' | 'cabinetNormal' | 'cabinetMetalness'>>();
   const floorMaps = new Map<string, Pick<NonNullable<BlenderRoom['floorFinish']>, 'roughnessMap' | 'normalMap'>>();
   const samples = new Map<string, { name: string; albedo?: string }>();
   const nameCounts = new Map<string, number>();
@@ -940,8 +941,11 @@ export async function stampOrgAlbedoOnScene(scene: BlenderScene, orgId: string):
     if ((uniqueName && frontNames.has(mat.name)) || floorIds.has(mat.id) || cabinetIds.has(mat.id)) {
       const [roughness, normal] = await Promise.all([findCabinetSurfaceMap(orgId, mat.id, 'roughness'),
         findCabinetSurfaceMap(orgId, mat.id, 'normal')]);
-      if (roughness || normal) {
-        const maps = { cabinetRoughness: roughness?.file, cabinetNormal: normal?.file };
+      const needsCabinetMaps = (uniqueName && frontNames.has(mat.name)) || cabinetIds.has(mat.id);
+      const metalness = needsCabinetMaps ? await findCabinetSurfaceMap(orgId, mat.id, 'metalness') : undefined;
+      if (roughness || normal || metalness) {
+        const maps = { cabinetRoughness: roughness?.file, cabinetNormal: normal?.file,
+          ...(metalness && { cabinetMetalness: metalness.file }) };
         if (uniqueName && frontNames.has(mat.name)) cabinetMaps.set(cabinetMaterialMapKey(mat.name, undefined, 1)!, maps);
         if (cabinetIds.has(mat.id)) cabinetMaps.set(cabinetMaterialMapKey(undefined, mat.id, 1)!, maps);
       }
@@ -999,12 +1003,14 @@ export function applyPinnedCabinetMaps(scene: BlenderScene, snapshot: CabinetMap
       part.albedo = disk(files?.albedo);
       part.cabinetRoughness = disk(files?.roughness);
       part.cabinetNormal = disk(files?.normal);
+      part.cabinetMetalness = disk(files?.metalness);
     }
     const back = part.innerFace;
     if (back && back.id === undefined) {
       back.albedo = disk(filesFor(back.name, back.localMaterialId)?.albedo);
       back.cabinetRoughness = cabinetBackSharesOuter(part) ? part.cabinetRoughness : undefined;
       back.cabinetNormal = cabinetBackSharesOuter(part) ? part.cabinetNormal : undefined;
+      back.cabinetMetalness = cabinetBackSharesOuter(part) ? part.cabinetMetalness : undefined;
     }
   }
 }

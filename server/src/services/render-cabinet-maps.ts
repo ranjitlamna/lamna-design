@@ -12,7 +12,8 @@ const mapFiles = z.object({
   roughness: png.optional(),
   normal: png.optional(),
 });
-export const CabinetMapSnapshotSchema = z.record(mapFiles);
+const cabinetFiles = mapFiles.extend({ metalness: png.optional() });
+export const CabinetMapSnapshotSchema = z.record(cabinetFiles);
 export type CabinetMapSnapshot = z.infer<typeof CabinetMapSnapshotSchema>;
 export type CabinetMapIdentityVersion = 1 | 2;
 export class CabinetMaterialBindingError extends Error {}
@@ -106,21 +107,22 @@ export async function snapshotCabinetMaps(orgId: string, parts: BlenderScene['ro
     if (matches.length > 1) throw new CabinetMaterialBindingError(`Multiple cabinet finishes are named “${name}”. Select the intended swatch in Materials.`);
     if (matches[0]) bindings.set(cabinetMaterialMapKey(name, undefined, version)!, matches[0].id);
   }
-  const result = new Map<string, z.infer<typeof mapFiles>>();
+  const result = new Map<string, z.infer<typeof cabinetFiles>>();
   for (const [key, id] of bindings) {
-    const [colorUrl, roughnessFile, normalFile] = await Promise.all([findMaterialAlbedoUrl(orgId, id),
-      findCabinetSurfaceMap(orgId, id, 'roughness'), findCabinetSurfaceMap(orgId, id, 'normal')]);
-    const [albedo, roughness, normal] = await Promise.all([capture(colorUrl && fsPathFromUploadUrl(colorUrl)),
-      capture(roughnessFile?.file), capture(normalFile?.file)]);
-    if (albedo || roughness || normal) result.set(key, {
-      ...(albedo && { albedo }), ...(roughness && { roughness }), ...(normal && { normal }),
+    const [colorUrl, roughnessFile, normalFile, metalnessFile] = await Promise.all([findMaterialAlbedoUrl(orgId, id),
+      findCabinetSurfaceMap(orgId, id, 'roughness'), findCabinetSurfaceMap(orgId, id, 'normal'),
+      findCabinetSurfaceMap(orgId, id, 'metalness')]);
+    const [albedo, roughness, normal, metalness] = await Promise.all([capture(colorUrl && fsPathFromUploadUrl(colorUrl)),
+      capture(roughnessFile?.file), capture(normalFile?.file), capture(metalnessFile?.file)]);
+    if (albedo || roughness || normal || metalness) result.set(key, {
+      ...(albedo && { albedo }), ...(roughness && { roughness }), ...(normal && { normal }), ...(metalness && { metalness }),
     });
   }
   return Object.fromEntries(result);
 }
 
 export async function verifyPinnedCabinetMaps(snapshot: CabinetMapSnapshot, surface = 'cabinet') {
-  const files = new Set(Object.values(snapshot).flatMap(m => [m.albedo, m.roughness, m.normal].filter((file): file is string => !!file)));
+  const files = new Set(Object.values(snapshot).flatMap(m => [m.albedo, m.roughness, m.normal, m.metalness].filter((file): file is string => !!file)));
   for (const file of files) {
     try { await fs.access(renderSwatchPath(file)); }
     catch { throw new Error(`A frozen ${surface} texture is missing from render storage. Restore it or queue a new render.`); }

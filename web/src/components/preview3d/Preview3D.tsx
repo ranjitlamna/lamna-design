@@ -353,7 +353,7 @@ function MappedPanelBox({ solid, sample, bands, preset, edgeRadius }: { solid: P
   return <primitive object={geometry} attach="geometry" />;
 }
 
-type CabinetSurfaceMaps = Pick<import('@lamna/types').Material, 'cabinetRoughness' | 'cabinetNormal'>;
+type CabinetSurfaceMaps = Pick<import('@lamna/types').Material, 'cabinetRoughness' | 'cabinetNormal' | 'cabinetMetalness'>;
 
 function panelSurfaceMaterials(s: PanelSolid, pbrFor: (name: string, localId?: string) => import('@lamna/types').PbrMaps | undefined,
   sheen?: NonNullable<import('@lamna/types').Module['panelSheen']>[string],
@@ -388,7 +388,7 @@ function panelSurfaceMaterials(s: PanelSolid, pbrFor: (name: string, localId?: s
   const index = panelInnerFace(s.role, s.boxSize);
   const edge = panelEdgeBandSurface(s);
   const band = edge && bands?.find(item => item.code === edge.code);
-  const hasLocalMaps = !!(outerMaps?.cabinetNormal || outerMaps?.cabinetRoughness);
+  const hasLocalMaps = !!(outerMaps?.cabinetNormal || outerMaps?.cabinetRoughness || outerMaps?.cabinetMetalness);
   const tint = panelFinishKey(s) === 'back' ? backPanelInnerTint : undefined;
   const showInner = index !== undefined && (sheen?.inner || (inner && (inner.id !== outerId || sheen?.outer))
     || (outerId && (!!sample?.inner !== !!sample?.outer ||
@@ -621,6 +621,7 @@ function mat(color: string, opts?: MatOpts): THREE.MeshStandardMaterial {
     opts?.cabinetRoughnessRange?.join(',') ?? '',
     opts?.centerMappedRoughness ?? false,
     opts?.cabinetNormal ?? '',
+    opts?.cabinetMetalness ?? '',
     opts?.cabinetNormalStrength ?? 1,
     opts?.coatFollowsBaseNormal ?? false,
     oak ?? '',
@@ -655,7 +656,7 @@ function mat(color: string, opts?: MatOpts): THREE.MeshStandardMaterial {
     const appearance = {
       color: filteredBaseColor,
       roughness: opts?.cabinetRoughness ? 1 : nominalRoughness,
-      metalness: opts?.metalness ?? pbr?.metalnessScalar ?? 0.05,
+      metalness: opts?.cabinetMetalness ? 1 : (opts?.metalness ?? pbr?.metalnessScalar ?? 0.05),
       transparent: opts?.transparent ?? false,
       opacity: opts?.opacity ?? 1,
     };
@@ -714,7 +715,9 @@ function mat(color: string, opts?: MatOpts): THREE.MeshStandardMaterial {
       const t = loadTex(pbr.roughness, false, repeat, stockScan || mirror, mirror);
       m.roughnessMap = t;
     }
-    if (pbr?.metalness) {
+    if (opts?.cabinetMetalness) {
+      m.metalnessMap = loadTex(opts.cabinetMetalness, false, 1, true, mirror);
+    } else if (pbr?.metalness) {
       const t = loadTex(pbr.metalness, false, repeat);
       m.metalnessMap = t;
     }
@@ -5264,7 +5267,8 @@ function ModuleMesh({
   }, [orgMats.data]);
   const cabinetMapsFor = useCallback((name: string, id?: string): CabinetSurfaceMaps | undefined => {
     const material = localMaterialFor(name, id);
-    return material && { cabinetRoughness: material.cabinetRoughness, cabinetNormal: material.cabinetNormal };
+    return material && { cabinetRoughness: material.cabinetRoughness, cabinetNormal: material.cabinetNormal,
+      cabinetMetalness: material.cabinetMetalness };
   }, [localMaterialFor]);
   const pbrFor = useCallback((name: string | undefined, id?: string) => localMaterialFor(name, id)?.pbr, [localMaterialFor]);
   const bodyPbr = pbrFor(mod.material, mod.localMaterialId);
@@ -5394,6 +5398,7 @@ function ModuleMesh({
         },
         cabinetRoughness: massingRoughness === undefined ? linkedMassingMaterial.cabinetRoughness : undefined,
         cabinetNormal: linkedMassingMaterial.cabinetNormal,
+        cabinetMetalness: linkedMassingMaterial.cabinetMetalness,
       }) : mat(color, { roughness: massingRoughness ?? 0.65, metalness: 0.05, pbr });
     if (!(facePickId || faceHover)) return base;
     const match = Boolean(facePickId && faceHover && facePickId === faceHover);
@@ -5452,7 +5457,7 @@ function ModuleMesh({
         g = smooth;
       }
       const projectLocalMaterial = mod.localMaterialId && !bodyMesh.uv &&
-        (bodyPbr?.albedo || linkedMassingMaterial?.cabinetRoughness || linkedMassingMaterial?.cabinetNormal);
+        (bodyPbr?.albedo || linkedMassingMaterial?.cabinetRoughness || linkedMassingMaterial?.cabinetNormal || linkedMassingMaterial?.cabinetMetalness);
       if (customFinish || stockVeneer || projectLocalMaterial) {
         if (g.index) {
           const unrolled = g.toNonIndexed();

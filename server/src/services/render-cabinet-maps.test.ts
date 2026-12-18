@@ -55,11 +55,11 @@ it('freezes only selected cabinet map bytes, including absence, and checks archi
   env.UPLOAD_DIR = temp;
   try {
     const part = { cabinetFront: true as const, materialName: 'QA white', x: 0, z: 0,
-      width: 600, depth: 18, height: 720, color: '#ffffff', cabinetNormal: 'live.png',
-      innerFace: { index: 5, name: 'QA white', color: '#ffffff', cabinetNormal: 'live.png', roughness: .36,
+      width: 600, depth: 18, height: 720, color: '#ffffff', cabinetNormal: 'live.png', cabinetMetalness: 'live-metal.png',
+      innerFace: { index: 5, name: 'QA white', color: '#ffffff', cabinetNormal: 'live.png', cabinetMetalness: 'live-metal.png', roughness: .36,
         cabinetRoughnessRange: [0, .72] as [number, number] } };
-    const other = { ...part, cabinetFront: undefined, cabinetNormal: 'not a front.png' };
-    const catalogue = { ...part, laminateMasterId: 150, cabinetNormal: undefined, innerFace: undefined };
+    const other = { ...part, cabinetFront: undefined, cabinetNormal: 'not a front.png', cabinetMetalness: undefined };
+    const catalogue = { ...part, laminateMasterId: 150, cabinetNormal: undefined, cabinetMetalness: undefined, innerFace: undefined };
     const scene: BlenderScene = { rooms: [{ width: 3000, depth: 3000, height: 2600, walls: [], lights: [], modules: [part, other, catalogue] }] };
     findMany.mockResolvedValue([{ name: 'QA white', id: 'material' }]);
     const absent = await snapshotCabinetMaps('org', scene.rooms[0]!.modules);
@@ -67,6 +67,7 @@ it('freezes only selected cabinet map bytes, including absence, and checks archi
     const first = Buffer.from('original');
     await saveCabinetSurfaceMap('org', 'material', 'normal', first);
     await saveCabinetSurfaceMap('org', 'material', 'roughness', Buffer.from('green channel'));
+    await saveCabinetSurfaceMap('org', 'material', 'metalness', Buffer.from('blue channel'));
     const albedoFile = materialAlbedoFs('org', 'material', 'jpg');
     await writeFile(albedoFile, 'base color');
     const locked = CabinetMapSnapshotSchema.parse(await snapshotCabinetMaps('org', scene.rooms[0]!.modules));
@@ -75,12 +76,17 @@ it('freezes only selected cabinet map bytes, including absence, and checks archi
     const newer = await snapshotCabinetMaps('org', scene.rooms[0]!.modules);
     expect(newer['QA white']!.normal).not.toBe(filename);
     await deleteCabinetSurfaceMap('org', 'material', 'normal');
+    await deleteCabinetSurfaceMap('org', 'material', 'metalness');
     await rm(albedoFile);
 
     await verifyPinnedCabinetMaps(locked);
     applyPinnedCabinetMaps(scene, locked);
     expect(part.cabinetNormal).toBe(renderSwatchPath(filename));
     expect(part.innerFace.cabinetNormal).toBe(part.cabinetNormal);
+    expect(part.cabinetMetalness).toBe(renderSwatchPath(locked['QA white']!.metalness!));
+    expect(part.innerFace.cabinetMetalness).toBe(part.cabinetMetalness);
+    expect(await readFile(part.cabinetMetalness!, 'utf8')).toBe('blue channel');
+    expect(catalogue.cabinetMetalness).toBeUndefined();
     expect(part.innerFace).toMatchObject({ cabinetRoughness: renderSwatchPath(locked['QA white']!.roughness!),
       cabinetRoughnessRange: [0, .72] });
     expect(await readFile(part.cabinetNormal)).toEqual(first);
@@ -91,7 +97,9 @@ it('freezes only selected cabinet map bytes, including absence, and checks archi
     applyPinnedCabinetMaps(scene, absent);
     expect(part.cabinetNormal).toBeUndefined();
     expect(part.innerFace.cabinetNormal).toBeUndefined();
-    await rm(renderSwatchPath(filename));
+    expect(part.cabinetMetalness).toBeUndefined();
+    expect(part.innerFace.cabinetMetalness).toBeUndefined();
+    await rm(renderSwatchPath(locked['QA white']!.metalness!));
     await expect(verifyPinnedCabinetMaps(locked)).rejects.toThrow('frozen cabinet texture is missing');
     expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { orgId: 'org',
       OR: [{ name: { in: ['QA white'] } }, { id: { in: [] } }] } }));

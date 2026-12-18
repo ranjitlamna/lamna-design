@@ -2799,6 +2799,7 @@ export const MaterialSchema = z.object({
   pbr: PbrMapsSchema.optional(),
   cabinetRoughness: z.string().max(4096).optional(),
   cabinetNormal: z.string().max(4096).optional(),
+  cabinetMetalness: z.string().max(4096).optional(),
   /** Stock sheets L×W mm + optional inventory qty (E1). Plus nest still takes `boards[]`. */
   boardSizes: z
     .array(

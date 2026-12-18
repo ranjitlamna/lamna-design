@@ -64,8 +64,8 @@ function parseBoardSizes(raw: string | null | undefined) {
 }
 
 async function serializeMaterial(orgId: string, m: MaterialRow) {
-  const [albedo, roughness, normal] = await Promise.all([findMaterialAlbedoUrl(orgId, m.id),
-    findCabinetSurfaceMap(orgId, m.id, 'roughness'), findCabinetSurfaceMap(orgId, m.id, 'normal')]);
+  const [albedo, roughness, normal, metalness] = await Promise.all([findMaterialAlbedoUrl(orgId, m.id),
+    ...CABINET_MAPS.map(kind => findCabinetSurfaceMap(orgId, m.id, kind))]);
   const boardSizes = parseBoardSizes(m.boardSizes);
   return {
     id: m.id,
@@ -77,6 +77,7 @@ async function serializeMaterial(orgId: string, m: MaterialRow) {
     ...(albedo ? { pbr: { albedo } } : {}),
     ...(roughness ? { cabinetRoughness: roughness.url } : {}),
     ...(normal ? { cabinetNormal: normal.url } : {}),
+    ...(metalness ? { cabinetMetalness: metalness.url } : {}),
   };
 }
 
