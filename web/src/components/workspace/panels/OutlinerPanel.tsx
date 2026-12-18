@@ -436,6 +436,11 @@ export function OutlinerPanel() {
                             if (!fit) { toast.info('Move the blind near a visible window to fit it.'); return; }
                             useDesignStore.getState().updateDecor(room.id, item.id, fit);
                           }}>Fit to nearby window</button>
+                          <button type="button" className="ws-btn" disabled={workflowLocked} onClick={() => {
+                            const fit = refitBlindToWindow(room, item, 'reveal');
+                            if (!fit) { toast.info('Move the blind near a rectangular window with room inside its reveal.'); return; }
+                            useDesignStore.getState().updateDecor(room.id, item.id, fit);
+                          }}>Fit inside window reveal</button>
                         </>}
                         {!modelUrl && /^built-in:decor:acc-(?:quilt|throw)$/.test(item.catalogItemId) &&
                           <Field label="Edge drape">

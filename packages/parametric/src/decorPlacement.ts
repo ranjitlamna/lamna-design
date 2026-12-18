@@ -5,7 +5,9 @@ import { modulePlanOutline } from './planDrawScale.js';
 import { automaticWorktopForDisplay, automaticWorktopWithCutout, modulePlanCenter, worktopReplacesAutomaticTop } from './worktop.js';
 import { catalogFurnitureOutline, catalogFurnitureParts, furnitureModelFit, furnitureModelUrl, placedFurnitureModel, roundedSofaModelUrl, supportsPendantCableExtension } from './furniture.js';
 import { beddingAccessoryElevation, sofaSurfaceHeight } from './drapedLinen.js';
-import { openingTrim, wallChord } from './wallSolids.js';
+import { openingFrameDimensions, openingTrim, wallChord } from './wallSolids.js';
+import { isArcWall } from './arcs.js';
+import { windowArchRise } from './windowArch.js';
 import { ceilingFixtureHeightAt } from './ceilingLighting.js';
 import { roomPolygon } from './roomPolygon.js';
 import { studioPropById } from './studioProps.js';
@@ -24,7 +26,9 @@ const vanityMirrorId = 'built-in:decor:art-vanity-mirror';
 const timberSlatPanelId = 'built-in:decor:art-timber-slat-panel';
 
 function windowTreatmentPlacement(room: Space, point: Point2D, dimensions: Pick<CatalogItem, 'defaultWidth' | 'defaultDepth' | 'defaultHeight'>,
-  blind = false) {
+  treatment: 'curtain' | 'surface-blind' | 'reveal-blind' = 'curtain') {
+  const blind = treatment !== 'curtain';
+  const reveal = treatment === 'reveal-blind';
   if (!room.windows?.length) return;
   const ring = roomPolygon(room);
   let nearest = 1200;
@@ -32,6 +36,7 @@ function windowTreatmentPlacement(room: Space, point: Point2D, dimensions: Pick<
   for (const opening of room.windows) {
     const wall = room.walls.find(candidate => candidate.id === opening.wallId && !candidate.hidden);
     if (!wall || opening.hidden) continue;
+    if (reveal && (isArcWall(wall) || windowArchRise(wall, opening))) continue;
     const chord = wallChord(wall, opening.position, opening.width, 0, opening.height);
     if (chord.length <= 0) continue;
     const angle = chord.angleDeg * Math.PI / 180;
@@ -39,19 +44,35 @@ function windowTreatmentPlacement(room: Space, point: Point2D, dimensions: Pick<
     const cx = chord.x + dx * chord.length / 2, cy = chord.z + dy * chord.length / 2;
     const distance = Math.hypot(point.x - cx, point.y - cy);
     if (distance > nearest) continue;
-    const clearance = wall.thickness / 2 + Math.max(opening.sillProjection ?? 40, 40) + dimensions.defaultDepth / 2 + 12;
-    const side = pointInPolygon({ x: cx - dy * clearance, y: cy + dx * clearance }, ring) ? 1 : -1;
+    const surfaceOffset = wall.thickness / 2 + Math.max(opening.sillProjection ?? 40, 40) + dimensions.defaultDepth / 2 + 12;
+    const side = pointInPolygon({ x: cx - dy * surfaceOffset, y: cy + dx * surfaceOffset }, ring) ? 1 : -1;
     const sill = opening.sillHeight ?? 900;
-    const z = blind ? Math.max(0, sill - 12) : 15;
     const ceiling = wall.height - (room.falseCeiling?.enabled ? room.falseCeiling.dropMm : 0);
-    const head = Math.min(ceiling - 25, sill + opening.height + (blind ? 36 : 120));
+    let clearance = surfaceOffset;
+    let z = blind ? Math.max(0, sill - 12) : 15;
+    let head = Math.min(ceiling - 25, sill + opening.height + (blind ? 36 : 120));
+    let width = chord.length + (blind ? 32 : 300);
+    if (reveal) {
+      const { frame, depth } = openingFrameDimensions(opening, wall, true);
+      const bars = (opening.glazingColumns ?? 1) > 1 || (opening.glazingRows ?? 1) > 1;
+      // Applied glazing bars extend from the 6 mm pane, with at most 12 mm depth.
+      const paneDepth = 3 + (bars ? Math.max(0, Math.min(12, ((depth ?? wall.thickness) - 6) / 2)) : 0);
+      const fittingGap = 4;
+      // Keep the back of the headrail clear of the glazing and its bars.
+      clearance = Math.max(wall.thickness / 2 - 25, paneDepth + dimensions.defaultDepth / 2 + fittingGap);
+      if (clearance >= wall.thickness / 2) continue;
+      z = sill + frame / 2 + fittingGap;
+      head = Math.min(ceiling - fittingGap, sill + opening.height - frame / 2 - fittingGap);
+      width = chord.length - frame - 2 * fittingGap;
+      if (width < dimensions.defaultWidth * .02 || head - z < dimensions.defaultHeight * .02) continue;
+    }
     if (blind && head <= z) continue;
     nearest = distance;
     result = {
       position: { x: cx - side * dy * clearance, y: cy + side * dx * clearance },
       orientation: blind && side === -1 ? 180 - chord.angleDeg : chord.angleDeg === 0 ? 0 : -chord.angleDeg,
       z,
-      sizeFactors: { width: Math.min(10, (chord.length + (blind ? 32 : 300)) / dimensions.defaultWidth), depth: 1,
+      sizeFactors: { width: Math.min(10, width / dimensions.defaultWidth), depth: 1,
         height: Math.max(.02, Math.min(10, (head - z) / dimensions.defaultHeight)) },
     };
   }
@@ -115,11 +136,11 @@ export function clearCurtainWindowSill(room: Space, item: DecorInstance): Point2
 }
 
 /** Refit a stock blind to the nearest visible opening. */
-export function refitBlindToWindow(room: Space, item: DecorInstance) {
+export function refitBlindToWindow(room: Space, item: DecorInstance, mount: 'surface' | 'reveal' = 'surface') {
   if (item.catalogItemId !== venetianBlindId || item.catalogModel?.modelUrl) return;
   const dimensions = placedFurnitureModel(item);
   if (!dimensions) return;
-  const placement = windowTreatmentPlacement(room, item.position, dimensions, true);
+  const placement = windowTreatmentPlacement(room, item.position, dimensions, mount === 'reveal' ? 'reveal-blind' : 'surface-blind');
   return placement && { ...placement, scale: 1 };
 }
 
@@ -573,7 +594,7 @@ export function placeCatalogDecor(item: CatalogItem, room: Space, point: Point2D
     }
   }
   if (catalogItemId === curtainId || catalogItemId === venetianBlindId) {
-    return { ...instance, ...windowTreatmentPlacement(room, point, item, catalogItemId === venetianBlindId) };
+    return { ...instance, ...windowTreatmentPlacement(room, point, item, catalogItemId === venetianBlindId ? 'surface-blind' : 'curtain') };
   }
   if (mount === 'ceiling' || /^built-in:decor:lt-(chandelier|pendant)/.test(catalogItemId)) {
     const ceiling = room.walls.length ? Math.max(...room.walls.map(w => w.height)) : 2700;

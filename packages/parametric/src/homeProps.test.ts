@@ -26,6 +26,17 @@ it('fits a blind inside a reversed wall with its rails at the window head and si
   expect(top!.center[1] + top!.size[1] / 2).toBeCloseTo(2136);
   expect(bottom!.center[1] - bottom!.size[1] / 2).toBeCloseTo(888);
   expect(refitBlindToWindow(space, { ...blind, scale: 1.5 })).toMatchObject({ position: blind.position, scale: 1, z: blind.z });
+  const inset = refitBlindToWindow(space, blind, 'reveal')!;
+  expect(inset.position.x).toBeCloseTo(2100);
+  expect(inset.position.y).toBeCloseTo(50);
+  expect(inset.z).toBe(929);
+  expect(inset.sizeFactors?.width).toBeCloseTo(1142 / 1400);
+  expect(inset.sizeFactors?.height).toBeCloseTo(1142 / 2200);
+  const grid = { ...space, windows: space.windows?.map(window => ({ ...window, glazingColumns: 2 })),
+    walls: space.walls.map(wall => ({ ...wall, thickness: 140 })) };
+  expect(refitBlindToWindow(grid, blind, 'reveal')?.position.y).toBeCloseTo(51);
+  const shallow = { ...space, walls: space.walls.map(wall => ({ ...wall, thickness: 60 })) };
+  expect(refitBlindToWindow(shallow, blind, 'reveal')).toBeUndefined();
 });
 
 it('keeps saved blind slat angles when the depth and drop are resized independently', () => {
