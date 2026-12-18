@@ -28,6 +28,25 @@ describe('lightingCatalog', () => {
     expect(side.values[0]).toBeCloseTo(10.93, 2);
   });
 
+  it('uses saved rectangular spread and aim while preserving wide-aperture estimates', () => {
+    const measure = (offset: number, spreadDeg?: number, elevationDeg = -90) => {
+      const light = LightFixtureSchema.parse({
+        id: 'rectangle', kind: 'rectangular-area', x: 0, y: 0, z: 2695, lumens: 125,
+        rectangularEmitter: { widthMm: 125, heightMm: 220, azimuthDeg: 0, elevationDeg, rollDeg: 90, spreadDeg },
+      });
+      return computeLuxGrid([light], {
+        planeZ: 0, cell: 1, bounds: { minX: offset - .5, maxX: offset + .5, minY: -.5, maxY: .5 },
+      }).max;
+    };
+
+    expect(measure(0)).toBe(measure(0, 180));
+    expect(measure(0, 54)).toBeCloseTo(69.22, 1);
+    expect(measure(1500, 180)).toBeGreaterThan(3);
+    expect(measure(1500, 54)).toBe(0);
+    expect(measure(995, 54, -70)).toBeCloseTo(57.3, 0);
+    expect(measure(-995, 54, -70)).toBe(0);
+  });
+
   it('moves an obstructed grid aperture and keeps clear and individually placed downlights fixed', () => {
     const polygon = [{ x: 0, y: 0 }, { x: 2000, y: 0 }, { x: 2000, y: 2000 }, { x: 0, y: 2000 }];
     const room = SpaceSchema.parse({

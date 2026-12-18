@@ -77,6 +77,67 @@ function projectedSolidAngle(vertices: Vec3[], x: number, y: number, z: number) 
   return Math.abs(integral) / 2;
 }
 
+// Eight-point Gauss-Legendre quadrature on [-1, 1].
+const apertureQuadrature = [
+  [-.9602898564975363, .1012285362903763], [-.7966664774136267, .2223810344533745],
+  [-.5255324099163290, .3137066458778873], [-.1834346424956498, .3626837833783620],
+  [ .1834346424956498, .3626837833783620], [ .5255324099163290, .3137066458778873],
+  [ .7966664774136267, .2223810344533745], [ .9602898564975363, .1012285362903763],
+] as const;
+
+function integrateSlopes(from: number, to: number, integrand: (slope: number) => number) {
+  if (to <= from) return 0;
+  // Integrate over angles so close or grazing samples remain resolved.
+  const middle = (to + from) / 2;
+  const half = (to - from) / 2;
+  let integral = 0;
+  for (const [node, weight] of apertureQuadrature) {
+    const slope = Math.tan(middle + node * half);
+    integral += weight * (1 + slope * slope) * integrand(slope);
+  }
+  return integral * half;
+}
+
+/** Integrate the projected aperture with the normalized Cycles area-light falloff. */
+function rectangularSpreadIntegral(
+  halfSpread: number, minU: number, maxU: number, minV: number, maxV: number,
+  widthVertical: number, heightVertical: number, normalVertical: number,
+) {
+  const limit = Math.tan(halfSpread);
+  const normalization = 1 / (limit - halfSpread);
+  // In distance-normalized aperture coordinates the emitting cone is a disk.
+  const closestV = Math.max(minV, Math.min(0, maxV));
+  if (Math.abs(closestV) >= limit) return 0;
+  const limitU = Math.sqrt(limit * limit - closestV * closestV);
+  const fromU = Math.atan(Math.max(minU, -limitU));
+  const toU = Math.atan(Math.min(maxU, limitU));
+
+  const integrateV = (u: number) => {
+    const limitV = Math.sqrt(Math.max(0, limit * limit - u * u));
+    let fromV = Math.max(minV, -limitV);
+    let toV = Math.min(maxV, limitV);
+    // Clip the aperture at the receiver horizon so both cosines are positive.
+    const verticalAtZeroV = u * widthVertical - normalVertical;
+    if (heightVertical > 0) fromV = Math.max(fromV, -verticalAtZeroV / heightVertical);
+    else if (heightVertical < 0) toV = Math.min(toV, -verticalAtZeroV / heightVertical);
+    else if (verticalAtZeroV <= 0) return 0;
+
+    const fromAngle = Math.atan(fromV);
+    const toAngle = Math.atan(toV);
+    const integrand = (v: number) => {
+      const distanceSquared = 1 + u * u + v * v;
+      const falloff = Math.max(0, limit - Math.hypot(u, v)) * normalization;
+      return falloff * (verticalAtZeroV + v * heightVertical) / (distanceSquared * distanceSquared);
+    };
+    return fromAngle < 0 && toAngle > 0
+      ? integrateSlopes(fromAngle, 0, integrand) + integrateSlopes(0, toAngle, integrand)
+      : integrateSlopes(fromAngle, toAngle, integrand);
+  };
+  return fromU < 0 && toU > 0
+    ? integrateSlopes(fromU, 0, integrateV) + integrateSlopes(0, toU, integrateV)
+    : integrateSlopes(fromU, toU, integrateV);
+}
+
 export function computeLuxGrid(
   fixtures: LightFixture[],
   opts: LuxGridOptions = {}
@@ -99,13 +160,29 @@ export function computeLuxGrid(
         fixture.z + u * aperture.widthMm * widthAxis[2] + v * aperture.heightMm * heightAxis[2],
       ]);
       const vertices = clipAperture(corners, planeZ);
+      const halfSpread = aperture.spreadDeg !== undefined && aperture.spreadDeg < 180
+        ? aperture.spreadDeg * Math.PI / 360 : undefined;
       const luminance = (fixture.lumens ?? 1200) * 1_000_000 / (Math.PI * aperture.widthMm * aperture.heightMm);
       if (vertices.length >= 3) {
         for (let row = 0; row < rows; row++) for (let col = 0; col < cols; col++) {
           const x = bounds.minX + (col + .5) * cell;
           const y = bounds.minY + (row + .5) * cell;
           const front = (x - fixture.x) * normal[0] + (y - fixture.y) * normal[1] + (planeZ - fixture.z) * normal[2];
-          if (front > 1e-7) values[row * cols + col]! += luminance * projectedSolidAngle(vertices, x, y, planeZ);
+          if (front <= 1e-7) continue;
+          if (halfSpread === undefined) {
+            values[row * cols + col]! += luminance * projectedSolidAngle(vertices, x, y, planeZ);
+            continue;
+          }
+          // The aperture lies at normal distance front from this receiver.
+          // Scale the two in-plane coordinates by that distance to integrate in angles.
+          const dx = x - fixture.x, dy = y - fixture.y, dz = planeZ - fixture.z;
+          const u = dx * widthAxis[0] + dy * widthAxis[1] + dz * widthAxis[2];
+          const v = dx * heightAxis[0] + dy * heightAxis[1] + dz * heightAxis[2];
+          values[row * cols + col]! += luminance * rectangularSpreadIntegral(
+            halfSpread, (-aperture.widthMm / 2 - u) / front, (aperture.widthMm / 2 - u) / front,
+            (-aperture.heightMm / 2 - v) / front, (aperture.heightMm / 2 - v) / front,
+            widthAxis[2], heightAxis[2], normal[2],
+          );
         }
       }
       return [];
