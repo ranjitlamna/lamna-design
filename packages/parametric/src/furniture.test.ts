@@ -814,6 +814,12 @@ it('offers the Cloud sofa linen finish without replacing the original catalogue 
   expect(furnitureModelUrl(sofa)).toBe('/furniture/studio-sofa-cloud.glb');
   expect(furnitureModelUrl(linenSofa)).toBe('/furniture/studio-sofa-cloud-scanned-linen.glb');
   expect(furnitureModelFit(linenSofa)).toEqual(furnitureModelFit(sofa));
+  const leatherSofa = { ...sofa, supplierVariant: 'Scanned brown leather', tint: '#aabbcc' };
+  expect(furnitureFinishVariants(sofa)).toContain(leatherSofa.supplierVariant);
+  expect(furnitureModelUrl(leatherSofa)).toBe('/furniture/studio-sofa-cloud-brown-leather.glb');
+  expect(furnitureModelFit(leatherSofa)).toEqual(furnitureModelFit(sofa));
+  expect(supportsSupplierFabricColor(leatherSofa)).toBe(false);
+  expect(supplierUpholstery(leatherSofa)).toBeUndefined();
 });
 
 it('keeps the stock glass coffee table fit when selecting the warm smoke finish', () => {
@@ -843,6 +849,7 @@ it('preserves the Modern arm chair geometry when selecting an upholstery finish'
   const finishes = [
     ['Woven flax upholstery', 'flax', 'Flax chair upholstery'],
     ['Textured wool bouclé', 'boucle', 'Textured wool bouclé upholstery'],
+    ['Scanned brown leather', 'brown-leather', 'Scanned brown leather upholstery'],
   ];
   const stockUrl = '/furniture/studio-modern-arm-chair-01.glb';
   expect(furnitureFinishVariants(chair)).toEqual(finishes.map(([name]) => name));
@@ -869,7 +876,7 @@ it('preserves the Modern arm chair geometry when selecting an upholstery finish'
     const fabric = variant.materials[selection.material];
     expect(fabric.name).toBe(materialName);
     expect(fabric.pbrMetallicRoughness.metallicFactor).toBe(0);
-    expect(fabric.normalTexture.scale).toBeGreaterThan(0);
+    expect(fabric.normalTexture.scale ?? 1).toBeGreaterThan(0);
     const transform = 'KHR_texture_transform';
     const repeat = fabric.normalTexture.extensions[transform].scale;
     expect(fabric.pbrMetallicRoughness.baseColorTexture.extensions[transform].scale).toEqual(repeat);

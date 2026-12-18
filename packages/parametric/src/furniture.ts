@@ -52,6 +52,7 @@ const upholsteryProfiles = {
 const decorById = new Map(DECOR_SEED.map(entry=>[entry.id,entry]));
 const cloudSofaId = 'built-in:decor:studio-sofa-cloud';
 const cloudLinenFinish = 'Scanned oatmeal linen';
+const brownLeatherFinish = 'Scanned brown leather';
 const modernArmchairId = 'built-in:decor:studio-modern-arm-chair-01';
 const armchairFlaxFinish = 'Woven flax upholstery';
 const armchairBoucleFinish = 'Textured wool bouclé';
@@ -101,6 +102,10 @@ export function hasEditableUpholstery(item: DecorInstance) {
 export function builtInFurnitureModelUrl(catalogItemId: string, variant?: string) {
   if (catalogItemId === pottedOliveId && weatheredOliveFinishes.includes(variant ?? '')) {
     return '/furniture/studio-potted-olive-tree-weathered.glb';
+  }
+  if (variant === brownLeatherFinish) {
+    if (catalogItemId === cloudSofaId) return '/furniture/studio-sofa-cloud-brown-leather.glb';
+    if (catalogItemId === modernArmchairId) return '/furniture/studio-modern-arm-chair-01-brown-leather.glb';
   }
   if (catalogItemId === cloudSofaId && variant === cloudLinenFinish) {
     return '/furniture/studio-sofa-cloud-scanned-linen.glb';
@@ -235,6 +240,7 @@ export function supportsSupplierUpholstery(item: DecorInstance) {
 }
 
 function hasStudioSofaWeave(item: DecorInstance) {
+  if (item.catalogItemId === cloudSofaId && item.supplierVariant === brownLeatherFinish) return false;
   const model = studioPropById.get(item.catalogItemId);
   return !item.catalogModel?.modelUrl && model?.kind === 'sofa' && model.slug.startsWith('studio-sofa-');
 }
@@ -400,10 +406,10 @@ export function furnitureFinishVariants(item: DecorInstance): string[] {
   if (hasApplianceFinishOptions(item)) return [...fridgeFinishes.keys()];
   if (item.catalogItemId === 'built-in:decor:acc-inset-sink') return [circularBrushedStainlessFinish];
   if (item.catalogItemId === cushionPairId) return [...cushionPairFinishes];
-  if (item.catalogItemId === modernArmchairId) return [armchairFlaxFinish, armchairBoucleFinish];
+  if (item.catalogItemId === modernArmchairId) return [armchairFlaxFinish, armchairBoucleFinish, brownLeatherFinish];
   if (item.catalogItemId === oakLinenChairId) return [...scannedOakFinishes];
   if (item.catalogItemId === 'built-in:decor:studio-arched-mixer') return ['Polished chrome', 'Satin brass'];
-  if (item.catalogItemId === cloudSofaId) return [cloudLinenFinish];
+  if (item.catalogItemId === cloudSofaId) return [cloudLinenFinish, brownLeatherFinish];
   if (item.catalogItemId === saddleStoolId) return [saddleLinenFinish, saddleEbonizedFinish];
   if (item.catalogItemId === linenShirtId) return [wovenShirtFinish];
   if (item.catalogItemId === woolCoatId) return [woolTwillFinish];
