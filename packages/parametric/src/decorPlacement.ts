@@ -347,10 +347,38 @@ export function cabinetShelfSupports(room: Space, item: DecorInstance) {
   }).sort((a, b) => a.z - b.z);
 }
 
+const cloudSofaBearingUrls = new Set([
+  '/furniture/studio-sofa-cloud.glb',
+  '/furniture/studio-sofa-cloud-brown-leather.glb',
+  '/furniture/studio-sofa-cloud-scanned-linen.glb',
+]);
+
+function rugBearingOutline(item: DecorInstance) {
+  const url = furnitureModelUrl(item);
+  if (!url || !cloudSofaBearingUrls.has(url)) return catalogFurnitureOutline(item);
+  const size = furnitureModelFit(item);
+  if (!size) return [];
+
+  // The three Cloud sofa finishes share a recessed plinth. Its measured
+  // floor contact fits inside this normalized envelope.
+  const corners = [
+    [-.392, -.322], [.392, -.322], [.392, .380], [-.392, .380],
+  ] as const;
+  const yaw = item.orientation * Math.PI / 180;
+  const cos = Math.cos(yaw), sin = Math.sin(yaw);
+  return corners.map(([u, v]) => {
+    const x = u * size.width, y = v * size.depth;
+    return {
+      x: item.position.x + cos * x + sin * y,
+      y: item.position.y + cos * y - sin * x,
+    };
+  });
+}
+
 export function rugSupportElevation(room: Space, item: DecorInstance): number | undefined {
   const kind = placedFurnitureModel(item)?.decorKind;
   if (kind !== 'sofa' && kind !== 'chair' && kind !== 'dining' && kind !== 'bed') return;
-  const outline = catalogFurnitureOutline(item);
+  const outline = rugBearingOutline(item);
   if (outline.length < 3) return;
 
   const elevations = (room.decor ?? []).flatMap(rug => {

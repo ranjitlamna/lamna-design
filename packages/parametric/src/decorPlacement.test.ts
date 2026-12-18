@@ -19,6 +19,28 @@ it('rests furniture on the rotated rug pile only when it supports the full footp
   expect(rugSupportElevation({ ...room, decor: [round] }, { ...table, position: { x: 1080, y: 1000 } })).toBeUndefined();
 });
 
+it('uses the Cloud sofa plinth to check rug support beneath the upholstered overhang', () => {
+  const rug = { id: 'rug', catalogItemId: 'built-in:decor:rug-240x340', position: { x: 2030, y: 1880 },
+    orientation: 90, z: 0, scale: 1, rugPile: 'diamond-wool' as const };
+  const sofa = { id: 'sofa', catalogItemId: 'built-in:decor:studio-sofa-cloud',
+    position: { x: 2105, y: 1070 }, orientation: 0, z: 0, scale: 1.04 };
+  const room: Space = { id: 'room', name: 'Living', walls: [], modules: [], decor: [rug, sofa] };
+  for (const supplierVariant of [undefined, 'Scanned oatmeal linen', 'Scanned brown leather']) {
+    expect(rugSupportElevation(room, { ...sofa, supplierVariant })).toBeCloseTo(10);
+  }
+  expect(rugSupportElevation(room, { ...sofa, position: { x: 2105, y: 930 } })).toBeUndefined();
+  expect(rugSupportElevation(room, { ...sofa, catalogModel: {
+    name: 'Imported replacement sofa', decorKind: 'sofa', defaultWidth: 2390, defaultDepth: 1070,
+    defaultHeight: 770, modelUrl: '/other.glb',
+  } })).toBeUndefined();
+
+  // Rotate the entire support arrangement and keep the relative overhang.
+  const rotate = ({ x, y }: { x: number; y: number }) => ({ x: y, y: -x });
+  const turnedRug = { ...rug, position: rotate(rug.position), orientation: 180 };
+  const turnedSofa = { ...sofa, position: rotate(sofa.position), orientation: 90 };
+  expect(rugSupportElevation({ ...room, decor: [turnedRug, turnedSofa] }, turnedSofa)).toBeCloseTo(10);
+});
+
 it('fits one opening to the bundled basin and rejects overlapping or ambiguous slabs', () => {
   const top = {
     id: 'stone', polygon: [{x: 0, y: 0}, {x: 1000, y: 0}, {x: 1000, y: 800}, {x: 0, y: 800}],
