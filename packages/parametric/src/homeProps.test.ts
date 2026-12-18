@@ -421,25 +421,33 @@ it('switches off the lamp without removing its shade or moving the optical centr
   expect(unlit.find(part => part.shape === 'sphere')?.center).toEqual(lit.find(part => part.lightBulb)?.center);
 });
 
-it.each(['lt-pendant-large', 'lt-chandelier-linear'])('keeps the optical sources of %s when clear glass is chosen', slug => {
+it.each(['lt-pendant-large', 'lt-chandelier-linear'])('uses the visible capsule as the light source of clear %s', slug => {
   const placed = placeCatalogDecor(entry(slug), room, point, 'light');
   const lamp = { on: true, lumens: 1000, kelvin: 3000 };
   const clear = DecorInstanceSchema.parse({ ...placed, lamp: { ...lamp, globeFinish: 'clear' } });
   const original = catalogFurnitureParts({ ...placed, lamp }).filter(part => part.lightBulb);
   const candidate = catalogFurnitureParts(clear);
   const optics = candidate.filter(part => part.lightBulb);
-  expect(optics.map(({ center, size, lightBulb }) => ({ center, size, lightBulb })))
-    .toEqual(original.map(({ center, size, lightBulb }) => ({ center, size, lightBulb })));
+  expect(optics.map(({ center, size, lightBulb }) => ({ center, size, lumens: lightBulb?.lumens })))
+    .toEqual(original.map(({ center, size, lightBulb }) => ({ center, size, lumens: lightBulb?.lumens })));
   expect(optics.every(part => part.finish === 'pendant-clear-globe' && !part.emission)).toBe(true);
-  expect(candidate.filter(part => part.finish === 'pendant-inner-lamp' && part.emission)).toHaveLength(optics.length);
+  const capsules = candidate.filter(part => part.finish === 'pendant-inner-lamp' && part.emission);
+  expect(capsules).toHaveLength(optics.length);
+  optics.forEach((part, index) => {
+    expect(part.lightBulb?.radiusMm).toBeCloseTo(Math.min(...capsules[index]!.size) / 2);
+  });
+  const resized = catalogFurnitureParts({ ...clear, scale: 1.5, sizeFactors: { width: .8, height: 1.1, depth: .7 } });
+  const resizedCapsule = resized.find(part => part.finish === 'pendant-inner-lamp')!;
+  expect(resized.find(part => part.lightBulb)?.lightBulb?.radiusMm).toBeCloseTo(Math.min(...resizedCapsule.size) / 2);
   const capsule = (scale: number) => catalogFurnitureParts({ ...clear, scale })
     .find(part => part.finish === 'pendant-inner-lamp')!.emission!;
   expect(capsule(2)).toBeCloseTo(capsule(1) / 4);
   expect(catalogFurnitureParts({ ...clear, lamp: { ...clear.lamp!, on: false } })
     .some(part => part.emission || part.lightBulb)).toBe(false);
   const etched = DecorInstanceSchema.parse({ ...clear, lamp: { ...clear.lamp, globeFinish: 'etched' } });
+  let index = 0;
   expect(catalogFurnitureParts(etched)).toEqual(candidate.map(part => part.finish === 'pendant-clear-globe'
-    ? { ...part, finish: 'pendant-etched-globe' } : part));
+    ? { ...part, finish: 'pendant-etched-globe', lightBulb: original[index++]!.lightBulb } : part));
   const highHaze = DecorInstanceSchema.parse({ ...etched, lamp: { ...etched.lamp, globeFinish: 'high-haze' } });
   expect(catalogFurnitureParts(highHaze)).toEqual(catalogFurnitureParts(etched).map(part =>
     part.finish === 'pendant-etched-globe' ? { ...part, highHazeGlobe: true } : part));

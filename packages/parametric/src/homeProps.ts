@@ -206,6 +206,7 @@ export function homePropParts(catalogId: string, w: number, d: number, h: number
         shade.finish = lamp.globeFinish === 'clear' ? 'pendant-clear-globe' : 'pendant-etched-globe';
         if (lamp.globeFinish === 'high-haze') shade.highHazeGlobe = true;
         const capsule = Math.min(55, globe * .30);
+        if (lamp.globeFinish === 'clear' && shade.lightBulb) shade.lightBulb.radiusMm = capsule / 2;
         const stemBottom = bulbY + capsule / 2;
         const stemTop = fitterTop - fitterHeight;
         if (stemTop > stemBottom) {

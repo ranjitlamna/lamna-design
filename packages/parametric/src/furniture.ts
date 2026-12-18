@@ -1002,7 +1002,11 @@ export function catalogFurnitureParts(item: DecorInstance): FurniturePart[] {
             placed.emission = p.lightBulb.lumens / (300 * Math.PI * area);
           }
           const aperture = p.lightBulb.recessedAperture;
-          placed.lightBulb = { ...p.lightBulb, radiusMm: Math.min(...placed.size.map(mm => mm / 2000)) * 1000,
+          // A clear shell transmits light from the capsule. A diffusing shade is itself the extended source.
+          const radiusMm = p.finish === 'pendant-clear-globe'
+            ? p.lightBulb.radiusMm * Math.min(sx, sy, sz)
+            : Math.min(...placed.size.map(mm => mm / 2000)) * 1000;
+          placed.lightBulb = { ...p.lightBulb, radiusMm,
             ...(aperture && { recessedAperture: {
               widthMm: aperture.widthMm * sx, depthMm: aperture.depthMm * sz, centerInsetMm: aperture.centerInsetMm * sy,
             } }),
